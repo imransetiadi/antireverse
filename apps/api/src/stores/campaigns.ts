@@ -1,6 +1,5 @@
 import {
   CAMPAIGN_LIMITS,
-  CAMPAIGN_STAND_IN_NOTICE,
   type Campaign,
   type CampaignAskedBucket,
   type CampaignChecks,
@@ -14,6 +13,7 @@ import {
   type CampaignSeverity,
   type CampaignStatus,
   campaignAskedBucket,
+  campaignNotice,
   type ProveOperatorState,
   statusOfEndReason,
 } from "@antireverse/protocol";
@@ -73,7 +73,7 @@ function toCampaign(row: CampaignRow): Campaign {
     roe_sha256: row.roe_sha256,
     intensity: row.intensity,
     engine: row.engine,
-    notice: CAMPAIGN_STAND_IN_NOTICE,
+    notice: campaignNotice(row.engine),
     status: row.status,
     end_reason: row.end_reason,
     staging_declared: true,

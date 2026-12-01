@@ -1,4 +1,4 @@
-import type { RulesOfEngagementVersion, Target } from "@antireverse/protocol";
+import { type RulesOfEngagementVersion, roeQueries, type Target } from "@antireverse/protocol";
 import type { ReactNode } from "react";
 import { Card } from "@/components/card.tsx";
 import { shortId } from "@/features/containment/format.ts";
@@ -66,6 +66,11 @@ export function RoeVersionCard({
               </span>
               <span className="body-5 text-fg-muted">{t(INTENSITY_HELP[version.intensity])}</span>
             </p>
+          </Field>
+          <Field label={t("roe.queries")}>
+            <span data-testid="roe-queries" className="body-4">
+              {t(roeQueries(version) === "allowed" ? "roe.queries.allowed" : "roe.queries.none")}
+            </span>
           </Field>
           <Field label={t("roe.window")}>
             <span data-testid="roe-window" className="body-4">

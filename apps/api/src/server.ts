@@ -2,6 +2,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { CAMPAIGNS_VARIABLE, type CampaignCatalogProbe } from "@antireverse/protocol";
+import { refuseInspectorSignal } from "@antireverse/prove";
 import { serve } from "@hono/node-server";
 import { type AppDeps, createApp } from "./app.ts";
 import type { Assessor } from "./assess/assessor.ts";
@@ -9,6 +10,7 @@ import { proveAssessor } from "./assess/prove-assessor.ts";
 import { type AssessmentRunner, type AssessmentRunnerOptions, createAssessmentRunner } from "./assess/runner.ts";
 import { type AttestationKeys, createAttestationKeys } from "./attestation/keys.ts";
 import { createEventBus, type EventBus } from "./bus.ts";
+import { type ModelEngine, type ModelEngineTesting, startModelEngine } from "./campaign/model-engine.ts";
 import {
   type CampaignEngineRunner,
   type CampaignRunner,
@@ -155,6 +157,12 @@ export interface StartApiOptions {
     engine?: CampaignEngineRunner;
     /** With a scripted `engine` only (tests): the probes that script may send. Default: the stand-in's catalog. */
     probes?: readonly CampaignCatalogProbe[];
+    /**
+     * Tests only (slice 15b, step A): runs the model engine against a fake provider on a loopback address. No
+     * environment variable and no request field sets it; without it no environment turns the model engine on in
+     * this step (the spend controls are step C). The key is read from `AR_PROVE_MODEL_KEY` either way, and deleted.
+     */
+    model?: ModelEngineTesting;
   };
   /**
    * The synthetic probes (slice 18g). `enabled`: default true only when the environment variable `AR_PROBES` is `1`
@@ -189,6 +197,8 @@ export interface RunningApi extends Listening {
   assessments: AssessmentRunner;
   /** The Campaign runner (slice 15a): started with the server, stopped on close. */
   campaigns: CampaignRunner;
+  /** The model engine (slice 15b): its state and, while it is on, its broker. Stopped on close. */
+  modelEngine: ModelEngine;
   /** The daily purge of Organizations past their deletion grace (slice 18b): started with the server, flushed on close. */
   purge: PurgeJob;
   /** The daily retention job (slice 18c): started with the server, flushed on close. */
@@ -209,6 +219,9 @@ export { ADDRESS_KEY_FILE, ATTESTATION_KEY_FILE, AUDIT_KEY_FILE, SIGNING_KEY_FIL
 
 /** Opens the database, builds the app and listens: the whole API in one call, for `main.ts` and for tests. */
 export async function startApi(options: StartApiOptions = {}): Promise<RunningApi> {
+  // SIGUSR1 never opens this process's inspector (slice 15b, step A review, H-1): any process of the same user can
+  // send it, and an inspector runs code in the process that holds the signing keys and the database.
+  refuseInspectorSignal();
   const { dataDir } = options;
   const logger = options.logger ?? consoleLogger;
   // Read before anything opens: a partial SMTP set fails the start with the name of the missing variable.
@@ -323,9 +336,25 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
   deps.assessments = assessments;
   // Slice 15a: off unless AR_PROVE_CAMPAIGNS=1. The test-only transport option comes from `options` alone.
   const authorize = createAuthorize({ db, now: options.now });
+  const campaignsEnabled = options.campaigns?.enabled ?? process.env[CAMPAIGNS_VARIABLE] === "1";
+  // Slice 15b: the model engine. Whatever it comes to, the key variable is deleted from this process's environment
+  // here; where the engine is on, the broker — and only the broker — was given the key.
+  let modelEngine: ModelEngine;
+  try {
+    modelEngine = await startModelEngine({
+      env: process.env,
+      campaignsEnabled,
+      testing: options.campaigns?.model,
+      logger,
+    });
+  } catch (error) {
+    await db.close();
+    throw error;
+  }
   const campaigns = createCampaignRunner({
     db,
-    enabled: options.campaigns?.enabled ?? process.env[CAMPAIGNS_VARIABLE] === "1",
+    enabled: campaignsEnabled,
+    model: modelEngine,
     resolver: network.resolver,
     authorize,
     now: options.now,
@@ -341,6 +370,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
   try {
     listening = await listen(app, { host: options.host ?? DEFAULT_HOST, port: options.port ?? 0 });
   } catch (error) {
+    await modelEngine.stop();
     await db.close();
     throw error;
   }
@@ -450,6 +480,8 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     await assessments.stop();
     // Running Campaigns are cut (request in flight, engine) and recorded as interrupted.
     await campaigns.stop();
+    // The broker goes last of the two: no model call is in flight any more.
+    await modelEngine.stop();
     await recheck.flush();
     await purge.flush();
     await retention.flush();
@@ -474,6 +506,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     authorize,
     assessments,
     campaigns,
+    modelEngine,
     purge,
     retention,
     slo,

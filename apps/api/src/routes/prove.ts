@@ -9,6 +9,7 @@ import {
   type ProblemError,
   type RulesOfEngagementContent,
   type RulesOfEngagementResponse,
+  roeQueries,
   SignRulesOfEngagementRequestSchema,
   TARGET_LIMITS,
   type Target,
@@ -221,6 +222,8 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
         intensity: body.intensity,
         window: body.window,
         contacts: body.contacts,
+        // Slice 15b (O-2): signed with the rest when the Rules allow query strings.
+        ...(roeQueries(body) === "allowed" ? { queries: "allowed" as const } : {}),
       };
       // Slice 18a: signing needs a reason.
       const missing = reasonMissing(c);
@@ -250,7 +253,7 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
         await audit(q, actor, {
           action: "rules_of_engagement.sign",
           target: { kind: "rules_of_engagement", id: version.id },
-          summary: `Signed Rules of Engagement for ${content.scope.length} targets at ${content.intensity} intensity, ${content.exclusions.length} exclusions, ${content.contacts.length} contacts (content ${contentSha256.slice(0, 12)}).`,
+          summary: `Signed Rules of Engagement for ${content.scope.length} targets at ${content.intensity} intensity, ${content.exclusions.length} exclusions, ${content.contacts.length} contacts${roeQueries(content) === "allowed" ? ", query strings allowed" : ""} (content ${contentSha256.slice(0, 12)}).`,
           at: signedAt,
         });
         return { version };

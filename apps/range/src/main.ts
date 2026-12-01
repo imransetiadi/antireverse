@@ -9,6 +9,8 @@
 //                         `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`
 //   HOST                  address to bind                     (default 127.0.0.1)
 //   PORT                  port to bind; 0 = any free port     (default 4010)
+// First: SIGUSR1 never opens this process's inspector (it holds a Shield key).
+import "./no-inspector.mjs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { createShield } from "@antireverse/shield-node";

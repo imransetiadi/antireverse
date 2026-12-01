@@ -31,6 +31,7 @@ export {
   type GateRecord,
   type GateSend,
 } from "./campaign/gate.ts";
+export type { ModelEngine, ModelEngineState, ModelEngineTesting } from "./campaign/model-engine.ts";
 export {
   BODY_WITHHELD,
   evidenceWindow,

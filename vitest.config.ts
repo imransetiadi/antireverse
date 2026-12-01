@@ -46,6 +46,8 @@ function packageProjects(project: PackageProject) {
 
 export default defineConfig({
   test: {
+    // No test may reach a real model provider: the provider's variables are removed from every test worker.
+    setupFiles: [abs("./vitest.provider-guard.ts")],
     projects: [
       ...packageProjects({ name: "protocol", root: "./packages/protocol", environment: "node" }),
       ...packageProjects({ name: "shield-node", root: "./packages/shield-node", environment: "node" }),

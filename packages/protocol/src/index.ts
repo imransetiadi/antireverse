@@ -7,6 +7,7 @@ export * from "./audit.ts";
 export * from "./beacon.ts";
 export * from "./build.ts";
 export * from "./campaign.ts";
+export * from "./campaign-model.ts";
 export * from "./canaries.ts";
 export * from "./constants.ts";
 export * from "./containment.ts";

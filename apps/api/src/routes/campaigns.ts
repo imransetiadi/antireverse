@@ -1,5 +1,6 @@
 import {
   CAMPAIGN_LIMITS,
+  CAMPAIGN_MODEL_NOTICE,
   CAMPAIGN_REPORT_LIMITS,
   CAMPAIGN_STAND_IN_NOTICE,
   type CampaignReportResponse,
@@ -14,6 +15,7 @@ import {
   type ListCampaignFindingsResponse,
   type ListCampaignRequestsResponse,
   type ListCampaignsResponse,
+  modelEngineTag,
   STAND_IN_ENGINE,
   VERIFICATION_FILE_PATH,
 } from "@antireverse/protocol";
@@ -21,6 +23,7 @@ import { newId } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import { audit, auditActor, reasonMissing, systemActor } from "../audit.ts";
 import { type AppEnv, requireKey } from "../auth/authenticate.ts";
+import { NO_MODEL_ENGINE } from "../campaign/model-engine.ts";
 import type { CampaignService } from "../campaign/runner.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
@@ -68,6 +71,12 @@ export function campaignRoutes(deps: {
     const body = c.req.valid("json");
     // Off unless the operator turned Campaigns on: nothing is read or written.
     if (!campaigns.enabled) return problem(c, "campaigns-disabled");
+    // Slice 15b: a service that selected the model engine creates model Campaigns or none — never a stand-in's in
+    // their place.
+    const modelEngine = (campaigns.model ?? NO_MODEL_ENGINE).state();
+    if (modelEngine.selected && (!modelEngine.on || modelEngine.model === null))
+      return problem(c, "campaign-model-off");
+    const engine = modelEngine.selected ? modelEngineTag(modelEngine.model as string) : STAND_IN_ENGINE;
     const actor = auditActor(c);
 
     const result = await db.tx({ organizationId }, async (q) => {
@@ -115,14 +124,14 @@ export function campaignRoutes(deps: {
         roeId: current.id,
         roeSha256: current.content_sha256,
         intensity: body.intensity,
-        engine: STAND_IN_ENGINE,
+        engine,
         createdBy: c.var.principal.keyId,
         createdAt: at,
       });
       await audit(q, actor, {
         action: "campaign.create",
         target: { kind: "campaign", id: campaign.id },
-        summary: `Queued a ${body.intensity} Campaign against the target ${target.id} under the Rules of Engagement ${current.id}. The creator declared the target a staging system and typed the authorisation phrase. Engine: ${STAND_IN_ENGINE.name} ${STAND_IN_ENGINE.version}.`,
+        summary: `Queued a ${body.intensity} Campaign against the target ${target.id} under the Rules of Engagement ${current.id}. The creator declared the target a staging system and typed the authorisation phrase. Engine: ${engine.name} ${engine.version}.`,
         at,
       });
       return { campaign };
@@ -148,7 +157,7 @@ export function campaignRoutes(deps: {
       campaigns: list,
       enabled: campaigns.enabled,
       blocked: control.killed ? "operator_kill" : control.suspended ? "organization_suspended" : null,
-      notice: CAMPAIGN_STAND_IN_NOTICE,
+      notice: (campaigns.model ?? NO_MODEL_ENGINE).state().selected ? CAMPAIGN_MODEL_NOTICE : CAMPAIGN_STAND_IN_NOTICE,
     } satisfies ListCampaignsResponse);
   });
 

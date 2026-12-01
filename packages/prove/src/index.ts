@@ -13,11 +13,39 @@ export {
 } from "./assess-worker-host.ts";
 export { Budget, type BudgetEnd, BudgetExhaustedError, resolveTiers } from "./budget.ts";
 export {
-  CAMPAIGN_WORKER_LIMITS,
-  campaignWorkerOptions,
-  type RunCampaignEngineOptions,
-  runCampaignEngine,
-} from "./campaign/host.ts";
+  type Broker,
+  type BrokerAnswer,
+  type BrokerCall,
+  type BrokerConfig,
+  PROVIDER_BASE_URL,
+  type StartBrokerOptions,
+  scrubKey,
+  startBroker,
+} from "./campaign/broker.ts";
+export {
+  ENGINE_CHILD_LIMITS,
+  type EngineChild,
+  type EngineChildEnd,
+  type EngineChildEntry,
+  type EngineChildOptions,
+  engineChildArgs,
+  memoryError,
+  startEngineChild,
+  unmonitoredError,
+} from "./campaign/child-host.ts";
+export { CAMPAIGN_ENGINE_LIMITS, type RunCampaignEngineOptions, runCampaignEngine } from "./campaign/host.ts";
+export { refuseInspectorSignal } from "./campaign/inspector-guard.ts";
+export { type ModelStep, type RunModelEngineOptions, runModelEngine } from "./campaign/model-run.ts";
+export {
+  type NetworkDenial,
+  type NetworkDenialReason,
+  type NetworkDenyWrapper,
+  networkDenyWrapper,
+  sandboxExecProfile,
+  selfTestNetworkDenied,
+  type WrappedChild,
+  wrapperArgs,
+} from "./campaign/netdeny.ts";
 export {
   type CampaignEngineModule,
   type EngineCheck,

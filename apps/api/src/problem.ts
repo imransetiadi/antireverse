@@ -156,6 +156,14 @@ const PROBLEMS = {
     title: "Campaigns are not enabled",
     detail: `Pentest Campaigns are not enabled on this service. The operator turns them on by setting ${CAMPAIGNS_VARIABLE}=1.`,
   },
+  // Slice 15b: this service is set to run model Campaigns and its model engine is off. There is no fallback to the
+  // stand-in; the operator's view (GET /v1/ops/prove) says why.
+  "campaign-model-off": {
+    status: 403,
+    title: "The model engine is off",
+    detail:
+      "This service runs Pentest Campaigns with an AI model, and its model engine is not on. No Campaign can be created until the operator turns it on.",
+  },
   "campaigns-stopped": {
     status: 403,
     title: "Campaigns are stopped",

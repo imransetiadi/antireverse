@@ -1,4 +1,6 @@
-// The server entry point: `npm run dev:api`, or `tsx apps/api/src/main.ts`.
+// The server entry point: `npm run dev:api`, or
+// `node --import ./apps/api/src/no-inspector.mjs --import tsx apps/api/src/main.ts` — one process, no launcher above
+// it, with the SIGUSR1 guard loaded before anything else (slice 15b, step A reviews).
 // Environment: HOST (default 127.0.0.1), PORT (default 8787, 0 = any free port), AR_DATA_DIR (default apps/api/.data/pg).
 // The key that signs Policy Bundles is the file signing-key.json beside the data directory, created on the first start;
 // the keys that sign Attestation Tokens are attestation-keys.json beside it (a separate purpose, rotated daily).
@@ -14,6 +16,7 @@
 // Synthetic probes (slice 18g): AR_PROBES=1 runs the two probes of OPERATION §7 once a minute inside this process,
 // against a Shield of its own, in an Organization of its own; they feed SLO-06 and SLO-04. Off by default; any value
 // but unset, empty, 0 or 1 fails the start.
+import "./no-inspector.mjs";
 import { readConfig } from "./config.ts";
 import { consoleLogger } from "./log.ts";
 import { type RunningApi, startApi } from "./server.ts";

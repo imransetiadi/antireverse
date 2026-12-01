@@ -10,6 +10,7 @@ import {
   type CampaignIntensity,
   type CampaignLocation,
   type CampaignMethod,
+  type CampaignProbe,
   type CampaignRefusalReason,
   type CampaignSendFailure,
   campaignAskedBucket,
@@ -114,7 +115,17 @@ export interface GateDeps {
    * The probes the engine may send (D-110), from the engine's definition on the host side — never from a running
    * engine. Validated here (`campaignCatalog`: a TypeError otherwise) and copied: the gate judges by its own copy.
    */
-  catalog: readonly CampaignCatalogProbe[];
+  catalog?: readonly CampaignCatalogProbe[] | undefined;
+  /**
+   * A model Campaign (slice 15b, D-158): the judge that takes the catalog's place in step 4 — the request grammar.
+   * It is host code (model-host.ts), given what the engine relayed (a `request` tool input); it answers a refusal
+   * reason or the probe that input stands for. The gate then checks that probe as it checks any other (shape,
+   * method, canonical form, authorization, the bound Rules, the budgets, the spacing, the switches again). With a
+   * judge there is no catalog, and a refused row holds no text at all.
+   */
+  judge?: ((asked: unknown) => GateJudged) | undefined;
+  /** The budgets and refusal rule of a model Campaign. Default: the 15a limits (`CAMPAIGN_LIMITS`). */
+  profile?: GateProfile | undefined;
   /**
    * The switches, read from the database now. `start`: for the ownership request, while the Campaign is still queued
    * (`campaign_start_control`); `run`: for a probe of a running Campaign (`campaign_control`).
@@ -156,6 +167,24 @@ export interface GateDeps {
   limits?: { minSpacingMs?: number; requestTimeoutMs?: number } | undefined;
 }
 
+/** What a judge makes of what an engine asked for. */
+export type GateJudged = { ok: true; probe: CampaignProbe } | { ok: false; reason: CampaignRefusalReason };
+
+/** The limits of a Campaign whose engine is not the stand-in (slice 15b): fixed in code by the caller's constant. */
+export interface GateProfile {
+  /** Requests sent, in all. */
+  requestsMax: number;
+  /** Seconds from the start to the end. */
+  wallTimeS: number;
+  /** Refused calls the Campaign survives: the next one ends it, with `refusalEnd`, and leaves no row. */
+  refusalsMax: number;
+  refusalEnd: CampaignEndReason;
+  /** Refusals that would end a stand-in Campaign and are survived here (a model's mistake, counted). */
+  survivable: readonly CampaignRefusalReason[];
+  /** How much of what was asked for the engine chose freely: kept of a refused call as a bucket, nothing else. */
+  asked(probe: unknown): number;
+}
+
 /** What the ownership check came to. `sent`: whether its request went out. */
 export type OwnershipOutcome = { ok: true; body: string } | { ok: false; reason: CampaignEndReason; sent: boolean };
 
@@ -179,6 +208,15 @@ export interface Gate {
    * pass.
    */
   evidence(seq: number, window: unknown, check: unknown): CampaignEvidence | null;
+  /**
+   * Refuses a call that never became a probe (slice 15b: a turn without a tool call, a malformed Finding report):
+   * counted and logged like any refusal — a reason and a size bucket, no text.
+   */
+  refuseCall(reason: CampaignRefusalReason, asked: unknown): Promise<CampaignExchange>;
+  /** Ends the Campaign for a reason of the caller's (slice 15b: the model is done, out of turns, misused a tool). */
+  end(reason: CampaignEndReason): void;
+  /** The same-host redirect target of the answered request `seq`, as its `Location` header gave it; else null. */
+  redirect(seq: number): string | null;
   counters(): { sent: number; refused: number; bytes: number };
   /** Why the gate ended the Campaign, or null while it has not. */
   ended(): CampaignEndReason | null;
@@ -196,6 +234,8 @@ interface Held {
   withheld: boolean;
   truncated: boolean;
   location: CampaignLocation | null;
+  /** The raw `Location` of a same-host redirect (bounded), for the host's link list; never given to an engine. */
+  redirect: string | null;
 }
 
 /**
@@ -235,6 +275,9 @@ function askedChars(probe: unknown): number {
   return Math.min(count, max);
 }
 
+const boundedCount = (count: number): number =>
+  Number.isFinite(count) ? Math.min(Math.max(0, Math.floor(count)), CAMPAIGN_LIMITS.askedCharsMax) : 0;
+
 /** The method of a refused probe as the log holds it: one of the two a gate sends, or a fixed label. */
 function loggedMethod(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -243,10 +286,18 @@ function loggedMethod(value: unknown): string | null {
 
 export function createGate(deps: GateDeps): Gate {
   const { campaign } = deps;
-  const catalog = campaignCatalog(deps.catalog);
+  if ((deps.judge === undefined) === (deps.catalog === undefined)) {
+    throw new TypeError("A gate judges by a catalog or by a judge: exactly one.");
+  }
+  const catalog = deps.catalog === undefined ? [] : campaignCatalog(deps.catalog);
+  const judgeOf = deps.judge;
+  const profile = deps.profile;
+  const requestsMax = profile?.requestsMax ?? CAMPAIGN_LIMITS.requestsMax;
+  const refusalsMax = profile?.refusalsMax ?? CAMPAIGN_LIMITS.refusalsMax;
+  const survivable = new Set<string>(profile?.survivable ?? []);
   const minSpacingMs = deps.limits?.minSpacingMs ?? CAMPAIGN_LIMITS.minSpacingMs;
   const requestTimeoutMs = deps.limits?.requestTimeoutMs ?? CAMPAIGN_LIMITS.requestTimeoutMs;
-  const wallMs = CAMPAIGN_LIMITS.wallTimeS * 1000;
+  const wallMs = (profile?.wallTimeS ?? CAMPAIGN_LIMITS.wallTimeS) * 1000;
   const startedAt = deps.now();
   const held = new Map<number, Held>();
   let seq = deps.already?.seq ?? 0;
@@ -293,9 +344,15 @@ export function createGate(deps: GateDeps): Gate {
     // The end comes first, before anything is awaited (sixth review): a refusal that ends the Campaign — a probe
     // outside the catalog, the twentieth refusal — ends it in the same turn it is judged in. Probes asked for in the
     // same tick then find the Campaign ended and write nothing: one row is all a burst can leave.
-    let fatal = FATAL.has(reason);
+    let fatal = FATAL.has(reason) && !survivable.has(reason);
     if (fatal) finish(reason as CampaignEndReason);
-    else if (refused >= CAMPAIGN_LIMITS.refusalsMax) {
+    else if (profile !== undefined) {
+      // A model Campaign survives `refusalsMax` refused calls; the next ends it and leaves no row (D-160).
+      if (refused > refusalsMax) {
+        finish(profile.refusalEnd);
+        return { ok: false, refused: reason, fatal: true };
+      }
+    } else if (refused >= refusalsMax) {
       fatal = true;
       finish("refusal_limit");
     }
@@ -306,7 +363,7 @@ export function createGate(deps: GateDeps): Gate {
           seq,
           method: loggedMethod(asked.method),
           target,
-          asked: campaignAskedBucket(askedChars(probe)),
+          asked: campaignAskedBucket(profile === undefined ? askedChars(probe) : boundedCount(profile.asked(probe))),
           outcome: "refused",
           reason,
           status: null,
@@ -330,7 +387,7 @@ export function createGate(deps: GateDeps): Gate {
    * started when its own deadline would cross the 300th second, or when no room is left for its headers.
    */
   function overBudget(wait: number): "request_budget" | "time_budget" | "byte_budget" | null {
-    if (sent >= CAMPAIGN_LIMITS.requestsMax) return "request_budget";
+    if (sent >= requestsMax) return "request_budget";
     if (deps.now() + wait + requestTimeoutMs - startedAt > wallMs) return "time_budget";
     if (CAMPAIGN_LIMITS.responseBytesMax - bytes - READ_RESERVE <= 0) return "byte_budget";
     return null;
@@ -609,8 +666,8 @@ export function createGate(deps: GateDeps): Gate {
         path: string;
         /** The target as it is sent. */
         target: string;
-        /** The target as a refused row keeps it: a token's value masked. */
-        masked: string;
+        /** The target as a refused row keeps it: a token's value masked. Null under a judge: no text at all. */
+        masked: string | null;
         checks: readonly string[];
       };
 
@@ -619,7 +676,20 @@ export function createGate(deps: GateDeps): Gate {
    * of the catalog's probes, with the request target in the catalog's own name order (the order an engine lists its
    * query names in is its choice, and is neither sent nor kept) and the checks that probe serves.
    */
-  function classify(probe: unknown): Classified {
+  function classify(asked: unknown): Classified {
+    let probe = asked;
+    if (judgeOf !== undefined) {
+      // 4 (a model Campaign). The grammar, first: what was asked for is a tool input, and only the judge's probe is
+      // looked at from here on.
+      let judged: GateJudged;
+      try {
+        judged = judgeOf(asked);
+      } catch {
+        return { ok: false, reason: "malformed_probe" };
+      }
+      if (!judged.ok) return { ok: false, reason: judged.reason };
+      probe = judged.probe;
+    }
     // 2. The shape: method, path and an optional query, and no other member.
     if (!plainObject(probe)) return { ok: false, reason: "malformed_probe" };
     if (Object.keys(probe).some((key) => !PROBE_KEYS.has(key))) return { ok: false, reason: "malformed_probe" };
@@ -645,6 +715,9 @@ export function createGate(deps: GateDeps): Gate {
     }
     // The catalog (D-110): the engine declared what it may ask for. From here on `target` is text of the catalog,
     // in the catalog's order, not of the engine.
+    if (judgeOf !== undefined) {
+      return { ok: true, method, path, target: query === "" ? path : `${path}?${query}`, masked: null, checks: [] };
+    }
     const declared = campaignCatalogTarget(catalog, probe);
     if (declared === null) return { ok: false, reason: "not_in_catalog" };
     return {
@@ -722,6 +795,9 @@ export function createGate(deps: GateDeps): Gate {
       truncated: response.truncated,
     });
     const withheld = body === BODY_WITHHELD;
+    const rawLocation = Array.isArray(response.headers.location)
+      ? response.headers.location[0]
+      : response.headers.location;
     held.set(number, {
       method,
       target,
@@ -732,6 +808,7 @@ export function createGate(deps: GateDeps): Gate {
       withheld,
       truncated: response.truncated,
       location,
+      redirect: location === "same-host" && typeof rawLocation === "string" ? rawLocation.slice(0, 300) : null,
     });
 
     // Target health: a 429, or a 503 that says when to come back, ends the Campaign; so do five failures in a row.
@@ -765,6 +842,13 @@ export function createGate(deps: GateDeps): Gate {
         location: exchange.location,
       };
     },
+    async refuseCall(reason, asked) {
+      if (end === null && deps.signal.aborted) finish(abortReason());
+      if (end !== null) return { ok: false, refused: "campaign_ended", fatal: true };
+      return refuse(reason, asked);
+    },
+    end: finish,
+    redirect: (number) => held.get(number)?.redirect ?? null,
     counters: () => ({ sent, refused, bytes }),
     ended: () => end,
   };

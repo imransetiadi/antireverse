@@ -378,7 +378,19 @@ const ExclusionSchema = text(ROE_LIMITS.exclusionMax)
     "Must be a normalised path prefix without a trailing /, such as /admin.",
   );
 
-/** What an admin signs: the five content fields that `rulesOfEngagementSha256` hashes. */
+/** Whether signed Rules of Engagement allow a model Campaign to send query strings (slice 15b, the owner's O-2). */
+export const ROE_QUERIES = ["none", "allowed"] as const;
+export type RoeQueries = (typeof ROE_QUERIES)[number];
+
+/** The `queries` field of signed Rules: `none` unless they say `allowed`. Rules without the field mean `none`. */
+export function roeQueries(rules: { queries?: unknown } | null | undefined): RoeQueries {
+  return rules?.queries === "allowed" ? "allowed" : "none";
+}
+
+/**
+ * What an admin signs: the five content fields that `rulesOfEngagementSha256` hashes, and — since slice 15b —
+ * `queries`, which is hashed when it is `allowed`.
+ */
 export const RulesOfEngagementContentSchema = z.object({
   /** Targets of the Organization, each verified at signing (the API's check). */
   scope: z
@@ -398,6 +410,12 @@ export const RulesOfEngagementContentSchema = z.object({
     .min(1)
     .max(ROE_LIMITS.contactsMax)
     .refine(distinct, "Each contact may be listed once."),
+  /**
+   * Whether a model Campaign may send query strings (payload ids of the host's catalog, short literals). Absent
+   * means `none`: nothing signed before this field existed authorises a query. A version carries it only when it is
+   * `allowed`.
+   */
+  queries: z.enum(ROE_QUERIES, "Must be none or allowed.").optional(),
 });
 export type RulesOfEngagementContent = z.infer<typeof RulesOfEngagementContentSchema>;
 

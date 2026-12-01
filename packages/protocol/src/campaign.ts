@@ -88,6 +88,10 @@ export const CAMPAIGNS_VARIABLE = "AR_PROVE_CAMPAIGNS";
 export const CAMPAIGN_STAND_IN_NOTICE =
   "Scripted checks. They measure the pipeline and its safety controls. This is not a penetration test.";
 
+/** Shown with every Campaign, report and screen of a model Campaign (slice 15b). Never reworded. */
+export const CAMPAIGN_MODEL_NOTICE =
+  "An AI model chose these requests inside fixed limits. It can miss weaknesses. This is not a full penetration test.";
+
 /** Which engine ran a Campaign. `model` names the AI model; the stand-in has none. */
 export const CampaignEngineSchema = z.object({
   name: text(64).min(1),
@@ -121,6 +125,11 @@ export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number];
 export const CAMPAIGN_METHODS = ["GET", "HEAD"] as const;
 export type CampaignMethod = (typeof CAMPAIGN_METHODS)[number];
 
+/** The notice of a Campaign, by its engine. */
+export function campaignNotice(engine: Pick<CampaignEngine, "name">): string {
+  return engine.name === STAND_IN_ENGINE.name ? CAMPAIGN_STAND_IN_NOTICE : CAMPAIGN_MODEL_NOTICE;
+}
+
 /**
  * Why the gate refused a probe, in the order the gate checks. A refused probe is never sent; it is logged with its
  * reason. `concurrent_request`: the engine asked for a second request while one was in flight. `campaign_ended`: the
@@ -137,6 +146,16 @@ export const CAMPAIGN_REFUSAL_REASONS = [
   "query_not_canonical",
   /** The probe is well-formed and is not one the engine's catalog declares (D-110). */
   "not_in_catalog",
+  // The grammar of a model Campaign (slice 15b, D-158, D-160; `MODEL_REFUSAL_REASONS`): a tool call that is not a
+  // link the host offered, holds too much text of the model's, a query the Rules do not allow, a payload id that is
+  // not one, the same request a third time, a state-changing word — or a turn without a tool call.
+  "not_a_link",
+  "literal_too_long",
+  "query_not_allowed",
+  "payload_unknown",
+  "repeat_limit",
+  "state_change_guard",
+  "no_tool_call",
   ...AUTHORIZE_REASONS,
   "rules_replaced",
   "request_budget",
@@ -200,6 +219,27 @@ export const CAMPAIGN_END_REASONS = [
   /** The target answered 503 with Retry-After. */
   "target_unavailable",
   "engine_error",
+  /** The engine child held more memory than it may; the host killed it (slice 15b, step A review). */
+  "engine_memory",
+  /** The host could not read the engine child's memory, so it killed it (slice 15b, second review of step A). */
+  "engine_unmonitored",
+  // A model Campaign (slice 15b).
+  /** The model called `done`. */
+  "agent_done",
+  /** The model used its 40 turns. */
+  "turn_budget",
+  /** A sixth refused tool call, an unknown tool, two calls in one turn, or output that could not be parsed (D-160). */
+  "tool_misuse",
+  /** The provider declined the request. Nothing is retried on another model. */
+  "model_refusal",
+  /** A model call failed, or timed out. */
+  "model_error",
+  /** The broker — the one process that holds the provider key — is gone. */
+  "model_unavailable",
+  /** The spend caps and the ledger's anomaly rules (step C). */
+  "spend_cap_campaign",
+  "spend_cap_month",
+  "spend_anomaly",
   /** The API restarted, or shut down, while the Campaign was running. It is never resumed. */
   "api_restart",
   "api_shutdown",
@@ -218,7 +258,7 @@ export function statusOfEndReason(
   reason: CampaignEndReason,
   started: boolean,
 ): Exclude<CampaignStatus, "queued" | "running"> {
-  if (reason === "checks_complete") return "completed";
+  if (reason === "checks_complete" || reason === "agent_done") return "completed";
   if (STOPPED.includes(reason)) return "stopped";
   if (reason === "api_restart" || reason === "api_shutdown") return "interrupted";
   // Something of ours failed: never "refused", which says the Campaign was not allowed.
@@ -760,6 +800,21 @@ export const ProveOperatorStateSchema = z.object({
   suspended: z.array(z.object({ organization_id: z.string().regex(ID_PATTERNS.org), suspended_at: isoDateTime() })),
   /** Campaigns queued or running now. */
   active: count(),
+  /**
+   * The model engine (slice 15b): whether this service runs model Campaigns, whether the engine is on, and why not.
+   * Absent from an API older than slice 15b.
+   */
+  model_engine: z
+    .object({
+      selected: z.boolean(),
+      on: z.boolean(),
+      reason: z
+        .string()
+        .regex(/^[a-z_]{1,40}$/)
+        .nullable(),
+      model: text(64).nullable(),
+    })
+    .optional(),
   /** Campaigns this change stopped (0 for a read). */
   stopped: count(),
 });

@@ -1,4 +1,5 @@
-import { Worker } from "node:worker_threads";
+import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import {
   CAMPAIGN_LIMITS,
   type CampaignExchange,
@@ -7,14 +8,17 @@ import {
 } from "@antireverse/protocol";
 import { describe, expect, it } from "vitest";
 import {
-  campaignWorkerOptions,
+  ENGINE_CHILD_LIMITS,
   type EngineCheck,
   type EngineFinding,
+  engineChildArgs,
+  networkDenyWrapper,
   runCampaignEngine,
   runStandIn,
   STAND_IN_CATALOG,
   STAND_IN_MARKER,
   standInEngine,
+  startEngineChild,
 } from "../src/index.ts";
 
 // Slice 15a, third independent safety review. F5 (D-107): a check reports a window of at most 200 characters around
@@ -119,25 +123,35 @@ describe("review3 F5: a check reports an evidence window, not a position", () =>
   });
 });
 
-describe("review3: the engine's worker is started without the API's environment", () => {
-  it("campaignWorkerOptions gives the worker an empty environment, no standard streams and its memory limits", () => {
-    const options = campaignWorkerOptions("passive");
-    expect(options.env).toEqual({});
-    expect(options).toMatchObject({ stdout: false, stderr: false, workerData: { intensity: "passive" } });
-    expect(options.resourceLimits).toMatchObject({ maxOldGenerationSizeMb: 64 });
+describe("review3: the engine is started without the API's environment (a child process since slice 15b)", () => {
+  // Until slice 15b the engine ran in a worker thread started with `campaignWorkerOptions` (an empty environment, no
+  // standard streams, memory limits). It now runs in an engine child; the same three statements are made of it.
+  it("the stand-in's child is started with the permission model, a heap limit and read access to its own files only", () => {
+    const args = engineChildArgs("stand-in");
+    expect(args.some((arg) => arg === "--permission" || arg === "--experimental-permission")).toBe(true);
+    expect(args).toContain(`--max-old-space-size=${ENGINE_CHILD_LIMITS.heapMb}`);
+    expect(args.filter((arg) => arg.startsWith("--allow-fs-read=")).map((arg) => arg.split("/").at(-1))).toEqual([
+      "worker.ts",
+      "stand-in-core.ts",
+      "engine-child.mjs",
+      "no-inspector.mjs",
+    ]);
   });
 
-  it("a worker started with those options sees no environment variable, whatever the API process holds", async () => {
+  it("a child started by the engine's launcher sees no environment variable, whatever the API process holds", async () => {
     process.env.AR_REVIEW3_CANARY = "must-not-reach-the-engine";
     try {
-      const seen = await new Promise<string[]>((resolve, reject) => {
-        const worker = new Worker('require("node:worker_threads").parentPort.postMessage(Object.keys(process.env));', {
-          ...campaignWorkerOptions("passive"),
-          eval: true,
-          execArgv: [],
+      const seen = await new Promise<unknown>((resolve) => {
+        const child = startEngineChild({
+          entry: { script: fileURLToPath(new URL("./fixtures/hostile-child.mjs", import.meta.url)) },
+          init: { act: "probe", paths: ["/etc/hosts"], port: 9 },
+          netDeny: false,
+          deadlineMs: 10_000,
+          onMessage(message) {
+            resolve(message.env);
+            child.kill();
+          },
         });
-        worker.once("message", resolve);
-        worker.once("error", reject);
       });
       expect(seen).toEqual([]);
     } finally {
@@ -145,18 +159,58 @@ describe("review3: the engine's worker is started without the API's environment"
     }
   });
 
-  it("control: a worker started without those options does see it", async () => {
+  it("the stand-in itself runs in that child: another process, gone when the run ends", async () => {
+    const pids: (number | undefined)[] = [];
+    let seq = 0;
+    await runCampaignEngine({
+      intensity: "passive",
+      request: async (probe) => weakTarget(probe as CampaignProbe, ++seq),
+      onCheck() {},
+      onFinding() {},
+      onChild: (pid) => void pids.push(pid),
+    });
+    expect(pids).toHaveLength(1);
+    const pid = pids[0] as number;
+    expect(pid).not.toBe(process.pid);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+
+  // Step A review (H-1): registered where this platform has a wrapper.
+  if (networkDenyWrapper() !== null) {
+    it("the stand-in's child runs under the operating system's wrapper too: a hostile one in its place cannot signal a sibling", async () => {
+      const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+      try {
+        const checks: unknown[] = [];
+        await expect(
+          runCampaignEngine({
+            intensity: "passive",
+            request: async () => ({ ok: false, refused: "campaign_ended", fatal: true }),
+            onCheck: (check) => void checks.push(check),
+            onFinding() {},
+            entry: {
+              script: fileURLToPath(new URL("./fixtures/hostile-child.mjs", import.meta.url)),
+              argv: ["standin:kill-sibling", String(other.pid)],
+            },
+          }),
+        ).rejects.toThrow(/error/);
+        // It reported EPERM, and the sibling lives.
+        expect(checks).toEqual([{ id: "RW-01", result: "clean" }]);
+        expect(other.signalCode).toBeNull();
+        expect(() => process.kill(other.pid as number, 0)).not.toThrow();
+      } finally {
+        other.kill("SIGKILL");
+      }
+    });
+  }
+
+  it("control: a process started without those options does see it", () => {
     process.env.AR_REVIEW3_CANARY = "visible";
     try {
-      const seen = await new Promise<string[]>((resolve, reject) => {
-        const worker = new Worker('require("node:worker_threads").parentPort.postMessage(Object.keys(process.env));', {
-          eval: true,
-          execArgv: [],
-        });
-        worker.once("message", resolve);
-        worker.once("error", reject);
+      const seen = spawnSync(process.execPath, ["-e", "console.log(JSON.stringify(Object.keys(process.env)))"], {
+        encoding: "utf8",
       });
-      expect(seen).toContain("AR_REVIEW3_CANARY");
+      expect(JSON.parse(seen.stdout)).toContain("AR_REVIEW3_CANARY");
     } finally {
       delete process.env.AR_REVIEW3_CANARY;
     }

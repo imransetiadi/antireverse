@@ -6,7 +6,13 @@ import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
-import { type CampaignEngineRunner, type Resolver, type RunningApi, startApi } from "@antireverse/api";
+import {
+  type CampaignEngineRunner,
+  type ModelEngineTesting,
+  type Resolver,
+  type RunningApi,
+  startApi,
+} from "@antireverse/api";
 import {
   AuditExportLineSchema,
   type Campaign,
@@ -25,7 +31,13 @@ import {
   VERIFICATION_FILE_PATH,
 } from "@antireverse/protocol";
 import { runCampaignEngine } from "@antireverse/prove";
-import { createRangeServer, createRequestLog, type RangeHostile, type RangeRequestLog } from "@antireverse/range";
+import {
+  createRangeServer,
+  createRequestLog,
+  type RangeHostile,
+  type RangeOptions,
+  type RangeRequestLog,
+} from "@antireverse/range";
 import { expect } from "vitest";
 
 const tls = (name: string) =>
@@ -62,7 +74,12 @@ export interface Target {
   /** The content of the ownership file, or null for a 404. */
   token: string | null;
   /** Replaces the application: a new ar-range with these options. */
-  serve(options?: { hostile?: RangeHostile; slowMs?: number; weaknesses?: boolean }): void;
+  serve(options?: {
+    hostile?: RangeHostile;
+    slowMs?: number;
+    weaknesses?: boolean;
+    injection?: NonNullable<RangeOptions["injection"]>;
+  }): void;
   /** Answers every probe itself instead of the application (the ownership file excepted). */
   intercept: ((req: IncomingMessage, res: ServerResponse) => void) | null;
   reset(): void;
@@ -169,6 +186,10 @@ export async function startHarness(
     /** `"environment"`: not passed at all, so that `AR_PROVE_CAMPAIGNS` decides, as it does outside tests. */
     enabled?: boolean | "environment";
     production?: boolean;
+    /** Slice 15b: the model engine against a fake provider (test-only option of `startApi`). */
+    model?: ModelEngineTesting;
+    /** The API's logger. Default: silent. */
+    logger?: { info(line: string): void; warn(line: string): void };
   } = {},
 ): Promise<Harness> {
   const target = await startTarget();
@@ -177,7 +198,7 @@ export async function startHarness(
   const clock = { ms: T0 };
   const engine: Harness["engine"] = { run: null };
   const api = await startApi({
-    logger: silent,
+    logger: options.logger ?? silent,
     now: () => new Date(clock.ms),
     prove: { resolver: dns.resolver },
     recheck: { setTimer: () => ({}), clearTimer: () => {} },
@@ -187,6 +208,7 @@ export async function startHarness(
       // `production`: no test-only option at all, as the API runs outside tests.
       ...(options.production === true ? {} : { testing: { ca: CA, port: target.port, allowLoopback: true, ...FAST } }),
       engine: (run) => (engine.run ?? runCampaignEngine)(run),
+      ...(options.model === undefined ? {} : { model: options.model }),
     },
   });
   return {
@@ -235,11 +257,7 @@ export interface Org {
  * A new Organization with the host as a Verified Target (proven through the stand-in DNS) and signed Rules of
  * Engagement that cover it at any time of the week. The test target then serves this Organization's ownership file.
  */
-export async function setupOrg(
-  h: Harness,
-  name: string,
-  roe: { exclusions?: string[]; intensity?: Intensity; window?: { days: string[]; from: string; to: string } } = {},
-): Promise<Org> {
+export async function setupOrg(h: Harness, name: string, roe: RoeOptions = {}): Promise<Org> {
   const { api } = h;
   const created = CreateOrganizationResponseSchema.parse(
     await (await call(api, "/v1/organizations", { method: "POST", body: { name } })).json(),
@@ -262,11 +280,15 @@ export async function setupOrg(
   return org;
 }
 
-export async function signRoe(
-  h: Harness,
-  org: Org,
-  roe: { exclusions?: string[]; intensity?: Intensity; window?: { days: string[]; from: string; to: string } } = {},
-): Promise<string> {
+export interface RoeOptions {
+  exclusions?: string[];
+  intensity?: Intensity;
+  window?: { days: string[]; from: string; to: string };
+  /** Slice 15b (O-2): whether the Rules allow query strings. Left out: not sent at all, as before the field. */
+  queries?: "none" | "allowed";
+}
+
+export async function signRoe(h: Harness, org: Org, roe: RoeOptions = {}): Promise<string> {
   const intensity = roe.intensity ?? "safe-active";
   const signed = await call(h.api, "/v1/rules-of-engagement", {
     method: "POST",
@@ -277,6 +299,7 @@ export async function signRoe(
       intensity,
       window: roe.window ?? { days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], from: "00:00", to: "24:00" },
       contacts: ["security@acme-shop.io"],
+      ...(roe.queries === undefined ? {} : { queries: roe.queries }),
       confirm: confirmationPhrase(intensity),
     },
   });

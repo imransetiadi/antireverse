@@ -9,6 +9,8 @@ import {
   campaignChecksSentence,
   canonicalCampaignPath,
   matchesFileChallenge,
+  roeQueries,
+  STAND_IN_ENGINE,
   statusOfEndReason,
   VERIFICATION_FILE_PATH,
 } from "@antireverse/protocol";
@@ -45,6 +47,8 @@ import {
 import { currentVersion } from "../stores/rules-of-engagement.ts";
 import { findTarget } from "../stores/targets.ts";
 import { createGate } from "./gate.ts";
+import { type ModelEngine, NO_MODEL_ENGINE } from "./model-engine.ts";
+import { createModelState, MODEL_GATE_PROFILE, modelJudge, runModelCampaign } from "./model-host.ts";
 
 // The Campaign queue and runner (slice 15a, D-105). Queued Campaigns are taken oldest first: one per Organization (the
 // database's index), one per host across Organizations and two in all. A Campaign stays queued until every start
@@ -94,6 +98,8 @@ export interface CampaignRunnerOptions {
   probes?: readonly CampaignCatalogProbe[] | undefined;
   /** For tests only (see `CampaignTesting`). */
   testing?: CampaignTesting | undefined;
+  /** The model engine (slice 15b). Default: not selected — the stand-in runs. */
+  model?: ModelEngine | undefined;
   /** Queue entries read per page. Default 1,000; tests pass a small one. */
   queuePage?: number | undefined;
 }
@@ -101,6 +107,8 @@ export interface CampaignRunnerOptions {
 /** What the routes need of the runner. */
 export interface CampaignService {
   readonly enabled: boolean;
+  /** The model engine (slice 15b): whether it is selected and on. Absent: not selected. */
+  readonly model?: Pick<ModelEngine, "state"> | undefined;
   /** Told that a Campaign was queued. */
   wake(): void;
   /**
@@ -213,6 +221,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
   const now = options.now ?? (() => new Date());
   const logger = redacting(options.logger ?? consoleLogger);
   const engine = options.engine ?? runCampaignEngine;
+  const modelEngine = options.model ?? NO_MODEL_ENGINE;
   const abortWaitMs = testing?.abortWaitMs ?? ABORT_WAIT_MS;
   // Validated once, here: a catalog that is not one never reaches a gate.
   const probes = campaignCatalog(options.probes ?? standInEngine.probes);
@@ -419,7 +428,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
       // own transaction, the operator's kill switch, the Organization's suspension and its pending deletion — the
       // abort that follows such a commit may still be on its way.
       let reason = end.reason;
-      if (reason === "checks_complete") {
+      if (reason === "checks_complete" || reason === "agent_done") {
         if (before.stop !== null) reason = "owner_stop";
         else {
           const control = await startControl(q, campaign.id);
@@ -483,6 +492,12 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
     if (facts === null || signal.aborted) return;
     const { campaign, control, current } = facts;
     if (!enabled) return void (await refuse("campaigns_disabled"));
+    // A model Campaign runs with the broker or not at all (slice 15b): never as a stand-in's in its place.
+    const isModel = campaign.engine.name !== STAND_IN_ENGINE.name;
+    const broker = isModel ? modelEngine.broker() : null;
+    if (isModel && (broker === null || modelEngine.state().model !== campaign.engine.model)) {
+      return void (await refuse("model_unavailable"));
+    }
     if (control.killed) return void (await refuse("operator_kill"));
     if (control.suspended) return void (await refuse("organization_suspended"));
     if (control.deletionPending) return void (await refuse("deletion_pending"));
@@ -526,10 +541,13 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
     }
     entry.address = address;
 
+    // What the host holds of a model Campaign: the links it extracts and what the model has had sent.
+    const modelState = isModel ? createModelState(campaign.intensity, roeQueries(current)) : null;
     const gate = createGate({
       campaign: { id: campaign.id, host: campaign.host, roeId: campaign.roe_id, intensity: campaign.intensity },
-      // What the engine may ask for: its declared catalog, read on this side from its definition.
-      catalog: probes,
+      // What the engine may ask for: its declared catalog, read on this side from its definition — or, for a model
+      // Campaign, the request grammar with the model Campaign's budgets (D-158).
+      ...(modelState === null ? { catalog: probes } : { judge: modelJudge(modelState), profile: MODEL_GATE_PROFILE }),
       // An earlier process may have started this Campaign's checks: its log and its budgets go on from there.
       already: {
         seq: facts.lastSeq,
@@ -629,13 +647,62 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
     }
     logger.info(`campaign started id=${campaign.id}`);
 
+    if (modelState !== null && broker !== null) {
+      // --- A model Campaign (slice 15b). The engine child relays; model-host.ts decides. --------------------------
+      let failure: "none" | "TimeoutError" | "EngineMemoryError" | "EngineUnmonitoredError" | "other" = "none";
+      try {
+        await runModelCampaign({
+          campaign: { id: campaign.id, host: campaign.host, intensity: campaign.intensity },
+          queries: modelState.queries,
+          exclusions: current.exclusions,
+          gate,
+          state: modelState,
+          broker,
+          model: campaign.engine.model,
+          served: modelEngine.testing?.served,
+          signal,
+          engine:
+            modelEngine.testing === undefined
+              ? undefined
+              : {
+                  ...(modelEngine.testing.wrapper === undefined ? {} : { wrapper: modelEngine.testing.wrapper }),
+                  ...(modelEngine.testing.idleMs === undefined ? {} : { idleMs: modelEngine.testing.idleMs }),
+                  ...(modelEngine.testing.entry === undefined ? {} : { entry: modelEngine.testing.entry }),
+                },
+        });
+      } catch (error) {
+        const name = (error as { name?: unknown } | null)?.name;
+        failure =
+          name === "TimeoutError" || name === "EngineMemoryError" || name === "EngineUnmonitoredError" ? name : "other";
+      }
+      // As for the stand-in: a stop is final, and however the engine ended nothing more may be sent.
+      const stopped = signal.aborted ? endReasonOf(signal.reason) : null;
+      if (!signal.aborted) controller.abort("engine_error");
+      const reason: CampaignEndReason =
+        stopped !== null && STOPS.has(stopped)
+          ? stopped
+          : (gate.ended() ??
+            (failure === "TimeoutError"
+              ? "time_budget"
+              : failure === "EngineMemoryError"
+                ? "engine_memory"
+                : failure === "EngineUnmonitoredError"
+                  ? "engine_unmonitored"
+                  : "engine_error"));
+      // Findings are step B: a model Campaign counts no checks yet.
+      const end: CampaignEnd = { reason, started: true, checks: null, findingsDropped: 0 };
+      entry.end = end;
+      await finish(organizationId, campaign, end);
+      return;
+    }
+
     const known = new Set(standInEngine.checks);
     const catalog = standInEngine.findings;
     const checks = new Map<string, "reported" | "clean" | "inconclusive" | "skipped">();
     /** Checks with a Finding that was stored: whatever the engine got to say of them, they reported. */
     const reported = new Set<string>();
     let dropped = 0;
-    let outcome: "done" | "TimeoutError" | "other" = "done";
+    let outcome: "done" | "TimeoutError" | "EngineMemoryError" | "EngineUnmonitoredError" | "other" = "done";
     try {
       await engine({
         intensity: campaign.intensity,
@@ -682,7 +749,9 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
         signal,
       });
     } catch (error) {
-      outcome = (error as { name?: unknown } | null)?.name === "TimeoutError" ? "TimeoutError" : "other";
+      const name = (error as { name?: unknown } | null)?.name;
+      outcome =
+        name === "TimeoutError" || name === "EngineMemoryError" || name === "EngineUnmonitoredError" ? name : "other";
     }
     // A stop that reached this Campaign — the owner's, the operator's kill or suspension, a deletion — before its end
     // is written: a stop is final. Even when the engine was done and only its last Finding was still being stored,
@@ -698,7 +767,11 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
             ? "checks_complete"
             : outcome === "TimeoutError"
               ? "time_budget"
-              : (endReasonOf(signal.reason) ?? "engine_error")));
+              : outcome === "EngineMemoryError"
+                ? "engine_memory"
+                : outcome === "EngineUnmonitoredError"
+                  ? "engine_unmonitored"
+                  : (endReasonOf(signal.reason) ?? "engine_error")));
     if (dropped > 0 && reason === "checks_complete") reason = "engine_error";
     // A check with a stored Finding reported, even when a stop came between the storing and the engine's word on
     // the check (or the engine said otherwise): never fewer "reported" than checks with a Finding in the report.
@@ -835,6 +908,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
 
   return {
     enabled,
+    model: modelEngine,
     async start() {
       const at = now();
       const interrupted = await db.tx("none", (q) => interruptRunningCampaigns(q, at));

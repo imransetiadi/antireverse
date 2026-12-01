@@ -18,6 +18,8 @@ export default defineConfig({
     // run that cached it, and a cached module is not passed through the plugin again — the load guard would not see
     // it. This run transforms everything itself, every time.
     fsModuleCache: false,
+    // As in the root configuration: no test may reach a real model provider (the provider's variables are removed).
+    setupFiles: [`${repoRoot}/vitest.provider-guard.ts`],
     // For the processes tests start (review M1): where the compiled files are, and a load guard of their own.
     env: {
       AR_SDK_COMPILED_ROOT: realpathSync(buildRoot),

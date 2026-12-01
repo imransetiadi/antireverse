@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { audit, operatorActor } from "../audit.ts";
 import type { AppEnv } from "../auth/authenticate.ts";
+import { NO_MODEL_ENGINE } from "../campaign/model-engine.ts";
 import type { CampaignService } from "../campaign/runner.ts";
 import type { Db } from "../db/db.ts";
 import type { Logger } from "../log.ts";
@@ -59,6 +60,7 @@ export function opsRoutes(deps: {
       enabled: campaigns.enabled,
       ...(await db.tx("none", (q) => operatorState(q))),
       active: await campaigns.activeCount(),
+      model_engine: (campaigns.model ?? NO_MODEL_ENGINE).state(),
       stopped,
     });
     const body = validateJson(ProveOperatorRequestSchema);

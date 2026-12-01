@@ -85,6 +85,36 @@ export const TIMING_FILES: readonly TimingFile[] = [
     why: "The stand-in scans adversarial text in linear time: four times the text costs under ten times the time. A ratio of two measured times; between 2.7 and 9.3 across runs, and 10.8 (failed) in one full run.",
   },
   {
+    project: "prove",
+    file: "packages/prove/test/campaign-child.test.ts",
+    kind: "start-up",
+    why: "Slice 15b: engine children are started and killed under bounds — gone within 2 s of the kill, an idle watchdog of 300 ms, and the network-denial self-test. The bounds are mostly starting Node (and the wrapper).",
+  },
+  {
+    project: "prove",
+    file: "packages/prove/test/campaign-broker.test.ts",
+    kind: "start-up",
+    why: "Slice 15b: the broker child confirms an abort within 3 s, or is killed at a shortened 300 ms: bounds on a process that has just started.",
+  },
+  {
+    project: "prove",
+    file: "packages/prove/test/campaign-model-run.test.ts",
+    kind: "start-up",
+    why: "Slice 15b: the model relay's child is gone within 2 s of a stop, and hostile children are killed at a 300 ms idle watchdog and a 300 ms deadline that a slow start would hit first.",
+  },
+  {
+    project: "api",
+    file: "apps/api/test/campaign-model-host.test.ts",
+    kind: "start-up",
+    why: "Slice 15b: a stop during a model call kills the engine child within 2 s, and hostile children are killed at a 400 ms idle watchdog: bounds on starting and stopping a process.",
+  },
+  {
+    project: "api",
+    file: "apps/api/test/campaign-model-links.test.ts",
+    kind: "cpu",
+    why: "Slice 15b: link extraction on hostile 64 KB bodies within 2 s: CPU work under a bound.",
+  },
+  {
     project: "api",
     file: "apps/api/test/integrity-review.test.ts",
     kind: "cpu",

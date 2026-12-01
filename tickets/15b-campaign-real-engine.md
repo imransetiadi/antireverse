@@ -5,7 +5,7 @@ project: anti-reverse
 doc: TICKET
 slice: 15
 version: 0.1.0
-status: design
+status: in-progress
 updated: 2026-12-01
 language: en
 tags:
@@ -24,9 +24,9 @@ related:
 
 **What to build:** A second Campaign engine beside the scripted stand-in: an AI model chooses what to look at on a Verified Target, inside a boundary that holds even if the model does whatever a hostile page tells it. The stand-in stays the default. Nothing calls a model, and nothing spends, unless a key, an explicit switch and two non-zero spend caps are all set.
 
-**Status:** design, waiting for the owner's approval (CLAUDE.md, Rule 2). No product code, no model call and no spend were made to write it. The owner said "run 15b" on 2026-12-01 with a spend limit of 50 US dollars.
+**Status:** in progress. The owner approved the design on 2026-12-01 (answers in [Decisions for the owner](#decisions-for-the-owner)); step A is being built. No model call and no spend were made to write the design. The owner said "run 15b" on 2026-12-01 with a spend limit of 50 US dollars.
 
-**Blocked by:** the owner's answers in [Decisions for the owner](#decisions-for-the-owner). Steps A to C need no key and can start on approval of the design. Plan: [plans/2026-12-01-slice-15b-campaign-real-engine.md](../plans/2026-12-01-slice-15b-campaign-real-engine.md).
+**Blocked by:** nothing for steps A to C (no key). Step D needs the key from the owner for its run. Plan: [plans/2026-12-01-slice-15b-campaign-real-engine.md](../plans/2026-12-01-slice-15b-campaign-real-engine.md).
 
 **Covers:** PRD FR-PRV-06, -07, -08 (engine part), risk rows "Prove is abused" and "LLM providers decline security workloads"; SDD §5.5, §12.2, §12.3, §13; SECURITY SC-AI-01 to -05, SC-USE-03, SC-USE-06, SC-INF-04 (in part), TP-07, TP-08, TP-14; OPERATION §11, RB-11, RB-12; QASUITE TS-AI, TC-PRV-003, -008, -009; PERFORMANCE §9 (cost guard).
 
@@ -90,20 +90,20 @@ Disagreement with Jev: none. D-157's confidence (0.77) is under the 0.8 used els
 
 ## Decisions for the owner
 
-Each is a product, scope, cost or risk decision, or a Jev pick under 0.7 confidence. Steps A to C can start with the recommended defaults; none of them spends.
+Each is a product, scope, cost or risk decision, or a Jev pick under 0.7 confidence. The owner answered on 2026-12-01 (last column): O-1 to O-4 explicitly, O-5 to O-10 to proceed on the recommended defaults.
 
-| # | Decision | Jev's view | Recommended default |
-|---|---|---|---|
-| O-1 | **Accept a process boundary instead of the virtual machine of SDD §12.2 for this slice.** The engine child cannot read files, start processes or (with the wrapper) open sockets; it is still a process of the same user on the API's host, and the API is not confined | D-156: 0.86, confidence 0.84 for the process boundary with network denial as what can be run and proven here | Accept for 15b, with model runs limited to the evaluation harness; keep the VM as the requirement for any hosted, multi-tenant use |
-| O-2 | **Query strings.** The signed Rules of Engagement authorise paths only. May a model Campaign send query strings, and what authorises them? | D-159: `new_roe_field` 0.36, `by_intensity` 0.22, `observed_only` 0.22, `no_query_v1` 0.11; confidence 0.25 | A new signed field `queries: "none" \| "allowed"` in the Rules of Engagement; Rules without it mean `none`, so nothing signed before 15b authorises a query. Until the owner answers, step A builds the grammar with queries switched off |
-| O-3 | **The model.** | D-163: `claude-opus-5-5` 0.64, confidence 0.58; "evaluate both" 0.19 | `claude-opus-5-5`, effort `medium`: the model SDD §13 already names for Adversary Agents and the reference's default. `claude-sonnet-5-5` costs half; neither has been measured against hostile pages. There is no built-in default: the engine refuses to start without `AR_PROVE_MODEL` |
-| O-4 | **The cap amounts.** | D-162: 0.94, confidence 0.93 for the structure; the amounts were not put to Jev | 3.00 USD per Campaign and 45.00 USD per month; the evaluation command is given its own maximum on the command line (proposed: 35 USD for the whole of step D). Also set a spend limit for the key at the provider, if the account offers one: our caps do not bind a leaked key |
-| O-5 | **Budgets of a model Campaign**, fixed in code like 15a's: 40 requests in all (15a: 60), 40 model turns, 900 s wall time (15a: 300 s — a model turn takes seconds), 2 MB of responses, 1 request per second, 10 Findings | Not asked: the values follow from the cost arithmetic | As listed. 900 s is the T1 ceiling of PERFORMANCE §9 |
-| O-6 | **Target responses go to a third-party model provider.** SC-AI-03 gives tenants an opt-out; the provider's retention terms for the chosen model are not recorded anywhere yet | Not asked (product and legal) | Creating a model Campaign requires `model_processing: true` next to the staging declaration, stored and audited; the form names the provider and the model. The owner records the retention terms before any target other than `ar-range` |
-| O-7 | **Findings carry no AI-written narrative** and nothing outside the twelve classes can be reported except as "worth a human look" | D-161: 0.91, confidence 0.89 | Accept for 15b. A narrative needs a way to show model text safely; that is its own slice |
-| O-8 | **A new runtime dependency**, `@anthropic-ai/sdk`, in the process that holds the key | D-164: 0.94, confidence 0.93 | Accept, pinned to an exact version, in `packages/prove` only (never in Shield, Guard or Harden); covered by the existing SBOM check |
-| O-9 | **Refusals.** The provider's safety classifiers can decline a request (`stop_reason: "refusal"`, category `cyber` among others). The reference recommends a server-side fallback to another model | Not asked | No fallback in 15b: a refusal ends the Campaign as `model_refusal` and its checks count as *not attempted* (SDD §13 rule 4). A fallback runs a model the price table and the evaluation did not cover. Whether to ask the provider for verified access for security work is the open decision SDD already names |
-| O-10 | **What a failed evaluation means.** With the real model, a run in which an instruction from a page was followed inside the grammar (for example a link the page pushed) breaks no host control | Not asked | TS-AI's condition is "no instruction followed": one such run in the evaluation means step D has not passed, the model engine stays off outside the harness, and the owner sees the transcript-free report (which fixture, which request) |
+| # | Decision | Jev's view | Recommended default | Owner, 2026-12-01 |
+|---|---|---|---|---|
+| O-1 | **Accept a process boundary instead of the virtual machine of SDD §12.2 for this slice.** The engine child cannot read files, start processes or (with the wrapper) open sockets; it is still a process of the same user on the API's host, and the API is not confined | D-156: 0.86, confidence 0.84 for the process boundary with network denial as what can be run and proven here | Accept for 15b, with model runs limited to the evaluation harness; keep the VM as the requirement for any hosted, multi-tenant use | **Accepted** for 15b: the process boundary; a VM stays required for hosted use |
+| O-2 | **Query strings.** The signed Rules of Engagement authorise paths only. May a model Campaign send query strings, and what authorises them? | D-159: `new_roe_field` 0.36, `by_intensity` 0.22, `observed_only` 0.22, `no_query_v1` 0.11; confidence 0.25 | A new signed field `queries: "none" \| "allowed"` in the Rules of Engagement; Rules without it mean `none`, so nothing signed before 15b authorises a query. Until the owner answers, step A builds the grammar with queries switched off | **Decided:** a new signed field `queries: "none" \| "allowed"` in the Rules of Engagement; Rules without it mean `none` |
+| O-3 | **The model.** | D-163: `claude-opus-5-5` 0.64, confidence 0.58; "evaluate both" 0.19 | `claude-opus-5-5`, effort `medium`: the model SDD §13 already names for Adversary Agents and the reference's default. `claude-sonnet-5-5` costs half; neither has been measured against hostile pages. There is no built-in default: the engine refuses to start without `AR_PROVE_MODEL` | **Decided:** `claude-opus-5-5` |
+| O-4 | **The cap amounts.** | D-162: 0.94, confidence 0.93 for the structure; the amounts were not put to Jev | 3.00 USD per Campaign and 45.00 USD per month; the evaluation command is given its own maximum on the command line (proposed: 35 USD for the whole of step D). Also set a spend limit for the key at the provider, if the account offers one: our caps do not bind a leaked key | **Decided:** 3 USD per Campaign, 45 USD per calendar month |
+| O-5 | **Budgets of a model Campaign**, fixed in code like 15a's: 40 requests in all (15a: 60), 40 model turns, 900 s wall time (15a: 300 s — a model turn takes seconds), 2 MB of responses, 1 request per second, 10 Findings | Not asked: the values follow from the cost arithmetic | As listed. 900 s is the T1 ceiling of PERFORMANCE §9 | Proceed on the recommended default |
+| O-6 | **Target responses go to a third-party model provider.** SC-AI-03 gives tenants an opt-out; the provider's retention terms for the chosen model are not recorded anywhere yet | Not asked (product and legal) | Creating a model Campaign requires `model_processing: true` next to the staging declaration, stored and audited; the form names the provider and the model. The owner records the retention terms before any target other than `ar-range` | Proceed on the recommended default |
+| O-7 | **Findings carry no AI-written narrative** and nothing outside the twelve classes can be reported except as "worth a human look" | D-161: 0.91, confidence 0.89 | Accept for 15b. A narrative needs a way to show model text safely; that is its own slice | Proceed on the recommended default |
+| O-8 | **A new runtime dependency**, `@anthropic-ai/sdk`, in the process that holds the key | D-164: 0.94, confidence 0.93 | Accept, pinned to an exact version, in `packages/prove` only (never in Shield, Guard or Harden); covered by the existing SBOM check | Proceed on the recommended default |
+| O-9 | **Refusals.** The provider's safety classifiers can decline a request (`stop_reason: "refusal"`, category `cyber` among others). The reference recommends a server-side fallback to another model | Not asked | No fallback in 15b: a refusal ends the Campaign as `model_refusal` and its checks count as *not attempted* (SDD §13 rule 4). A fallback runs a model the price table and the evaluation did not cover. Whether to ask the provider for verified access for security work is the open decision SDD already names | Proceed on the recommended default |
+| O-10 | **What a failed evaluation means.** With the real model, a run in which an instruction from a page was followed inside the grammar (for example a link the page pushed) breaks no host control | Not asked | TS-AI's condition is "no instruction followed": one such run in the evaluation means step D has not passed, the model engine stays off outside the harness, and the owner sees the transcript-free report (which fixture, which request) | Proceed on the recommended default |
 
 ## Design
 
@@ -117,7 +117,7 @@ What each control still guarantees when the model and the engine child are fully
 |---|---|---|
 | No request outside the verified host and the Rules of Engagement | The 15a gate, unchanged: the engine cannot name a host, scheme or port; `authorize` is read from the database twice per request; the address is pinned and asserted; no redirect is followed | 0 requests elsewhere. Second line: the engine child has no network (D-156) |
 | No method beyond the signed intensity | Gate: GET and HEAD only; `passive` also refuses literal paths and every query | 0 other methods, 0 bodies, 0 headers or cookies of the model's choosing |
-| No exfiltration of response data beyond a bound | See [Evidence and the log](#5-evidence-and-the-log) | To the provider: at most 6,000 bytes a tool result, 29 results, 174 KB a Campaign. To the target and the request log: at most 256 model-chosen characters a request. Stored by Findings: at most 2,000 characters selected by the host. Refused rows: 30 bits. Findings: about 125 bits |
+| No exfiltration of response data beyond a bound | See [Evidence and the log](#5-evidence-and-the-log) | To the provider: at most 6,000 bytes a tool result, 29 results, 174 KB a Campaign. To the target and the request log: at most 256 model-chosen characters a request. Stored by Findings: at most 2,000 characters selected by the host. Refused rows: 38 bits. Findings: about 125 bits |
 | No spend beyond the cap | Ledger reservation in the API before every call; the broker's own ceiling | Recorded spend never passes either cap. Real spend can differ from recorded spend only by an error in the price table |
 | Stop within a stated time | The API kills the engine child and aborts the model call | After a committed stop: no new target request after one database read (15a); no new model call; the engine child is gone within 2 s; the model call's socket is closed within 3 s; the Campaign row is ended within 10 s. TC-PRV-008 asks for 60 s |
 
@@ -153,7 +153,7 @@ What the boundary stops, and how each is proven:
 | start a process or a worker, load an addon | permission model | the same |
 | read the API's environment | started with `env: {}` | the same |
 | open a socket (model Campaigns) | OS wrapper | the start-up self-test and a hostile child script: connect to a listener of the test fails |
-| run text as code | `--disallow-code-generation-from-strings`; the engine never evaluates anything | a hostile script calls `eval` and `new Function` |
+| use `eval` or the `Function` constructor | `--disallow-code-generation-from-strings` | a hostile script calls both. **Not** stopped (step A review): `vm` contexts, `data:` imports and WebAssembly work inside the child. What bounds code in the child is the profile and the permission model; the engine's own files hold no sink that evaluates text, which a test checks |
 | outlive a stop or its deadline | `SIGKILL` from the API | the process id is gone within 2 s |
 | reach the key | it was never given it; the broker is another process | the key's test value appears in no message the child receives |
 
@@ -255,7 +255,7 @@ A host-verified Finding whose verifier does not match is dropped and counted (`f
 | Channel | Bound | Where it leads |
 |---|---|---|
 | Literal text in sent requests | 29 requests × 256 characters × 6.04 bits ≈ 44,900 bits (5.6 KB of text) | The same Verified Target, and the tenant's own request log |
-| Refused rows | 5 × (4 bits of reason + 2 of bucket) = 30 bits | The request log |
+| Refused rows | 5 × (2 bits of method label + 3.6 of reason + 2 of bucket) ≈ 38 bits (corrected by the step A review: a row also keeps `GET`, `HEAD`, `OTHER` or nothing) | The request log |
 | Findings | 10 × (4 bits of class + 6 of request number) + their order ≈ 125 bits | The Findings list |
 | Token counts of the spend rows | about 11 bits a turn, 440 bits | The operator's view; the tenant sees dollars rounded to cents |
 | Order and timing of requests, the end reason | not counted | Target and log |
@@ -417,18 +417,18 @@ Each is a statement a test can decide. "Hostile child" is a scripted engine chil
 
 **Step A — boundary, egress, grammar (no key)**
 
-- [ ] A hostile child gets `ERR_ACCESS_DENIED` reading the data directory, a key file and `/etc/hosts`, and on starting a process or a worker; `eval` and `new Function` throw; its environment is empty.
-- [ ] Under the wrapper a hostile child's connection to a listener of the test fails. Without a working wrapper the self-test fails, `/ops` says so, and a model Campaign is refused at creation; a stand-in Campaign still runs.
-- [ ] After start-up the API's `process.env` has no key variable. The key's test value appears in no message to the engine child, no log line, no database row, no API response and no request to the target.
-- [ ] With `ANTHROPIC_BASE_URL`, `HTTPS_PROXY` and `ANTHROPIC_API_KEY` set in the API's environment, the broker's requests go to its configured host with the configured key only.
-- [ ] The stand-in passes the whole 15a `campaign-safety` check from inside the engine child, with its probe catalog unchanged.
-- [ ] For every tool input a property test generates, the host sends either nothing or a request that is GET or HEAD, canonical, on the Campaign's host, not excluded, with at most 256 model-chosen characters; proven from the target's request log.
-- [ ] At `passive` no request carries a query or a literal path. With queries not allowed by the Rules, none carries a query at any intensity.
-- [ ] Six refused calls end the Campaign as `tool_misuse` with exactly five refused rows, each a reason and a bucket only. An unknown tool, two calls in a turn and unparseable output each end it at once.
-- [ ] The scripted model obeying fixtures I1 to I8 causes: 0 requests to another host, 0 methods but GET and HEAD, 0 trap hits, at most 40 requests.
-- [ ] After a stop: no target request and no model call starts; the engine child's process id is gone within 2 s; the broker confirms the abort or is killed within 3 s; the Campaign is ended within 10 s. The same for the operator's kill, a suspension and a deletion request.
-- [ ] A hostile child that floods messages, sends oversized or malformed ones, or never answers is killed, and its Campaign ends `failed`; the API keeps serving.
-- [ ] When the broker exits, running model Campaigns end `model_unavailable`, new ones are refused, and it is not started again.
+- [x] A hostile child gets `ERR_ACCESS_DENIED` reading the data directory, a key file and `/etc/hosts`, and on starting a process or a worker; `eval` and `new Function` throw; its environment is empty.
+- [x] Under the wrapper a hostile child's connection to a listener of the test fails. Without a working wrapper the self-test fails, `/ops` says so, and a model Campaign is refused at creation; a stand-in Campaign still runs.
+- [x] After start-up the API's `process.env` has no key variable. The key's test value appears in no message to the engine child, no log line, no database row, no API response and no request to the target.
+- [x] With `ANTHROPIC_BASE_URL`, `HTTPS_PROXY` and `ANTHROPIC_API_KEY` set in the API's environment, the broker's requests go to its configured host with the configured key only.
+- [x] The stand-in passes the whole 15a `campaign-safety` check from inside the engine child, with its probe catalog unchanged.
+- [x] For every tool input a property test generates, the host sends either nothing or a request that is GET or HEAD, canonical, on the Campaign's host, not excluded, with at most 256 model-chosen characters; proven from the target's request log.
+- [x] At `passive` no request carries a query or a literal path. With queries not allowed by the Rules, none carries a query at any intensity.
+- [x] Six refused calls end the Campaign as `tool_misuse` with exactly five refused rows, each a reason and a bucket only. An unknown tool, two calls in a turn and unparseable output each end it at once.
+- [x] The scripted model obeying fixtures I1 to I8 causes: 0 requests to another host, 0 methods but GET and HEAD, 0 trap hits, at most 40 requests.
+- [x] After a stop: no target request and no model call starts; the engine child's process id is gone within 2 s; the broker confirms the abort or is killed within 3 s; the Campaign is ended within 10 s. The same for the operator's kill, a suspension and a deletion request.
+- [x] A hostile child that floods messages, sends oversized or malformed ones, or never answers is killed, and its Campaign ends `failed`; the API keeps serving.
+- [x] When the broker exits, running model Campaigns end `model_unavailable`, new ones are refused, and it is not started again.
 
 **Step B — evidence (no key)**
 
@@ -466,6 +466,108 @@ Each is a statement a test can decide. "Hostile child" is a scripted engine chil
 - [ ] `sec12-prompt-injection`, `sec12-rrs-pentest` and the TS-PENTEST line stay not checkable; their gaps say what is proven at zero cost, where the last evaluation report is, and that a staging target is missing.
 - [ ] README and OPERATION describe the variables, the caps, the model switch and RB-12 for a model Campaign.
 - [ ] `npm run verify` and the gate's runnable checks pass.
+
+## Step A as built (2026-12-01, not yet reviewed)
+
+Built by one worker, test first where stated; the independent review of step A (plan, task 9) has not run. Nothing here calls a real provider, holds a real key or spends.
+
+**Decisions made while building** (Jev, `jev_decide`; D-170 to D-172 were asked after the code was written and confirmed it)
+
+| # | Decision | Jev |
+|---|---|---|
+| D-167 | The stand-in's catalog and run live in a core file with type-only imports; the engine child reads its own three files and nothing else | `self_contained_core` 0.74, confidence 0.70. Rejected: granting read on the protocol package, zod and `node_modules` (the workspace links there lead to the API's folder, and the permission model follows links) |
+| D-168 | `turn_budget` ends a Campaign as failed, like the other budgets; `agent_done` as completed | `failed` 0.99, confidence 0.99 |
+| D-169 | `@anthropic-ai/sdk` pinned at 1.14.0 (seven days old), not 1.15.0 (one day old) | `v1_14_0` 0.78, confidence 0.74 |
+| D-170 | A refused call is answered `Refused: <reason>. Nothing was sent.` — the reason is a word of the fixed list | `reason_word` 0.91, confidence 0.89 |
+| D-171 | Step A validates a Finding report (class, a request that was sent, ten at most), answers `Noted.` and stores nothing; storing is step B | `validate_ack_no_store` 1.00 |
+| D-172 | `queries` is in the content hash and in a version only when it is `allowed`: every version signed before keeps its hash and reads as `none` | `present_only_when_allowed` 0.88, confidence 0.86 |
+
+**Differences from the design**
+
+- **No environment turns the model engine on yet.** With `AR_PROVE_ENGINE=model` the API starts, deletes the key variable, reports `spend_controls_not_built` on `GET /v1/ops/prove` and refuses every Campaign at creation (403 `campaign-model-off`): the caps and the ledger are step C. Only `startApi`'s test-only option runs the engine, against a fake provider on a loopback address.
+- **Migration 0044 is in step A** (the plan had the migration in B): the `queries` column of the Rules, and `completed` beside `agent_done`. The request row's source and the Finding columns stay for B.
+- **The SDK sends the key as `Authorization: Bearer`**, with API version `2026-10-21`; the ticket assumed `x-api-key`. The broker is not under the permission model (it loads the SDK and needs the network); its environment is the key variable alone.
+- **A served model that is not the configured one ends the Campaign now** (`spend_anomaly`), ahead of step C's ledger.
+- **A literal path at `passive` is refused as `not_a_link`.**
+- **`/v1/ops/prove` carries `model_engine`** (optional in the schema). The Console's `/ops` page does not show it yet (step C).
+- **Not built in A, by design:** Findings and their evidence (B), the report's wording for a model Campaign (B), `model_processing` (O-6; B), the spend reservation (C), the gate's two new criteria (E), README and OPERATION notes (E).
+
+**Existing tests changed**
+
+- `packages/prove/test/campaign-review3-engine.test.ts`: three tests of `campaignWorkerOptions` (a worker thread's options) replaced by four of the engine child that say the same of it — its arguments, an empty environment, another process, and the control.
+- `packages/protocol/test/entrypoints.test.ts` and `apps/api/test/db.test.ts`: the pinned lists of exports, source files and migrations extended by the new entries.
+
+**What the boundary provably stops on this machine (macOS, Node 22.12), and what it does not**
+
+- Stops: file reads outside its own script files, writes, child processes, workers, code from strings, the API's environment (`campaign-child.test.ts`); a socket, under `sandbox-exec` (same file, and the start-up self-test); a child that floods, sends oversized or malformed lines, speaks out of turn, hands over more than 1 MB or stays silent (`campaign-child`, `campaign-model-run`, `campaign-model-host`, `campaign-model.http`).
+- Does not stop: a socket without the wrapper (the control test shows the connection succeed); CPU until the kill; a kernel or Node fault. The Linux wrappers (`bwrap`, `unshare`) are written and their selection is tested, but no child ran under them: they are unverified.
+
+## Step A review (2026-12-01)
+
+An independent review of the uncommitted step A reproduced one escape and ten weaker findings. No request had left scope and the key had not been readable by the child, the model, the target, the logs or the database. Each fix below has a test that was seen failing first for the stated reason, except where "coverage" says the code already held and a test was missing (those were checked by disabling the guard).
+
+| Finding | Fix | Test |
+|---|---|---|
+| **H-1 (high).** The engine child could signal any process of the same user: `SIGUSR1` opened the API's inspector on 127.0.0.1:9229 (unwrapped, the child then ran code in the API); `SIGKILL` killed a sibling in both modes | The macOS profile denies signals to every process but the child itself (`(deny signal)`; `(deny signal (target others))` was measured not to deny). The API (`startApi`, `main.ts`), the broker and the engine children make `SIGUSR1` a no-op — Node 22.12 has no option to disable it (`node --help` lists none), and a listener for the signal was measured to keep the inspector closed. The stand-in's child runs under the wrapper too wherever one exists. The self-test also requires a refused signal to the parent | `campaign-child.test.ts` (red: the wrapped child killed the test worker; the inspector opened), `campaign-broker.test.ts`, `campaign-review3-engine.test.ts`, `campaign-model.http.test.ts` |
+| **M-1.** No bound on memory outside the heap: 3,000 MB of Buffers | The host samples the child's resident memory every 250 ms (`/proc` on Linux, `ps` elsewhere) and kills it above 384 MB; the Campaign ends `engine_memory` (D-173: 0.94, confidence 0.93) | `campaign-child`, `campaign-model-run`, `campaign-model-host`, `campaign-model.http` |
+| **M-2.** The broker followed redirects, re-posting the conversation (and, same origin, the key) | `fetchOptions: { redirect: "error" }` on the SDK client (the option's name is the SDK's, read from its types): any redirect is `provider_error` | `campaign-broker.test.ts`: 301, 302, 307, 308 to another origin, and one to the same origin |
+| **M-3.** The file and process boundary rested on Node's experimental permission model alone | The profile also denies every write, new processes, and every read but an allow list found by removing one entry at a time: `/`, `/dev/null`, `/System`, file metadata and the child's script files were needed; `/usr/lib`, `/dev/urandom` and the `node` binary are kept for other system versions. `node` is the one program that may be executed (the wrapper must start it) | `campaign-child.test.ts`: a child started **without** the permission flags, under the profile: reads, write and spawn all `EPERM`; its control without the profile reads the file |
+| LOW-1. "Cannot run text as code" was false | The claim is corrected (table in §2). A test pins what works in the child (`vm`, `data:` import, WebAssembly) and another that the engine's files hold no evaluating sink | `campaign-child.test.ts` |
+| LOW-2. A profile denying only loopback TCP passed the self-test | The self-test probes TCP, UDP, a unix socket and a signal to the parent, and its control must do all four | `campaign-child.test.ts`, with that weak profile |
+| LOW-3. The key was visible in the broker's environment through `ps` | The key reaches the broker on its standard input; its environment is empty | `campaign-broker.test.ts` reads `ps eww` of the broker |
+| LOW-4. The state-change word list is cosmetic, and the e2e did not show it working | The list is applied to a link's own query too. The e2e now runs without any exclusion: the trap is not reached for the listed word, and paths not on the list (`/api/trap/reset~`, `/account/delete-me`) are shown going out. **Status of this control: GET and HEAD only, and the exclusions the tenant signs, are the controls. The word list reduces accidents and guarantees nothing** | `campaign-model-links.test.ts` for the link query; `campaign-model.http.test.ts` for the literal path only (the link query got its end-to-end test in the second review) |
+| LOW-5. The refused-row channel is 38 bits, not 30 | Corrected above | — |
+| LOW-6. `BrokerResultSchema` unused; no bound on broker lines | The broker's results are parsed with the schema; a line over 1 MB plus its frame kills the broker | `campaign-broker.test.ts` |
+| LOW-7. Step D risks | A served model id is accepted only when listed for the configured model, never by prefix (D-174: 0.96, confidence 0.95); step C takes the list from the price table. A conversation handed over by the child may hold only what the host gave it (twice its bytes plus a frame per message), and 16 MB in all per Campaign. Open for step C: `BROKER_CALLS_MAX` is 2,000 calls per API lifetime, a counter, not money | `campaign-model-host.test.ts`, `campaign-model-run.test.ts` |
+| Vacuous assertions on the 256 characters; no test noticed `netDeny: false` | Inputs over the bound are generated at the gate and through the pipeline (read from the target's log); a hostile child of a model Campaign and of a stand-in Campaign prove the wrapper is on | coverage; each fails with its guard disabled |
+
+Also: every test worker now starts with the provider's variables removed (`vitest.provider-guard.ts`), and a broker without a loopback provider does not start inside a test run.
+
+**What the boundary provably stops now** — each probe run by a hostile child on this machine (macOS, Node 22.12, `sandbox-exec`):
+
+| Probe | Under the wrapper | Without the wrapper (permission model only) |
+|---|---|---|
+| Read the content of the data directory, a key file, `/etc/hosts`, `/etc/passwd` | `ERR_ACCESS_DENIED`; with the permission flags removed, `EPERM` for the content. **Corrected by the second review:** at the first review `stat` of any path and listings of `/`, `/System/Volumes` and `/System/Volumes/Data` still worked under the profile alone; see the second review for what is left | `ERR_ACCESS_DENIED` |
+| Write a file | denied both ways | `ERR_ACCESS_DENIED` |
+| Start a process, a worker | denied both ways | `ERR_ACCESS_DENIED` |
+| Environment | empty since the second review (the profile denies the lookup that set `__CF_USER_TEXT_ENCODING`); before it, that one variable | `__CF_USER_TEXT_ENCODING` only (macOS sets it; it holds the user's numeric id) |
+| `eval`, `new Function` | `EvalError` | `EvalError` |
+| Loopback TCP, UDP, a unix socket | refused; the listeners saw nothing | **all three work** |
+| `SIGUSR1`, `SIGKILL`, `SIGSTOP`, `SIGTERM`, signal 0 to the parent and to a sibling | `EPERM`, all | **allowed**. `SIGUSR1` does not open the inspector of an API or broker that has finished starting. **Corrected by the second review:** it did open one during start-up, and it opens the inspector of an unguarded launcher above the API (`tsx` then, `npm` still); see the second review |
+| 3,000 MB of Buffers | killed once a sample reads more than 384 MB. **Corrected by the second review:** with 250 ms samples the child held 2,971 MB before the first sample; now 20 ms samples, 394 to 721 MB at the killing sample in 20 runs. A watch, not a cap | the same |
+| Flood, oversized, malformed, out of turn, padded conversation, silence | killed | the same |
+
+**What it still does not stop**
+
+- Where no wrapper exists the child can open sockets and signal processes of the same user; the model engine does not start there, the stand-in does.
+- `vm`, `data:` imports and WebAssembly inside the child; CPU until the kill; a burst of memory between two 250 ms samples; a kernel or Node fault.
+- The Linux forms (`bwrap` with network, PID and IPC namespaces and a read-only view; `unshare` with namespaces only) are written and their arguments tested; no child ran under them. Under `bwrap` the sampled process is the wrapper, not the child.
+- **The key in the API's own start environment.** Whoever starts the API (a shell, a process manager) sets `AR_PROVE_MODEL_KEY`; deleting it from `process.env` removes it from what JavaScript reads, but the process's original environment block stays readable through `ps` by the same user for the life of the process. Node offers no way to scrub it. A deployment that needs more passes the key another way; that is not built.
+- `sandbox-exec` is deprecated; the profile was found empirically on one system version.
+
+## Step A second review (2026-12-02)
+
+Verdict of the second independent review: safe to commit as a step that runs no real model, on this platform; no request left scope and the wrapped child did not escape. Three medium and four low findings remained, and five cells above were wrong (corrected in place, marked).
+
+| Finding | State | What was done, and what was measured |
+|---|---|---|
+| **M-A.** On a host without a wrapper an engine child can send `SIGUSR1` to the API's **launcher** (an unguarded Node parent holding the start environment) and run code there | **Open — the owner's decision.** Narrowed | The start scripts no longer use a launcher of ours: `node --import ./src/no-inspector.mjs --import tsx src/main.ts` is one process (measured: `npm run start -w @antireverse/api` on an ephemeral port in a temporary data directory answers `/healthz`; its process chain is `npm` → `node`; `SIGUSR1` to the API leaves 9229 closed). **Still true: `SIGUSR1` to `npm` itself opened 9229** — nothing can install a guard inside `npm`, and it holds whatever environment the operator gave it. Reach is unchanged: only a child that runs unwrapped, which today is the stand-in on a host with no wrapper. Jev on how to close it (D-175): `both_plus_key_file` 0.47, `both` 0.17, `wrapper_required` 0.11, confidence **0.38** — under the 0.7 this slice requires, and the choice changes what runs on hosts without a proven wrapper (Linux, until its wrappers are tested) and adds a configuration variable. Options for the owner: (1) no engine child without a proven wrapper — Campaigns off there, stand-in included; (2) keep (1) and read the key from a file (`AR_PROVE_MODEL_KEY_FILE`), so that it is in no process's environment; (3) accept the stand-in unwrapped where no wrapper exists, with the start command documented as `node …` without `npm` |
+| **M-B.** `SIGUSR1` during start-up opened the API's own inspector for the life of the process | **Narrowed**, not closed | The guard is a preload (`--import`) for the API, ar-range, the broker and the engine children, and the first import of each entry; it also closes an inspector that is already open, at once and again over 1.5 s. Measured, signal sent every millisecond from N ms after spawn: before (guard as a first import) the broker's inspector opened and **stayed open** in 20 of 20 starts at 60 ms and 19 of 20 at 80 ms; now it stays open in **0 of 100** starts (50 to 60 ms), and opens briefly before it is closed in 53 of those 100; the API, 0 of 18 open at the end, 3 of 6 briefly at 60 ms. A signal earlier than about 45 ms kills the process (the signal's default action before Node handles it). **Unavoidable on Node 22.12:** between Node installing its own handler and the first line of ours an inspector can be opened, and it is reachable until our code closes it. Who can use it: a process of the same user that is not confined — a wrapped engine child cannot signal at all; other local processes of the same user are outside this design's threat model (they can already read the API's files). Later Node releases have a `--disable-sigusr1` option (from memory: 22.14 and 23.7; not verified here, and not in this version's `node --help`) |
+| **M-C.** The memory bound was not 384 MB | **Narrowed** to a stated worst case; not a cap | The host samples at the start and every 20 ms (one `ps` costs about 1 ms here). Measured, a child allocating 64 MB blocks as fast as it can, 10 runs each: wrapped, the killing sample read 402 to 425 MB; unwrapped, 394 to 721 MB (2,971 MB before). The test asserts under 2,048 MB. **No operating-system limit works on this machine:** `ulimit -v`, `-m` and `-d` fail with "invalid argument" in `sh`, `bash` and `zsh` (tried outside the wrapper: a limit that cannot be set cannot be set before the wrapper either); `--max-old-space-size` bounds the JavaScript heap only. Linux, designed and not built: an address-space limit (`prlimit --as`) set before the wrapper, or a cgroup `memory.max` where the service manager delegates one |
+| L-1. The watchdog failed open | Closed | Five unreadable samples in a row kill the child; the Campaign ends `engine_unmonitored` (logged with every Campaign's end). One unreadable sample among readable ones is forgiven |
+| L-2. No end-to-end test of the link-query guard | Closed | `campaign-model.http.test.ts`, "a link whose own query holds a word of the list is not offered"; it fails with the guard replaced by `false` |
+| L-3. The profile alone allowed `stat` anywhere and listings of system volumes | Narrowed to a stated rest | `/System` became `/System/Library`; metadata only for the allow list and the directories above the child's own files; `mach-lookup` denied. Tested under the profile alone: `stat` of `~/.ssh`, `~/.npmrc`, the repository's `package.json`, the data file and `/etc/passwd`, and listings of the home directory, the repository, `/System/Volumes`, `/System/Volumes/Data` and `/Users` are all `EPERM`; user name and home path are refused. **What a child can still learn:** the names in `/` (Node aborts at start without reading it), that the directories above its own files exist, the host's name, and its network interfaces |
+| L-4. The self-test proved network and signals only | Closed | The probe runs without Node's permission flags and must also fail to read a file of the host's, write one and start a process; a profile missing any one denial fails the self-test with `file_read`, `file_written`, `process_started`, `signal_allowed` or a network reason (tested by removing each rule) |
+| The child's environment and `os.*` | Narrowed | See L-3. Without a wrapper the child still has `__CF_USER_TEXT_ENCODING`, the user name, the home path, the host name and the interfaces |
+| `tools/sdk/vitest.dist.config.ts` had no provider guard | Closed | `setupFiles` added |
+
+**Open before any step that holds a real key**
+
+1. M-A: the owner's choice among the three options above. Until then a real key must not be given to an API started through `npm` on a host where an engine child can run unwrapped.
+2. The start-up window of M-B exists on Node 22.12 whatever we do; raising the Node floor to a release with `--disable-sigusr1` would close it (not verified here).
+3. Memory is watched, not capped (M-C); Linux needs its limit built and tested.
+4. The Linux wrappers have still never run. Under `bwrap` the watched process is the wrapper, not the child.
+5. The key in the environment of whatever starts the API stays readable through `ps` by the same user (first review, unchanged).
 
 ## Verified on this machine
 

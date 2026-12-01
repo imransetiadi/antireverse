@@ -1,4 +1,11 @@
-import type { Intensity, RulesOfEngagementContent, RulesOfEngagementVersion, Weekday } from "@antireverse/protocol";
+import {
+  type Intensity,
+  type RoeQueries,
+  type RulesOfEngagementContent,
+  type RulesOfEngagementVersion,
+  roeQueries,
+  type Weekday,
+} from "@antireverse/protocol";
 import type { Queryable } from "../db/db.ts";
 
 // Signed Rules of Engagement versions of the transaction's Organization (slice 14). Immutable: the request role can
@@ -16,10 +23,12 @@ interface VersionRow {
   signed_by: string;
   signed_at: Date;
   content_sha256: string;
+  /** Migration 0044: `none` for every version signed before the field existed. */
+  queries: RoeQueries;
 }
 
 const COLUMNS =
-  "id, scope, exclusions, intensity, window_days, window_from, window_to, contacts, signed_by, signed_at, content_sha256";
+  "id, scope, exclusions, intensity, window_days, window_from, window_to, contacts, signed_by, signed_at, content_sha256, queries";
 
 function toVersion(row: VersionRow): RulesOfEngagementVersion {
   return {
@@ -32,6 +41,8 @@ function toVersion(row: VersionRow): RulesOfEngagementVersion {
     signed_by: row.signed_by,
     signed_at: row.signed_at.toISOString(),
     content_sha256: row.content_sha256,
+    // Carried only when the Rules allow query strings: absent means none.
+    ...(row.queries === "allowed" ? { queries: "allowed" as const } : {}),
   };
 }
 
@@ -46,6 +57,12 @@ export async function currentVersion(q: Queryable): Promise<RulesOfEngagementVer
   const { rows } = await q.query<VersionRow>(
     `SELECT ${COLUMNS} FROM rules_of_engagement ORDER BY version DESC LIMIT 1`,
   );
+  return rows[0] === undefined ? null : toVersion(rows[0]);
+}
+
+/** One version of the Organization by id (a Campaign's Rules, bound at its creation), or null. */
+export async function findVersion(q: Queryable, id: string): Promise<RulesOfEngagementVersion | null> {
+  const { rows } = await q.query<VersionRow>(`SELECT ${COLUMNS} FROM rules_of_engagement WHERE id = $1`, [id]);
   return rows[0] === undefined ? null : toVersion(rows[0]);
 }
 
@@ -67,8 +84,8 @@ export async function insertVersion(
   const { content } = input;
   const { rows } = await q.query<VersionRow>(
     `INSERT INTO rules_of_engagement (organization_id, id, version, scope, exclusions, intensity, window_days,
-       window_from, window_to, contacts, signed_by, signed_at, content_sha256)
-     SELECT $1, $2, COALESCE(MAX(version), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz, $12
+       window_from, window_to, contacts, signed_by, signed_at, content_sha256, queries)
+     SELECT $1, $2, COALESCE(MAX(version), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz, $12, $13
      FROM rules_of_engagement
      RETURNING ${COLUMNS}`,
     [
@@ -84,6 +101,7 @@ export async function insertVersion(
       input.signedBy,
       input.signedAt.toISOString(),
       input.contentSha256,
+      roeQueries(content),
     ],
   );
   const row = rows[0];

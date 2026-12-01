@@ -1625,6 +1625,8 @@ export interface RulesOfEngagementFormValues {
   from: string;
   to: string;
   contacts: string;
+  /** Slice 15b: whether "Allow query strings" was ticked. Absent when it was not. */
+  queries?: boolean;
 }
 
 export type SignRulesOfEngagementState = null | {
@@ -1705,6 +1707,7 @@ async function signRulesOfEngagementChange(
     from: text(formData, "from"),
     to: text(formData, "to"),
     contacts: String(formData.get("contacts") ?? ""),
+    ...(formData.get("queries") === "on" ? { queries: true } : {}),
   };
   const exclusions = lines(values.exclusions);
   const content = {
@@ -1717,6 +1720,8 @@ async function signRulesOfEngagementChange(
       to: values.allDay ? "24:00" : values.to,
     },
     contacts: lines(values.contacts),
+    // Signed only when ticked: Rules without the field mean that no query string is allowed.
+    ...(values.queries === true ? { queries: "allowed" as const } : {}),
   };
   const parsed = RulesOfEngagementContentSchema.safeParse(content);
   if (!parsed.success) {

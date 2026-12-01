@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { canonicalJson, type RulesOfEngagementContent, RulesOfEngagementContentSchema } from "./prove.ts";
+import { canonicalJson, type RulesOfEngagementContent, RulesOfEngagementContentSchema, roeQueries } from "./prove.ts";
 
 // The Node-only half of the Prove contract (slice 14): verification tokens and the content hash of a signed
 // Rules of Engagement version.
@@ -13,13 +13,22 @@ export function generateVerificationToken(): string {
 
 /**
  * `content_sha256` of a Rules of Engagement version: the SHA-256 hex of the canonical JSON (`canonicalJson`) of
- * its five content fields (scope, exclusions, intensity, window, contacts) as given. Any other key (id, signer,
- * time, the hash itself) is ignored. Throws a TypeError unless the content is valid.
+ * its five content fields (scope, exclusions, intensity, window, contacts) as given — and of `queries` when the
+ * Rules allow query strings (slice 15b). `queries: "none"` and Rules without the field hash as the five fields
+ * alone, so every version signed before the field existed keeps its hash. Any other key (id, signer, time, the
+ * hash itself) is ignored. Throws a TypeError unless the content is valid.
  */
 export function rulesOfEngagementSha256(content: RulesOfEngagementContent): string {
   const parsed = RulesOfEngagementContentSchema.safeParse(content);
   if (!parsed.success) throw new TypeError("Rules of Engagement content is not valid.");
   const { scope, exclusions, intensity, window, contacts } = parsed.data;
-  const canonical = canonicalJson({ scope, exclusions, intensity, window, contacts });
+  const canonical = canonicalJson({
+    scope,
+    exclusions,
+    intensity,
+    window,
+    contacts,
+    ...(roeQueries(parsed.data) === "allowed" ? { queries: "allowed" } : {}),
+  });
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }

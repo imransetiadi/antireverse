@@ -1,39 +1,45 @@
-// The worker side of runCampaignEngine (slice 15a): runs the engine and talks to the host by messages only. A probe
-// goes out as a message and its exchange comes back as one; the worker has no other way to reach anything (and the
-// host's gate decides whether a probe is sent at all). Started only by host.ts.
-import { parentPort, workerData } from "node:worker_threads";
+// The stand-in's entry in the engine child (slice 15a; a child process since slice 15b, D-154): runs the engine and
+// talks to the host by lines on the standard streams only. A probe goes out as a message and its exchange comes back
+// as one; the child has no other way to reach anything (and the host's gate decides whether a probe is sent at all).
+// Started only by host.ts, through child-host.ts. Every import of a type is erased; the two files it loads are its
+// own (D-167).
+// First: SIGUSR1 never opens this process's inspector (the type import above it is erased).
+import "./no-inspector.mjs";
 import type { CampaignExchange, CampaignIntensity } from "@antireverse/protocol";
+import { openChannel } from "./engine-child.mjs";
 import type { HostMessage, WorkerMessage } from "./host.ts";
-import { standInEngine } from "./stand-in.ts";
+import { runStandIn } from "./stand-in-core.ts";
 
-const port = parentPort;
-if (port === null) throw new Error("The Campaign engine worker has no parent.");
-const post = (message: WorkerMessage): void => port.postMessage(message);
+const channel = await openChannel<{ intensity: CampaignIntensity }, HostMessage, WorkerMessage>();
 
 const waiting = new Map<number, (exchange: CampaignExchange) => void>();
 let nextId = 0;
-port.on("message", (message: HostMessage) => {
-  if (message?.t !== "exchange") return;
-  const resolve = waiting.get(message.id);
-  waiting.delete(message.id);
-  resolve?.(message.exchange);
-});
+void (async () => {
+  for (;;) {
+    const message = await channel.next();
+    if (message?.t !== "exchange") continue;
+    const resolve = waiting.get(message.id);
+    waiting.delete(message.id);
+    resolve?.(message.exchange);
+  }
+})();
 
+let last: WorkerMessage;
 try {
-  const { intensity } = workerData as { intensity: CampaignIntensity };
-  await standInEngine.run({
-    intensity,
+  await runStandIn({
+    intensity: channel.init.intensity,
     request: (probe) =>
       new Promise<CampaignExchange>((resolve) => {
         const id = ++nextId;
         waiting.set(id, resolve);
-        post({ t: "request", id, probe });
+        channel.send({ t: "request", id, probe });
       }),
-    check: (check) => post({ t: "check", check }),
-    finding: (finding) => post({ t: "finding", finding }),
+    check: (check) => channel.send({ t: "check", check }),
+    finding: (finding) => channel.send({ t: "finding", finding }),
   });
-  post({ t: "done" });
+  last = { t: "done" };
 } catch {
   // Never the error's message: it could quote what a target answered.
-  post({ t: "error" });
+  last = { t: "error" };
 }
+channel.finish(last);

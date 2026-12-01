@@ -164,6 +164,23 @@ function RoeFields({ targets, values, errors, reason }: FieldsProps & { reason: 
         <FieldsetError id={IDS.intensity} message={error("intensity")} />
       </fieldset>
 
+      <div className="flex flex-col">
+        <label className={`${CHOICE} title-4 text-fg`}>
+          <input
+            type="checkbox"
+            name="queries"
+            value="on"
+            defaultChecked={values.queries === true}
+            aria-describedby="roe-queries-help"
+            className={BOX}
+          />
+          {t("roe.form.queries")}
+        </label>
+        <p id="roe-queries-help" data-testid="roe-queries-help" className={`${HELP} ps-6`}>
+          {t("roe.form.queries.help")}
+        </p>
+      </div>
+
       <fieldset
         id={IDS.days}
         aria-describedby={described(IDS.days, error("days"), false)}

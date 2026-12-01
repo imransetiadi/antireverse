@@ -8,8 +8,8 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "dev": "tsx src/main.ts",
-    "start": "tsx src/main.ts",
+    "dev": "node --import ./src/no-inspector.mjs --import tsx src/main.ts",
+    "start": "node --import ./src/no-inspector.mjs --import tsx src/main.ts",
     "vulns:sync": "tsx src/vulns/cli.ts"
   },
   "dependencies": {
