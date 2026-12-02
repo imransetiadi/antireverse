@@ -17,6 +17,7 @@ export {
   type BrokerAnswer,
   type BrokerCall,
   type BrokerConfig,
+  type BrokerMessage,
   PROVIDER_BASE_URL,
   type StartBrokerOptions,
   scrubKey,

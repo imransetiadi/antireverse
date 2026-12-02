@@ -216,11 +216,13 @@ if (networkDenyWrapper() !== null) {
           guessable_object: 1,
         },
         dropped: 2,
+        // Step C: fourteen calls at the fake provider's default usage (800 micro-dollars each): 2 cents, rounded up.
+        spend: { usd_cents: 2 },
       };
       expect(report.model).toEqual(counts);
-      expect(report.summary).toBe(modelReportSummary(counts));
+      expect(report.summary).toBe(modelReportSummary(counts, "agent_done"));
       expect(report.summary).toBe(
-        "The AI model used 14 turns and had 5 requests sent. Airverse sent 6 more: 1 ownership check and 5 repeats. 6 findings: 4 verified by Airverse, 2 judged by the AI model only. 2 reports of the AI model were not accepted: Airverse could not verify them or could not store them. This did not end the Campaign.",
+        "The AI model used 14 turns and had 5 requests sent. Airverse sent 6 more: 1 ownership check and 5 repeats. 6 findings: 4 verified by Airverse, 2 judged by the AI model only. 2 reports of the AI model were not accepted: Airverse could not verify them or could not store them. This did not end the Campaign. The AI model's calls cost 0.02 USD.",
       );
       // The audit trail says the same of the dropped reports — not the stand-in's "could not be stored" (M1).
       const ended = (await auditOf(h, org)).find((entry) => entry.action === "campaign.end");

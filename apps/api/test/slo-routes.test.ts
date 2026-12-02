@@ -139,6 +139,10 @@ describe("route classes", () => {
       "GET /v1/ops/prove",
       "POST /v1/ops/prove/kill",
       "POST /v1/ops/prove/enable",
+      // Slice 15b, step C: the operator's model switch.
+      "POST /v1/ops/prove/model/disable",
+      "POST /v1/ops/prove/model/enable",
+      "POST /v1/ops/prove/model/clear-anomaly",
       "POST /v1/ops/prove/organizations/:id/suspend",
       "POST /v1/ops/prove/organizations/:id/resume",
       "GET /v1/apps/:appId/events/stream",

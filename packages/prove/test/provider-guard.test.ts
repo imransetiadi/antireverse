@@ -19,7 +19,16 @@ describe("the test run cannot reach a real provider", () => {
   it("a broker that would dial the provider's own host is refused inside a test run", () => {
     expect(process.env.VITEST).toBeDefined();
     expect(() =>
-      startBroker({ key: testKey(), config: { model: "claude-opus-5-5", effort: "medium", system: "x", callsMax: 1 } }),
+      startBroker({
+        key: testKey(),
+        config: {
+          model: "claude-opus-5-5",
+          effort: "medium",
+          system: "x",
+          callsMax: 1,
+          ceiling: { microUsdMax: 0, price: { input: 1, output: 1, cache_read: 1, cache_write: 1 } },
+        },
+      }),
     ).toThrow(/test run/);
   });
 });

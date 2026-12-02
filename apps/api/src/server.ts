@@ -1,7 +1,7 @@
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
-import { CAMPAIGNS_VARIABLE, type CampaignCatalogProbe } from "@antireverse/protocol";
+import { CAMPAIGNS_VARIABLE, type CampaignCatalogProbe, spendMonth } from "@antireverse/protocol";
 import { type NetworkDenial, type NetworkDenyWrapper, refuseInspectorSignal } from "@antireverse/prove";
 import { serve } from "@hono/node-server";
 import { type AppDeps, createApp } from "./app.ts";
@@ -19,6 +19,8 @@ import {
   type EngineSandbox,
 } from "./campaign/runner.ts";
 import { proveEngineSandbox } from "./campaign/sandbox.ts";
+import type { SpendAlert } from "./campaign/spend.ts";
+import { createSpendAlerter } from "./campaign/spend-alert.ts";
 import { DEFAULT_HOST } from "./config.ts";
 import { createPurgeJob, type PurgeJob, type PurgeOptions } from "./data/purge.ts";
 import { createRetentionJob, type RetentionJob, type RetentionOptions } from "./data/retention.ts";
@@ -51,6 +53,7 @@ import { createRecheckJob, type RecheckOptions } from "./prove/recheck.ts";
 import { createSigner, type Signer } from "./signer.ts";
 import { createSloService, type SloService } from "./slo/service.ts";
 import { type OpsSettings, readOpsSettings } from "./slo/settings.ts";
+import { markAlertAnnounced, setSpendCaps, spendOperatorState } from "./stores/spend.ts";
 import {
   createSystemOrganizations,
   listSystemOrganizationIds,
@@ -371,6 +374,10 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     );
   }
   let modelEngine: ModelEngine;
+  // The durable state of model spending, read before anything could be called: the operator's switch, an anomaly no
+  // operator has cleared, and a level of the month's cap that was reached and never announced (a crash in between).
+  const spendMonthNow = spendMonth((options.now ?? (() => new Date()))());
+  const spendAtStart = await db.tx("none", (q) => spendOperatorState(q, spendMonthNow));
   try {
     modelEngine = await startModelEngine({
       env: process.env,
@@ -378,15 +385,46 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
       sandbox: denial ?? undefined,
       testing: options.campaigns?.model,
       logger,
+      now: options.now,
+      disabled: spendAtStart.modelDisabled,
+      tripped: spendAtStart.modelTripped,
     });
+    // The caps the ledger enforces are the database's, written here by its owner from this start's configuration
+    // (0 where the model engine is not selected): nothing that runs as the request role can raise one.
+    const caps = modelEngine.spend();
+    await db.owner((q) =>
+      setSpendCaps(q, {
+        campaignCapMicro: caps.campaignCapMicro,
+        monthCapMicro: caps.monthCapMicro,
+        lifetimeCapMicro: caps.lifetimeCapMicro,
+      }),
+    );
   } catch (error) {
     await db.close();
     throw error;
+  }
+  // Slice 15b, step C: the operator hears of the month's model spending at 50, 80 and 100 per cent of its cap.
+  const spendAlerter = createSpendAlerter({ webhook: ops.webhook, logger, now: options.now });
+  /** Tells the operator, then records that it was told: a level is announced again after a crash in between. */
+  const announce = (alert: SpendAlert): void => {
+    spendAlerter.alert(alert);
+    void db
+      .tx("none", (q) => markAlertAnnounced(q, alert.month, alert.level))
+      .catch((error: unknown) => logger.warn(`spend alert not recorded ${(error as Error).name}`));
+  };
+  if (spendAtStart.alertLevel !== 0 && spendAtStart.alertLevel > spendAtStart.announcedLevel) {
+    announce({
+      level: spendAtStart.alertLevel,
+      month: spendMonthNow,
+      monthMicro: spendAtStart.monthMicro,
+      capMicro: spendAtStart.monthCapMicro,
+    });
   }
   const campaigns = createCampaignRunner({
     db,
     enabled: campaignsEnabled,
     model: modelEngine,
+    spendAlert: announce,
     sandbox,
     resolver: network.resolver,
     authorize,
@@ -515,6 +553,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     await campaigns.stop();
     // The broker goes last of the two: no model call is in flight any more.
     await modelEngine.stop();
+    await spendAlerter.flush();
     await recheck.flush();
     await purge.flush();
     await retention.flush();

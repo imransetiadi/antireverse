@@ -179,14 +179,15 @@ if (networkDenyWrapper() !== null) {
           ...(model === undefined ? {} : { model }),
         });
         const campaign = await runCampaign(h, org);
-        // Another model than the configured one ends the Campaign before anything it said is used.
-        if (model !== undefined) {
-          expect(campaign).toMatchObject({ status: "failed", end_reason: "spend_anomaly" });
-          expect(h.target.probes()).toEqual([]);
-        } else {
-          expect(h.target.probes().map((hit) => hit.url)).toEqual(["/"]);
-        }
+        // Step C: usage numbers that are not numbers, and another model than the configured one, each end the
+        // Campaign before anything the answer said is used — and turn the model engine off until a restart.
+        expect(campaign).toMatchObject({ status: "failed", end_reason: "spend_anomaly" });
+        expect(h.target.probes()).toEqual([]);
         expect(await everythingStored(h, org, campaign.id)).not.toContain(MODEL_MARKER);
+        expect(h.api.modelEngine.state()).toMatchObject({ on: false, reason: "spend_anomaly" });
+        // A fresh service for what follows: this one makes no model call any more.
+        await h.close();
+        h = await startModelHarness();
       }
     });
   });

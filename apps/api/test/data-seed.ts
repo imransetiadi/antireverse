@@ -79,6 +79,10 @@ export const GLOBAL_TABLES: Readonly<Record<string, string>> = {
   organization_deletions: "the owner's deletion requests and tombstones: they outlive the Organization",
   retention_sweep_state: "where the retention sweep's rotation over Organizations stands: one number, no identifier",
   prove_switch: "the operator's kill switch of Pentest Campaigns (slice 15a): one row, no tenant identifier",
+  prove_spend:
+    "the operator's ledger of model calls (slice 15b): what each call of a Campaign was reserved and charged; `org_id`, not exported, unreadable by the request role, deleted with its Campaign (cascade). A tenant is shown its Campaign's cost in cents by the report",
+  prove_spend_months:
+    "the operator's ledger of model spending by calendar month (slice 15b): a month, two amounts and an alert level, no tenant identifier — it outlives a deleted Organization's own spend rows on purpose",
   prove_suspensions:
     "the operator's list of Organizations whose Campaigns are suspended (slice 15a): an Organization id, a time and the operator's reason; removed with the Organization's row (cascade)",
   system_organizations:
@@ -330,6 +334,15 @@ export async function seedOrganization(api: TestApi, name: string, options: Seed
          first_seen_at, last_seen_at)
        VALUES ($1, $2, 'RW-01', '/', 'Missing security headers', 'low', 'unverified', $3, $4, $4)`,
       [organizationId, campaignId, JSON.stringify({ method: "GET", target: "/", status: 200 }), now()],
+    );
+    // What one model call cost (slice 15b, step C). Written here as the owner: the request role reaches this table
+    // through the ledger's functions only.
+    await q.query(
+      `INSERT INTO prove_spend (org_id, campaign_id, turn, month, at, state, model, price_as_of,
+         reserved_micro, charged_micro, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens, settled_at)
+       VALUES ($1, $2, 1, to_char($3::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM'), $3, 'settled', 'claude-opus-5-5',
+         '2026-11-03', 170000, 800, 100, 20, 0, 0, $3)`,
+      [organizationId, campaignId, now()],
     );
     await q.query(
       `UPDATE campaigns SET status = 'completed', end_reason = 'checks_complete', checks_ran = 1, checks_reported = 1,

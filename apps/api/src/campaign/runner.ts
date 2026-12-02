@@ -53,11 +53,13 @@ import {
   startControl,
 } from "../stores/campaigns.ts";
 import { currentVersion } from "../stores/rules-of-engagement.ts";
+import { setModelTrip } from "../stores/spend.ts";
 import { findTarget } from "../stores/targets.ts";
 import { createGate } from "./gate.ts";
 import { type ModelEngine, NO_MODEL_ENGINE } from "./model-engine.ts";
 import { createModelState, MODEL_GATE_PROFILE, modelJudge, runModelCampaign } from "./model-host.ts";
 import type { EngineChildrenState } from "./sandbox.ts";
+import { createSpendLedger, type SpendAlert } from "./spend.ts";
 
 // The Campaign queue and runner (slice 15a, D-105). Queued Campaigns are taken oldest first: one per Organization (the
 // database's index), one per host across Organizations and two in all. A Campaign stays queued until every start
@@ -128,6 +130,8 @@ export interface CampaignRunnerOptions {
    * tested; a stand-in child is then wrapped wherever the platform has a wrapper.
    */
   sandbox?: EngineSandbox | undefined;
+  /** Told of each level of the month's spending cap, once (step C). Default: nothing is told. */
+  spendAlert?: ((alert: SpendAlert) => void) | undefined;
   /** Queue entries read per page. Default 1,000; tests pass a small one. */
   queuePage?: number | undefined;
 }
@@ -138,7 +142,7 @@ export interface CampaignService {
   /** Whether engine children run sandboxed on this host (D-175). Absent: not tested. */
   readonly sandbox?: Pick<EngineSandbox, "state" | "sandboxed" | "reason"> | undefined;
   /** The model engine (slice 15b): whether it is selected and on. Absent: not selected. */
-  readonly model?: Pick<ModelEngine, "state"> | undefined;
+  readonly model?: Pick<ModelEngine, "state" | "spend" | "setDisabled" | "trip"> | undefined;
   /** Told that a Campaign was queued. */
   wake(): void;
   /**
@@ -166,6 +170,12 @@ export interface CampaignService {
     requestId: string;
     operatorReason: string;
   }): Promise<number>;
+  /**
+   * The operator's model switch was set (slice 15b, step C): every model Campaign this process is running is cut at
+   * once — its model call in flight too — and ends as `operator_kill`, with one operator entry in its
+   * Organization's audit chain. Stand-in Campaigns are untouched. Answers how many it ended.
+   */
+  stopModel?(input: { requestId: string; operatorReason: string }): Promise<number>;
   /** Campaigns queued or running now, across Organizations. */
   activeCount(): Promise<number>;
 }
@@ -246,6 +256,8 @@ interface Active {
   done: Promise<void>;
   /** The end the run came to, once it has: what is written again if its first write failed. */
   end?: CampaignEnd;
+  /** A model Campaign (set once its engine is known): what the operator's model switch stops. */
+  model?: true;
 }
 
 export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRunner {
@@ -404,11 +416,32 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
       });
   }
 
+  /**
+   * The model engine goes off for the whole service (step C review, M1 and M2): an answer broke the spend rules, or
+   * the broker's own ceiling refused. At once, with nothing awaited: the engine and its broker refuse every further
+   * call, and every OTHER running model Campaign is cut (it ends `model_unavailable`; the one that met the cause ends
+   * with its own reason). An anomaly is also written to the database, where the ledger reads it before every
+   * reservation — so nothing is reserved after it, in this process or the next, until an operator clears it.
+   */
+  function tripModel(kind: string, why: "spend_anomaly" | "broker_ceiling", cause: string): void {
+    modelEngine.trip(kind, why);
+    for (const [campaignId, entry] of active) {
+      if (entry.model === true && campaignId !== cause) entry.controller.abort("model_unavailable");
+    }
+    if (why === "spend_anomaly") {
+      void db
+        .tx("none", (q) => setModelTrip(q, true, now(), `spend anomaly (${kind}) in Campaign ${cause}`))
+        .catch((error: unknown) => logger.warn(`spend anomaly not recorded ${(error as Error).name}`));
+    }
+  }
+
   /** An operator's stop, for the entry it leaves in the audit chain of each Organization whose Campaign it ended. */
   interface OperatorStop {
     reason: "operator_kill" | "organization_suspended";
     requestId: string;
     operatorReason: string;
+    /** The model switch, not the kill switch: the entry says so. */
+    model?: true;
   }
 
   /**
@@ -430,9 +463,11 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
       action: "campaign.operator_kill",
       target: { kind: "campaign", id: campaignId },
       summary:
-        stop.reason === "operator_kill"
-          ? "The operator stopped all Campaigns: this Organization's Campaign was ended."
-          : "The operator suspended this Organization's Campaigns: its Campaign was ended.",
+        stop.model === true
+          ? "The operator turned model spending off: this Organization's model Campaign was ended."
+          : stop.reason === "operator_kill"
+            ? "The operator stopped all Campaigns: this Organization's Campaign was ended."
+            : "The operator suspended this Organization's Campaigns: its Campaign was ended.",
       at,
     });
     return true;
@@ -533,8 +568,13 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
     if (!enabled) return void (await refuse("campaigns_disabled"));
     // A model Campaign runs with the broker or not at all (slice 15b): never as a stand-in's in its place.
     const isModel = campaign.engine.name !== STAND_IN_ENGINE.name;
+    if (isModel) entry.model = true;
+    // The operator turned model spending off: a model Campaign that was still queued ends as the operator's stop.
+    if (isModel && modelEngine.state().reason === "model_disabled") return void (await refuse("operator_kill"));
     const broker = isModel ? modelEngine.broker() : null;
-    if (isModel && (broker === null || modelEngine.state().model !== campaign.engine.model)) {
+    // No ledger, no model call: a model Campaign runs priced or not at all (step C).
+    const spendConfig = isModel ? modelEngine.spendConfig(now()) : null;
+    if (isModel && (broker === null || spendConfig === null || modelEngine.state().model !== campaign.engine.model)) {
       return void (await refuse("model_unavailable"));
     }
     if (control.killed) return void (await refuse("operator_kill"));
@@ -696,7 +736,16 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
           exclusions: current.exclusions,
           gate,
           state: modelState,
-          broker,
+          // The broker as the ENGINE has it now (step C review, M1): once the engine is off — an anomaly, the
+          // operator's switch, the broker's ceiling — a handle taken earlier makes no call.
+          broker: {
+            call: (request, callSignal) =>
+              modelEngine.broker() === null
+                ? Promise.resolve({ ok: false as const, error: "unavailable" as const })
+                : broker.call(request, callSignal),
+            state: () => (modelEngine.broker() === null ? "exited" : broker.state()),
+            onExit: (listener) => broker.onExit(listener),
+          },
           // Findings: the class table's words and the host's evidence, stored as they are reported and confirmed.
           findings: {
             report: (finding) =>
@@ -707,7 +756,20 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
               db.tx({ organizationId }, (q) => confirmModelFinding(q, campaign.id, finding.class, finding.path, now())),
           },
           model: campaign.engine.model,
-          served: modelEngine.testing?.served,
+          served: modelEngine.testing?.served ?? spendConfig?.served,
+          // The ledger of this Campaign: a reservation before every model call, a settlement after (step C).
+          spend:
+            spendConfig === null
+              ? undefined
+              : createSpendLedger({
+                  db,
+                  model: spendConfig.model,
+                  price: spendConfig.price,
+                  now,
+                  alert: options.spendAlert,
+                  onAnomaly: (kind) => tripModel(kind, "spend_anomaly", campaign.id),
+                  onCeiling: () => tripModel("ceiling", "broker_ceiling", campaign.id),
+                }).forCampaign(organizationId, campaign.id),
           signal,
           engine:
             modelEngine.testing === undefined
@@ -1041,6 +1103,41 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
         () => {},
       );
       return work;
+    },
+    async stopModel(input) {
+      // First, before anything is awaited: every model Campaign running here is cut.
+      const cut: [string, Active][] = [];
+      for (const [campaignId, entry] of active) {
+        if (entry.model === true) {
+          entry.controller.abort("operator_kill");
+          cut.push([campaignId, entry]);
+        }
+      }
+      let ended = 0;
+      for (const [campaignId, entry] of cut) {
+        // The Campaign writes its own end (its abort reason); then the operator's entry, once.
+        await entry.done.catch(() => {});
+        try {
+          const entered = await db.tx({ organizationId: entry.organizationId }, (q) =>
+            operatorEntry(
+              q,
+              entry.organizationId,
+              campaignId,
+              {
+                reason: "operator_kill",
+                requestId: input.requestId,
+                operatorReason: input.operatorReason,
+                model: true,
+              },
+              now(),
+            ),
+          );
+          if (entered) ended++;
+        } catch (error) {
+          logger.warn(`operator entry not written for the model switch id=${campaignId} ${(error as Error).name}`);
+        }
+      }
+      return ended;
     },
     async activeCount() {
       return (await readQueue()).length;

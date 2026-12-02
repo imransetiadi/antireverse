@@ -239,7 +239,11 @@ export const CAMPAIGN_END_REASONS = [
   /** The spend caps and the ledger's anomaly rules (step C). */
   "spend_cap_campaign",
   "spend_cap_month",
+  /** The operator's cap for the whole deployment, which never resets (step C review). */
+  "spend_cap_lifetime",
   "spend_anomaly",
+  /** The broker's own ceiling refused the call: the service makes no model call until it is restarted. */
+  "broker_ceiling",
   /** The API restarted, or shut down, while the Campaign was running. It is never resumed. */
   "api_restart",
   "api_shutdown",
@@ -863,6 +867,11 @@ export const CampaignReportSchema = z.object({
         count(),
       ),
       dropped: count(),
+      /**
+       * What the model's calls cost, in whole cents, rounded up (step C). All a tenant is shown of the ledger: no
+       * micro-dollars, no reservation, nothing of the operator's caps.
+       */
+      spend: z.object({ usd_cents: z.int().min(0).max(Number.MAX_SAFE_INTEGER) }).optional(),
     })
     .optional(),
 });
@@ -875,6 +884,36 @@ export type CampaignReportResponse = z.infer<typeof CampaignReportResponseSchema
 /** Body of the operator routes that stop, re-enable or suspend: why. */
 export const ProveOperatorRequestSchema = z.object({ reason: text(500).trim().min(1) });
 export type ProveOperatorRequest = z.infer<typeof ProveOperatorRequestSchema>;
+
+const micro = () => z.int().min(0).max(Number.MAX_SAFE_INTEGER);
+
+/** What the operator sees of model spending (`GET /v1/ops/prove`). The caps are the operator's: one deployment budget. */
+export const ModelSpendStateSchema = z.object({
+  /** Charged since the service first ran, across every month: it never resets. */
+  lifetime_micro_usd: micro(),
+  /** The operator's cap on that: 0 until it is set. */
+  lifetime_cap_micro_usd: micro(),
+  /** The calendar month, UTC. */
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+  /** Charged this month: settled costs and every reservation that was not settled. */
+  month_micro_usd: micro(),
+  /** Of that, reserved for calls in flight. */
+  unsettled_micro_usd: micro(),
+  month_cap_micro_usd: micro(),
+  campaign_cap_micro_usd: micro(),
+  /** The date of the configured model's price entry; null without one. */
+  price_as_of: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable(),
+  alert_level: z.union([z.literal(0), z.literal(50), z.literal(80), z.literal(100)]),
+  /** The operator's switch: no model call starts while it is set. */
+  model_disabled: z.boolean(),
+  model_disabled_at: isoDateTime().nullable(),
+  /** This month by Organization, largest first — for the operator only. */
+  organizations: z.array(z.object({ organization_id: z.string().max(64), micro_usd: micro() })).max(100),
+});
+export type ModelSpendState = z.infer<typeof ModelSpendStateSchema>;
 
 /** 200 of `GET /v1/ops/prove` and of every operator change. */
 export const ProveOperatorStateSchema = z.object({
@@ -908,6 +947,8 @@ export const ProveOperatorStateSchema = z.object({
    * The model engine (slice 15b): whether this service runs model Campaigns, whether the engine is on, and why not.
    * Absent from an API older than slice 15b.
    */
+  /** Model spending (slice 15b, step C): present where the service selected the model engine. */
+  model_spend: ModelSpendStateSchema.optional(),
   model_engine: z
     .object({
       selected: z.boolean(),

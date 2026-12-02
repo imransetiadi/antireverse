@@ -2,6 +2,7 @@
 import { z } from "zod";
 import {
   CAMPAIGN_METHODS,
+  type CampaignEndReason,
   type CampaignEngine,
   type CampaignIntensity,
   type CampaignMethod,
@@ -87,6 +88,8 @@ export const MODEL_ENGINE_VARIABLES = deepFreeze({
   effort: "AR_PROVE_MODEL_EFFORT",
   campaignCap: "AR_PROVE_SPEND_CAMPAIGN_USD_MAX",
   monthCap: "AR_PROVE_SPEND_MONTH_USD_MAX",
+  /** The cap for the whole deployment, across months: it never resets (step C review). */
+  lifetimeCap: "AR_PROVE_SPEND_LIFETIME_USD_MAX",
 } as const);
 
 /**
@@ -96,9 +99,22 @@ export const MODEL_ENGINE_VARIABLES = deepFreeze({
 export const MODEL_ENGINE_OFF_REASONS = [
   "not_selected",
   "campaigns_disabled",
-  "spend_controls_not_built",
   "model_missing",
+  /** The price table has no entry for the model, or one older than 90 days: nothing is priced, nothing runs. */
+  "price_missing",
+  "price_stale",
+  /** A cap is 0 (the default), or the Campaign's cap is above the month's. */
+  "spend_cap_unset",
+  "spend_cap_order",
   "key_missing",
+  /** Everything is configured, and this version runs the model only inside the evaluation harness (D-165). */
+  "evaluation_only",
+  /** The operator turned model spending off. */
+  "model_disabled",
+  /** A provider's answer broke the spend rules: off until an operator clears it and the API is restarted. */
+  "spend_anomaly",
+  /** The broker's own ceiling refused a call: off until the API is restarted. */
+  "broker_ceiling",
   "network_denial_unproven",
   "broker_not_started",
   "broker_exited",
@@ -367,7 +383,12 @@ export interface ModelReportCounts {
   ai_judged: number;
   by_class: Partial<Record<ModelFindingClass, number>>;
   dropped: number;
+  /** What the model's calls cost, in whole cents, rounded up (step C): all a tenant is shown of the ledger. */
+  spend?: { usd_cents: number } | undefined;
 }
+
+/** Whole cents as dollars: `2.92`. */
+const dollars = (cents: number): string => `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
@@ -383,7 +404,10 @@ export function modelDroppedSentence(dropped: number): string {
 }
 
 /** The report's sentence for a model Campaign. It says who sent what, and never that nothing is wrong. */
-export function modelReportSummary(counts: ModelReportCounts): string {
+export function modelReportSummary(
+  counts: ModelReportCounts,
+  endReason?: CampaignEndReason | null | undefined,
+): string {
   const total = counts.host_verified + counts.ai_judged;
   const { ownership, model, repeats, controls } = counts.requests;
   const own = [
@@ -398,7 +422,16 @@ export function modelReportSummary(counts: ModelReportCounts): string {
       ? "0 findings. That is not a statement that the target has no weaknesses."
       : `${plural(total, "finding", "findings")}: ${counts.host_verified} verified by Airverse, ${counts.ai_judged} judged by the AI model only.`;
   const dropped = counts.dropped === 0 ? "" : ` ${modelDroppedSentence(counts.dropped)}`;
-  return `The AI model used ${plural(counts.turns, "turn", "turns")} and had ${plural(model, "request", "requests")} sent.${hosted} ${found}${dropped}`;
+  const cost = counts.spend === undefined ? "" : ` The AI model's calls cost ${dollars(counts.spend.usd_cents)} USD.`;
+  const CAPPED: Partial<Record<CampaignEndReason, string>> = {
+    spend_cap_campaign: "the next call could have passed the operator's spending cap for one Campaign",
+    spend_cap_month: "the next call could have passed the operator's spending cap for the month",
+    spend_cap_lifetime: "the next call could have passed the operator's spending cap for this service",
+    broker_ceiling: "the service refused further calls to the AI model until its operator restarts it",
+  };
+  const why = endReason === null || endReason === undefined ? undefined : CAPPED[endReason];
+  const capped = why === undefined ? "" : ` The Campaign ended because ${why}.`;
+  return `The AI model used ${plural(counts.turns, "turn", "turns")} and had ${plural(model, "request", "requests")} sent.${hosted} ${found}${dropped}${cost}${capped}`;
 }
 
 /** What a report of a model Campaign always says about its own limits. */
@@ -644,16 +677,18 @@ export type ModelStopReason = (typeof MODEL_STOP_REASONS)[number];
 
 /** What an engine child of a model Campaign may say. Everything in it is as untrusted as the model. */
 export const ModelChildMessageSchema = z.discriminatedUnion("t", [
-  /** Asks for a model turn with the whole conversation so far. */
+  /**
+   * Asks for a model turn. It carries nothing: the conversation is the HOST's (step C review, H1) — the child cannot
+   * add to it, change it or name any parameter of the request.
+   */
+  z.strictObject({ t: z.literal("turn") }),
+  /** The one tool call of the turn it was just answered, with the model's tool-use id (the host's result goes under it). */
   z.strictObject({
-    t: z.literal("turn"),
-    messages: z
-      .array(z.unknown())
-      .min(1)
-      .max(2 * L.turnsMax + 1),
+    t: z.literal("tool"),
+    name: z.string().max(64),
+    input: z.unknown(),
+    id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
   }),
-  /** The one tool call of the turn it was just answered. */
-  z.strictObject({ t: z.literal("tool"), name: z.string().max(64), input: z.unknown() }),
   /** The turn held no tool call. */
   z.strictObject({ t: z.literal("no_tool") }),
   /** The turn held two tool calls, or content it could not parse. */
@@ -673,6 +708,16 @@ export const ModelUsageSchema = z.object({
   output_tokens: z.unknown(),
   cache_creation_input_tokens: z.unknown(),
   cache_read_input_tokens: z.unknown(),
+  /**
+   * Of the cache write, the tokens written with the one-hour lifetime (step C review, H1): the host never asks for
+   * it and the table does not price it — any is an anomaly.
+   */
+  cache_creation_1h_tokens: z.unknown().optional(),
+  /** Names of usage fields the broker could not map to a priced class: any is an anomaly. */
+  unpriced: z
+    .array(z.string().regex(/^[a-z0-9_]{1,40}$/))
+    .max(16)
+    .optional(),
 });
 
 /** What the broker answers one call with. `content` is opaque to the API: it goes to the engine child unread. */
@@ -688,7 +733,8 @@ export const BrokerResultSchema = z.discriminatedUnion("ok", [
   z.strictObject({
     ok: z.literal(false),
     id: z.int(),
-    error: z.enum(["aborted", "timeout", "provider_error", "ceiling", "malformed_request"]),
+    /** `ceiling`, `tripped` and `malformed_request`: the broker refused BEFORE sending — nothing went out. */
+    error: z.enum(["aborted", "timeout", "provider_error", "ceiling", "tripped", "malformed_request"]),
   }),
 ]);
 export type BrokerResult = z.infer<typeof BrokerResultSchema>;

@@ -747,6 +747,27 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
       [id, ctx.at],
     );
   },
+
+  // The spend ledger (slice 15b, step C): what the model Campaign seeded at 0045 cost — one settled call and one
+  // that was never reported — and the operator's month row that holds both.
+  "0047_campaign_spend.sql": async (db, ctx) => {
+    const t = ctx.a;
+    const month = ctx.at.toISOString().slice(0, 7);
+    for (const [turn, state, charged, tokens] of [
+      [1, "settled", 800, 100],
+      [2, "unreported", 170_000, null],
+    ] as const) {
+      await db.query(
+        `INSERT INTO prove_spend (org_id, campaign_id, turn, month, at, state, model, price_as_of,
+           reserved_micro, charged_micro, input_tokens, output_tokens, settled_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 'claude-opus-5-5', '2026-11-03', 170000, $7, $8, $8, $5)`,
+        [t.organizationId, t.modelCampaignId, turn, month, ctx.at, state, charged, tokens],
+      );
+    }
+    await db.query("INSERT INTO prove_spend_months (month, charged_micro, alert_level) VALUES ($1, 170800, 0)", [
+      month,
+    ]);
+  },
 };
 
 /**

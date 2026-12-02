@@ -614,6 +614,259 @@ if (networkDenyWrapper() !== null) {
     });
   });
 
+  describe("step C: no model call without a reservation", () => {
+    const BOUND = { input_tokens: 16_500, output_tokens: 2_000, micro_usd: 122_500 };
+    /** A ledger that records the order of things, with the test's own verdicts. */
+    function spendPort(
+      verdict: {
+        reserve?: (
+          turn: number,
+        ) => { ok: false; end: "spend_cap_campaign" | "spend_cap_month" | "operator_kill" | null } | null;
+        settle?: (turn: number) => "over_bound" | "missing" | null;
+      } = {},
+    ) {
+      const log: string[] = [];
+      const bytes: number[] = [];
+      return {
+        log,
+        bytes,
+        spend: {
+          async reserve(turn: number, forwardedBytes: number) {
+            log.push(`reserve ${turn}`);
+            bytes.push(forwardedBytes);
+            return verdict.reserve?.(turn) ?? { ok: true as const, bound: BOUND };
+          },
+          async settle(turn: number, bound: typeof BOUND, answer: { ok: boolean }) {
+            log.push(`settle ${turn} ${answer.ok ? "answered" : "failed"} ${bound.micro_usd}`);
+            return { anomaly: verdict.settle?.(turn) ?? null };
+          },
+        },
+      };
+    }
+    async function spendRun(script: (index: number) => Turn, port: ReturnType<typeof spendPort>) {
+      const h = modelHarness({});
+      const forwarded: number[] = [];
+      const scripted = scriptedBroker((call, index) => {
+        port.log.push(`call ${call.turn}`);
+        forwarded.push(Buffer.byteLength(JSON.stringify(call.messages), "utf8"));
+        return script(index);
+      });
+      await runModelCampaign({
+        campaign: { id: CAMPAIGN, host: HOST, intensity: "safe-active" },
+        queries: "allowed",
+        exclusions: EXCLUSIONS,
+        gate: h.gate,
+        state: h.state,
+        broker: scripted.broker,
+        model: "claude-opus-5-5",
+        spend: port.spend,
+        signal: h.controller.signal,
+      });
+      return { ...h, ...scripted, forwarded };
+    }
+
+    it("each turn is reserved, for exactly the bytes forwarded, before the broker is asked, and settled after", async () => {
+      const port = spendPort();
+      const r = await spendRun(
+        (index) => [request({ method: "GET", seed: "/" }), request({ method: "GET", path: "/a" }), DONE][index] as Turn,
+        port,
+      );
+      expect(r.ends).toEqual(["agent_done"]);
+      expect(port.log).toEqual([
+        "reserve 1",
+        "call 1",
+        "settle 1 answered 122500",
+        "reserve 2",
+        "call 2",
+        "settle 2 answered 122500",
+        "reserve 3",
+        "call 3",
+        "settle 3 answered 122500",
+      ]);
+      // The bound is priced on what the HOST forwards, byte for byte — and that grows with the conversation.
+      expect(port.bytes).toEqual(r.forwarded);
+      expect(port.bytes[2] as number).toBeGreaterThan(port.bytes[0] as number);
+    });
+
+    it("at a cap the call is not made: the Campaign ends with that cap's reason and keeps what it found", async () => {
+      for (const end of ["spend_cap_campaign", "spend_cap_month", "operator_kill"] as const) {
+        const port = spendPort({ reserve: (turn) => (turn === 3 ? { ok: false, end } : null) });
+        const r = await spendRun(
+          (index) =>
+            [
+              request({ method: "GET", seed: "/" }),
+              { content: [use("report_finding", { class: "human_look", seq: 1 })] },
+              DONE,
+            ][index] as Turn,
+          port,
+        );
+        expect(r.ends).toEqual([end]);
+        expect(r.calls).toHaveLength(2);
+        expect(port.log.filter((line) => line.startsWith("call"))).toEqual(["call 1", "call 2"]);
+        expect(port.log.at(-1)).toBe("reserve 3");
+        expect(r.state.findings).toBe(1);
+      }
+      // A Campaign that had ended when the ledger was asked: no call, and its own end stands.
+      const port = spendPort({ reserve: () => ({ ok: false, end: null }) });
+      const r = await spendRun(() => DONE, port);
+      expect(r.calls).toHaveLength(0);
+      expect(r.ends).toEqual([]);
+    });
+
+    it("an answer that breaks the spend rules ends the Campaign as spend_anomaly, and nothing of it is acted on", async () => {
+      const port = spendPort({ settle: (turn) => (turn === 2 ? "over_bound" : null) });
+      const r = await spendRun(
+        (index) =>
+          [request({ method: "GET", seed: "/" }), request({ method: "GET", path: "/never" }), DONE][index] as Turn,
+        port,
+      );
+      expect(r.ends).toEqual(["spend_anomaly"]);
+      expect(r.sent.map((send) => send.target)).toEqual(["/"]);
+      expect(r.calls).toHaveLength(2);
+    });
+
+    it("a call that fails is settled as failed before the Campaign ends", async () => {
+      const port = spendPort();
+      const r = await spendRun(
+        (index) => (index === 0 ? request({ method: "GET", seed: "/" }) : { ok: false, error: "timeout" }),
+        port,
+      );
+      expect(r.ends).toEqual(["model_error"]);
+      expect(port.log).toEqual([
+        "reserve 1",
+        "call 1",
+        "settle 1 answered 122500",
+        "reserve 2",
+        "call 2",
+        "settle 2 failed 122500",
+      ]);
+      // The broker's own ceiling refused, before sending: its own end reason, not a cap of the ledger's (M2).
+      const ceiling = spendPort();
+      const c = await spendRun(() => ({ ok: false, error: "ceiling" }), ceiling);
+      expect(c.ends).toEqual(["broker_ceiling"]);
+      // A tripped broker: no model call for anyone.
+      const tripped = await spendRun(() => ({ ok: false, error: "tripped" }), spendPort());
+      expect(tripped.ends).toEqual(["model_unavailable"]);
+      expect(ceiling.log.at(-1)).toBe("settle 1 failed 122500");
+    });
+
+    it("step C review: a stop that arrives while the ledger is asked sends nothing — the reservation was made, the call is not", async () => {
+      const h = modelHarness({});
+      const log: string[] = [];
+      const scripted = scriptedBroker((call) => {
+        log.push(`call ${call.turn}`);
+        return DONE;
+      });
+      await runModelCampaign({
+        campaign: { id: CAMPAIGN, host: HOST, intensity: "safe-active" },
+        queries: "allowed",
+        exclusions: EXCLUSIONS,
+        gate: h.gate,
+        state: h.state,
+        broker: scripted.broker,
+        model: "claude-opus-5-5",
+        spend: {
+          async reserve(turn) {
+            log.push(`reserve ${turn}`);
+            // The owner's stop lands exactly here: after the ledger admitted the call, before the broker is asked.
+            h.gate.end("owner_stop");
+            return { ok: true, bound: BOUND };
+          },
+          async settle(turn) {
+            log.push(`settle ${turn}`);
+            return { anomaly: null };
+          },
+        },
+        signal: h.controller.signal,
+      }).catch(() => {});
+      expect(log).toEqual(["reserve 1"]);
+      expect(scripted.calls).toHaveLength(0);
+      expect(h.ends).toEqual(["owner_stop"]);
+    });
+
+    it("step C review (H1): the conversation is the host's — the first message, each answer as the broker returned it, each result under the model's tool-use id", async () => {
+      const first = { type: "tool_use", id: "toolu_first", name: "request", input: { method: "GET", seed: "/" } };
+      const second = { type: "tool_use", id: "toolu_second", name: "request", input: { method: "POST", path: "/x" } };
+      const port = spendPort();
+      const r = await spendRun(
+        (index) =>
+          [
+            { content: [{ type: "thinking", thinking: "", signature: "sig-1" }, first] },
+            { content: [{ type: "text", text: "nothing to call" }] },
+            { content: [second] },
+            DONE,
+          ][index] as Turn,
+        port,
+      );
+      expect(r.ends).toEqual(["agent_done"]);
+      const messages = r.calls[3]?.messages as { role: string; content: unknown }[];
+      expect(messages.map((entry) => entry.role)).toEqual([
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+        "user",
+      ]);
+      // The first message is the host's own.
+      expect(messages[0]).toEqual(r.calls[0]?.messages[0]);
+      expect(typeof messages[0]?.content).toBe("string");
+      // Each answer: the opaque string the broker returned, byte for byte — never parsed here.
+      expect(messages[1]?.content).toBe(
+        JSON.stringify([{ type: "thinking", thinking: "", signature: "sig-1" }, first]),
+      );
+      expect(messages[3]?.content).toBe(JSON.stringify([{ type: "text", text: "nothing to call" }]));
+      // A result under the model's id; a turn without a call answered in plain text; a refusal marked as an error.
+      expect(messages[2]).toEqual({
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "toolu_first", content: expect.stringContaining("request 1") }],
+      });
+      expect(messages[4]).toEqual({ role: "user", content: "Refused: no_tool_call. Nothing was sent." });
+      expect(messages[6]).toEqual({
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_second",
+            content: "Refused: method_not_allowed. Nothing was sent.",
+            is_error: true,
+          },
+        ],
+      });
+      // Every entry has exactly a role and a content; every user block exactly the members of a tool result.
+      for (const entry of messages) {
+        expect(Object.keys(entry).sort()).toEqual(["content", "role"]);
+        if (Array.isArray(entry.content)) {
+          expect(entry.content).toHaveLength(1);
+          expect(
+            Object.keys(entry.content[0] as object).every((key) =>
+              ["type", "tool_use_id", "content", "is_error"].includes(key),
+            ),
+          ).toBe(true);
+        }
+      }
+      // Each turn's conversation extends the one before: nothing earlier changes.
+      expect(r.calls[2]?.messages).toEqual(messages.slice(0, 5));
+    });
+
+    it("the model is told nothing about money: not the caps, not what is left, not what a call cost", async () => {
+      const port = spendPort({ reserve: (turn) => (turn === 4 ? { ok: false, end: "spend_cap_campaign" } : null) });
+      const r = await spendRun(
+        (index) =>
+          [
+            request({ method: "GET", seed: "/" }),
+            request({ method: "GET", path: "/a" }),
+            request({ method: "GET", path: "/b" }),
+            DONE,
+          ][index] as Turn,
+        port,
+      );
+      const told = JSON.stringify(r.calls.map((call) => call.messages)) + MODEL_SYSTEM_PROMPT;
+      expect(told).not.toMatch(/usd|dollar|\bcap\b|spend|cost|price|122500|micro/i);
+    });
+  });
+
   describe("the provider's and the broker's answers", () => {
     it("a refusal ends the Campaign as model_refusal; its content is not passed on", async () => {
       const r = await run(() => ({ content: [use("request", { method: "GET", seed: "/" })], stop: "refusal" }));
@@ -628,7 +881,8 @@ if (networkDenyWrapper() !== null) {
       ]);
       expect((await run(() => ({ ok: false, error: "provider_error" }))).ends).toEqual(["model_error"]);
       expect((await run(() => ({ ok: false, error: "timeout" }))).ends).toEqual(["model_error"]);
-      expect((await run(() => ({ ok: false, error: "ceiling" }))).ends).toEqual(["model_error"]);
+      // Step C: the broker's own ceiling is the month's budget, counted a second time.
+      expect((await run(() => ({ ok: false, error: "ceiling" }))).ends).toEqual(["broker_ceiling"]);
       expect((await run(() => ({ content: [use("done", {})], stop: "pause_turn" }))).ends).toEqual(["model_error"]);
     });
 

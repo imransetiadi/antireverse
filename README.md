@@ -694,6 +694,8 @@ npm run sdk:record-check -- releases/0.1.0 --online        # the same, then asks
 | `AR_OPS_WEBHOOK_URL`, `AR_OPS_WEBHOOK_SECRET` | API (SLO burn alerts) | none — alerts are logged only |
 | `AR_PROVE_CAMPAIGNS=1` | API | off — Campaigns cannot be created |
 | `AR_PROVE_ENGINE` | API | `stand-in`. `model` selects the model-driven engine, which **cannot be turned on in this version**: the API starts, `GET /v1/ops/prove` says why it is off, and no Campaign can be created. Any other value stops the start |
+| `AR_PROVE_MODEL` | API | none. The model id. It needs an entry in `apps/api/config/model-prices.json` that is at most 90 days old: a price is read from that table or there is none |
+| `AR_PROVE_SPEND_CAMPAIGN_USD_MAX`, `AR_PROVE_SPEND_MONTH_USD_MAX`, `AR_PROVE_SPEND_LIFETIME_USD_MAX` | API | `0` each: nothing is spent. The operator's hard caps on model spending, in dollars (`3`, `3.00`): for one Campaign, for one calendar month (UTC) and for the whole life of the deployment (it never resets), across all Organizations. Each must be above 0, and Campaign ≤ month ≤ lifetime. Recommended for a limit of 50 USD: `3`, `45`, `50`. A value that is not an amount stops the start |
 | `AR_PROVE_MODEL_KEY` | API | none. Read once at start and deleted from the API's environment. It stays visible in the environment of whatever started the API, so start the API directly (see [Pentest Campaigns](#pentest-campaigns)) |
 | `AR_PROBES=1` | API (synthetic probes) | off — SLO-06 is not measured; any value but unset, empty, `0` or `1` stops the start |
 | `AR_GATE_KEY_FILE` | release gate | `~/.config/airverse/gate-key.json` |

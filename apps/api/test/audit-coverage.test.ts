@@ -62,6 +62,11 @@ const EXCLUDED: Readonly<Record<string, string>> = {
   // into the chain of each Organization it affects (campaign-routes.test.ts and the scope-escape suite check them).
   "POST /v1/ops/prove/kill": "operator token: one operator entry per affected Organization, checked elsewhere",
   "POST /v1/ops/prove/enable": "operator token: affects no Organization; recorded with the switch",
+  "POST /v1/ops/prove/model/disable":
+    "operator token: one operator entry per Organization whose model Campaign it ended, checked elsewhere (campaign-spend e2e); the switch itself is recorded with its row and in the log",
+  "POST /v1/ops/prove/model/enable": "operator token: affects no Organization; recorded with the switch and in the log",
+  "POST /v1/ops/prove/model/clear-anomaly":
+    "operator token: affects no Organization; recorded with the switch row (when, why) and in the log",
   "POST /v1/ops/prove/organizations/:id/suspend": "operator token: an operator entry in that Organization's chain",
   "POST /v1/ops/prove/organizations/:id/resume": "operator token: an operator entry in that Organization's chain",
 };

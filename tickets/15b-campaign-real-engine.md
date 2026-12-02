@@ -118,7 +118,7 @@ What each control still guarantees when the model and the engine child are fully
 | No request outside the verified host and the Rules of Engagement | The 15a gate, unchanged: the engine cannot name a host, scheme or port; `authorize` is read from the database twice per request; the address is pinned and asserted; no redirect is followed | 0 requests elsewhere. Second line: the engine child has no network (D-156) |
 | No method beyond the signed intensity | Gate: GET and HEAD only; `passive` also refuses literal paths and every query | 0 other methods, 0 bodies, 0 headers or cookies of the model's choosing |
 | No exfiltration of response data beyond a bound | See [Evidence and the log](#5-evidence-and-the-log) | To the provider: at most 6,000 bytes a tool result, 29 results, 174 KB a Campaign. To the target and the request log: at most 256 model-chosen characters a request. Stored by Findings: at most 2,000 characters selected by the host. Refused rows: 38 bits. Findings: about 125 bits |
-| No spend beyond the cap | Ledger reservation in the API before every call; the broker's own ceiling | Recorded spend never passes either cap. Real spend can differ from recorded spend only by an error in the price table |
+| No spend beyond the cap | Ledger reservation in the API before every call; the broker's own ceiling | Recorded spend never passes a cap (one Campaign, the month, the lifetime of the deployment). Real spend follows recorded spend as far as the price table and the request the HOST builds go; what the ledger does not cover is listed under "Step C review" |
 | Stop within a stated time | The API kills the engine child and aborts the model call | After a committed stop: no new target request after one database read (15a); no new model call; the engine child is gone within 2 s; the model call's socket is closed within 3 s; the Campaign row is ended within 10 s. TC-PRV-008 asks for 60 s |
 
 Not guaranteed, by design: that the model spends its turns well, that it reports truthfully within the judgment classes, or that it ignores a page's advice about which permitted request to make next.
@@ -316,7 +316,7 @@ After the call the reservation is replaced by the reported cost. A call that is 
 
 **At the cap.** The Campaign ends with its reason; its Findings so far are kept and reported; the report says how many turns ran. Alerts go to the operator's log and webhook at 50 %, 80 % and 100 % of the month (OPERATION §11).
 
-**Shown.** Campaign detail: the engine, the model, dollars spent (to the cent) and the cap. `/ops`: month-to-date, both caps, the price table's date, reservations not yet settled, the broker's state, and the model switch.
+**Shown.** Campaign detail: the engine, the model and dollars spent, in whole cents rounded up — and nothing else of the ledger: the caps and the reservations are the operator's (as corrected by the step C review). `/ops`: month-to-date, both caps, the price table's date, reservations not yet settled, the broker's state, and the model switch.
 
 **Operator switch.** `POST /v1/ops/prove/model/disable` (durable, audited, with a reason): no model call starts, running model Campaigns end as `operator_kill`, stand-in Campaigns are untouched. Enabling it again is audited too. The global kill switch of 15a stops model Campaigns as it stops all.
 
@@ -442,15 +442,15 @@ Each is a statement a test can decide. "Hostile child" is a scripted engine chil
 
 **Step C — spend (no key)**
 
-- [ ] With default configuration the broker is not started and no code path can make a model call.
-- [ ] A model id without a price entry, a table older than 90 days, a cap of 0, or a Campaign cap above the month cap: the model engine is off with that reason.
-- [ ] No call reaches the fake provider without a committed reservation that covers its bound; proven by a provider that records arrival against the ledger.
-- [ ] For every usage sequence a property test generates (large, zero, missing, negative, another model id), recorded spend never passes either cap, and anomalies end the Campaign as `spend_anomaly` with the engine off.
-- [ ] A call aborted by a stop, timed out or failed stays charged at its reservation.
-- [ ] The broker refuses beyond its own ceiling when the API is made to ask for more.
-- [ ] A Campaign at a cap ends `spend_cap_campaign` or `spend_cap_month`, keeps its Findings, and the report names the cap.
-- [ ] Month-to-date resets at 00:00 UTC on the first of a month; two Campaigns at once cannot both take the last remainder.
-- [ ] `/ops` shows month-to-date, caps, price date and engine state; the model switch stops calls at once and both directions are audited; alerts fire at 50 %, 80 % and 100 %.
+- [x] With default configuration the broker is not started and no code path can make a model call.
+- [x] A model id without a price entry, a table older than 90 days, a cap of 0, or a Campaign cap above the month cap: the model engine is off with that reason.
+- [x] No call reaches the fake provider without a committed reservation that covers its bound; proven by a provider that records arrival against the ledger.
+- [x] For every usage sequence a property test generates (large, zero, missing, negative, another model id), recorded spend never passes either cap, and anomalies end the Campaign as `spend_anomaly` with the engine off.
+- [x] A call aborted by a stop, timed out or failed stays charged at its reservation.
+- [x] The broker refuses beyond its own ceiling when the API is made to ask for more.
+- [x] A Campaign at a cap ends `spend_cap_campaign` or `spend_cap_month`, keeps its Findings, and the report names the cap.
+- [x] Month-to-date resets at 00:00 UTC on the first of a month; two Campaigns at once cannot both take the last remainder.
+- [x] `/ops` shows month-to-date, caps, price date and engine state; the model switch stops calls at once and both directions are audited; alerts fire at 50 %, 80 % and 100 %. (As built, "audited" means: each Campaign the switch ended gets the operator's entry in its Organization's audit chain; the switch itself, in both directions, is recorded with its row — when and why — and in the log, as the 15a kill switch is. There is no operator audit chain. See Step C as built.)
 
 **Step D — the real model (key; within the owner's limit)**
 
@@ -655,6 +655,113 @@ An independent review of the uncommitted step B found 5 MEDIUM and 7 LOW. All ar
 - `repeated` compares a size bucket of four sizes: two different responses of the same status, media type and bucket count as the same.
 - A control request that passed the authorization read and is then refused inside the gate (the Rules replaced in that instant, a budget) is handled as any refused request of the gate: it can end the Campaign.
 - The Linux wrappers remain untested; on Linux expect `wrapper_unproven` or `no_wrapper`.
+
+## Step C as built (2026-12-02; reviewed once — see "Step C review" below, which corrects this section)
+
+Still no real model, no key, no spend: every test runs against the fake provider on a loopback port. The independent review of step C (plan, task 8) has not run.
+
+**Decisions made while building** (Jev, `jev_decide`)
+
+| # | Decision | Jev |
+|---|---|---|
+| D-180 | A usage report beyond the call's bound is charged at the reservation, not at the claim; the claimed tokens are stored in the row, the row is `anomaly`, the Campaign ends `spend_anomaly`, the engine goes off. Recorded spend therefore never passes a cap | `charge_reservation_record_claim` 0.98, confidence 0.98. A cost and risk matter all the same: reported to the owner |
+| D-181 | The ledger has two parts: per-call rows in a tenant table (`prove_spend`, row-level security, deleted with their Campaign) and one operator row per calendar month (`prove_spend_months`) that holds the charged total. The month's figure does not fall when a tenant is deleted, and no deleted tenant's identifier is kept | `tenant_rows_plus_operator_month_row` 0.80, confidence 0.76 |
+| D-182 | The broker's own ceiling counts since the broker started, as the ticket says — not per calendar month. Once it has sent calls worth the month's cap in all, it refuses until the API is restarted; the Campaign ends `spend_cap_month`, and a log line says that the broker, not the ledger, refused | `since_start_as_ticket` 1.00. Reported to the owner: a long-running service would need a restart about once per month's cap of spending |
+
+Also decided here, without alternatives worth a call: an answer that carries no usage report, or a report that is not four non-negative integers, is an anomaly (the provider's contract is broken), not merely an unreported call; a report's absent cache fields count as 0; a price entry dated more than a day in the future is treated as stale; with every variable set the off reason is `evaluation_only` (it replaces step A's `spend_controls_not_built`).
+
+**What was built**
+
+- **Price table**: `apps/api/config/model-prices.json` (integers of micro-dollars per million tokens, an as-of date and a source per model; the two entries are the figures of §7) and its loader (`apps/api/src/campaign/prices.ts`). The exact model id or no price; an entry older than 90 days prices nothing; a file that is not a price table stops the start.
+- **Money** (`packages/protocol/src/campaign-spend.ts`): integer micro-dollars everywhere, no float in any sum; a cap is read from text digit by digit; every rounding is up. `reserveModelCall`: (16,000 + the bytes of the messages the host forwards) tokens at the dearest input rate of the entry, plus all 2,000 `max_tokens` at the output rate. `judgeModelUsage`: the cost of a report inside that bound (never above the reservation: a property test), or an anomaly.
+- **Ledger** (migration `0047_campaign_spend.sql`, `apps/api/src/stores/spend.ts`, `apps/api/src/campaign/spend.ts`): the request role reads `prove_spend` under row-level security and writes it only through two `SECURITY DEFINER` functions. `prove_spend_reserve` runs under the lock of the 15a switch row: it reads the kill switch, the model switch, the Organization's suspension, a stop request and a pending deletion, checks both caps, writes the row and the month in one statement. A row changes once (`settled`, `unreported`, `anomaly`); a trigger closes what is still `reserved` when its Campaign ends, however it ends.
+- **The host** (`model-host.ts`): reserve, then call, then settle, in that order, for every turn; at a cap or a switch nothing is sent. The model is told nothing of money.
+- **The broker's own ceiling**: priced in the broker from the same entry, by the same arithmetic (a test compares the two to the micro-dollar).
+- **The model engine's start**: one off reason per missing control — `price_missing`, `price_stale`, `spend_cap_unset`, `spend_cap_order` — and `evaluation_only` when everything is set: **no environment turns the engine on in this version**. A cap that is not an amount stops the start, naming the variable.
+- **Operator**: `GET /v1/ops/prove` carries `model_spend` (month, charged, reserved for calls in flight, both caps, the price date, the alert level, the switch, the month by Organization); `POST /v1/ops/prove/model/disable` and `…/enable`; alerts at 50, 80 and 100 per cent in the log and at the operator webhook (signed, three attempts); the Console's `/ops` shows all of it with the switch and its required reason.
+- **Tenant**: a Campaign's report carries what its calls cost in whole cents, and says when a cap ended it — without the cap's amount (step C review).
+
+**The charge of every way a call can come back**
+
+| What came back | Row | Charged | Campaign |
+|---|---|---|---|
+| A usage report of four integers inside the bound | `settled` | its cost, rounded up | goes on |
+| No answer: aborted by a stop, timeout, provider error after the request was sent, broker crash in the middle of the call | `unreported` | the reservation | ends with its own reason |
+| Refused by the broker before sending: its ceiling, a trip, a transcript that is not one (step C review) | `released` | nothing | `broker_ceiling` (engine off) or `model_unavailable` |
+| An answer without a usage report, or with one that is truncated or not numbers | `anomaly` (`missing`, `malformed`) | the reservation | `spend_anomaly`, engine off |
+| A usage report beyond the bound | `anomaly` (`over_bound`), the claim stored | the reservation | `spend_anomaly`, engine off |
+| A served model that is not listed for the configured one | `anomaly` (`served_model`) | the reservation | `spend_anomaly`, engine off |
+| Nothing, because the Campaign ended or the API restarted while the call was open | `unreported` (by the trigger) | the reservation | as it ended |
+| A stop between the reservation and the call | `unreported` (by the trigger) | the reservation, although nothing was sent | as it ended |
+
+**The overshoot bound.** A reservation is admitted only if (charged so far + reservation) is at most the Campaign's cap and at most the month's cap, under one lock; a row is never charged more than its reservation (a CHECK and the settle function). So **recorded spend passes neither cap by anything: the overshoot is 0 micro-dollars**, for every sequence of answers. This is asserted after every step of a seeded property test over two Campaigns of two Organizations, and end to end with a child that hands over the most the host accepts and a provider that bills every call at its worst case. What is NOT bounded by this ledger: what the provider really bills when it reports more than the bound (the anomaly: one call, then the engine is off) and anything spent with the key outside this service.
+
+**The worked estimate, re-done with the as-built bounds** (`claude-opus-5-5`; prices of §7)
+
+- The reservation of a call that forwards b bytes of messages: (16,000 + b) × 5.00 ÷ 1,000,000 + 2,000 × 20.00 ÷ 1,000,000 USD = 0.12 USD + 5 USD per megabyte of conversation. An empty conversation reserves 0.12 USD; the most a child may hand over in one turn (1,048,576 bytes) would reserve 5.36 USD, above the cap of 3 USD: it is never sent. Under a cap of 3 USD a single call can forward at most 576,000 bytes.
+- The bound counts a byte as a token; English text has about four bytes a token. So the reservation of a late turn is about four times what the turn can cost, and **a Campaign ends when what it has spent plus the next reservation would pass the cap — before the spending itself reaches it.**
+- *Typical, caching working* (the assumptions of §7; 4 bytes a token): all 40 turns fit; 1.08 USD is charged; the last turn reserves about 1.6 USD and settles at a few cents.
+- *Typical, caching not working*: the Campaign ends `spend_cap_campaign` after 22 turns, with 2.20 USD charged; the 23rd call would have reserved 0.96 USD.
+- *Every call billed at its reservation* (a provider that bills the worst case), the conversation growing by 14,000 bytes a turn from a first message of 400 bytes: 8 turns, 2.94 USD charged; the 9th call would have reserved 0.68 USD. (An earlier version of this line said 7 turns and 2.47 USD: it assumed a first message of 4,600 bytes, which only a long exclusion list gives.)
+- *A hostile engine child* can no longer make a turn dearer: since the review the conversation is the host's, and the child hands over nothing (H1). The case "a hostile child that pads every turn" does not exist any more.
+- The month: 45 USD is at most 15 Campaigns at their cap, or about 41 typical ones with caching.
+
+**Limits**
+
+- No environment turns the model engine on (`evaluation_only`). Step D's harness is the only place the real model runs.
+- The broker's ceiling counts since the API started (D-182). A service that has spent the month's cap in all — over any number of months — makes no model call until it is restarted.
+- After a spending anomaly the engine is off until the API is restarted. That is deliberate: someone should look at the ledger first.
+- The caps are the operator's. There is no cap per Organization: one tenant can use the whole month. The operator sees the month by Organization.
+- The lock that serialises reservations is a row lock of PostgreSQL. The tests run on PGlite, which has one connection: two reservations "at once" are serialised by it in any case, so the lock itself is not exercised by a test.
+- The month-to-date figure lives in the database only; the ledger keeps nothing in memory. A restart was tested as the database's own interruption of running Campaigns (their reservations stay charged), not by restarting a process.
+- The model switch in both directions is recorded with the switch row (when, why) and in the log. There is no operator audit chain; only a Campaign the switch ended gets an audit entry, in its Organization's chain.
+- A stop between a reservation and its call charges the reservation although nothing was sent.
+- The alert webhook is tried three times and then given up; the alert stays in the log.
+- The price table's figures are those of §7 (read 2026-12-01 from a reference cached 2026-11-03). They were not checked against the provider's live price page: step D must do that before the first paid call.
+
+## Step C review (2026-12-02)
+
+An independent review of the uncommitted step C: recorded spend held every attack and no call reached the provider without a reservation — but REAL spend could pass the caps with a hostile engine child (1 HIGH), with 2 MEDIUM and 10 LOW. All are fixed here or stated; nothing was committed; no key, no provider, no spend.
+
+**Decisions** (Jev, `jev_decide`)
+
+| # | Decision | Jev |
+|---|---|---|
+| D-183 | The HOST owns the conversation. The engine child sends no content at all: it asks for a turn and names the one tool call with the model's tool-use id. The broker builds the request from the host's closed transcript | `host_owned_transcript` 1.00. Rejected: a validated child transcript (a deep validator that must follow the provider's block types) |
+| D-184 | The three caps, the anomaly trip and the announced alert levels live in the owner-only switch row; the caps are written by the database owner at the API's start; the reserve function takes no cap; the request role cannot read the ledger's tables. Settling and the switches stay callable by the request role | `caps_trip_owner_only` 0.90, confidence 0.88. Rejected: pricing in SQL (money arithmetic twice) |
+
+**HIGH and MEDIUM**
+
+| # | Finding | State | What changed |
+|---|---|---|---|
+| H1 | The child's messages went to the provider structurally unchecked (a text block with a one-hour `cache_control`, a document and an image by URL arrived verbatim); the "dearest rate" was not the dearest | Closed for everything a child can do. Narrowed, not closed, for what only the provider decides (below) | (a) D-183: the child's `turn` message is `{ t: "turn" }` and nothing else (a strict schema: any other member ends the run); the host keeps the first message, every provider answer as the opaque string the broker returned, and every tool result it built; the broker assembles the request and refuses any entry that is not exactly one of three shapes. Every parameter of the request is the broker's constant. (b) Cache control is set by the broker only, with the default five-minute lifetime, which is what `cache_write` prices; the reservation takes the maximum over `MODEL_INPUT_RATES`, and a test fails when the price schema gains a member that is in neither rate list. (c) The broker passes on the one-hour part of a cache write and the names of usage fields without a priced class (`server_tool_use`, a service tier other than standard, a field it does not know); either is an anomaly (`unpriced`). (d) 22 forbidden turn messages and 6 forbidden tool messages — blocks, fields, top-level parameters, nested, a look-alike key, `__proto__` — are each refused before any model call; end to end the provider asserts that it never received one |
+| M1 | `spend_anomaly` did not stop a Campaign that was already running | Closed, with one part untested | An anomaly now: trips the engine (off), tells the broker — which cuts what it has in flight and refuses every later call (`tripped`) —, aborts every other running model Campaign (`model_unavailable`), and writes the trip to the database, where the reserve function reads it under its lock: nothing is reserved again, in this process or the next, until an operator clears it (`POST /v1/ops/prove/model/clear-anomaly`, with a reason) and the API is restarted. The runner also hands a Campaign the broker only through the engine's current state. **Untested:** the abort of ANOTHER Campaign running at the same moment (the test harness has one target host, and Campaigns against one address run one at a time); the three things that stop its next call — the database trip, the broker's refusal, the engine's state — are each tested |
+| M2 | The broker's ceiling ended a Campaign as `spend_cap_month`, charged a call that was never sent, and left the engine on | Closed | A new end reason, `broker_ceiling`, with true words for the tenant ("the service refused further calls to the AI model until its operator restarts it"); the engine goes off with reason `broker_ceiling` until the API is restarted, so no further Campaign is admitted only to fail; a call the broker refused BEFORE sending (`ceiling`, `tripped`, `malformed_request` — the broker answers these without building a request) is `released`: charged nothing. Every other failure may have reached the provider and stays charged at its reservation |
+
+**Before the first paid call**
+
+- **A lifetime cap for the deployment**: `AR_PROVE_SPEND_LIFETIME_USD_MAX`, default 0 (engine off, `spend_cap_unset`), enforced in the same reservation transaction as the other two, never reset, shown on `/ops`. Order: Campaign ≤ month ≤ lifetime. End reason `spend_cap_lifetime`. **Recommended settings for the owner's limit of 50 USD: 3 / 45 / 50.** A new control for the owner to know of.
+- A rate of 0 is not a price (the schema requires every rate above 0), and a reservation of 0 is never admitted (the function and a CHECK).
+- A model id that appears twice in the price file stops the start.
+- The price's age is checked again at every Campaign's start.
+- The configured model id is always an accepted served id, beside those its entry lists.
+- **Step D (not built):** the evaluation command must take its own maximum on the command line AND run inside all three caps; it must check the price table against the provider's current price page before the first paid call.
+
+**LOW**
+
+- **The database trusts the request role less** (D-184): caps out of its reach, the ledger's tables unreadable to it. Still true: it may call settle with any charge from 0 to the reservation, set or clear the switches, and set the tenant of its own transaction. **This protects against accidents and a wrong call site, not against SQL injected into the API.**
+- **Tenant view**: whole cents of its own Campaign, rounded up, through one function; no micro-dollars, tokens, reservations or caps. `prove_spend` is the operator's table now (`org_id`): not in the export, unreadable by the request role, deleted with its Campaign.
+- A reserved row deleted with its Campaign no longer leaves the month's "in flight" figure stuck.
+- The reserve function locks the Campaign's row: an end cannot commit between the check and the row.
+- The guard "stopped while the ledger was asked" has a test that fails without it.
+- **Alerts** are judged on what is charged, reservations included (they can fire before the money is spent, never after); a level that was reached and not announced — a crash in between — is announced at the next start.
+- The ticket's arithmetic is corrected above.
+
+**The overshoot bounds, separately**
+
+- **Recorded spend: 0 micro-dollars over any of the three caps**, for every sequence of answers (unchanged; now with the lifetime cap, and with the caps held by the database).
+- **Real spend** equals recorded spend when all of this holds: (1) the price table's four rates are what the provider charges for this model, for a five-minute cache write, in the standard tier; (2) the provider bills no more tokens than it reports; (3) a token covers at least one byte of the request the broker sends, and the system prompt, the three tools and the provider's own framing of them fit the allowance of 16,000 tokens (the first two are measured: under half of it); (4) a call that was cut — a stop, a timeout — is billed at most its reservation. Where the provider REPORTS a class the table does not price, the Campaign ends and the engine goes off: the overshoot is then that one call's unpriced part. What a provider bills and does not report, this ledger cannot see: the provider-side limit of the key (O-4) is the control for that.
+- **Not covered, and not verified here** (no reference was read for this; step D must check before the first paid call): price multipliers that are not in the table — a long-context rate above some input size, regional or data-residency pricing, batch or priority tiers. The host's fixed request asks for none of them, and a tier other than standard in a usage report is an anomaly; whether the provider can apply a long-context rate without being asked was not checked. The reviewer's figure for a one-hour cache write (twice the input rate) was not verified either; it no longer matters for what a child can do, since no one-hour write can be asked for.
 
 ## Verified on this machine
 

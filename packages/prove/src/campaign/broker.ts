@@ -10,7 +10,14 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { BrokerResultSchema, CAMPAIGN_MODEL_LIMITS, MODEL_ENGINE_VARIABLES, MODEL_TOOLS } from "@antireverse/protocol";
+import {
+  BrokerResultSchema,
+  CAMPAIGN_MODEL_LIMITS,
+  MODEL_ENGINE_VARIABLES,
+  MODEL_TOOLS,
+  type ModelPrice,
+  SPEND_LIMITS,
+} from "@antireverse/protocol";
 
 const BROKER_SCRIPT = fileURLToPath(new URL("./broker-child.mjs", import.meta.url));
 const GUARD_URL = new URL("./no-inspector.mjs", import.meta.url).href;
@@ -27,15 +34,31 @@ export interface BrokerConfig {
   effort: "low" | "medium" | "high";
   /** The system prompt, frozen per release. */
   system: string;
-  /** The broker's own ceiling: calls it sends before it refuses (a counter in step A; priced in step C). */
+  /** Calls it sends before it refuses, whatever they cost. */
   callsMax: number;
+  /**
+   * The broker's own ceiling in money (step C): it prices every call it sends — the bound first, the reported cost
+   * after, as the ledger does, from the same price entry — and refuses the call whose bound could pass
+   * `microUsdMax` since it started. A bug in the ledger therefore cannot pass the month's cap within one run.
+   */
+  ceiling: { microUsdMax: number; price: Pick<ModelPrice, "input" | "output" | "cache_read" | "cache_write"> };
 }
+
+/**
+ * One entry of the conversation, as the HOST holds it (step C review, H1) — a closed shape: the first message or a
+ * refusal as plain text; a provider answer as the opaque string the broker itself returned; or the host's result of
+ * the one tool call, under the model's tool-use id. Nothing else can be said to the provider.
+ */
+export type BrokerMessage =
+  | { role: "user"; content: string }
+  | { role: "assistant"; content: string }
+  | { role: "user"; content: [{ type: "tool_result"; tool_use_id: string; content: string; is_error?: true }] };
 
 export interface BrokerCall {
   campaign: string;
   turn: number;
-  /** The conversation, as the engine child handed it over. */
-  messages: unknown[];
+  /** The conversation, as the host holds it. The broker builds the request from it. */
+  messages: BrokerMessage[];
 }
 
 export type BrokerAnswer =
@@ -52,7 +75,8 @@ export type BrokerAnswer =
     }
   | {
       ok: false;
-      error: "aborted" | "timeout" | "provider_error" | "ceiling" | "malformed_request" | "unavailable";
+      /** `ceiling`, `tripped`, `malformed_request`: refused by the broker before sending — nothing went out. */
+      error: "aborted" | "timeout" | "provider_error" | "ceiling" | "tripped" | "malformed_request" | "unavailable";
     };
 
 export interface Broker {
@@ -60,6 +84,8 @@ export interface Broker {
   state(): "running" | "exited";
   /** One model call. Aborting `signal` closes the call's socket; never rejects. */
   call(request: BrokerCall, signal?: AbortSignal): Promise<BrokerAnswer>;
+  /** A spend anomaly (step C review, M1): the broker sends nothing more until it is started again. */
+  trip(): void;
   /** Told once, when the broker is gone. */
   onExit(listener: () => void): void;
   /** Resolves once the process is gone. */
@@ -225,6 +251,14 @@ export function startBroker(options: StartBrokerOptions): Broker {
       effort: options.config.effort,
       system: options.config.system,
       callsMax: options.config.callsMax,
+      ceiling: {
+        microUsdMax: options.config.ceiling.microUsdMax,
+        allowanceTokens: SPEND_LIMITS.systemAllowanceTokens,
+        input: options.config.ceiling.price.input,
+        output: options.config.ceiling.price.output,
+        cache_read: options.config.ceiling.price.cache_read,
+        cache_write: options.config.ceiling.price.cache_write,
+      },
       maxTokens: CAMPAIGN_MODEL_LIMITS.maxTokens,
       tools: MODEL_TOOLS,
       ...(options.testing === undefined ? {} : { testing: options.testing }),
@@ -234,6 +268,9 @@ export function startBroker(options: StartBrokerOptions): Broker {
   return {
     pid: child.pid,
     state: () => (running ? "running" : "exited"),
+    trip() {
+      write({ t: "trip" });
+    },
     call(request, signal) {
       if (!running) return Promise.resolve({ ok: false, error: "unavailable" });
       if (signal?.aborted) return Promise.resolve({ ok: false, error: "aborted" });

@@ -1,5 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
-import { ID_PATTERNS, ProveOperatorRequestSchema, type ProveOperatorState } from "@antireverse/protocol";
+import { ID_PATTERNS, ProveOperatorRequestSchema, type ProveOperatorState, spendMonth } from "@antireverse/protocol";
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { audit, operatorActor } from "../audit.ts";
@@ -11,6 +11,7 @@ import type { Logger } from "../log.ts";
 import { problem } from "../problem.ts";
 import type { SloService } from "../slo/service.ts";
 import { operatorState, setKillSwitch, setSuspension } from "../stores/campaigns.ts";
+import { setModelSwitch, setModelTrip, spendOperatorState } from "../stores/spend.ts";
 import { validateJson } from "../validate.ts";
 
 // Slice 18d: the operator routes. `GET /v1/ops/slo` (JSON, `SloReportSchema`) and `GET /metrics` (Prometheus text) take
@@ -24,6 +25,10 @@ import { validateJson } from "../validate.ts";
 //   (the request in flight is cut, the engine terminated) and none can be created or started until re-enabled.
 // - `POST /v1/ops/prove/enable`: lifts the kill switch. Nothing that was stopped runs again.
 // - `POST /v1/ops/prove/organizations/:id/suspend` and `…/resume`: the same for one Organization.
+// - `POST /v1/ops/prove/model/disable` and `…/model/enable` (slice 15b, step C): the model switch. Durable. While it
+//   is set no model call is reserved, so none starts; every running model Campaign is cut at once and ends as
+//   `operator_kill`; stand-in Campaigns are untouched. Both directions are recorded with the switch (when, why) and
+//   in the log; a Campaign it ended gets the operator's entry in its Organization's audit chain.
 // Each takes `{ reason }`. A kill or a suspension writes one operator entry into the audit chain of each Organization
 // it affects; lifting the global switch affects no Organization and is recorded with the switch and in the log.
 
@@ -56,7 +61,32 @@ export function opsRoutes(deps: {
   if (prove !== undefined) {
     const { db, campaigns } = prove;
     const now = prove.now ?? (() => new Date());
+    const modelSpend = async (): Promise<Pick<ProveOperatorState, "model_spend">> => {
+      const engine = campaigns.model ?? NO_MODEL_ENGINE;
+      // Shown where the service selected the model engine — whatever else is missing.
+      if (!engine.state().selected) return {};
+      const month = spendMonth(now());
+      const [spend, config] = [await db.tx("none", (q) => spendOperatorState(q, month)), engine.spend()];
+      return {
+        model_spend: {
+          // The caps as the database holds them: what the ledger enforces.
+          lifetime_micro_usd: spend.lifetimeMicro,
+          lifetime_cap_micro_usd: spend.lifetimeCapMicro,
+          month,
+          month_micro_usd: spend.monthMicro,
+          unsettled_micro_usd: spend.unsettledMicro,
+          month_cap_micro_usd: spend.monthCapMicro,
+          campaign_cap_micro_usd: spend.campaignCapMicro,
+          price_as_of: config.price?.as_of ?? null,
+          alert_level: spend.alertLevel,
+          model_disabled: spend.modelDisabled,
+          model_disabled_at: spend.modelDisabledAt,
+          organizations: spend.organizations,
+        },
+      };
+    };
     const state = async (stopped: number): Promise<ProveOperatorState> => ({
+      ...(await modelSpend()),
       enabled: campaigns.enabled,
       ...(await db.tx("none", (q) => operatorState(q))),
       active: await campaigns.activeCount(),
@@ -90,6 +120,36 @@ export function opsRoutes(deps: {
       await db.tx("none", (q) => setKillSwitch(q, false, now(), reason));
       prove.logger?.warn("campaigns re-enabled by the operator");
       campaigns.wake();
+      return c.json(await state(0));
+    });
+
+    routes.post("/v1/ops/prove/model/disable", proveGuard, body, async (c) => {
+      const { reason } = c.req.valid("json");
+      // The durable switch first: from here on the ledger reserves nothing, so no model call starts.
+      await db.tx("none", (q) => setModelSwitch(q, true, now(), reason));
+      campaigns.model?.setDisabled(true);
+      const stopped = (await campaigns.stopModel?.({ requestId: randomUUID(), operatorReason: reason })) ?? 0;
+      prove.logger?.warn(`campaign model spending disabled by the operator stopped=${stopped}`);
+      return c.json(await state(stopped));
+    });
+
+    routes.post("/v1/ops/prove/model/enable", proveGuard, body, async (c) => {
+      const { reason } = c.req.valid("json");
+      await db.tx("none", (q) => setModelSwitch(q, false, now(), reason));
+      campaigns.model?.setDisabled(false);
+      prove.logger?.warn("campaign model spending enabled by the operator");
+      campaigns.wake();
+      return c.json(await state(0));
+    });
+
+    // The anomaly trip is cleared deliberately, with a reason. The engine of THIS process stays off (its broker
+    // refuses for good): the API is restarted afterwards, and starts with the engine on only if the trip is clear.
+    routes.post("/v1/ops/prove/model/clear-anomaly", proveGuard, body, async (c) => {
+      const { reason } = c.req.valid("json");
+      await db.tx("none", (q) => setModelTrip(q, false, now(), reason));
+      prove.logger?.warn(
+        "campaign model spend anomaly cleared by the operator: restart the API to run the model engine",
+      );
       return c.json(await state(0));
     });
 

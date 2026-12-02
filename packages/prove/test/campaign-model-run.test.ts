@@ -49,13 +49,12 @@ describe("runModelEngine never starts a child without network denial", () => {
 // skipped test; a host without a wrapper is the case above).
 if (networkDenyWrapper() !== null) {
   describe("the relay", () => {
-    it("holds the conversation append-only: one tool call a turn, its result under the model's tool-use id", async () => {
-      const turns: unknown[][] = [];
+    it("step C review (H1): holds no conversation — it asks for a turn with nothing, and names the one tool call with the model's tool-use id", async () => {
+      const asked: unknown[][] = [];
       const calls: unknown[] = [];
-      const thinking = { type: "thinking", thinking: "", signature: "sig-1" };
       const script = [
         blocks(
-          thinking,
+          { type: "thinking", thinking: "", signature: "sig-1" },
           { type: "text", text: "looking" },
           toolUse("request", { method: "GET", seed: "/" }, "toolu_a"),
         ),
@@ -64,10 +63,10 @@ if (networkDenyWrapper() !== null) {
       ];
       await runModelEngine({
         first: "Host: target.example.",
-        async turn(messages, bytes) {
-          expect(bytes).toBe(Buffer.byteLength(JSON.stringify(messages)));
-          turns.push(structuredClone(messages));
-          return script[turns.length - 1] ?? { end: true };
+        async turn(...given: unknown[]) {
+          // Nothing of a conversation comes from the child: the host owns it.
+          asked.push(given);
+          return script[asked.length - 1] ?? { end: true };
         },
         async tool(call) {
           calls.push(call);
@@ -78,41 +77,12 @@ if (networkDenyWrapper() !== null) {
         },
         ...noop,
       });
+      expect(asked).toEqual([[], [], []]);
       expect(calls).toEqual([
-        { name: "request", input: { method: "GET", seed: "/" } },
+        { name: "request", input: { method: "GET", seed: "/" }, id: "toolu_a" },
         null,
-        { name: "done", input: {} },
+        { name: "done", input: {}, id: "toolu_b" },
       ]);
-      expect(turns[0]).toEqual([{ role: "user", content: "Host: target.example." }]);
-      expect(turns[2]).toEqual([
-        { role: "user", content: "Host: target.example." },
-        // The assistant's content as it came, thinking block unchanged.
-        { role: "assistant", content: JSON.parse(script[0]?.content as string) },
-        { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_a", content: "request 2: status 200" }] },
-        { role: "assistant", content: [{ type: "text", text: "nothing to call" }] },
-        { role: "user", content: "Refused (no_tool_call)." },
-      ]);
-      // Each turn's conversation extends the one before: nothing earlier is changed.
-      expect(turns[1]).toEqual(turns[2]?.slice(0, 3));
-    });
-
-    it("an error result is marked as one", async () => {
-      const turns: unknown[][] = [];
-      await runModelEngine({
-        first: "x",
-        async turn(messages) {
-          turns.push(structuredClone(messages));
-          return turns.length === 1 ? blocks(toolUse("request", { method: "POST" }, "toolu_x")) : { end: true };
-        },
-        tool: async () => ({ text: "Refused (method_not_allowed).", error: true }),
-        ...noop,
-      });
-      expect(turns[1]?.[2]).toEqual({
-        role: "user",
-        content: [
-          { type: "tool_result", tool_use_id: "toolu_x", content: "Refused (method_not_allowed).", is_error: true },
-        ],
-      });
     });
 
     it("two calls in one turn, and content that cannot be parsed, are told to the host as misuse; no call is relayed", async () => {
@@ -177,6 +147,9 @@ if (networkDenyWrapper() !== null) {
     });
   });
 
+  /** How many forbidden messages the fixture knows (hostile-child.mjs keeps the lists). */
+  const FORBIDDEN_TURNS = 22;
+  const FORBIDDEN_TOOLS = 6;
   describe("a hostile engine child of a model Campaign", () => {
     const hostile = async (act: string, idleMs = 10_000) => {
       let turns = 0;
@@ -213,8 +186,29 @@ if (networkDenyWrapper() !== null) {
       // It tried to name another model: nothing of a message but its schema's members is accepted.
       expect(await hostile("hostile:extra-member")).toEqual({ turns: 0, tools: 0 });
     });
-    it("is killed for a conversation over its bound, before any model call", async () => {
+    it("step C review (H1): is killed for a turn that carries a conversation of its own, whatever its size", async () => {
       expect(await hostile("hostile:huge-transcript")).toEqual({ turns: 0, tools: 0 });
+      expect(await hostile("hostile:own-transcript")).toEqual({ turns: 0, tools: 0 });
+    });
+    it("step C review (H1): every forbidden block, field and request parameter a child can try is refused before any model call", async () => {
+      // Each variant is one message of the fixture's list (hostile-child.mjs): a turn that carries cache_control with
+      // a dearer TTL, an image or a document by URL, a server tool, citations; a top-level request parameter (model,
+      // max_tokens, tools, system, thinking, betas, metadata, service_tier, container, mcp_servers); the same nested,
+      // under a unicode look-alike key and under __proto__.
+      for (let variant = 0; variant < FORBIDDEN_TURNS; variant++) {
+        expect(await hostile(`hostile:forbidden-turn:${variant}`), `variant ${variant}`).toEqual({
+          turns: 0,
+          tools: 0,
+        });
+      }
+      // After an honest turn: a tool call with another member, with a tool-use id that is not one, with a result of
+      // its own.
+      for (let variant = 0; variant < FORBIDDEN_TOOLS; variant++) {
+        expect(await hostile(`hostile:forbidden-tool:${variant}`), `variant ${variant}`).toEqual({
+          turns: 1,
+          tools: 0,
+        });
+      }
     });
     it("gets one model call for two turns asked at once, and is killed", async () => {
       expect(await hostile("hostile:two-turns")).toEqual({ turns: 1, tools: 0 });
@@ -222,23 +216,6 @@ if (networkDenyWrapper() !== null) {
     it("is killed when it floods: one model call at most", async () => {
       expect((await hostile("hostile:flood")).turns).toBeLessThanOrEqual(1);
     });
-    it("review LOW-7: cannot hand over text the host never gave it — a conversation padded with its own is refused before a second model call", async () => {
-      let turns = 0;
-      const run = runModelEngine({
-        first: "Host: target.example.",
-        entry: { script: HOSTILE, argv: ["hostile:padded-turn"] },
-        deadlineMs: 10_000,
-        async turn() {
-          turns += 1;
-          return blocks({ type: "text", text: "thinking aloud" });
-        },
-        tool: async () => ({ text: "Refused: no_tool_call. Nothing was sent.", error: true }),
-        ...noop,
-      });
-      await expect(run).rejects.toThrow(/never gave/);
-      expect(turns).toBe(1);
-    });
-
     it("review M-1: is killed when it holds too much memory, and the failure says so", async () => {
       const run = runModelEngine({
         first: "hostile:allocate",

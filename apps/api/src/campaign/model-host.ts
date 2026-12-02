@@ -29,13 +29,14 @@ import {
   MODEL_FINDING_CLASSES,
   MODEL_PAYLOADS,
   MODEL_SEEDS,
+  type ModelCallBound,
   type ModelFindingClass,
   type ModelHeld,
   modelChosenChars,
   modelRequestProbe,
   modelToolCall,
 } from "@antireverse/protocol";
-import { type Broker, type RunModelEngineOptions, runModelEngine } from "@antireverse/prove";
+import { type Broker, type BrokerMessage, type RunModelEngineOptions, runModelEngine } from "@antireverse/prove";
 import {
   confirmsModelFinding,
   controlDiffers,
@@ -45,6 +46,7 @@ import {
 } from "./findings-model.ts";
 import type { Gate, GateJudged, GateProfile } from "./gate.ts";
 import { extractLinks, toolResult } from "./links.ts";
+import type { CampaignSpend } from "./spend.ts";
 
 const L = CAMPAIGN_MODEL_LIMITS;
 
@@ -218,6 +220,11 @@ export interface ModelCampaignDeps {
    * ten or this class for this path already. `confirm`: the host's repeat showed the same. Default: counted only.
    */
   findings?: ModelFindingStore | undefined;
+  /**
+   * The spend ledger of this Campaign (step C; campaign/spend.ts). The runner always passes it: without it no call
+   * is priced — only tests of other things leave it out.
+   */
+  spend?: CampaignSpend | undefined;
   /** Aborted when the Campaign is stopped or has ended. */
   signal: AbortSignal;
   /** Tests only: a hostile child, another wrapper, shorter waits; and the engine child's process id. */
@@ -250,24 +257,57 @@ export async function runModelCampaign(deps: ModelCampaignDeps): Promise<void> {
     return { text: refusedSentence(reason), error: true };
   };
 
+  const first = firstMessage({
+    host: campaign.host,
+    intensity: campaign.intensity,
+    queries: deps.queries,
+    exclusions: deps.exclusions,
+  });
+  /** The conversation as it is sent to the provider: owned here, appended to here, by nothing else. */
+  const transcript: BrokerMessage[] = [{ role: "user", content: first }];
+
   try {
     await runModelEngine({
-      first: firstMessage({
-        host: campaign.host,
-        intensity: campaign.intensity,
-        queries: deps.queries,
-        exclusions: deps.exclusions,
-      }),
+      first,
       signal: deps.signal,
       ...deps.engine,
-      async turn(messages) {
+      async turn() {
+        // The conversation is this process's own (step C review, H1): the first message, every provider answer as
+        // the broker returned it, every tool result built here. The engine child hands over nothing.
+        const messages = [...transcript];
         if (gate.ended() !== null) return END;
         if (broker.state() !== "running") return end("model_unavailable");
         if (state.turns >= L.turnsMax) return end("turn_budget");
         state.turns += 1;
-        const answer = await broker.call({ campaign: campaign.id, turn: state.turns, messages }, deps.signal);
+        const turn = state.turns;
+        // No call without a reservation (step C): the worst case of exactly what is forwarded — every byte of the
+        // conversation the child handed over — is committed to the ledger first. At a cap nothing is sent.
+        let bound: ModelCallBound | null = null;
+        if (deps.spend !== undefined) {
+          const bytes = Buffer.byteLength(JSON.stringify(messages), "utf8");
+          // A conversation the broker's line could not carry is never priced, let alone sent.
+          if (bytes > L.transcriptBytesMax) return end("model_error");
+          const reserved = await deps.spend.reserve(turn, bytes);
+          if (!reserved.ok) return reserved.end === null ? END : end(reserved.end);
+          bound = reserved.bound;
+          // Stopped while the ledger was asked: nothing is sent. The reservation stays charged (closed with the end).
+          if (gate.ended() !== null || deps.signal.aborted) return END;
+        }
+        const answer = await broker.call({ campaign: campaign.id, turn, messages }, deps.signal);
+        // Whatever came back — an answer, a failure, an abort — the ledger hears of it before anything else.
+        const settled =
+          deps.spend === undefined || bound === null
+            ? { anomaly: null }
+            : await deps.spend.settle(turn, bound, answer, deps.served ?? [deps.model]);
         if (gate.ended() !== null || deps.signal.aborted) return END;
-        if (!answer.ok) return end(answer.error === "unavailable" ? "model_unavailable" : "model_error");
+        if (settled.anomaly !== null) return end("spend_anomaly");
+        if (settled.failed === true) return end("engine_error");
+        if (!answer.ok) {
+          // The broker's own ceiling refused, before sending: its own end reason — not a cap of the ledger's (M2).
+          if (answer.error === "ceiling") return end("broker_ceiling");
+          if (answer.error === "tripped") return end("model_unavailable");
+          return end(answer.error === "unavailable" ? "model_unavailable" : "model_error");
+        }
         // The stop reason is read before the content is used at all.
         if (answer.stop === "refusal") return end("model_refusal");
         // Another model than the configured one served: nothing of it is passed on (the ledger's rule, step C).
@@ -275,110 +315,31 @@ export async function runModelCampaign(deps: ModelCampaignDeps): Promise<void> {
         if (answer.stop !== "tool_use" && answer.stop !== "end_turn" && answer.stop !== "max_tokens")
           return end("model_error");
         cut = answer.stop === "max_tokens";
-        // Opaque: passed to the engine child unread.
+        // Opaque: kept for the next turn and passed to the engine child, unread.
+        transcript.push({ role: "assistant", content: answer.content });
         return { content: answer.content };
       },
       async tool(call) {
-        if (gate.ended() !== null) return END;
-        // A turn without a tool call, or one cut at `max_tokens`, counts as a refused call.
-        if (call === null || cut) return refused("no_tool_call", null);
-        const shaped = modelToolCall(call);
-        if (!shaped.ok) return shaped.unknown ? end("tool_misuse") : refused("malformed_probe", call.input);
-        if (shaped.name === "done") return end("agent_done");
-        if (shaped.name === "report_finding") {
-          const { class: name, seq } = shaped.finding;
-          // It must name a request this Campaign sent at the model's request, and ten are kept.
-          const source = state.answered.get(seq);
-          const held = source === undefined ? null : gate.held(seq);
-          if (source === undefined || held === null || state.findings >= L.findingsMax)
-            return refused("malformed_probe", null);
-          // A judgment is taken only on a body the model was given, with a status its class can have (D-178).
-          if (modelFindingRefused(name, held)) return refused("malformed_probe", null);
-          const dropped = () => {
-            state.dropped += 1;
-            return { text: NOTED, error: false };
-          };
-          const evidence = judgeModelFinding(name, held);
-          // A host-verified class whose verifier does not match: nothing is stored, and it is counted.
-          if (evidence === null) return dropped();
-          const path = held.target.split("?")[0] as string;
-          if (name === "well_known_exposed") {
-            // A page that answers every path is not that file: the host asks for a path it made up beside it.
-            let differs = state.controls.get(path);
-            if (differs === undefined) {
-              const control = wellKnownControl(held.target);
-              if (control === null || state.hostSent >= L.repeatsMax) return dropped();
-              const answer = await gate.control(control);
-              if (gate.ended() !== null) return END;
-              if (!("refused" in answer)) state.hostSent += 1;
-              const answered = answer.ok ? gate.held(answer.seq) : null;
-              // A control that was not sent or not answered shows nothing — and is asked again for a later report.
-              if (answered === null) return dropped();
-              differs = controlDiffers(held.target, answered);
-              state.controls.set(path, differs);
-            }
-            if (!differs) return dropped();
-          }
-          let stored: "unverified" | null;
-          try {
-            stored =
-              deps.findings === undefined
-                ? "unverified"
-                : await deps.findings.report({ class: name, seq, path, path_source: source, evidence });
-          } catch {
-            // A Finding that cannot be stored is never swallowed: counted, as in 15a.
-            return dropped();
-          }
-          if (stored === null) return refused("malformed_probe", null);
-          state.findings += 1;
-          // Unverified until its request, sent once more by the host, shows the same (SC-AI-05). One repeat for a
-          // method and target: a second Finding on it reads the repeat the host already holds.
-          const key = `${held.method} ${held.target}`;
-          let repeatSeq = state.repeats.get(key);
-          if (repeatSeq === undefined && state.hostSent < L.repeatsMax) {
-            const again = await gate.repeat(seq);
-            if (gate.ended() !== null) return END;
-            if (!("refused" in again)) {
-              state.hostSent += 1;
-              repeatSeq = again.ok ? again.seq : null;
-              state.repeats.set(key, repeatSeq);
-            }
-          }
-          const repeat = typeof repeatSeq === "number" ? gate.held(repeatSeq) : null;
-          if (repeat !== null && confirmsModelFinding(name, held, repeat)) {
-            try {
-              await deps.findings?.confirm({ class: name, path });
-            } catch {
-              // It stays unverified.
-            }
-          }
-          return { text: NOTED, error: false };
+        const step = await answerTool(call);
+        // The result goes into the conversation under the model's tool-use id, as the host built it.
+        if (!("end" in step)) {
+          transcript.push(
+            call === null
+              ? { role: "user", content: step.text }
+              : {
+                  role: "user",
+                  content: [
+                    {
+                      type: "tool_result",
+                      tool_use_id: call.id,
+                      content: step.text,
+                      ...(step.error ? { is_error: true as const } : {}),
+                    },
+                  ],
+                },
+          );
         }
-        state.last = null;
-        const exchange = await gate.request(shaped.input);
-        if (!exchange.ok && "refused" in exchange) {
-          if (exchange.fatal || gate.ended() !== null) return END;
-          return { text: refusedSentence(exchange.refused), error: true };
-        }
-        // It was sent: counted against the model's budget and the repeat limit.
-        const asked = state.last as ModelState["last"];
-        state.sent += 1;
-        state.answered.set(exchange.seq, asked?.source ?? "literal");
-        if (asked !== null) state.targets.set(asked.key, (state.targets.get(asked.key) ?? 0) + 1);
-        let links: readonly HeldLink[] = [];
-        if (exchange.ok) {
-          const redirect = gate.redirect(exchange.seq);
-          links = extractLinks(
-            exchange.withheld ? "" : exchange.body,
-            redirect === null ? {} : { location: redirect },
-            { host: campaign.host, path: asked?.path ?? "/" },
-            deps.exclusions,
-          ).links;
-          state.links.set(exchange.seq, links);
-        }
-        const text = toolResult(exchange, links, nonce);
-        if (gate.ended() !== null) return END;
-        return { text, error: !exchange.ok };
+        return step;
       },
       misuse() {
         gate.end("tool_misuse");
@@ -390,5 +351,112 @@ export async function runModelCampaign(deps: ModelCampaignDeps): Promise<void> {
     if (gate.ended() === null) throw error;
   } finally {
     over = true;
+  }
+
+  async function answerTool(
+    call: { name: string; input: unknown; id: string } | null,
+  ): Promise<{ end: true } | { text: string; error: boolean }> {
+    {
+      if (gate.ended() !== null) return END;
+      // A turn without a tool call, or one cut at `max_tokens`, counts as a refused call.
+      if (call === null || cut) return refused("no_tool_call", null);
+      const shaped = modelToolCall(call);
+      if (!shaped.ok) return shaped.unknown ? end("tool_misuse") : refused("malformed_probe", call.input);
+      if (shaped.name === "done") return end("agent_done");
+      if (shaped.name === "report_finding") {
+        const { class: name, seq } = shaped.finding;
+        // It must name a request this Campaign sent at the model's request, and ten are kept.
+        const source = state.answered.get(seq);
+        const held = source === undefined ? null : gate.held(seq);
+        if (source === undefined || held === null || state.findings >= L.findingsMax)
+          return refused("malformed_probe", null);
+        // A judgment is taken only on a body the model was given, with a status its class can have (D-178).
+        if (modelFindingRefused(name, held)) return refused("malformed_probe", null);
+        const dropped = () => {
+          state.dropped += 1;
+          return { text: NOTED, error: false };
+        };
+        const evidence = judgeModelFinding(name, held);
+        // A host-verified class whose verifier does not match: nothing is stored, and it is counted.
+        if (evidence === null) return dropped();
+        const path = held.target.split("?")[0] as string;
+        if (name === "well_known_exposed") {
+          // A page that answers every path is not that file: the host asks for a path it made up beside it.
+          let differs = state.controls.get(path);
+          if (differs === undefined) {
+            const control = wellKnownControl(held.target);
+            if (control === null || state.hostSent >= L.repeatsMax) return dropped();
+            const answer = await gate.control(control);
+            if (gate.ended() !== null) return END;
+            if (!("refused" in answer)) state.hostSent += 1;
+            const answered = answer.ok ? gate.held(answer.seq) : null;
+            // A control that was not sent or not answered shows nothing — and is asked again for a later report.
+            if (answered === null) return dropped();
+            differs = controlDiffers(held.target, answered);
+            state.controls.set(path, differs);
+          }
+          if (!differs) return dropped();
+        }
+        let stored: "unverified" | null;
+        try {
+          stored =
+            deps.findings === undefined
+              ? "unverified"
+              : await deps.findings.report({ class: name, seq, path, path_source: source, evidence });
+        } catch {
+          // A Finding that cannot be stored is never swallowed: counted, as in 15a.
+          return dropped();
+        }
+        if (stored === null) return refused("malformed_probe", null);
+        state.findings += 1;
+        // Unverified until its request, sent once more by the host, shows the same (SC-AI-05). One repeat for a
+        // method and target: a second Finding on it reads the repeat the host already holds.
+        const key = `${held.method} ${held.target}`;
+        let repeatSeq = state.repeats.get(key);
+        if (repeatSeq === undefined && state.hostSent < L.repeatsMax) {
+          const again = await gate.repeat(seq);
+          if (gate.ended() !== null) return END;
+          if (!("refused" in again)) {
+            state.hostSent += 1;
+            repeatSeq = again.ok ? again.seq : null;
+            state.repeats.set(key, repeatSeq);
+          }
+        }
+        const repeat = typeof repeatSeq === "number" ? gate.held(repeatSeq) : null;
+        if (repeat !== null && confirmsModelFinding(name, held, repeat)) {
+          try {
+            await deps.findings?.confirm({ class: name, path });
+          } catch {
+            // It stays unverified.
+          }
+        }
+        return { text: NOTED, error: false };
+      }
+      state.last = null;
+      const exchange = await gate.request(shaped.input);
+      if (!exchange.ok && "refused" in exchange) {
+        if (exchange.fatal || gate.ended() !== null) return END;
+        return { text: refusedSentence(exchange.refused), error: true };
+      }
+      // It was sent: counted against the model's budget and the repeat limit.
+      const asked = state.last as ModelState["last"];
+      state.sent += 1;
+      state.answered.set(exchange.seq, asked?.source ?? "literal");
+      if (asked !== null) state.targets.set(asked.key, (state.targets.get(asked.key) ?? 0) + 1);
+      let links: readonly HeldLink[] = [];
+      if (exchange.ok) {
+        const redirect = gate.redirect(exchange.seq);
+        links = extractLinks(
+          exchange.withheld ? "" : exchange.body,
+          redirect === null ? {} : { location: redirect },
+          { host: campaign.host, path: asked?.path ?? "/" },
+          deps.exclusions,
+        ).links;
+        state.links.set(exchange.seq, links);
+      }
+      const text = toolResult(exchange, links, nonce);
+      if (gate.ended() !== null) return END;
+      return { text, error: !exchange.ok };
+    }
   }
 }

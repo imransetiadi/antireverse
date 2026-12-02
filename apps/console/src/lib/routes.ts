@@ -144,7 +144,7 @@ function campaign(campaignId: string, options: { confirm?: "stop"; notice?: Camp
 }
 
 /** The operator's change of the Campaign switches that was just made. */
-export type OpsProveDone = "kill" | "enable" | "suspend" | "resume";
+export type OpsProveDone = "kill" | "enable" | "suspend" | "resume" | "model-disable" | "model-enable";
 
 /** `/ops` after an operator change of the Campaign switches: which one, and how many Campaigns it ended. */
 function opsProve(options: { done: OpsProveDone; stopped?: number }): string {

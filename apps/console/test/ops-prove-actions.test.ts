@@ -12,6 +12,8 @@ vi.mock("@/lib/api.ts", async (original) => ({
   enableCampaigns: vi.fn(),
   suspendCampaigns: vi.fn(),
   resumeCampaigns: vi.fn(),
+  disableModelSpending: vi.fn(),
+  enableModelSpending: vi.fn(),
 }));
 const requestHeaders = vi.hoisted(() => ({
   value: new Headers({ host: "console.test", "sec-fetch-site": "same-origin" }),
@@ -47,7 +49,14 @@ async function redirectOf(promise: Promise<unknown>): Promise<string> {
   }
   throw new Error("expected a redirect");
 }
-const CHANGES = [api.killCampaigns, api.enableCampaigns, api.suspendCampaigns, api.resumeCampaigns];
+const CHANGES = [
+  api.killCampaigns,
+  api.enableCampaigns,
+  api.suspendCampaigns,
+  api.resumeCampaigns,
+  api.disableModelSpending,
+  api.enableModelSpending,
+];
 
 beforeEach(() => {
   for (const fn of CHANGES) vi.mocked(fn).mockReset();
@@ -84,6 +93,26 @@ describe("proveSwitchAction", () => {
       await redirectOf(proveSwitchAction(null, form({ change: "resume", organization: ORG_ID, reason: "Cleared" }))),
     ).toBe("/ops?prove=resume");
     expect(api.resumeCampaigns).toHaveBeenCalledWith(OPS_TOKEN, ORG_ID, "Cleared");
+  });
+
+  it("slice 15b: turns model spending off, saying how many model Campaigns were ended, and on again — each with the reason", async () => {
+    vi.mocked(api.disableModelSpending).mockResolvedValue(operatorState({ stopped: 1 }));
+    expect(
+      await redirectOf(proveSwitchAction(null, form({ change: "model-disable", reason: " The bill looks wrong " }))),
+    ).toBe("/ops?prove=model-disable&stopped=1");
+    expect(api.disableModelSpending).toHaveBeenCalledWith(OPS_TOKEN, "The bill looks wrong");
+    vi.mocked(api.enableModelSpending).mockResolvedValue(operatorState());
+    expect(await redirectOf(proveSwitchAction(null, form({ change: "model-enable", reason: "Checked" })))).toBe(
+      "/ops?prove=model-enable",
+    );
+    expect(api.enableModelSpending).toHaveBeenCalledWith(OPS_TOKEN, "Checked");
+    // No reason, nothing sent.
+    expect(await proveSwitchAction(null, form({ change: "model-disable", reason: "" }))).toMatchObject({
+      ok: false,
+      errors: [{ path: "reason" }],
+    });
+    expect(api.disableModelSpending).toHaveBeenCalledTimes(1);
+    expect(api.killCampaigns).not.toHaveBeenCalled();
   });
 
   it("needs a reason and, for one Organization, its id — before anything is sent, keeping what was typed", async () => {

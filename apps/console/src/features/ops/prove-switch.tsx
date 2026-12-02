@@ -1,6 +1,6 @@
 "use client";
 
-import type { ProveOperatorState } from "@antireverse/protocol";
+import { formatUsdCents, type ProveOperatorState } from "@antireverse/protocol";
 import { useActionState } from "react";
 import { type OpsProveState, proveSwitchAction } from "@/app/ops/actions.ts";
 import { Icon } from "@/components/icons.tsx";
@@ -8,7 +8,7 @@ import { Input } from "@/components/input.tsx";
 import { SubmitButton } from "@/components/submit-button.tsx";
 import { formatDateTime } from "@/lib/format.ts";
 import type { OpsProveDone } from "@/lib/routes.ts";
-import { t } from "@/lib/t.ts";
+import { type MessageKey, t } from "@/lib/t.ts";
 
 /** The length the API allows a reason (`ProveOperatorRequestSchema`). */
 const REASON_MAX = 500;
@@ -68,7 +68,171 @@ function doneText(done: { change: OpsProveDone; stopped?: number | undefined }):
   const stopped = done.stopped ?? 0;
   if (done.change === "kill") return t("ops.prove.done.kill", { stopped });
   if (done.change === "suspend") return t("ops.prove.done.suspend", { stopped });
+  if (done.change === "model-disable") return t("ops.prove.done.model-disable", { stopped });
+  if (done.change === "model-enable") return t("ops.prove.done.model-enable");
   return t(done.change === "enable" ? "ops.prove.done.enable" : "ops.prove.done.resume");
+}
+
+/** Why the model engine is off, in words. A reason this Console does not know is shown as the API gave it. */
+const MODEL_REASON: Readonly<Record<string, MessageKey>> = {
+  campaigns_disabled: "ops.model.reason.campaigns_disabled",
+  model_missing: "ops.model.reason.model_missing",
+  price_missing: "ops.model.reason.price_missing",
+  price_stale: "ops.model.reason.price_stale",
+  spend_cap_unset: "ops.model.reason.spend_cap_unset",
+  spend_cap_order: "ops.model.reason.spend_cap_order",
+  key_missing: "ops.model.reason.key_missing",
+  evaluation_only: "ops.model.reason.evaluation_only",
+  network_denial_unproven: "ops.model.reason.network_denial_unproven",
+  broker_not_started: "ops.model.reason.broker_not_started",
+  broker_exited: "ops.model.reason.broker_exited",
+  model_disabled: "ops.model.reason.model_disabled",
+  spend_anomaly: "ops.model.reason.spend_anomaly",
+  broker_ceiling: "ops.model.reason.broker_ceiling",
+};
+
+function modelEngineText(engine: NonNullable<ProveOperatorState["model_engine"]>): string {
+  if (engine.on) return t("ops.model.engine.on", { model: engine.model ?? "" });
+  const reason = engine.reason ?? "";
+  const key = Object.hasOwn(MODEL_REASON, reason) ? MODEL_REASON[reason] : undefined;
+  return t("ops.model.engine.off", { reason: key === undefined ? reason : t(key) });
+}
+
+/** Micro-dollars as dollars to the cent, rounded up. An amount the API should never send is shown as nothing. */
+function usd(microUsd: number): string {
+  return Number.isSafeInteger(microUsd) && microUsd >= 0 ? formatUsdCents(microUsd) : "";
+}
+
+/**
+ * Model spending (slice 15b, step C), where the service selected the model engine: whether the engine is on and why
+ * not, the month against the operator's cap, what is reserved for calls in flight, the cap of one Campaign, the date
+ * of the price table, the month by Organization, and the model switch with its required reason.
+ */
+function ModelSpending({
+  state,
+  formState,
+  action,
+}: {
+  state: ProveOperatorState;
+  formState: OpsProveState;
+  action: (formData: FormData) => void;
+}) {
+  const engine = state.model_engine;
+  const spend = state.model_spend;
+  if (engine === undefined || !engine.selected || spend === undefined) return null;
+  const disabledAt = spend.model_disabled_at === null ? null : formatDateTime(spend.model_disabled_at);
+  return (
+    <section data-testid="prove-model" aria-labelledby="prove-model-title" className="flex flex-col gap-3">
+      <h3 id="prove-model-title" className="heading-5">
+        {t("ops.model.title")}
+      </h3>
+      <p className="max-w-3xl body-5 text-fg-muted">{t("ops.model.lead")}</p>
+      <dl className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+        <div className={`${FACT} md:col-span-2 lg:col-span-3`}>
+          <dt className="body-4 text-fg-muted">{t("ops.model.engine")}</dt>
+          <dd data-testid="prove-model-engine" data-on={engine.on} className="body-4 text-fg">
+            {modelEngineText(engine)}
+          </dd>
+        </div>
+        <div className={`${FACT} md:col-span-2`}>
+          <dt className="body-4 text-fg-muted">{t("ops.model.month")}</dt>
+          <dd data-testid="prove-model-month" className="body-4 text-fg tabular-nums">
+            {t("ops.model.month.value", {
+              spent: usd(spend.month_micro_usd),
+              cap: usd(spend.month_cap_micro_usd),
+              month: spend.month,
+            })}
+          </dd>
+          {spend.alert_level === 0 ? null : (
+            <dd data-testid="prove-model-alert" className="body-5 text-sev-medium">
+              {t("ops.model.alert", { level: spend.alert_level })}
+            </dd>
+          )}
+        </div>
+        <div className={`${FACT} md:col-span-2 lg:col-span-3`}>
+          <dt className="body-4 text-fg-muted">{t("ops.model.lifetime")}</dt>
+          <dd data-testid="prove-model-lifetime" className="body-4 text-fg tabular-nums">
+            {t("ops.model.lifetime.value", {
+              spent: usd(spend.lifetime_micro_usd),
+              cap: usd(spend.lifetime_cap_micro_usd),
+            })}
+          </dd>
+        </div>
+        <div className={FACT}>
+          <dt className="body-4 text-fg-muted">{t("ops.model.unsettled")}</dt>
+          <dd data-testid="prove-model-unsettled" className="body-4 text-fg tabular-nums">
+            {t("ops.model.usd", { amount: usd(spend.unsettled_micro_usd) })}
+          </dd>
+        </div>
+        <div className={FACT}>
+          <dt className="body-4 text-fg-muted">{t("ops.model.campaignCap")}</dt>
+          <dd data-testid="prove-model-campaign-cap" className="body-4 text-fg tabular-nums">
+            {t("ops.model.usd", { amount: usd(spend.campaign_cap_micro_usd) })}
+          </dd>
+        </div>
+        <div className={FACT}>
+          <dt className="body-4 text-fg-muted">{t("ops.model.price")}</dt>
+          <dd data-testid="prove-model-price" className="body-4 text-fg tabular-nums">
+            {spend.price_as_of ?? t("ops.model.price.none")}
+          </dd>
+        </div>
+        <div className={FACT}>
+          <dt className="body-4 text-fg-muted">{t("ops.model.switch")}</dt>
+          <dd
+            data-testid="prove-model-switch"
+            data-disabled={spend.model_disabled}
+            className={`inline-flex items-center gap-1 body-4 ${spend.model_disabled ? "text-sev-critical-text" : "text-fg"}`}
+          >
+            <Icon name={spend.model_disabled ? "prohibit" : "check"} />
+            {spend.model_disabled
+              ? t("ops.model.switch.off", { time: disabledAt?.text ?? "" })
+              : t("ops.model.switch.on")}
+          </dd>
+        </div>
+        <div className={`${FACT} md:col-span-2 lg:col-span-3`}>
+          <dt className="body-4 text-fg-muted">{t("ops.model.organizations")}</dt>
+          <dd data-testid="prove-model-organizations">
+            {spend.organizations.length === 0 ? (
+              <span className="body-4 text-fg">{t("ops.model.organizations.none")}</span>
+            ) : (
+              <ul className="flex list-none flex-col gap-1">
+                {spend.organizations.map((entry) => (
+                  <li key={entry.organization_id} className="flex flex-wrap gap-2 body-4 text-fg">
+                    <code className="code-3">{entry.organization_id}</code>
+                    <span className="tabular-nums">{t("ops.model.usd", { amount: usd(entry.micro_usd) })}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </dd>
+        </div>
+      </dl>
+      <form action={action} data-testid="prove-model-form" className={FORM}>
+        <h4 className="heading-6">{t(spend.model_disabled ? "ops.model.enable.title" : "ops.model.disable.title")}</h4>
+        <p className="max-w-3xl body-5 text-fg-muted">
+          {t(spend.model_disabled ? "ops.model.enable.help" : "ops.model.disable.help")}
+        </p>
+        <FormError state={formState} />
+        <ReasonField key={roundOf(formState)} id="prove-model-reason" state={formState} />
+        <div>
+          {spend.model_disabled ? (
+            <SubmitButton name="change" value="model-enable" pendingLabel={t("ops.prove.sending")}>
+              {t("ops.model.enable.submit")}
+            </SubmitButton>
+          ) : (
+            <SubmitButton
+              name="change"
+              value="model-disable"
+              variant="destructive"
+              pendingLabel={t("ops.prove.sending")}
+            >
+              {t("ops.model.disable.submit")}
+            </SubmitButton>
+          )}
+        </div>
+      </form>
+    </section>
+  );
 }
 
 interface ProveSwitchProps {
@@ -86,6 +250,7 @@ interface ProveSwitchProps {
 export function ProveSwitch({ state, done }: ProveSwitchProps) {
   const [globalState, globalAction] = useActionState(proveSwitchAction, null);
   const [organizationState, organizationAction] = useActionState(proveSwitchAction, null);
+  const [modelState, modelAction] = useActionState(proveSwitchAction, null);
   const killedAt = state.killed_at === null ? null : formatDateTime(state.killed_at);
 
   return (
@@ -154,6 +319,8 @@ export function ProveSwitch({ state, done }: ProveSwitchProps) {
           </dd>
         </div>
       </dl>
+
+      <ModelSpending state={state} formState={modelState} action={modelAction} />
 
       <form action={globalAction} data-testid="prove-global-form" className={FORM}>
         <h3 className="heading-6">{t(state.killed ? "ops.prove.enable.title" : "ops.prove.kill.title")}</h3>

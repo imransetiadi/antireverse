@@ -87,6 +87,8 @@ export const END_REASON_LABEL: Readonly<Record<CampaignEndReason, MessageKey>> =
   model_unavailable: "campaign.end.model_unavailable",
   spend_cap_campaign: "campaign.end.spend_cap_campaign",
   spend_cap_month: "campaign.end.spend_cap_month",
+  spend_cap_lifetime: "campaign.end.spend_cap_lifetime",
+  broker_ceiling: "campaign.end.broker_ceiling",
   spend_anomaly: "campaign.end.spend_anomaly",
   api_restart: "campaign.end.api_restart",
   api_shutdown: "campaign.end.api_shutdown",

@@ -454,6 +454,12 @@ function RequestLog({ requests }: { requests: readonly CampaignRequest[] }) {
   );
 }
 
+/** Whole cents as dollars: `1.09`. The API sends a tenant cents only. */
+function centsText(cents: number): string {
+  const whole = Number.isSafeInteger(cents) && cents >= 0 ? cents : 0;
+  return `${Math.floor(whole / 100)}.${String(whole % 100).padStart(2, "0")}`;
+}
+
 function checksText(campaign: Campaign): string {
   if (campaign.checks !== null) return campaignChecksSentence(campaign.checks);
   // A model Campaign has no catalog of checks: "no check ran" would be the scripted engine's sentence (L11).
@@ -578,6 +584,14 @@ export function CampaignView({ report, requests, confirmStop, notice }: Campaign
         {report.model === undefined || report.summary === null ? null : (
           <p data-testid="campaign-report-summary" className="max-w-3xl body-4 text-fg">
             {report.summary}
+          </p>
+        )}
+        {report.model?.spend === undefined ? null : (
+          <p className="body-5 text-fg-muted">
+            {t("campaign.spend")}{" "}
+            <span data-testid="campaign-spend" className="text-fg tabular-nums">
+              {t("campaign.spend.value", { spent: centsText(report.model.spend.usd_cents) })}
+            </span>
           </p>
         )}
         <p className="max-w-3xl body-5 text-fg-muted">{t("campaign.report.lead")}</p>

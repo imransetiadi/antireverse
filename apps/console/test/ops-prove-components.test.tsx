@@ -52,6 +52,119 @@ beforeEach(() => {
 });
 
 describe("ProveSwitch", () => {
+  describe("slice 15b, step C: model spending", () => {
+    const spend = {
+      lifetime_micro_usd: 41_000_000,
+      lifetime_cap_micro_usd: 50_000_000,
+      month: "2026-12",
+      month_micro_usd: 36_000_001,
+      unsettled_micro_usd: 170_000,
+      month_cap_micro_usd: 45_000_000,
+      campaign_cap_micro_usd: 3_000_000,
+      price_as_of: "2026-11-03",
+      alert_level: 80 as const,
+      model_disabled: false,
+      model_disabled_at: null,
+      organizations: [{ organization_id: ORG_ID, micro_usd: 36_000_001 }],
+    };
+    const engine = { selected: true, on: true, reason: null, model: "claude-opus-5-5" };
+
+    it("shows the engine, the month against its cap to the cent, what is reserved, the cap of a Campaign and the price date", () => {
+      render(<ProveSwitch state={operatorState({ model_engine: engine, model_spend: spend })} />);
+      expect(screen.getByTestId("prove-model-engine").textContent).toBe("On: claude-opus-5-5");
+      expect(screen.getByTestId("prove-model-month").textContent).toBe("36.01 USD of 45.00 USD in 2026-12 (UTC)");
+      expect(screen.getByTestId("prove-model-alert").textContent).toBe(
+        "80 per cent of the cap for the month was reached.",
+      );
+      expect(screen.getByTestId("prove-model-unsettled").textContent).toBe("0.17 USD");
+      expect(screen.getByTestId("prove-model-lifetime").textContent).toBe(
+        "41.00 USD of 50.00 USD since this service first ran",
+      );
+      expect(screen.getByTestId("prove-model-campaign-cap").textContent).toBe("3.00 USD");
+      expect(screen.getByTestId("prove-model-price").textContent).toBe("2026-11-03");
+      expect(screen.getByTestId("prove-model-organizations").textContent).toContain(`${ORG_ID}36.01 USD`);
+      // The switch, with a reason.
+      const form = screen.getByTestId("prove-model-form");
+      expect(within(form).getByRole("button").textContent).toBe("Turn model spending off");
+      expect(within(form).getByLabelText(/Reason/)).toBeTruthy();
+    });
+
+    it("says why the engine is off, in words, for every reason the API can give — and an unknown one as it is", () => {
+      const reasons: [string, string][] = [
+        ["campaigns_disabled", "Off: Campaigns are off on this API."],
+        ["model_missing", "Off: no model is configured."],
+        ["price_missing", "Off: the price table has no entry for the configured model."],
+        ["price_stale", "Off: the price of the configured model is older than 90 days."],
+        ["spend_cap_unset", "Off: a spending cap is not set."],
+        ["spend_cap_order", "Off: the cap of a Campaign is above the cap for the month."],
+        ["key_missing", "Off: no key for the model provider is configured."],
+        ["evaluation_only", "Off: this version runs the model only in its evaluation."],
+        ["network_denial_unproven", "Off: the sandbox of engine children is not proven."],
+        ["broker_not_started", "Off: the process that calls the model did not start."],
+        ["broker_exited", "Off: the process that calls the model stopped. Restart the API."],
+        ["model_disabled", "Off: the operator turned model spending off."],
+        [
+          "spend_anomaly",
+          "Off: a usage report broke the spending rules. Check the ledger, clear the anomaly, then restart the API.",
+        ],
+        [
+          "broker_ceiling",
+          "Off: the process that calls the model reached its own ceiling. Check the ledger, then restart the API.",
+        ],
+        ["some_new_reason", "Off: some_new_reason"],
+      ];
+      for (const [reason, text] of reasons) {
+        const { unmount } = render(
+          <ProveSwitch state={operatorState({ model_engine: { ...engine, on: false, reason }, model_spend: spend })} />,
+        );
+        expect(screen.getByTestId("prove-model-engine").textContent, reason).toBe(text);
+        unmount();
+      }
+    });
+
+    it("with the switch set: says since when, and offers to turn spending on again; without a price or a cap, says so", () => {
+      const { unmount } = render(
+        <ProveSwitch
+          state={operatorState({
+            model_engine: { ...engine, on: false, reason: "model_disabled" },
+            model_spend: {
+              ...spend,
+              alert_level: 0,
+              organizations: [],
+              price_as_of: null,
+              month_cap_micro_usd: 0,
+              month_micro_usd: 0,
+              model_disabled: true,
+              model_disabled_at: "2026-12-02T08:00:00.000Z",
+            },
+          })}
+        />,
+      );
+      expect(screen.getByTestId("prove-model-switch").textContent).toMatch(/^Off since 2026-12-02 08:00/);
+      expect(within(screen.getByTestId("prove-model-form")).getByRole("button").textContent).toBe(
+        "Turn model spending on",
+      );
+      expect(screen.getByTestId("prove-model-price").textContent).toBe("No price for the configured model");
+      expect(screen.getByTestId("prove-model-month").textContent).toBe("0.00 USD of 0.00 USD in 2026-12 (UTC)");
+      expect(screen.queryByTestId("prove-model-alert")).toBeNull();
+      expect(screen.getByTestId("prove-model-organizations").textContent).toBe("None this month");
+      unmount();
+      // A service that did not select the model engine, or an older API: nothing of this is shown.
+      render(<ProveSwitch state={operatorState()} />);
+      expect(screen.queryByTestId("prove-model")).toBeNull();
+      expect(screen.queryByTestId("prove-model-form")).toBeNull();
+    });
+
+    it("says once what the model switch did", () => {
+      const { rerender } = render(
+        <ProveSwitch state={operatorState()} done={{ change: "model-disable", stopped: 1 }} />,
+      );
+      expect(screen.getByTestId("prove-done").textContent).toBe("Model spending is off. 1 model Campaigns were ended.");
+      rerender(<ProveSwitch state={operatorState()} done={{ change: "model-enable" }} />);
+      expect(screen.getByTestId("prove-done").textContent).toBe("Model spending is on again.");
+    });
+  });
+
   it("step B review: says which of the three the sandbox of engine children is on this host", () => {
     const cases = [
       [

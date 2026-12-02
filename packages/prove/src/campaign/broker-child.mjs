@@ -86,9 +86,147 @@ send({
 const inFlight = new Map();
 let sent = 0;
 
+// The broker's own ceiling in money (step C). It prices what it sends as the ledger does (protocol/campaign-spend.ts;
+// a test compares the two): before a call its worst case — one token a byte of the messages and the allowance, at
+// the dearest input rate, and all of max_tokens at the output rate — and after it the reported cost, when the
+// report is four non-negative integers inside that bound. Anything else stays counted at the bound. Integers of
+// micro-dollars only, rounded up.
+const ceiling = config.ceiling;
+const whole = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const ceilingOk =
+  ceiling !== null &&
+  typeof ceiling === "object" &&
+  [
+    ceiling.microUsdMax,
+    ceiling.allowanceTokens,
+    ceiling.input,
+    ceiling.output,
+    ceiling.cache_read,
+    ceiling.cache_write,
+  ].every(whole) &&
+  whole(config.maxTokens);
+const roundedUp = (numerator) => (whole(numerator) ? Math.ceil(numerator / 1_000_000) : Number.NaN);
+let spentMicro = 0;
+
+/** The worst case of a call with these messages: its input bound and its price. NaN where it cannot be counted. */
+function boundOf(messages) {
+  const input = ceiling.allowanceTokens + Buffer.byteLength(JSON.stringify(messages), "utf8");
+  const dearest = Math.max(ceiling.input, ceiling.cache_write, ceiling.cache_read);
+  return { input, micro: roundedUp(input * dearest + config.maxTokens * ceiling.output) };
+}
+
+/** The cost of a reported usage inside the bound, or null: it stays counted at the bound. */
+function costOf(usage, bound) {
+  if (usage === null || typeof usage !== "object") return null;
+  const input = usage.input_tokens;
+  const output = usage.output_tokens;
+  const write = usage.cache_creation_input_tokens ?? 0;
+  const read = usage.cache_read_input_tokens ?? 0;
+  if (![input, output, write, read].every(whole)) return null;
+  // A class the table does not price stays counted at the bound.
+  if ((usage.cache_creation?.ephemeral_1h_input_tokens ?? 0) !== 0 || unpricedOf(usage).length > 0) return null;
+  if (input + write + read > bound.input || output > config.maxTokens) return null;
+  const cost = roundedUp(
+    input * ceiling.input + write * ceiling.cache_write + read * ceiling.cache_read + output * ceiling.output,
+  );
+  return whole(cost) && cost <= bound.micro ? cost : null;
+}
+
+/** A spend anomaly was reported: nothing more is sent by this process. */
+let tripped = false;
+
+const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const own = (value, keys) =>
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.getPrototypeOf(value) === Object.prototype &&
+  Object.keys(value).every((key) => keys.includes(key));
+
+/**
+ * The provider's `messages`, built here from the host's closed transcript (step C review, H1) — or null for anything
+ * that is not one. A user entry is plain text or one tool result with a text content; an assistant entry is a string
+ * this process returned earlier, parsed back into the provider's own blocks. No entry carries another member: no
+ * cache_control, no source, no citation.
+ */
+function assemble(entries) {
+  if (!Array.isArray(entries) || entries.length === 0 || entries.length > 200) return null;
+  const messages = [];
+  for (const [index, entry] of entries.entries()) {
+    if (!own(entry, ["role", "content"])) return null;
+    // Turns alternate, starting with the user's.
+    if (entry.role !== (index % 2 === 0 ? "user" : "assistant")) return null;
+    if (entry.role === "assistant") {
+      if (typeof entry.content !== "string") return null;
+      let blocks;
+      try {
+        blocks = JSON.parse(entry.content);
+      } catch {
+        return null;
+      }
+      if (!Array.isArray(blocks) || blocks.some((block) => typeof block !== "object" || block === null)) return null;
+      messages.push({ role: "assistant", content: blocks });
+    } else if (typeof entry.content === "string") {
+      messages.push({ role: "user", content: entry.content });
+    } else {
+      const result = Array.isArray(entry.content) && entry.content.length === 1 ? entry.content[0] : null;
+      if (!own(result, ["type", "tool_use_id", "content", "is_error"])) return null;
+      if (result.type !== "tool_result" || typeof result.content !== "string") return null;
+      if (typeof result.tool_use_id !== "string" || !TOOL_USE_ID.test(result.tool_use_id)) return null;
+      if (result.is_error !== undefined && result.is_error !== true) return null;
+      messages.push({
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: result.tool_use_id,
+            content: result.content,
+            ...(result.is_error === true ? { is_error: true } : {}),
+          },
+        ],
+      });
+    }
+  }
+  return messages;
+}
+
+/** Usage fields with a priced class (or none: a plain echo). Anything else is named to the host as unpriced. */
+const PRICED_USAGE = [
+  "input_tokens",
+  "output_tokens",
+  "cache_creation_input_tokens",
+  "cache_read_input_tokens",
+  "cache_creation",
+];
+function unpricedOf(usage) {
+  const names = [];
+  for (const [name, value] of Object.entries(usage)) {
+    if (PRICED_USAGE.includes(name)) continue;
+    // Absent, zero and the standard tier cost nothing extra.
+    if (value === null || value === undefined || value === 0) continue;
+    if (name === "service_tier" && value === "standard") continue;
+    if (typeof value === "object" && Object.values(value).every((part) => part === null || part === 0)) continue;
+    names.push(/^[a-z0-9_]{1,40}$/.test(name) ? name : "unnamed");
+  }
+  const lifetimes = usage.cache_creation;
+  if (lifetimes !== null && lifetimes !== undefined) {
+    if (typeof lifetimes !== "object") names.push("cache_creation");
+    else if (
+      Object.keys(lifetimes).some((key) => key !== "ephemeral_5m_input_tokens" && key !== "ephemeral_1h_input_tokens")
+    )
+      names.push("cache_creation");
+  }
+  return [...new Set(names)].sort().slice(0, 16);
+}
+
 async function call(message) {
   const { id } = message;
-  if (!Array.isArray(message.messages) || message.messages.length === 0) {
+  if (tripped) {
+    send({ t: "result", ok: false, id, error: "tripped" });
+    return;
+  }
+  const messages = assemble(message.messages);
+  if (messages === null) {
     send({ t: "result", ok: false, id, error: "malformed_request" });
     return;
   }
@@ -97,6 +235,13 @@ async function call(message) {
     send({ t: "result", ok: false, id, error: "ceiling" });
     return;
   }
+  // And in money: the call whose worst case could pass the ceiling is not sent.
+  const bound = ceilingOk ? boundOf(message.messages) : { input: 0, micro: Number.NaN };
+  if (!whole(bound.micro) || spentMicro + bound.micro > ceiling.microUsdMax) {
+    send({ t: "result", ok: false, id, error: "ceiling" });
+    return;
+  }
+  spentMicro += bound.micro;
   sent += 1;
   const controller = new AbortController();
   inFlight.set(id, controller);
@@ -110,11 +255,13 @@ async function call(message) {
         tool_choice: { type: "auto", disable_parallel_tool_use: true },
         output_config: { effort: config.effort },
         cache_control: { type: "ephemeral" },
-        messages: message.messages,
+        messages,
       },
       { signal: controller.signal },
     );
     const usage = response.usage ?? null;
+    const cost = costOf(usage, bound);
+    if (cost !== null) spentMicro -= bound.micro - cost;
     send({
       t: "result",
       ok: true,
@@ -129,6 +276,8 @@ async function call(message) {
               output_tokens: usage.output_tokens ?? null,
               cache_creation_input_tokens: usage.cache_creation_input_tokens ?? null,
               cache_read_input_tokens: usage.cache_read_input_tokens ?? null,
+              cache_creation_1h_tokens: usage.cache_creation?.ephemeral_1h_input_tokens ?? 0,
+              unpriced: unpricedOf(usage),
             },
       content: JSON.stringify(response.content ?? []),
     });
@@ -150,4 +299,9 @@ for (;;) {
   const message = await next();
   if (message?.t === "call" && Number.isSafeInteger(message.id)) void call(message);
   else if (message?.t === "abort" && config.testing?.ignoreAborts !== true) inFlight.get(message.id)?.abort();
+  else if (message?.t === "trip") {
+    // A spend anomaly: every call in flight is cut, and none is sent again.
+    tripped = true;
+    for (const controller of inFlight.values()) controller.abort();
+  }
 }

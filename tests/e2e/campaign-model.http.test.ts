@@ -210,7 +210,7 @@ describe("the model engine is off, and says why, whenever one thing is missing",
     }
   });
 
-  it("step A: no environment turns it on — every variable set, it is off (the spend controls are not built), and the key is deleted", async () => {
+  it("no environment turns it on — every variable set, it is off (in this version the model runs in the evaluation harness only), and the key is deleted", async () => {
     const key = testKey();
     setEnv({
       [MODEL_ENGINE_VARIABLES.engine]: "model",
@@ -218,6 +218,7 @@ describe("the model engine is off, and says why, whenever one thing is missing",
       [MODEL_ENGINE_VARIABLES.key]: key,
       [MODEL_ENGINE_VARIABLES.campaignCap]: "3",
       [MODEL_ENGINE_VARIABLES.monthCap]: "45",
+      [MODEL_ENGINE_VARIABLES.lifetimeCap]: "50",
     });
     const lines: string[] = [];
     const h = await startHarness({
@@ -228,7 +229,7 @@ describe("the model engine is off, and says why, whenever one thing is missing",
       expect((await opsState(h)).model_engine).toEqual({
         selected: true,
         on: false,
-        reason: "spend_controls_not_built",
+        reason: "evaluation_only",
         model: MODEL,
       });
       expect(h.api.modelEngine.broker()).toBeNull();

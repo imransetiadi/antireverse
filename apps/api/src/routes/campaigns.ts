@@ -22,6 +22,7 @@ import {
   modelEngineTag,
   modelReportSummary,
   STAND_IN_ENGINE,
+  usdCentsUp,
   VERIFICATION_FILE_PATH,
 } from "@antireverse/protocol";
 import { newId } from "@antireverse/protocol/server";
@@ -47,6 +48,7 @@ import {
   requestStop,
 } from "../stores/campaigns.ts";
 import { currentVersion } from "../stores/rules-of-engagement.ts";
+import { campaignSpend } from "../stores/spend.ts";
 import { findTarget } from "../stores/targets.ts";
 import { validateJson } from "../validate.ts";
 
@@ -239,11 +241,12 @@ export function campaignRoutes(deps: {
                 campaign,
                 findings: await listCampaignFindings(q, id),
                 senders: await countCampaignRequestSenders(q, id),
+                spendMicro: await campaignSpend(q, id),
               };
         })
       : null;
     if (found === null) return problem(c, "not-found");
-    const { campaign, findings, senders } = found;
+    const { campaign, findings, senders, spendMicro } = found;
     // A model Campaign's report counts by class and kind and says how many turns ran (slice 15b, step B). Like the
     // stand-in's, it never says that nothing is wrong.
     const isModel = campaign.engine.name !== STAND_IN_ENGINE.name;
@@ -259,6 +262,9 @@ export function campaignRoutes(deps: {
         ),
       ),
       dropped: campaign.findings_dropped,
+      // What its model calls cost, in whole cents rounded up: all a tenant is shown of the ledger — no micro-dollars,
+      // no reservation, nothing of the operator's caps (step C review).
+      ...(isModel ? { spend: { usd_cents: usdCentsUp(spendMicro) } } : {}),
     };
     return c.json({
       report: {
@@ -267,7 +273,7 @@ export function campaignRoutes(deps: {
         notice: campaign.notice,
         summary: isModel
           ? ended
-            ? modelReportSummary(counts)
+            ? modelReportSummary(counts, campaign.end_reason)
             : null
           : campaign.checks === null
             ? null

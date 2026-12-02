@@ -36,7 +36,13 @@ export async function startModelHarness(
   if (options.key !== null) process.env[MODEL_ENGINE_VARIABLES.key] = key;
   try {
     const h = await startHarness({
-      model: { model: MODEL, providerBaseUrl: provider.url, ...options.testing },
+      // The owner's caps (O-4), as the variables would hold them; a test of the caps passes its own.
+      model: {
+        model: MODEL,
+        providerBaseUrl: provider.url,
+        spend: { campaignUsdMax: "3.00", monthUsdMax: "45.00", lifetimeUsdMax: "50.00" },
+        ...options.testing,
+      },
       logger: { info: (line) => void lines.push(line), warn: (line) => void lines.push(line) },
     });
     return {

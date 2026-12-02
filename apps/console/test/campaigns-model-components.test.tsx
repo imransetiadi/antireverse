@@ -261,6 +261,19 @@ describe("step B review: what the Console says of a model Campaign is true of a 
   });
 });
 
+describe("step C: what a model Campaign cost", () => {
+  it("the detail page shows dollars to the cent — and no cap, which is the operator's; a Campaign without the figure shows nothing", () => {
+    const withSpend = { ...counts, spend: { usd_cents: 109 } };
+    const { unmount } = render(
+      <CampaignView report={{ ...report, model: withSpend }} requests={[]} confirmStop={false} />,
+    );
+    expect(screen.getByTestId("campaign-spend").textContent).toBe("1.09 USD");
+    unmount();
+    render(<CampaignView report={report} requests={[]} confirmStop={false} />);
+    expect(screen.queryByTestId("campaign-spend")).toBeNull();
+  });
+});
+
 describe("launching a model Campaign", () => {
   it("asks for the consent, naming the provider and the model, and says what is sent", () => {
     render(

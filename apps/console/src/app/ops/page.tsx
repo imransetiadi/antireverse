@@ -52,7 +52,7 @@ async function loadProve(token: string): Promise<LoadedProve> {
   }
 }
 
-const PROVE_CHANGES: readonly OpsProveDone[] = ["kill", "enable", "suspend", "resume"];
+const PROVE_CHANGES: readonly OpsProveDone[] = ["kill", "enable", "suspend", "resume", "model-disable", "model-enable"];
 const COUNT = /^[0-9]{1,6}$/;
 
 /** The change the address says was just made (`?prove=&stopped=`), or nothing for anything else. */

@@ -10,7 +10,9 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import {
   ApiError,
+  disableModelSpending,
   enableCampaigns,
+  enableModelSpending,
   getSloReport,
   killCampaigns,
   NotFoundError,
@@ -82,7 +84,7 @@ export type OpsProveState = null | {
   values: OpsProveValues;
 };
 
-const PROVE_CHANGES = ["kill", "enable", "suspend", "resume"] as const;
+const PROVE_CHANGES: readonly OpsProveDone[] = ["kill", "enable", "suspend", "resume", "model-disable", "model-enable"];
 const isProveChange = (value: string): value is OpsProveDone => (PROVE_CHANGES as readonly string[]).includes(value);
 
 const field = (formData: FormData, name: string): string => {
@@ -122,7 +124,10 @@ export async function proveSwitchAction(_previous: OpsProveState, formData: Form
     if (change === "kill") state = await killCampaigns(token, reason);
     else if (change === "enable") state = await enableCampaigns(token, reason);
     else if (change === "suspend") state = await suspendCampaigns(token, organization, reason);
-    else state = await resumeCampaigns(token, organization, reason);
+    else if (change === "resume") state = await resumeCampaigns(token, organization, reason);
+    // Slice 15b, step C: the model switch.
+    else if (change === "model-disable") state = await disableModelSpending(token, reason);
+    else state = await enableModelSpending(token, reason);
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.opsExpired);
     if (error instanceof NotFoundError) {
@@ -136,7 +141,9 @@ export async function proveSwitchAction(_previous: OpsProveState, formData: Form
   }
   redirect(
     ROUTES.opsProve(
-      change === "kill" || change === "suspend" ? { done: change, stopped: state.stopped } : { done: change },
+      change === "kill" || change === "suspend" || change === "model-disable"
+        ? { done: change, stopped: state.stopped }
+        : { done: change },
     ),
   );
 }

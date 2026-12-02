@@ -1156,6 +1156,16 @@ export function enableCampaigns(token: string, reason: string): Promise<ProveOpe
   return proveChange(token, "/v1/ops/prove/enable", reason);
 }
 
+/** `POST /v1/ops/prove/model/disable` — no model call starts; running model Campaigns are ended (slice 15b). */
+export function disableModelSpending(token: string, reason: string): Promise<ProveOperatorState> {
+  return proveChange(token, "/v1/ops/prove/model/disable", reason);
+}
+
+/** `POST /v1/ops/prove/model/enable` — lifts the model switch. Nothing that was stopped runs again. */
+export function enableModelSpending(token: string, reason: string): Promise<ProveOperatorState> {
+  return proveChange(token, "/v1/ops/prove/model/enable", reason);
+}
+
 /** `POST /v1/ops/prove/organizations/:id/suspend` — ends and refuses the Campaigns of one Organization. */
 export function suspendCampaigns(token: string, organizationId: string, reason: string): Promise<ProveOperatorState> {
   return proveChange(token, `/v1/ops/prove/organizations/${encodeURIComponent(organizationId)}/suspend`, reason);
