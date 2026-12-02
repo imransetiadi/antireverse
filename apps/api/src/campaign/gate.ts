@@ -107,6 +107,11 @@ export interface GateRecord {
   failure: CampaignSendFailure | null;
   bytes: number;
   ms: number;
+  /**
+   * A model Campaign's sent rows only (slice 15b, step B): where the request came from. Absent on a stand-in's rows
+   * and on refused ones.
+   */
+  source?: "link" | "seed" | "literal" | "ownership" | "repeat" | "control";
 }
 
 export interface GateDeps {
@@ -168,7 +173,29 @@ export interface GateDeps {
 }
 
 /** What a judge makes of what an engine asked for. */
-export type GateJudged = { ok: true; probe: CampaignProbe } | { ok: false; reason: CampaignRefusalReason };
+export type GateJudged =
+  | { ok: true; probe: CampaignProbe; source?: "link" | "seed" | "literal" }
+  | { ok: false; reason: CampaignRefusalReason };
+
+/** What the gate holds of an answered request, for host code of the API only (never handed to an engine). */
+export interface GateHeld {
+  readonly method: CampaignMethod;
+  readonly target: string;
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  /** The redacted, cleaned body. */
+  readonly body: string;
+  readonly withheld: boolean;
+  readonly truncated: boolean;
+  readonly location: CampaignLocation | null;
+  /** Bytes of the body as it was read. */
+  readonly bodyBytes: number;
+  /**
+   * The host a `Location` header names (lower case, with its port when it has one), when it parses as an absolute
+   * http or https address; else null. For the host's redirect verifier only: never stored, never given to an engine.
+   */
+  readonly locationHost: string | null;
+}
 
 /** The limits of a Campaign whose engine is not the stand-in (slice 15b): fixed in code by the caller's constant. */
 export interface GateProfile {
@@ -215,6 +242,23 @@ export interface Gate {
   refuseCall(reason: CampaignRefusalReason, asked: unknown): Promise<CampaignExchange>;
   /** Ends the Campaign for a reason of the caller's (slice 15b: the model is done, out of turns, misused a tool). */
   end(reason: CampaignEndReason): void;
+  /**
+   * What the gate holds of the answered request `seq` (slice 15b, step B): for the host's Finding verifiers. Null for
+   * a request that was not answered.
+   */
+  held(seq: number): GateHeld | null;
+  /**
+   * Sends the request `seq` once more, for the host (slice 15b, step B: the automatic repeat that confirms a
+   * Finding). Not for an engine. It passes every check a probe passes from authorization on — the switches, the
+   * Rules, the budgets, the spacing — and is logged with the source `repeat`.
+   */
+  repeat(seq: number): Promise<CampaignExchange>;
+  /**
+   * Sends a GET for a path of the HOST's choosing (slice 15b, step B review: the control request that tells a real
+   * file from a page that answers every path). Not for an engine. It passes every check from authorization on —
+   * scope, Rules, budgets, spacing — and is logged with the source `control`.
+   */
+  control(path: string): Promise<CampaignExchange>;
   /** The same-host redirect target of the answered request `seq`, as its `Location` header gave it; else null. */
   redirect(seq: number): string | null;
   counters(): { sent: number; refused: number; bytes: number };
@@ -236,6 +280,8 @@ interface Held {
   location: CampaignLocation | null;
   /** The raw `Location` of a same-host redirect (bounded), for the host's link list; never given to an engine. */
   redirect: string | null;
+  bodyBytes: number;
+  locationHost: string | null;
 }
 
 /**
@@ -273,6 +319,16 @@ function askedChars(probe: unknown): number {
     }
   }
   return Math.min(count, max);
+}
+
+/** The host an absolute http(s) `Location` names, or null. */
+function absoluteHost(location: string | undefined): string | null {
+  if (typeof location !== "string" || location.length > 2048 || !/^https?:\/\//i.test(location)) return null;
+  try {
+    return new URL(location).host.toLowerCase().slice(0, 255);
+  } catch {
+    return null;
+  }
 }
 
 const boundedCount = (count: number): number =>
@@ -456,6 +512,7 @@ export function createGate(deps: GateDeps): Gate {
     path: string,
     accept: string,
     bodyCap: number,
+    source?: GateRecord["source"],
   ): Promise<Dispatched> {
     const wait = spacingWait();
     if (wait > 0) {
@@ -486,6 +543,8 @@ export function createGate(deps: GateDeps): Gate {
       failure: null,
       bytes: 0,
       ms: 0,
+      // A model Campaign's rows say where the request came from; a stand-in's rows are as they always were.
+      ...(profile === undefined || source === undefined ? {} : { source }),
     };
     try {
       await deps.record(row);
@@ -610,6 +669,7 @@ export function createGate(deps: GateDeps): Gate {
         path,
         "text/plain",
         bodyCap(TARGET_LIMITS.fetchBodyBytesMax),
+        "ownership",
       );
       const left = dispatched.kind === "done" || dispatched.kind === "unsettled";
       // The connection read more than one request may: refused on the byte budget, whatever else is true.
@@ -669,6 +729,7 @@ export function createGate(deps: GateDeps): Gate {
         /** The target as a refused row keeps it: a token's value masked. Null under a judge: no text at all. */
         masked: string | null;
         checks: readonly string[];
+        source?: GateRecord["source"];
       };
 
   /**
@@ -678,6 +739,7 @@ export function createGate(deps: GateDeps): Gate {
    */
   function classify(asked: unknown): Classified {
     let probe = asked;
+    let source: GateRecord["source"];
     if (judgeOf !== undefined) {
       // 4 (a model Campaign). The grammar, first: what was asked for is a tool input, and only the judge's probe is
       // looked at from here on.
@@ -689,6 +751,7 @@ export function createGate(deps: GateDeps): Gate {
       }
       if (!judged.ok) return { ok: false, reason: judged.reason };
       probe = judged.probe;
+      source = judged.source;
     }
     // 2. The shape: method, path and an optional query, and no other member.
     if (!plainObject(probe)) return { ok: false, reason: "malformed_probe" };
@@ -716,7 +779,15 @@ export function createGate(deps: GateDeps): Gate {
     // The catalog (D-110): the engine declared what it may ask for. From here on `target` is text of the catalog,
     // in the catalog's order, not of the engine.
     if (judgeOf !== undefined) {
-      return { ok: true, method, path, target: query === "" ? path : `${path}?${query}`, masked: null, checks: [] };
+      return {
+        ok: true,
+        method,
+        path,
+        target: query === "" ? path : `${path}?${query}`,
+        masked: null,
+        checks: [],
+        ...(source === undefined ? {} : { source }),
+      };
     }
     const declared = campaignCatalogTarget(catalog, probe);
     if (declared === null) return { ok: false, reason: "not_in_catalog" };
@@ -741,6 +812,11 @@ export function createGate(deps: GateDeps): Gate {
     // 2, 3, 4. The shape, the method, the canonical path and query, and the catalog.
     const asked = classify(probe);
     if (!asked.ok) return refuse(asked.reason, probe);
+    return admit(asked, probe);
+  }
+
+  /** Steps 5 to 9 for a request that step 2 to 4 passed — or that the host itself repeats. */
+  async function admit(asked: Extract<Classified, { ok: true }>, probe: unknown): Promise<CampaignExchange> {
     const { method, path, target, masked, checks } = asked;
 
     // 5. Authorization, from the database.
@@ -766,6 +842,7 @@ export function createGate(deps: GateDeps): Gate {
       path,
       "*/*",
       bodyCap(CAMPAIGN_LIMITS.responseReadBytesMax),
+      asked.source,
     );
     if (dispatched.kind === "stale") return refuse(dispatched.reason, probe, masked);
     if (dispatched.kind !== "done") {
@@ -809,6 +886,8 @@ export function createGate(deps: GateDeps): Gate {
       truncated: response.truncated,
       location,
       redirect: location === "same-host" && typeof rawLocation === "string" ? rawLocation.slice(0, 300) : null,
+      bodyBytes: response.body.length,
+      locationHost: absoluteHost(rawLocation),
     });
 
     // Target health: a 429, or a 503 that says when to come back, ends the Campaign; so do five failures in a row.
@@ -848,6 +927,64 @@ export function createGate(deps: GateDeps): Gate {
       return refuse(reason, asked);
     },
     end: finish,
+    held(number) {
+      const exchange = held.get(number);
+      if (exchange === undefined) return null;
+      const { method, target, status, headers, body, withheld, truncated, location, bodyBytes, locationHost } =
+        exchange;
+      return { method, target, status, headers, body, withheld, truncated, location, bodyBytes, locationHost };
+    },
+    async repeat(number) {
+      const first = held.get(number);
+      if (end === null && deps.signal.aborted) finish(abortReason());
+      if (end !== null || first === undefined) return { ok: false, refused: "campaign_ended", fatal: true };
+      if (inFlight) return refuse("concurrent_request", null);
+      inFlight = true;
+      try {
+        const off = switchedOff(await deps.control("run"));
+        if (end !== null) return { ok: false, refused: "campaign_ended", fatal: true };
+        if (off !== null) return refuse(off, null);
+        // The very request that was sent: its method and target as the gate holds them.
+        const path = first.target.split("?")[0] as string;
+        return await admit(
+          { ok: true, method: first.method, path, target: first.target, masked: null, checks: [], source: "repeat" },
+          null,
+        );
+      } catch {
+        finish("engine_error");
+        return { ok: false, refused: "campaign_ended", fatal: true };
+      } finally {
+        inFlight = false;
+      }
+    },
+    async control(path) {
+      if (end === null && deps.signal.aborted) finish(abortReason());
+      if (end !== null) return { ok: false, refused: "campaign_ended", fatal: true };
+      // A path of the host's own choosing: canonical, or nothing is sent.
+      const canonical = canonicalCampaignPath(path);
+      if (canonical === null) return { ok: false, refused: "path_not_canonical", fatal: false };
+      if (inFlight) return refuse("concurrent_request", null);
+      inFlight = true;
+      try {
+        const off = switchedOff(await deps.control("run"));
+        if (end !== null) return { ok: false, refused: "campaign_ended", fatal: true };
+        if (off !== null) return refuse(off, null);
+        // Nobody asked for this path but the host: where the Rules do not allow it, it is simply not sent — no
+        // refusal is counted against an engine, and the Campaign does not end for it.
+        const allowed = await deps.authorize({ host: campaign.host, path: canonical, intensity: campaign.intensity });
+        if (end !== null) return { ok: false, refused: "campaign_ended", fatal: true };
+        if (!allowed.allowed) return { ok: false, refused: allowed.reason, fatal: false };
+        return await admit(
+          { ok: true, method: "GET", path: canonical, target: canonical, masked: null, checks: [], source: "control" },
+          null,
+        );
+      } catch {
+        finish("engine_error");
+        return { ok: false, refused: "campaign_ended", fatal: true };
+      } finally {
+        inFlight = false;
+      }
+    },
     redirect: (number) => held.get(number)?.redirect ?? null,
     counters: () => ({ sent, refused, bytes }),
     ended: () => end,

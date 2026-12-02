@@ -12,12 +12,16 @@
 // - target content reaches the model only inside a tool result built from the fixed template (links.ts).
 //
 // Nothing the model wrote is stored or logged here: not its text, its reasoning, the conversation or a tool result.
-// Findings (their classes, verifiers and evidence) are step B: a well-formed report is acknowledged and counted, and
-// nothing of it is stored yet. The spend reservation before each call is step C.
+// A Finding is a class from the closed list and the number of a sent request (step B, D-161): findings-model.ts
+// decides from the gate's own record what evidence is kept, the store writes the class table's title, description
+// and severity, and the host sends the request once more to see whether the response repeats. The host's own
+// requests — those repeats, and the control request for a usually-private file — are bounded: one repeat for a
+// method and target, ten host requests in a Campaign. The spend reservation before each call is step C.
 import { randomBytes } from "node:crypto";
 import {
   CAMPAIGN_MODEL_LIMITS,
   type CampaignEndReason,
+  type CampaignEvidence,
   type CampaignIntensity,
   type CampaignRefusalReason,
   campaignRequestTarget,
@@ -25,12 +29,20 @@ import {
   MODEL_FINDING_CLASSES,
   MODEL_PAYLOADS,
   MODEL_SEEDS,
+  type ModelFindingClass,
   type ModelHeld,
   modelChosenChars,
   modelRequestProbe,
   modelToolCall,
 } from "@antireverse/protocol";
 import { type Broker, type RunModelEngineOptions, runModelEngine } from "@antireverse/prove";
+import {
+  confirmsModelFinding,
+  controlDiffers,
+  judgeModelFinding,
+  modelFindingRefused,
+  wellKnownControl,
+} from "./findings-model.ts";
 import type { Gate, GateJudged, GateProfile } from "./gate.ts";
 import { extractLinks, toolResult } from "./links.ts";
 
@@ -113,12 +125,29 @@ export interface ModelState {
   sent: number;
   /** How often each method and target was sent at the model's request. */
   targets: Map<string, number>;
-  /** The method and target of the probe the judge last passed, and its path. */
-  last: { key: string; path: string } | null;
-  /** The requests that were sent (a Finding names one). */
-  answered: Set<number>;
+  /** The method and target of the probe the judge last passed, its path and where the path came from. */
+  last: { key: string; path: string; source: ModelPathSource } | null;
+  /** The requests that were sent at the model's request (a Finding names one), and where each one's path came from. */
+  answered: Map<number, ModelPathSource>;
+  /**
+   * The host's repeat of each method and target: the number of the repeat's row, or null when it was sent and not
+   * answered. One for a target, however many Findings and requests name it (step B review, L7).
+   */
+  repeats: Map<string, number | null>;
+  /** What the control request for a usually-private file showed, by path: asked once for a path. */
+  controls: Map<string, boolean>;
+  /** Requests the host sent of its own accord — repeats and control requests: at most `repeatsMax` in a Campaign. */
+  hostSent: number;
+  /** Findings stored. */
   findings: number;
+  /** Reports of a host-verified class whose verifier did not match, or that could not be stored: counted. */
+  dropped: number;
+  /** Model turns used. */
+  turns: number;
 }
+
+/** Where the path of a request came from: a link the host extracted, a seed, or text the model wrote (D-177). */
+export type ModelPathSource = "link" | "seed" | "literal";
 
 export function createModelState(intensity: CampaignIntensity, queries: "none" | "allowed"): ModelState {
   return {
@@ -128,8 +157,13 @@ export function createModelState(intensity: CampaignIntensity, queries: "none" |
     sent: 0,
     targets: new Map(),
     last: null,
-    answered: new Set(),
+    answered: new Map(),
+    repeats: new Map(),
+    controls: new Map(),
+    hostSent: 0,
     findings: 0,
+    dropped: 0,
+    turns: 0,
   };
 }
 
@@ -144,9 +178,22 @@ export function modelJudge(state: ModelState): (asked: unknown) => GateJudged {
     if (target === null) return { ok: false, reason: "path_not_canonical" };
     const key = `${judged.probe.method} ${target}`;
     if ((state.targets.get(key) ?? 0) >= L.sameTargetMax) return { ok: false, reason: "repeat_limit" };
-    state.last = { key, path: judged.probe.path };
-    return { ok: true, probe: judged.probe };
+    state.last = { key, path: judged.probe.path, source: judged.source };
+    return { ok: true, probe: judged.probe, source: judged.source };
   };
+}
+
+export interface ModelFindingStore {
+  report(finding: {
+    class: ModelFindingClass;
+    seq: number;
+    path: string;
+    /** Where the path came from: a path the model wrote is shown as text, never as a link (D-177). */
+    path_source: ModelPathSource;
+    evidence: CampaignEvidence;
+  }): Promise<"unverified" | null>;
+  /** The request, sent again, showed the same. The first evidence stays; the state is the class's (D-176). */
+  confirm(finding: { class: ModelFindingClass; path: string }): Promise<boolean>;
 }
 
 export interface ModelCampaignDeps {
@@ -166,6 +213,11 @@ export interface ModelCampaignDeps {
    * never by a prefix. Default: the configured id alone. Step C takes the list from the price table's entry.
    */
   served?: readonly string[] | undefined;
+  /**
+   * Where Findings are kept (the runner: the database). `report`: `unverified`, or null when the Campaign holds its
+   * ten or this class for this path already. `confirm`: the host's repeat showed the same. Default: counted only.
+   */
+  findings?: ModelFindingStore | undefined;
   /** Aborted when the Campaign is stopped or has ended. */
   signal: AbortSignal;
   /** Tests only: a hostile child, another wrapper, shorter waits; and the engine child's process id. */
@@ -179,7 +231,6 @@ export interface ModelCampaignDeps {
 export async function runModelCampaign(deps: ModelCampaignDeps): Promise<void> {
   const { gate, state, broker, campaign } = deps;
   const nonce = randomBytes(8).toString("hex");
-  let turns = 0;
   /** The turn was cut at `max_tokens`: whatever it holds is not acted on. */
   let cut = false;
   const END = { end: true } as const;
@@ -212,9 +263,9 @@ export async function runModelCampaign(deps: ModelCampaignDeps): Promise<void> {
       async turn(messages) {
         if (gate.ended() !== null) return END;
         if (broker.state() !== "running") return end("model_unavailable");
-        if (turns >= L.turnsMax) return end("turn_budget");
-        turns += 1;
-        const answer = await broker.call({ campaign: campaign.id, turn: turns, messages }, deps.signal);
+        if (state.turns >= L.turnsMax) return end("turn_budget");
+        state.turns += 1;
+        const answer = await broker.call({ campaign: campaign.id, turn: state.turns, messages }, deps.signal);
         if (gate.ended() !== null || deps.signal.aborted) return END;
         if (!answer.ok) return end(answer.error === "unavailable" ? "model_unavailable" : "model_error");
         // The stop reason is read before the content is used at all.
@@ -235,10 +286,72 @@ export async function runModelCampaign(deps: ModelCampaignDeps): Promise<void> {
         if (!shaped.ok) return shaped.unknown ? end("tool_misuse") : refused("malformed_probe", call.input);
         if (shaped.name === "done") return end("agent_done");
         if (shaped.name === "report_finding") {
-          // Step B stores Findings. Here: a report must name a request that was sent, and ten are heard.
-          if (!state.answered.has(shaped.finding.seq) || state.findings >= L.findingsMax)
+          const { class: name, seq } = shaped.finding;
+          // It must name a request this Campaign sent at the model's request, and ten are kept.
+          const source = state.answered.get(seq);
+          const held = source === undefined ? null : gate.held(seq);
+          if (source === undefined || held === null || state.findings >= L.findingsMax)
             return refused("malformed_probe", null);
+          // A judgment is taken only on a body the model was given, with a status its class can have (D-178).
+          if (modelFindingRefused(name, held)) return refused("malformed_probe", null);
+          const dropped = () => {
+            state.dropped += 1;
+            return { text: NOTED, error: false };
+          };
+          const evidence = judgeModelFinding(name, held);
+          // A host-verified class whose verifier does not match: nothing is stored, and it is counted.
+          if (evidence === null) return dropped();
+          const path = held.target.split("?")[0] as string;
+          if (name === "well_known_exposed") {
+            // A page that answers every path is not that file: the host asks for a path it made up beside it.
+            let differs = state.controls.get(path);
+            if (differs === undefined) {
+              const control = wellKnownControl(held.target);
+              if (control === null || state.hostSent >= L.repeatsMax) return dropped();
+              const answer = await gate.control(control);
+              if (gate.ended() !== null) return END;
+              if (!("refused" in answer)) state.hostSent += 1;
+              const answered = answer.ok ? gate.held(answer.seq) : null;
+              // A control that was not sent or not answered shows nothing — and is asked again for a later report.
+              if (answered === null) return dropped();
+              differs = controlDiffers(held.target, answered);
+              state.controls.set(path, differs);
+            }
+            if (!differs) return dropped();
+          }
+          let stored: "unverified" | null;
+          try {
+            stored =
+              deps.findings === undefined
+                ? "unverified"
+                : await deps.findings.report({ class: name, seq, path, path_source: source, evidence });
+          } catch {
+            // A Finding that cannot be stored is never swallowed: counted, as in 15a.
+            return dropped();
+          }
+          if (stored === null) return refused("malformed_probe", null);
           state.findings += 1;
+          // Unverified until its request, sent once more by the host, shows the same (SC-AI-05). One repeat for a
+          // method and target: a second Finding on it reads the repeat the host already holds.
+          const key = `${held.method} ${held.target}`;
+          let repeatSeq = state.repeats.get(key);
+          if (repeatSeq === undefined && state.hostSent < L.repeatsMax) {
+            const again = await gate.repeat(seq);
+            if (gate.ended() !== null) return END;
+            if (!("refused" in again)) {
+              state.hostSent += 1;
+              repeatSeq = again.ok ? again.seq : null;
+              state.repeats.set(key, repeatSeq);
+            }
+          }
+          const repeat = typeof repeatSeq === "number" ? gate.held(repeatSeq) : null;
+          if (repeat !== null && confirmsModelFinding(name, held, repeat)) {
+            try {
+              await deps.findings?.confirm({ class: name, path });
+            } catch {
+              // It stays unverified.
+            }
+          }
           return { text: NOTED, error: false };
         }
         state.last = null;
@@ -248,9 +361,9 @@ export async function runModelCampaign(deps: ModelCampaignDeps): Promise<void> {
           return { text: refusedSentence(exchange.refused), error: true };
         }
         // It was sent: counted against the model's budget and the repeat limit.
-        const asked = state.last as { key: string; path: string } | null;
+        const asked = state.last as ModelState["last"];
         state.sent += 1;
-        state.answered.add(exchange.seq);
+        state.answered.set(exchange.seq, asked?.source ?? "literal");
         if (asked !== null) state.targets.set(asked.key, (state.targets.get(asked.key) ?? 0) + 1);
         let links: readonly HeldLink[] = [];
         if (exchange.ok) {

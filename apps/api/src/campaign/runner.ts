@@ -9,12 +9,18 @@ import {
   campaignChecksSentence,
   canonicalCampaignPath,
   matchesFileChallenge,
+  modelDroppedSentence,
   roeQueries,
   STAND_IN_ENGINE,
   statusOfEndReason,
   VERIFICATION_FILE_PATH,
 } from "@antireverse/protocol";
-import { type RunCampaignEngineOptions, runCampaignEngine, standInEngine } from "@antireverse/prove";
+import {
+  type NetworkDenyWrapper,
+  type RunCampaignEngineOptions,
+  runCampaignEngine,
+  standInEngine,
+} from "@antireverse/prove";
 import { z } from "zod";
 import { audit, operatorActor, systemActor } from "../audit.ts";
 import type { Db, Queryable } from "../db/db.ts";
@@ -32,6 +38,7 @@ import {
   campaignQueue,
   campaignsWithoutOperatorEntry,
   claimCampaign,
+  confirmModelFinding,
   endCampaign,
   findCampaign,
   hasOperatorEntry,
@@ -41,6 +48,7 @@ import {
   openCampaignIds,
   type QueuedCampaign,
   reportFinding,
+  reportModelFinding,
   settleCampaignRequest,
   startControl,
 } from "../stores/campaigns.ts";
@@ -49,6 +57,7 @@ import { findTarget } from "../stores/targets.ts";
 import { createGate } from "./gate.ts";
 import { type ModelEngine, NO_MODEL_ENGINE } from "./model-engine.ts";
 import { createModelState, MODEL_GATE_PROFILE, modelJudge, runModelCampaign } from "./model-host.ts";
+import type { EngineChildrenState } from "./sandbox.ts";
 
 // The Campaign queue and runner (slice 15a, D-105). Queued Campaigns are taken oldest first: one per Organization (the
 // database's index), one per host across Organizations and two in all. A Campaign stays queued until every start
@@ -81,6 +90,18 @@ export interface CampaignTesting extends GuardedFetcherTesting {
   abortWaitMs?: number;
 }
 
+/** Whether engine children run inside the operating system's sandbox on this host, and why not (D-175). */
+export interface EngineSandbox {
+  /** Which of the three it is (step B review, M4); `not_tested` when Campaigns are off. */
+  state: EngineChildrenState;
+  /** True only when the self-test proved the wrapper. */
+  sandboxed: boolean;
+  /** The self-test's reason, `not_tested`, or null when it is proven. */
+  reason: string | null;
+  /** Tests only: the wrapper the self-test was run with, when it is not the platform's. */
+  wrapper?: NetworkDenyWrapper | null | undefined;
+}
+
 export interface CampaignRunnerOptions {
   db: Db;
   /** Whether the service has Campaigns on (`AR_PROVE_CAMPAIGNS=1`). Off: none is created and none starts. */
@@ -100,6 +121,13 @@ export interface CampaignRunnerOptions {
   testing?: CampaignTesting | undefined;
   /** The model engine (slice 15b). Default: not selected — the stand-in runs. */
   model?: ModelEngine | undefined;
+  /**
+   * Whether engine children run inside the operating system's sandbox on this host (D-175): what the start-up
+   * self-test came to, and — tests only — another wrapper. A stand-in child is wrapped wherever there IS a wrapper,
+   * proven or not (step B review, M4); the proof decides only whether the model engine may run. Default: not
+   * tested; a stand-in child is then wrapped wherever the platform has a wrapper.
+   */
+  sandbox?: EngineSandbox | undefined;
   /** Queue entries read per page. Default 1,000; tests pass a small one. */
   queuePage?: number | undefined;
 }
@@ -107,6 +135,8 @@ export interface CampaignRunnerOptions {
 /** What the routes need of the runner. */
 export interface CampaignService {
   readonly enabled: boolean;
+  /** Whether engine children run sandboxed on this host (D-175). Absent: not tested. */
+  readonly sandbox?: Pick<EngineSandbox, "state" | "sandboxed" | "reason"> | undefined;
   /** The model engine (slice 15b): whether it is selected and on. Absent: not selected. */
   readonly model?: Pick<ModelEngine, "state"> | undefined;
   /** Told that a Campaign was queued. */
@@ -200,6 +230,8 @@ interface CampaignEnd {
   started: boolean;
   checks: CampaignChecks | null;
   findingsDropped?: number;
+  /** A model Campaign: the model turns it used. */
+  modelTurns?: number;
 }
 
 /** Milliseconds a stop waits for a Campaign's run to end. The engine's worker is terminated at once; this is for a run that does not come back anyway. */
@@ -442,7 +474,14 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
         status = statusOfEndReason(reason, started);
         const sent = before.requests_sent;
         const dropped = end.findingsDropped ?? 0;
-        const lost = dropped === 0 ? "" : ` ${dropped} ${dropped === 1 ? "Finding" : "Findings"} could not be stored.`;
+        // A model Campaign's dropped reports are not a stand-in's lost Findings (step B review, M1): the sentence
+        // says what happened, and that the Campaign went on.
+        const lost =
+          dropped === 0
+            ? ""
+            : before.engine.name === STAND_IN_ENGINE.name
+              ? ` ${dropped} ${dropped === 1 ? "Finding" : "Findings"} could not be stored.`
+              : ` ${modelDroppedSentence(dropped)}`;
         // Exactly what was sent, counted from the request log (every request is in it before it goes out).
         const summary = started
           ? `The Campaign ended: ${status} (${reason}); ${sent} ${sent === 1 ? "request" : "requests"} sent (the ownership check included), ${before.requests_refused} refused. ${
@@ -658,6 +697,15 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
           gate,
           state: modelState,
           broker,
+          // Findings: the class table's words and the host's evidence, stored as they are reported and confirmed.
+          findings: {
+            report: (finding) =>
+              db.tx({ organizationId }, (q) =>
+                reportModelFinding(q, organizationId, campaign.id, { ...finding, at: now() }),
+              ),
+            confirm: (finding) =>
+              db.tx({ organizationId }, (q) => confirmModelFinding(q, campaign.id, finding.class, finding.path, now())),
+          },
           model: campaign.engine.model,
           served: modelEngine.testing?.served,
           signal,
@@ -689,8 +737,14 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
                 : failure === "EngineUnmonitoredError"
                   ? "engine_unmonitored"
                   : "engine_error"));
-      // Findings are step B: a model Campaign counts no checks yet.
-      const end: CampaignEnd = { reason, started: true, checks: null, findingsDropped: 0 };
+      // A model Campaign counts no checks: its report counts Findings by class and kind, and the turns it used.
+      const end: CampaignEnd = {
+        reason,
+        started: true,
+        checks: null,
+        findingsDropped: modelState.dropped,
+        modelTurns: modelState.turns,
+      };
       entry.end = end;
       await finish(organizationId, campaign, end);
       return;
@@ -706,6 +760,14 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
     try {
       await engine({
         intensity: campaign.intensity,
+        // Wrapped wherever this host has a wrapper, whether or not the start-up self-test proved it (step B
+        // review, M4); under the permission model alone only where there is none (D-175, accepted by the owner).
+        ...(options.sandbox === undefined
+          ? {}
+          : {
+              netDeny: options.sandbox.state !== "no_wrapper",
+              ...(options.sandbox.wrapper === undefined ? {} : { wrapper: options.sandbox.wrapper }),
+            }),
         request: (probe) => gate.request(probe),
         onCheck(value) {
           const parsed = EngineCheckSchema.safeParse(value);
@@ -909,6 +971,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
   return {
     enabled,
     model: modelEngine,
+    sandbox: options.sandbox,
     async start() {
       const at = now();
       const interrupted = await db.tx("none", (q) => interruptRunningCampaigns(q, at));

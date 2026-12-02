@@ -52,6 +52,34 @@ beforeEach(() => {
 });
 
 describe("ProveSwitch", () => {
+  it("step B review: says which of the three the sandbox of engine children is on this host", () => {
+    const cases = [
+      [
+        { state: "proven", sandboxed: true, reason: null },
+        "Proven: engine children run inside the sandbox of the operating system.",
+      ],
+      [
+        { state: "wrapper_unproven", sandboxed: false, reason: "no_answer" },
+        "Not proven (no_answer): the scripted engine still runs inside the sandbox, which the test at the start could not prove. The model engine stays off.",
+      ],
+      [
+        { state: "no_wrapper", sandboxed: false, reason: "no_wrapper" },
+        "None on this host: the scripted engine runs without a sandbox of the operating system, with network access limited only by Node. The model engine stays off.",
+      ],
+      [{ state: "not_tested", sandboxed: false, reason: "not_tested" }, "Not tested: Campaigns are off."],
+    ] as const;
+    for (const [engine_children, text] of cases) {
+      const { unmount } = render(<ProveSwitch state={operatorState({ engine_children })} />);
+      const fact = screen.getByTestId("prove-sandbox");
+      expect(fact.textContent).toBe(text);
+      expect(fact.getAttribute("data-state")).toBe(engine_children.state);
+      unmount();
+    }
+    // An API older than this field says nothing, and neither does the page.
+    render(<ProveSwitch state={operatorState()} />);
+    expect(screen.queryByTestId("prove-sandbox")).toBeNull();
+  });
+
   it("shows the state: on, not killed, nothing suspended, the active count", () => {
     render(<ProveSwitch state={operatorState({ active: 2 })} />);
     expect(screen.getByTestId("prove-enabled").textContent).toBe("On");

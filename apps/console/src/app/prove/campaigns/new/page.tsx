@@ -46,7 +46,7 @@ export default async function NewCampaignPage() {
     if (error instanceof DeletionPendingError) redirect(ROUTES.dataControls({ blocked: true }));
     throw error;
   }
-  const [{ targets }, { version }, { enabled, blocked }] = loaded;
+  const [{ targets }, { version }, { enabled, blocked, engine, provider }] = loaded;
   const available = enabled && blocked === null;
   const offer = eligibility(targets, version, Date.now());
 
@@ -57,7 +57,7 @@ export default async function NewCampaignPage() {
       {!available ? (
         <CampaignsAvailability enabled={enabled} blocked={blocked} />
       ) : offer.kind === "ok" && version !== null ? (
-        <NewCampaignForm targets={offer.targets} rules={version} />
+        <NewCampaignForm targets={offer.targets} rules={version} engine={engine} provider={provider} />
       ) : (
         <div data-testid="campaign-none" data-why={offer.kind === "none" ? offer.why : undefined}>
           {offer.kind === "none" ? (

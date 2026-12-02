@@ -60,6 +60,11 @@ export function opsRoutes(deps: {
       enabled: campaigns.enabled,
       ...(await db.tx("none", (q) => operatorState(q))),
       active: await campaigns.activeCount(),
+      engine_children: {
+        state: campaigns.sandbox?.state ?? "not_tested",
+        sandboxed: campaigns.sandbox?.sandboxed ?? false,
+        reason: campaigns.sandbox === undefined ? "not_tested" : campaigns.sandbox.reason,
+      },
       model_engine: (campaigns.model ?? NO_MODEL_ENGINE).state(),
       stopped,
     });

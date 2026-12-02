@@ -30,7 +30,7 @@ import {
   TargetResponseSchema,
   VERIFICATION_FILE_PATH,
 } from "@antireverse/protocol";
-import { runCampaignEngine } from "@antireverse/prove";
+import { type NetworkDenyWrapper, runCampaignEngine } from "@antireverse/prove";
 import {
   createRangeServer,
   createRequestLog,
@@ -173,6 +173,8 @@ export interface Harness {
   target: Target;
   dns: ReturnType<typeof fakeDns>;
   clock: { ms: number };
+  /** Slice 15b: the service runs the model engine, so creating a Campaign carries the consent `model_processing`. */
+  modelConsent?: boolean;
   /** The engine the next Campaigns run: null for the real stand-in in its worker. */
   engine: { run: CampaignEngineRunner | null };
   close(): Promise<void>;
@@ -188,6 +190,8 @@ export async function startHarness(
     production?: boolean;
     /** Slice 15b: the model engine against a fake provider (test-only option of `startApi`). */
     model?: ModelEngineTesting;
+    /** Tests only: another sandbox wrapper for engine children, or none (null), as on a host without one. */
+    sandboxWrapper?: NetworkDenyWrapper | null;
     /** The API's logger. Default: silent. */
     logger?: { info(line: string): void; warn(line: string): void };
   } = {},
@@ -209,6 +213,7 @@ export async function startHarness(
       ...(options.production === true ? {} : { testing: { ca: CA, port: target.port, allowLoopback: true, ...FAST } }),
       engine: (run) => (engine.run ?? runCampaignEngine)(run),
       ...(options.model === undefined ? {} : { model: options.model }),
+      ...(options.sandboxWrapper === undefined ? {} : { sandboxWrapper: options.sandboxWrapper }),
     },
   });
   return {
@@ -322,7 +327,7 @@ export async function createCampaign(
   const response = await call(h.api, "/v1/campaigns", {
     method: "POST",
     key: org.key,
-    body: campaignBody(org, intensity),
+    body: { ...campaignBody(org, intensity), ...(h.modelConsent === true ? { model_processing: true } : {}) },
   });
   expect(response.status, await response.clone().text()).toBe(202);
   return CampaignResponseSchema.parse(await response.json()).campaign;

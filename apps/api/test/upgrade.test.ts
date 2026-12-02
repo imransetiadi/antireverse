@@ -4,7 +4,9 @@ import { join } from "node:path";
 import {
   AuditVerifyResponseSchema,
   BundlePayloadSchema,
+  CampaignReportResponseSchema,
   ListAppsResponseSchema,
+  ListCampaignFindingsResponseSchema,
   ListEventsResponseSchema,
   SignedBundleSchema,
 } from "@antireverse/protocol";
@@ -63,14 +65,21 @@ function lostRows(before: Snapshot, after: Snapshot, prefix: string): string[] {
         problems.push(`${table}.${column}: the column is gone`);
       }
     }
-    const columns = had.filter((column) => has.has(column)).sort();
+    const kept = had.filter((column) => has.has(column)).sort();
+    // A value a migration rewrites on purpose is left out of the comparison for the rows it rewrites, and only for
+    // them (`REWRITTEN`): what such a row holds at the head is asserted by `expectServed`.
+    const rewrite = REWRITTEN.get(table);
+    const columnsOf = (row: Row): string[] =>
+      rewrite !== undefined && prefix < rewrite.before && rewrite.rows(row)
+        ? kept.filter((column) => !rewrite.columns.includes(column))
+        : kept;
     const remaining = new Map<string, number>();
     for (const row of now) {
-      const key = canonical(row, columns);
+      const key = canonical(row, columnsOf(row));
       remaining.set(key, (remaining.get(key) ?? 0) + 1);
     }
     for (const row of rows) {
-      const key = canonical(row, columns);
+      const key = canonical(row, columnsOf(row));
       const left = remaining.get(key) ?? 0;
       if (left === 0) {
         problems.push(`${table}: a row of ${prefix} is missing or changed at the head: ${key.slice(0, 300)}`);
@@ -79,6 +88,25 @@ function lostRows(before: Snapshot, after: Snapshot, prefix: string): string[] {
   }
   return problems;
 }
+
+/**
+ * Values a migration rewrites on purpose: for the rows `rows` selects, of a version before `before`, the listed
+ * columns are not compared.
+ */
+const REWRITTEN: ReadonlyMap<
+  string,
+  { before: string; columns: readonly string[]; rows: (row: Row) => boolean; why: string }
+> = new Map([
+  [
+    "campaign_findings",
+    {
+      before: "0046",
+      columns: ["state", "evidence"],
+      rows: (row: Row) => row.class !== null && row.class !== undefined,
+      why: "0046 (step B review): a judgment that 0045 called confirmed is `repeated`; a model Finding keeps the media type and header values of at most 80 characters",
+    },
+  ],
+]);
 
 const versionsOf = (tables: Snapshot): unknown[] =>
   (tables.get("schema_migrations") ?? []).map((row) => row.version).sort();
@@ -302,7 +330,47 @@ async function expectServed(api: TestApi, a: EraTenant, b: EraTenant, prefix: st
   }
   if (prefix >= "0039") {
     const campaigns = (await get("/v1/campaigns", a.adminKey)) as { campaigns: { id: string; status: string }[] };
-    expect(campaigns.campaigns).toEqual([expect.objectContaining({ id: a.campaignId, status: "completed" })]);
+    expect(campaigns.campaigns.filter((campaign) => campaign.id !== a.modelCampaignId)).toEqual([
+      expect.objectContaining({ id: a.campaignId, status: "completed" }),
+    ]);
+    expect(campaigns.campaigns.some((campaign) => campaign.id === a.modelCampaignId)).toBe(prefix >= "0045");
     expect(((await get("/v1/campaigns", b.adminKey)) as { campaigns: unknown[] }).campaigns).toEqual([]);
+  }
+  if (prefix >= "0045") {
+    // A model Campaign stored under 0045, read by the head (migration 0046 brought its Findings to the review's
+    // rules): the judgment is `repeated`, never `confirmed`; of its headers only the media type is left; a path
+    // whose origin 0045 did not store counts as text the model wrote.
+    const { findings } = ListCampaignFindingsResponseSchema.parse(
+      await get(`/v1/campaigns/${a.modelCampaignId}/findings`, a.adminKey),
+    );
+    expect(findings.map((finding) => [finding.class, finding.kind, finding.state, finding.path_source])).toEqual([
+      ["stack_trace", "host-verified", "confirmed", "literal"],
+      ["guessable_object", "ai-judged", "repeated", "literal"],
+    ]);
+    expect(findings[1]?.evidence).toEqual({
+      method: "GET",
+      target: "/api/orders/1001",
+      status: 200,
+      headers: { "content-type": "application/json" },
+      excerpt: "",
+      truncated: false,
+      location: null,
+      size_bucket: 1024,
+    });
+    expect(findings[0]?.evidence.headers).toEqual({
+      "content-type": "text/html; charset=utf-8",
+      server: `nginx/1.25.3 ${"x".repeat(120)}`.slice(0, 80),
+    });
+    expect(findings[0]?.evidence.excerpt).toBe("at loadOrder (/srv/orders.js:42:11)");
+    const { report } = CampaignReportResponseSchema.parse(
+      await get(`/v1/campaigns/${a.modelCampaignId}/report`, a.adminKey),
+    );
+    expect(report.model).toMatchObject({
+      turns: 6,
+      requests: { ownership: 1, model: 2, repeats: 2, controls: 0 },
+      host_verified: 1,
+      ai_judged: 1,
+    });
+    expect(report.summary).toContain("1 ownership check");
   }
 }

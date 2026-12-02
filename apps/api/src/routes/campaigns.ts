@@ -1,6 +1,7 @@
 import {
   CAMPAIGN_LIMITS,
   CAMPAIGN_MODEL_NOTICE,
+  CAMPAIGN_MODEL_REPORT_LIMITS,
   CAMPAIGN_REPORT_LIMITS,
   CAMPAIGN_STAND_IN_NOTICE,
   type CampaignReportResponse,
@@ -15,7 +16,11 @@ import {
   type ListCampaignFindingsResponse,
   type ListCampaignRequestsResponse,
   type ListCampaignsResponse,
+  MODEL_FINDING_CLASSES,
+  MODEL_PROVIDER_NAME,
+  type ModelReportCounts,
   modelEngineTag,
+  modelReportSummary,
   STAND_IN_ENGINE,
   VERIFICATION_FILE_PATH,
 } from "@antireverse/protocol";
@@ -30,6 +35,7 @@ import { problem } from "../problem.ts";
 import { freshlyVerified } from "../prove/authorize.ts";
 import {
   campaignControl,
+  countCampaignRequestSenders,
   createdInLastDay,
   endCampaign,
   findCampaign,
@@ -77,6 +83,16 @@ export function campaignRoutes(deps: {
     if (modelEngine.selected && (!modelEngine.on || modelEngine.model === null))
       return problem(c, "campaign-model-off");
     const engine = modelEngine.selected ? modelEngineTag(modelEngine.model as string) : STAND_IN_ENGINE;
+    // A model Campaign sends the target's responses to the model provider: the creator must agree (O-6). A stand-in
+    // Campaign sends nothing anywhere, and the field means nothing there.
+    if (modelEngine.selected && body.model_processing !== true) {
+      return problem(c, "validation", [
+        {
+          path: "model_processing",
+          message: `Agree that the target's responses are sent to ${MODEL_PROVIDER_NAME} (model ${engine.model}): model_processing must be true.`,
+        },
+      ]);
+    }
     const actor = auditActor(c);
 
     const result = await db.tx({ organizationId }, async (q) => {
@@ -125,13 +141,18 @@ export function campaignRoutes(deps: {
         roeSha256: current.content_sha256,
         intensity: body.intensity,
         engine,
+        ...(modelEngine.selected ? { modelProcessing: true } : {}),
         createdBy: c.var.principal.keyId,
         createdAt: at,
       });
       await audit(q, actor, {
         action: "campaign.create",
         target: { kind: "campaign", id: campaign.id },
-        summary: `Queued a ${body.intensity} Campaign against the target ${target.id} under the Rules of Engagement ${current.id}. The creator declared the target a staging system and typed the authorisation phrase. Engine: ${engine.name} ${engine.version}.`,
+        summary: `Queued a ${body.intensity} Campaign against the target ${target.id} under the Rules of Engagement ${current.id}. The creator declared the target a staging system and typed the authorisation phrase. Engine: ${engine.name} ${engine.version}.${
+          modelEngine.selected
+            ? ` The creator agreed that the target's responses are sent to ${MODEL_PROVIDER_NAME} (model ${engine.model}).`
+            : ""
+        }`,
         at,
       });
       return { campaign };
@@ -158,6 +179,13 @@ export function campaignRoutes(deps: {
       enabled: campaigns.enabled,
       blocked: control.killed ? "operator_kill" : control.suspended ? "organization_suspended" : null,
       notice: (campaigns.model ?? NO_MODEL_ENGINE).state().selected ? CAMPAIGN_MODEL_NOTICE : CAMPAIGN_STAND_IN_NOTICE,
+      // The engine a new Campaign would run with, so that the form can name the model and its provider.
+      ...((campaigns.model ?? NO_MODEL_ENGINE).state().selected
+        ? {
+            engine: modelEngineTag((campaigns.model ?? NO_MODEL_ENGINE).state().model ?? "unknown"),
+            provider: MODEL_PROVIDER_NAME,
+          }
+        : {}),
     } satisfies ListCampaignsResponse);
   });
 
@@ -205,21 +233,50 @@ export function campaignRoutes(deps: {
     const found = ID_PATTERNS.cmp.test(id)
       ? await db.tx({ organizationId }, async (q) => {
           const campaign = await findCampaign(q, id);
-          return campaign === null ? null : { campaign, findings: await listCampaignFindings(q, id) };
+          return campaign === null
+            ? null
+            : {
+                campaign,
+                findings: await listCampaignFindings(q, id),
+                senders: await countCampaignRequestSenders(q, id),
+              };
         })
       : null;
     if (found === null) return problem(c, "not-found");
-    const { campaign, findings } = found;
+    const { campaign, findings, senders } = found;
+    // A model Campaign's report counts by class and kind and says how many turns ran (slice 15b, step B). Like the
+    // stand-in's, it never says that nothing is wrong.
+    const isModel = campaign.engine.name !== STAND_IN_ENGINE.name;
+    const ended = campaign.status !== "queued" && campaign.status !== "running";
+    const counts: ModelReportCounts = {
+      turns: campaign.model_turns ?? 0,
+      requests: senders,
+      host_verified: findings.filter((finding) => finding.kind === "host-verified").length,
+      ai_judged: findings.filter((finding) => finding.kind === "ai-judged").length,
+      by_class: Object.fromEntries(
+        MODEL_FINDING_CLASSES.map((name) => [name, findings.filter((finding) => finding.class === name).length]).filter(
+          ([, n]) => (n as number) > 0,
+        ),
+      ),
+      dropped: campaign.findings_dropped,
+    };
     return c.json({
       report: {
         campaign,
         engine: campaign.engine,
         notice: campaign.notice,
-        summary: campaign.checks === null ? null : campaignChecksSentence(campaign.checks),
+        summary: isModel
+          ? ended
+            ? modelReportSummary(counts)
+            : null
+          : campaign.checks === null
+            ? null
+            : campaignChecksSentence(campaign.checks),
         checks: campaign.checks,
         findings,
         findings_dropped: campaign.findings_dropped,
-        limits: [...CAMPAIGN_REPORT_LIMITS],
+        limits: isModel ? [...CAMPAIGN_MODEL_REPORT_LIMITS] : [...CAMPAIGN_REPORT_LIMITS],
+        ...(isModel ? { model: counts } : {}),
       },
     } satisfies CampaignReportResponse);
   });

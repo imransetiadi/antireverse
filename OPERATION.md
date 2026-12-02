@@ -225,6 +225,8 @@ Rules:
 - **Tier scheduling.** T1 on every Build, T2 nightly on the latest Build per App, T3 before a release when requested.
 - **Licences.** Engines are built from source at pinned commits; licence and usage terms are reviewed at each upgrade.
 
+> **As built (slice 15b step A, 2026-12-02; owner's decision D-175).** No sandbox image or virtual machine exists. A Campaign's engine runs in a child process of the API under Node's permission model and, wherever the host has one, inside an operating-system sandbox (macOS `sandbox-exec` today; the Linux forms are written and untested). The API tests it at start and reports one of three states as `engine_children.state` on `GET /v1/ops/prove` and on the operator page: `proven`; `wrapper_unproven` (the stand-in still runs inside the sandbox, which the test did not prove); `no_wrapper` (the stand-in runs without one). It logs a warning for the last two. Without a sandbox the scripted stand-in still runs — an accepted gap: an unsandboxed engine child has network access (Node's permission model does not limit it) and can signal an unguarded launcher such as `npm` and open its debugger, which holds the start environment. Run the API as `node --import ./src/no-inspector.mjs --import tsx src/main.ts` from `apps/api` (directly or from the process manager), never through `npm run`, wherever its environment holds a secret. The model engine requires the proven sandbox and cannot be turned on in this version.
+
 ## 15. Customer operations guide
 
 The rollout that keeps customers safe — also the default path in the Console.

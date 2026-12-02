@@ -7,7 +7,7 @@
 // asks for nothing but its catalog, and the permission model, the empty environment and the gate are what bound it.
 import { CAMPAIGN_LIMITS, type CampaignExchange, type CampaignIntensity } from "@antireverse/protocol";
 import { type EngineChildEntry, memoryError, startEngineChild, unmonitoredError } from "./child-host.ts";
-import { networkDenyWrapper } from "./netdeny.ts";
+import { type NetworkDenyWrapper, networkDenyWrapper } from "./netdeny.ts";
 import type { EngineCheck, EngineFinding } from "./stand-in-core.ts";
 
 export const CAMPAIGN_ENGINE_LIMITS = Object.freeze({
@@ -33,6 +33,13 @@ export interface RunCampaignEngineOptions {
   signal?: AbortSignal;
   /** Default: the Campaign's wall time plus `CAMPAIGN_ENGINE_LIMITS.graceMs`. */
   deadlineMs?: number;
+  /**
+   * Whether the child runs under the operating-system wrapper. Default: wherever this platform has one. The API
+   * passes what its start-up self-test proved (D-175: without a proven wrapper the stand-in runs unsandboxed).
+   */
+  netDeny?: boolean;
+  /** Tests only: another wrapper. */
+  wrapper?: NetworkDenyWrapper | null;
   /** Tests only: a hostile child in place of the stand-in's. */
   entry?: EngineChildEntry;
   /** Told the engine child's process id once it is started (tests, and the stop bound). */
@@ -67,7 +74,8 @@ export function runCampaignEngine(options: RunCampaignEngineOptions): Promise<vo
       // Wrapped wherever this platform has a wrapper (step A review, H-1): the stand-in needs no network, and the
       // wrapper is also what keeps a child from signalling other processes and from the file system. Where there is
       // none the stand-in still runs, under the permission model alone.
-      netDeny: networkDenyWrapper() !== null,
+      netDeny: options.netDeny ?? networkDenyWrapper() !== null,
+      ...(options.wrapper === undefined ? {} : { wrapper: options.wrapper }),
       deadlineMs,
       // The stand-in answers at once; the watchdog is for a child that hangs. The deadline bounds the run.
       idleMs: deadlineMs,

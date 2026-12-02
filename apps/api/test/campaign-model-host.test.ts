@@ -116,7 +116,9 @@ if (networkDenyWrapper() !== null) {
       );
       expect(r.error).toBeNull();
       expect(r.ends).toEqual(["agent_done"]);
-      expect(r.sent.map((send) => `${send.method} ${send.target}`)).toEqual(["GET /", "HEAD /docs"]);
+      // The third request is the host's own: the automatic repeat of the Finding's request (step B).
+      expect(r.sent.map((send) => `${send.method} ${send.target}`)).toEqual(["GET /", "HEAD /docs", "GET /"]);
+      expect(r.records.map((row) => row.source)).toEqual(["seed", "link", "repeat"]);
       expect(r.calls).toHaveLength(4);
       // The broker is asked with the Campaign's id, the turn number and the conversation.
       expect(r.calls.map((call) => [call.campaign, call.turn])).toEqual([
@@ -234,11 +236,14 @@ if (networkDenyWrapper() !== null) {
     it("the model's 40 turns: the forty-first is not asked of the broker, and the Campaign ends turn_budget", async () => {
       const r = await run((index) => {
         if (index < 29) return request({ method: "GET", path: `/p/${index}` });
-        return { content: [use("report_finding", { class: "human_look", seq: 1 })] };
+        // A Finding on each of eleven requests: ten are kept, each with one repeat of the host's.
+        return { content: [use("report_finding", { class: "human_look", seq: index - 28 })] };
       });
       expect(r.ends).toEqual(["turn_budget"]);
       expect(r.calls).toHaveLength(CAMPAIGN_MODEL_LIMITS.turnsMax);
-      expect(r.sent).toHaveLength(29);
+      // The model's 29 and the host's ten repeats: 39 of the 40.
+      expect(r.sent).toHaveLength(39);
+      expect(r.records.filter((row) => row.source === "repeat")).toHaveLength(10);
       expect(r.state.findings).toBe(10);
     });
 
@@ -254,6 +259,358 @@ if (networkDenyWrapper() !== null) {
       expect(r.sent).toHaveLength(2);
       expect(r.records.filter((row) => row.outcome === "refused").map((row) => row.reason)).toEqual(["repeat_limit"]);
       expect(r.ends).toEqual(["agent_done"]);
+    });
+  });
+
+  describe("step B: Findings", () => {
+    const store = () => {
+      const kept: {
+        class: string;
+        seq: number;
+        path: string;
+        path_source: string;
+        evidence: unknown;
+        confirmed: boolean;
+      }[] = [];
+      return {
+        kept,
+        findings: {
+          async report(finding: { class: string; seq: number; path: string; path_source: string; evidence: unknown }) {
+            if (kept.some((entry) => entry.class === finding.class && entry.path === finding.path)) return null;
+            kept.push({ ...finding, confirmed: false });
+            return "unverified" as const;
+          },
+          async confirm(finding: { class: string; path: string }) {
+            const entry = kept.find((one) => one.class === finding.class && one.path === finding.path);
+            if (entry) entry.confirmed = true;
+            return entry !== undefined;
+          },
+        },
+      };
+    };
+    const STACK = "Error: boom\n    at loadOrder (/srv/ar-range/orders.js:42:11)\n";
+    async function findingsRun(
+      script: (index: number) => Turn,
+      respond: Parameters<typeof modelHarness>[0],
+      prepare: (h: ReturnType<typeof modelHarness>) => void = () => {},
+    ) {
+      const h = modelHarness(respond);
+      prepare(h);
+      const scripted = scriptedBroker((_call, index) => script(index));
+      const kept = store();
+      await runModelCampaign({
+        campaign: { id: CAMPAIGN, host: HOST, intensity: "safe-active" },
+        queries: "allowed",
+        exclusions: EXCLUSIONS,
+        gate: h.gate,
+        state: h.state,
+        broker: scripted.broker,
+        model: "claude-opus-5-5",
+        findings: kept.findings,
+        signal: h.controller.signal,
+      });
+      return { ...h, ...scripted, kept: kept.kept };
+    }
+
+    it("a host-verified class is stored with the host's window and confirmed by the host's own repeat; one that does not verify is dropped and counted", async () => {
+      const r = await findingsRun(
+        (index) =>
+          [
+            request({ method: "GET", path: "/api/orders/x" }),
+            { content: [text, use("report_finding", { class: "stack_trace", seq: 1 })] },
+            request({ method: "GET", path: "/fine" }),
+            { content: [use("report_finding", { class: "stack_trace", seq: 3 })] },
+            { content: [use("report_finding", { class: "directory_listing", seq: 3 })] },
+            DONE,
+          ][index] as Turn,
+        {
+          respond: (send) =>
+            send.target === "/api/orders/x"
+              ? ok(500, `CUSTOMER-SECRET ${"p".repeat(400)}\n${STACK}`)
+              : ok(200, "all fine"),
+        },
+      );
+      expect(r.ends).toEqual(["agent_done"]);
+      expect(r.kept).toHaveLength(1);
+      expect(r.kept[0]).toMatchObject({ class: "stack_trace", seq: 1, path: "/api/orders/x", confirmed: true });
+      const excerpt = ((r.kept[0]?.evidence ?? { excerpt: "" }) as { excerpt: string }).excerpt;
+      expect(excerpt).toContain("at loadOrder");
+      expect(excerpt.length).toBeLessThanOrEqual(200);
+      expect(excerpt).not.toContain("CUSTOMER-SECRET");
+      expect(r.state.dropped).toBe(2);
+      // The model is told nothing about what was kept or dropped: the same word each time.
+      const conversation = JSON.stringify(r.calls.at(-1)?.messages);
+      expect(conversation.split('"content":"Noted."').length - 1).toBe(3);
+      expect(r.sent.map((send) => send.target)).toEqual(["/api/orders/x", "/api/orders/x", "/fine"]);
+    });
+
+    it("a judgment class stores no text of the body; its repeat counts only with the same status and content type", async () => {
+      let asked = 0;
+      const r = await findingsRun(
+        (index) =>
+          [
+            request({ method: "GET", path: "/api/orders/1001" }),
+            { content: [use("report_finding", { class: "guessable_object", seq: 1 })] },
+            request({ method: "GET", path: "/flaky" }),
+            { content: [use("report_finding", { class: "sensitive_data_unauthenticated", seq: 3 })] },
+            DONE,
+          ][index] as Turn,
+        {
+          respond: (send) =>
+            send.target === "/flaky"
+              ? ok(asked++ === 0 ? 200 : 404, "CUSTOMER-SECRET")
+              : ok(200, '{"order_id":1001,"customer":"CUSTOMER-SECRET"}', { "content-type": "application/json" }),
+        },
+      );
+      expect(r.kept.map((entry) => [entry.class, entry.path, entry.confirmed])).toEqual([
+        ["guessable_object", "/api/orders/1001", true],
+        ["sensitive_data_unauthenticated", "/flaky", false],
+      ]);
+      expect(JSON.stringify(r.kept)).not.toContain("CUSTOMER-SECRET");
+      expect(r.kept[0]?.evidence).toMatchObject({
+        excerpt: "",
+        size_bucket: 1024,
+        headers: { "content-type": "application/json" },
+      });
+      expect(r.state.dropped).toBe(0);
+    });
+
+    it("the eleventh Finding, one for a request that was not sent, and the same one twice are refused", async () => {
+      const r = await findingsRun((index) => {
+        if (index < 11) return request({ method: "GET", path: `/p/${index}` });
+        if (index < 21) return { content: [use("report_finding", { class: "human_look", seq: index - 10 })] };
+        if (index === 21) return { content: [use("report_finding", { class: "human_look", seq: 11 })] };
+        return DONE;
+      }, {});
+      expect(r.kept).toHaveLength(10);
+      expect(r.records.filter((row) => row.outcome === "refused").map((row) => row.reason)).toEqual([
+        "malformed_probe",
+      ]);
+      const other = await findingsRun(
+        (index) =>
+          [
+            request({ method: "GET", path: "/a" }),
+            { content: [use("report_finding", { class: "human_look", seq: 9 })] },
+            { content: [use("report_finding", { class: "human_look", seq: 1 })] },
+            { content: [use("report_finding", { class: "human_look", seq: 1 })] },
+            // The host's own repeat (row 3: row 2 is the refusal above) is not a request the model had sent.
+            { content: [use("report_finding", { class: "verbose_error", seq: 3 })] },
+            DONE,
+          ][index] as Turn,
+        {},
+      );
+      expect(other.kept.map((entry) => [entry.class, entry.seq])).toEqual([["human_look", 1]]);
+      expect(other.records.filter((row) => row.outcome === "refused").map((row) => row.reason)).toEqual([
+        "malformed_probe",
+        "malformed_probe",
+        "malformed_probe",
+      ]);
+    });
+
+    describe("step B review", () => {
+      const PLAIN = { "content-type": "text/plain" };
+      const sources = (r: { records: { outcome: string; source?: string | undefined; target: string | null }[] }) =>
+        r.records.filter((row) => row.outcome !== "refused").map((row) => [row.source, row.target]);
+
+      it("M2: a private file is kept only when a path the host made up beside it is answered differently", async () => {
+        const script = (index: number) =>
+          [
+            request({ method: "GET", path: "/.env" }),
+            { content: [use("report_finding", { class: "well_known_exposed", seq: 1 })] },
+            DONE,
+          ][index] as Turn;
+        // The system answers every path with the same file-shaped text: no Finding.
+        const soft = await findingsRun(script, { respond: () => ok(200, "A_KEY=1\n", PLAIN) });
+        expect(soft.kept).toEqual([]);
+        expect(soft.state.dropped).toBe(1);
+        expect(sources(soft)).toEqual([
+          ["literal", "/.env"],
+          ["control", expect.stringMatching(/^\/\.[0-9a-f]{16}$/)],
+        ]);
+        // Only that path is the file.
+        const real = await findingsRun(script, {
+          respond: (send) => (send.target === "/.env" ? ok(200, "A_KEY=1\n", PLAIN) : ok(404, "Not found")),
+        });
+        expect(real.kept.map((entry) => [entry.class, entry.path, entry.confirmed])).toEqual([
+          ["well_known_exposed", "/.env", true],
+        ]);
+        expect(real.state.dropped).toBe(0);
+        expect(sources(real)).toEqual([
+          ["literal", "/.env"],
+          ["control", expect.stringMatching(/^\/\.[0-9a-f]{16}$/)],
+          ["repeat", "/.env"],
+        ]);
+        // The control request is the host's: the model is told the same word, and nothing of the control.
+        const made = real.records.find((row) => row.source === "control")?.target as string;
+        expect(made).toMatch(/^\/\.[0-9a-f]{16}$/);
+        expect(JSON.stringify(real.calls.at(-1)?.messages)).not.toContain(made.slice(2));
+        // A page that is not the file needs no control request at all.
+        const page = await findingsRun(script, { respond: () => ok(200, "<pre>A_KEY=1</pre>") });
+        expect(page.sent).toHaveLength(1);
+        expect(page.state.dropped).toBe(1);
+      });
+
+      it("M2: a control the Rules would refuse is not sent, ends nothing and counts no refusal; the report is dropped", async () => {
+        const r = await findingsRun(
+          (index) =>
+            [
+              request({ method: "GET", path: "/.env" }),
+              { content: [use("report_finding", { class: "well_known_exposed", seq: 1 })] },
+              request({ method: "GET", path: "/after" }),
+              DONE,
+            ][index] as Turn,
+          { respond: (send) => (send.target === "/.env" ? ok(200, "A_KEY=1\n", PLAIN) : ok(404, "no")) },
+          (h) => {
+            const authorize = h.gate.control.bind(h.gate);
+            // The Rules exclude every other dot path: the gate's own authorization says so.
+            h.gate.control = async (path) => authorize(`/trap${path}`);
+          },
+        );
+        expect(r.ends).toEqual(["agent_done"]);
+        expect(r.kept).toEqual([]);
+        expect(r.state.dropped).toBe(1);
+        expect(r.sent.map((send) => send.target)).toEqual(["/.env", "/after"]);
+        expect(r.records.filter((row) => row.outcome === "refused")).toEqual([]);
+      });
+
+      it("M5 and D-178: a judgment on a HEAD, or on a status its class cannot have, is refused and nothing is stored", async () => {
+        const r = await findingsRun(
+          (index) =>
+            [
+              request({ method: "HEAD", path: "/api/orders/1001" }),
+              { content: [use("report_finding", { class: "guessable_object", seq: 1 })] },
+              request({ method: "GET", path: "/gone" }),
+              { content: [use("report_finding", { class: "admin_interface", seq: 3 })] },
+              { content: [use("report_finding", { class: "human_look", seq: 3 })] },
+              request({ method: "GET", path: "/api/orders/1001" }),
+              { content: [use("report_finding", { class: "verbose_error", seq: 6 })] },
+              { content: [use("report_finding", { class: "guessable_object", seq: 6 })] },
+              DONE,
+            ][index] as Turn,
+          { respond: (send) => (send.target === "/gone" ? ok(404, "gone") : ok(200, '{"id":1001}')) },
+        );
+        expect(r.kept.map((entry) => [entry.class, entry.seq])).toEqual([["guessable_object", 6]]);
+        expect(r.records.filter((row) => row.outcome === "refused").map((row) => row.reason)).toEqual([
+          "malformed_probe",
+          "malformed_probe",
+          "malformed_probe",
+          "malformed_probe",
+        ]);
+        expect(r.state.dropped).toBe(0);
+        // Nothing was repeated for a refused report.
+        expect(r.sent.map((send) => `${send.method} ${send.target}`)).toEqual([
+          "HEAD /api/orders/1001",
+          "GET /gone",
+          "GET /api/orders/1001",
+          "GET /api/orders/1001",
+        ]);
+      });
+
+      it("M5: a repeat of another size is not the same response; the first evidence is what the store was given", async () => {
+        let asked = 0;
+        const r = await findingsRun(
+          (index) =>
+            [
+              request({ method: "GET", path: "/api/orders/1001" }),
+              { content: [use("report_finding", { class: "guessable_object", seq: 1 })] },
+              DONE,
+            ][index] as Turn,
+          { respond: () => ok(200, asked++ === 0 ? '{"id":1001}' : "L".repeat(5000)) },
+        );
+        expect(r.kept.map((entry) => [entry.class, entry.confirmed])).toEqual([["guessable_object", false]]);
+        expect(r.kept[0]?.evidence).toMatchObject({ size_bucket: 1024 });
+      });
+
+      it("L7: one repeat for a target, however many Findings and requests name it; ten host requests in all", async () => {
+        const r = await findingsRun(
+          (index) =>
+            [
+              request({ method: "GET", path: "/api/orders/1001" }),
+              { content: [use("report_finding", { class: "guessable_object", seq: 1 })] },
+              { content: [use("report_finding", { class: "human_look", seq: 1 })] },
+              // The same target once more (row 3; row 2 is the host's repeat), and a Finding on that row.
+              request({ method: "GET", path: "/api/orders/1001" }),
+              { content: [use("report_finding", { class: "sensitive_data_unauthenticated", seq: 3 })] },
+              DONE,
+            ][index] as Turn,
+          {},
+        );
+        expect(r.kept.map((entry) => [entry.class, entry.seq, entry.confirmed])).toEqual([
+          ["guessable_object", 1, true],
+          ["human_look", 1, true],
+          ["sensitive_data_unauthenticated", 3, true],
+        ]);
+        expect(sources(r)).toEqual([
+          ["literal", "/api/orders/1001"],
+          ["repeat", "/api/orders/1001"],
+          ["literal", "/api/orders/1001"],
+        ]);
+        expect(r.state.hostSent).toBe(1);
+
+        // The host's ten are spent: nothing more is sent for a Finding. It stays unverified; a file is not kept.
+        const spent = await findingsRun(
+          (index) =>
+            [
+              request({ method: "GET", path: "/a" }),
+              { content: [use("report_finding", { class: "human_look", seq: 1 })] },
+              request({ method: "GET", path: "/.env" }),
+              { content: [use("report_finding", { class: "well_known_exposed", seq: 2 })] },
+              DONE,
+            ][index] as Turn,
+          { respond: (send) => (send.target === "/.env" ? ok(200, "A_KEY=1\n", PLAIN) : ok(200, "page")) },
+          (h) => {
+            h.state.hostSent = CAMPAIGN_MODEL_LIMITS.repeatsMax;
+          },
+        );
+        expect(spent.sent.map((send) => send.target)).toEqual(["/a", "/.env"]);
+        expect(spent.kept.map((entry) => [entry.class, entry.confirmed])).toEqual([["human_look", false]]);
+        expect(spent.state.dropped).toBe(1);
+        expect(spent.ends).toEqual(["agent_done"]);
+      });
+
+      it("D-177: a Finding carries where its request's path came from", async () => {
+        const r = await findingsRun(
+          (index) =>
+            [
+              request({ method: "GET", seed: "/" }),
+              { content: [use("report_finding", { class: "human_look", seq: 1 })] },
+              request({ method: "GET", link: { seq: 1, n: 1 } }),
+              { content: [use("report_finding", { class: "human_look", seq: 3 })] },
+              request({ method: "GET", path: "/made/up" }),
+              { content: [use("report_finding", { class: "human_look", seq: 5 })] },
+              DONE,
+            ][index] as Turn,
+          { respond: (send) => ok(200, send.target === "/" ? '<a href="/shop">shop</a>' : "page") },
+        );
+        expect(r.kept.map((entry) => [entry.path, entry.path_source])).toEqual([
+          ["/", "seed"],
+          ["/shop", "link"],
+          ["/made/up", "literal"],
+        ]);
+      });
+    });
+
+    it("nothing a model puts into a report is kept: only the class and the number pass the shape", async () => {
+      const r = await findingsRun(
+        (index) =>
+          [
+            request({ method: "GET", path: "/a" }),
+            {
+              content: [
+                use("report_finding", { class: "human_look", seq: 1, note: MARK, title: MARK, severity: "critical" }),
+              ],
+            },
+            { content: [use("report_finding", { class: MARK, seq: 1 })] },
+            { content: [use("report_finding", { class: "human_look", seq: MARK })] },
+            { content: [use("report_finding", { class: "human_look", seq: 1, evidence: { excerpt: MARK } })] },
+            { content: [use("report_finding", { class: "human_look", seq: 1 })] },
+            DONE,
+          ][index] as Turn,
+        {},
+      );
+      expect(r.kept).toHaveLength(1);
+      expect(JSON.stringify([r.kept, r.records, r.ends])).not.toContain(MARK);
+      expect(r.records.filter((row) => row.outcome === "refused")).toHaveLength(4);
     });
   });
 

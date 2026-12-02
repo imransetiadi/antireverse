@@ -1871,6 +1871,7 @@ const CAMPAIGN_FIELD_REFUSAL: Readonly<Record<string, FieldError>> = {
   intensity: { path: "intensity", message: t("error.campaign.intensity") },
   confirm: { path: "confirm", message: t("error.campaign.confirm") },
   staging: { path: "staging", message: t("error.campaign.staging") },
+  model_processing: { path: "model_processing", message: t("error.campaign.modelProcessing") },
 };
 
 const CAMPAIGNS_UNAVAILABLE: Readonly<Record<CampaignsUnavailable, MessageKey>> = {
@@ -1946,7 +1947,15 @@ async function createCampaignChange(_previous: CreateCampaignState, formData: Fo
       campaign: { id: campaignId },
     } = await createCampaign(
       key,
-      { target_id: values.target, intensity: values.intensity, confirm, staging: true },
+      {
+        target_id: values.target,
+        intensity: values.intensity,
+        confirm,
+        staging: true,
+        // The consent of a model Campaign (slice 15b): the checkbox itself, ticked for this attempt. A stand-in
+        // service's form has no such box, and nothing is sent.
+        ...(formData.get("model_processing") === "on" ? { model_processing: true as const } : {}),
+      },
       withReason(read.reason),
     ));
   } catch (error) {

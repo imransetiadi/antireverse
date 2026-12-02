@@ -5,6 +5,8 @@ import {
   type CampaignReport,
   type CampaignRequest,
   campaignChecksSentence,
+  modelDroppedSentence,
+  STAND_IN_ENGINE,
 } from "@antireverse/protocol";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -18,8 +20,16 @@ import { type CampaignNotice as PageNotice, ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
 import { AutoRefresh } from "./auto-refresh.tsx";
 import { CampaignNotice, EngineTag } from "./campaign-notice.tsx";
-import { CampaignStatusChip, FindingStateChip } from "./campaign-status.tsx";
-import { endReasonText, isActive, LOCATION_LABEL, REFUSAL_LABEL, SEND_FAILURE_LABEL } from "./labels.ts";
+import { CampaignStatusChip, FindingKindChip, FindingStateChip } from "./campaign-status.tsx";
+import {
+  cutLiteral,
+  endReasonText,
+  isActive,
+  LOCATION_LABEL,
+  REFUSAL_LABEL,
+  REQUEST_SOURCE_LABEL,
+  SEND_FAILURE_LABEL,
+} from "./labels.ts";
 import { StopCampaign } from "./stop-campaign.tsx";
 
 /** How often the page of a queued or running Campaign reads its data again. */
@@ -150,7 +160,11 @@ function requestText(request: CampaignRequest): string {
       : request.method === "OTHER"
         ? t("campaign.requests.other-method")
         : request.method;
-  if (request.target !== null || request.outcome !== "refused") return `${method} ${request.target ?? ""}`.trim();
+  if (request.target !== null || request.outcome !== "refused") {
+    // A path the AI model wrote is shown cut (D-177); every target here is text, never a link.
+    const target = request.source === "literal" ? cutLiteral(request.target ?? "") : (request.target ?? "");
+    return `${method} ${target}`.trim();
+  }
   // How much was asked for is kept as one of four sizes (D-113), never as a count.
   const size =
     request.asked_chars === null || request.asked_chars === 0
@@ -172,12 +186,22 @@ function requestText(request: CampaignRequest): string {
 function Evidence({ finding }: { finding: CampaignFinding }) {
   const { evidence } = finding;
   const headers = Object.entries(evidence.headers);
+  const judged = finding.kind === "ai-judged";
+  const target = finding.path_source === "literal" ? cutLiteral(evidence.target) : evidence.target;
   return (
     <div className="flex flex-col gap-3">
-      <p className="body-5 text-fg-muted">{t("campaign.evidence.note")}</p>
+      <p data-testid="finding-evidence-note" className="body-5 text-fg-muted">
+        {t(
+          judged
+            ? "campaign.evidence.note.judged"
+            : finding.kind === "host-verified"
+              ? "campaign.evidence.note.verified"
+              : "campaign.evidence.note",
+        )}
+      </p>
       <dl className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <Fact term={t("campaign.evidence.request")}>
-          <code data-testid="finding-request" className={MONO}>{`${evidence.method} ${evidence.target}`}</code>
+          <code data-testid="finding-request" className={MONO}>{`${evidence.method} ${target}`}</code>
         </Fact>
         <Fact term={t("campaign.evidence.status")}>
           <span data-testid="finding-status" className="code-3">
@@ -208,10 +232,10 @@ function Evidence({ finding }: { finding: CampaignFinding }) {
         </div>
       </dl>
       <div className="flex flex-col gap-1">
-        <p className="caption-1 text-fg-muted">{t("campaign.evidence.excerpt")}</p>
+        {judged ? null : <p className="caption-1 text-fg-muted">{t("campaign.evidence.excerpt")}</p>}
         {evidence.excerpt.length === 0 ? (
           <p data-testid="finding-excerpt-none" className="body-5 text-fg-muted">
-            {t("campaign.evidence.excerpt.none")}
+            {t(finding.kind === "ai-judged" ? "campaign.evidence.excerpt.judged" : "campaign.evidence.excerpt.none")}
           </p>
         ) : (
           <section
@@ -224,6 +248,14 @@ function Evidence({ finding }: { finding: CampaignFinding }) {
               {evidence.excerpt}
             </pre>
           </section>
+        )}
+        {evidence.size_bucket === undefined ? null : (
+          <p className="body-5 text-fg-muted">
+            {t("campaign.evidence.size")}{" "}
+            <span data-testid="finding-size" className="text-fg">
+              {t("campaign.evidence.size.atMost", { bytes: evidence.size_bucket.toLocaleString("en-US") })}
+            </span>
+          </p>
         )}
         {evidence.truncated ? (
           <p data-testid="finding-truncated" className="body-5 text-fg-muted">
@@ -263,11 +295,36 @@ function Findings({ findings, active }: { findings: readonly CampaignFinding[]; 
                 <div className="flex flex-wrap items-center gap-2">
                   <SeverityBadge severity={finding.severity} />
                   <FindingStateChip state={finding.state} />
-                  <span className="code-3 text-fg-muted">{t("campaign.finding.check", { id: finding.check_id })}</span>
+                  {finding.kind === undefined ? null : <FindingKindChip kind={finding.kind} />}
+                  <span className="code-3 text-fg-muted">
+                    {t(finding.class === undefined ? "campaign.finding.check" : "campaign.finding.class", {
+                      id: finding.check_id,
+                    })}
+                  </span>
                 </div>
                 <h3 className="break-words heading-6">{finding.title}</h3>
+                {finding.description === undefined ? null : (
+                  <p data-testid="finding-description" className="max-w-3xl body-4 text-fg">
+                    {finding.description}
+                  </p>
+                )}
                 <p className="body-5 text-fg-muted">
-                  {t("campaign.finding.path")} <code className={`${MONO} text-fg`}>{finding.path}</code>
+                  {t("campaign.finding.path")}{" "}
+                  <code data-testid="finding-path" className={`${MONO} text-fg`}>
+                    {finding.path_source === "literal" ? cutLiteral(finding.path) : finding.path}
+                  </code>
+                  {finding.path_source === "literal" ? (
+                    <>
+                      {" "}
+                      <span
+                        data-testid="finding-path-source"
+                        title={t("campaign.finding.path.literal.help")}
+                        className="caption-1 text-fg-muted"
+                      >
+                        {t("campaign.finding.path.literal")}
+                      </span>
+                    </>
+                  ) : null}
                 </p>
                 <p className="body-5 text-fg-muted">
                   {t("campaign.finding.seen", {
@@ -360,6 +417,11 @@ function RequestLog({ requests }: { requests: readonly CampaignRequest[] }) {
                 </td>
                 <td data-testid="request-target" className={`${DATA} min-w-40 break-all`}>
                   {requestText(request)}
+                  {request.source === undefined || request.source === null ? null : (
+                    <span data-testid="request-source" className="block caption-1 text-fg-muted">
+                      {t(REQUEST_SOURCE_LABEL[request.source])}
+                    </span>
+                  )}
                 </td>
                 <td className={`${CELL} whitespace-nowrap`}>
                   <span
@@ -394,6 +456,8 @@ function RequestLog({ requests }: { requests: readonly CampaignRequest[] }) {
 
 function checksText(campaign: Campaign): string {
   if (campaign.checks !== null) return campaignChecksSentence(campaign.checks);
+  // A model Campaign has no catalog of checks: "no check ran" would be the scripted engine's sentence (L11).
+  if (campaign.engine.name !== STAND_IN_ENGINE.name) return t("campaign.checks.model");
   return t(isActive(campaign.status) ? "campaign.checks.pending" : "campaign.checks.none");
 }
 
@@ -475,7 +539,7 @@ export function CampaignView({ report, requests, confirmStop, notice }: Campaign
         <h2 id="campaign-findings-title" className={SECTION_TITLE}>
           {t("campaign.findings.title")}
         </h2>
-        {report.findings_dropped > 0 ? (
+        {report.findings_dropped === 0 ? null : report.engine.name === STAND_IN_ENGINE.name ? (
           <p
             role="alert"
             data-testid="campaign-findings-dropped"
@@ -483,7 +547,16 @@ export function CampaignView({ report, requests, confirmStop, notice }: Campaign
           >
             {t("campaign.findings.dropped", { count: report.findings_dropped })}
           </p>
-        ) : null}
+        ) : (
+          // A model Campaign: a report Airverse did not accept is not a lost Finding, and it ended nothing (M1).
+          <p
+            role="status"
+            data-testid="campaign-findings-dropped"
+            className="max-w-3xl rounded-card border border-border p-3 body-4 text-fg"
+          >
+            {modelDroppedSentence(report.findings_dropped)}
+          </p>
+        )}
         <Findings findings={report.findings} active={active} />
       </section>
 
@@ -502,6 +575,11 @@ export function CampaignView({ report, requests, confirmStop, notice }: Campaign
           {t("campaign.report.title")}
         </h2>
         <CampaignNotice engine={report.engine} notice={report.notice} />
+        {report.model === undefined || report.summary === null ? null : (
+          <p data-testid="campaign-report-summary" className="max-w-3xl body-4 text-fg">
+            {report.summary}
+          </p>
+        )}
         <p className="max-w-3xl body-5 text-fg-muted">{t("campaign.report.lead")}</p>
         <div>
           {/* A plain link to the route handler: it checks the session and answers with the file; a refusal comes back here. */}

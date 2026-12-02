@@ -2,15 +2,23 @@ import { CAMPAIGN_STAND_IN_NOTICE, type CampaignEngine, STAND_IN_ENGINE } from "
 import { Icon } from "@/components/icons.tsx";
 import { t } from "@/lib/t.ts";
 
-/** The engine that ran a Campaign, as its own name (`stand-in`): a value, never translated. */
+/**
+ * The engine that ran a Campaign, as its own name (`stand-in`, `model`): a value, never translated. A model engine
+ * also names its AI model (slice 15b): wherever a result is shown, which model produced it is shown with it.
+ */
 export function EngineTag({ engine }: { engine: CampaignEngine }) {
+  const tag =
+    "inline-flex h-6 items-center rounded-control border border-border-strong px-2 code-3 whitespace-nowrap text-fg";
   return (
-    <span
-      data-testid="campaign-engine"
-      title={`${engine.name} ${engine.version}`}
-      className="inline-flex h-6 items-center rounded-control border border-border-strong px-2 code-3 whitespace-nowrap text-fg"
-    >
-      {engine.name}
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <span data-testid="campaign-engine" title={`${engine.name} ${engine.version}`} className={tag}>
+        {engine.name}
+      </span>
+      {engine.name === STAND_IN_ENGINE.name ? null : (
+        <span data-testid="campaign-engine-model" title={t("campaign.engine.model")} className={tag}>
+          {engine.model}
+        </span>
+      )}
     </span>
   );
 }

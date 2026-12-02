@@ -114,6 +114,16 @@ export function ProveSwitch({ state, done }: ProveSwitchProps) {
             {state.killed ? t("ops.prove.killed.on", { time: killedAt?.text ?? "" }) : t("ops.prove.killed.off")}
           </dd>
         </div>
+        {state.engine_children?.state === undefined ? null : (
+          <div className={`${FACT} md:col-span-2 lg:col-span-4`}>
+            <dt className="body-4 text-fg-muted">{t("ops.prove.sandbox")}</dt>
+            <dd data-testid="prove-sandbox" data-state={state.engine_children.state} className="body-4 text-fg">
+              {t(`ops.prove.sandbox.${state.engine_children.state}`, {
+                reason: state.engine_children.reason ?? "",
+              })}
+            </dd>
+          </div>
+        )}
         <div className={FACT}>
           <dt className="body-4 text-fg-muted">{t("ops.prove.active")}</dt>
           <dd data-testid="prove-active" className="heading-3 text-fg tabular-nums">

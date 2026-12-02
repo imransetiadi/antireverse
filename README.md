@@ -438,6 +438,22 @@ Every request carries `User-Agent: Airverse-Campaign/1` and `X-Airverse-Campaign
 
 Each takes a JSON body `{ "reason": "…" }`. A kill or a suspension may be sent again: it ends anything still open and writes the operator's audit entry for any Campaign it ended that has none yet (for example after an earlier attempt failed half-way). `stopped` in the answer counts the Campaigns this call wrote that entry for. A kill or suspension completes entries only for Campaigns that ended since it was turned on; a Campaign that an earlier stop, since lifted, ended without its entry stays without one.
 
+**Operator notes: where the engine runs.**
+
+- **Each Campaign's engine runs in a child process of the API**, with no environment, no file access beyond its own script files and no way to start a process (Node's permission model).
+- **On macOS that child also runs inside an operating-system sandbox** (`sandbox-exec`): no network, no signals to other processes, no writes, and no reads of user or application files outside its own. It is not blind to the system: it can list `/` and read the system's own files under `/System/Library`. The API tests the sandbox at every start (up to three times when the test itself could not run). `GET /v1/ops/prove` reports the result as `engine_children: { state, sandboxed, reason }`, and the operator page of the Console shows it.
+- **Three states, which are different things.** `proven`: the test proved the sandbox. `wrapper_unproven`: the host has a sandbox and the test did not prove it; the stand-in still runs inside it, and the API logs `the operating-system sandbox of campaign engine children is NOT PROVEN on this host (<reason>)`. `no_wrapper`: the host has none; the stand-in runs unsandboxed (owner's decision D-175), and the API logs `campaign engine children run WITHOUT an operating-system sandbox on this host (no_wrapper)`. The Linux sandboxes (`bwrap`, `unshare`) are written and have not been tested: until they are, expect a Linux host to report `wrapper_unproven` or `no_wrapper`.
+- **What that gap means.** An unsandboxed engine child has network access: Node's permission model does not limit the network, so only the code of the engine itself keeps such a child from connecting anywhere the API's host can reach. It can also send signals to other processes of the same user. `SIGUSR1` makes an unguarded Node process open its debugger on `127.0.0.1:9229`. The API and its broker refuse that signal. A launcher such as `npm` does not, and it holds the environment the API was started with.
+- **So, in production, start the API directly, not through `npm run`:**
+
+  ```bash
+  cd apps/api
+  node --import ./src/no-inspector.mjs --import tsx src/main.ts
+  ```
+
+  That is what the `start` script runs; run it yourself, or let your process manager run it, so that no `npm` process sits above the API. `npm run dev` and `npm run dev:api` are fine for development: they run the same command under `npm`, on a machine where nothing secret is in the environment.
+- **The model engine never runs without a proven sandbox**, and in this version no setting turns it on at all (see [Configuration](#configuration)).
+
 **Honest limits:**
 
 - **The stand-in is not a penetration test.** It runs six fixed checks written against the reference target's seeded weaknesses. Its results say nothing about your real exposure.
@@ -447,7 +463,8 @@ Each takes a JSON body `{ "reason": "…" }`. A kill or a suspension may be sent
 - **Text is put into one form before anything reads it.** Zero-width characters are deleted, control characters become a space or a line break, and the text is NFKC-normalised (a fullwidth digit is a digit, a ligature its letters). The engine's checks, the redaction patterns and the stored evidence all read that form, so evidence may differ from the raw response in exactly these ways.
 - **Evidence is redacted by patterns, over a window of at most 200 characters.** Keys, tokens, passwords, emails, card numbers and cookies are removed where they are recognised. The patterns miss many shapes of secret; what protects you is that so little is kept. A secret that stands within those 200 characters of a match, in a shape the patterns do not know, is stored. Treat evidence as sensitive.
 - **A refused request shows no text.** If the engine asks for something that is not one of its declared probes, the request log shows the reason, the method as GET, HEAD or "Another method", and roughly how much was asked for (nothing, at most 256 characters, at most 1,024, or more — never the exact count). What was asked for is not stored: it is text the engine chose, possibly out of a response.
-- **The engine runs in a worker thread, not a sandbox.** It is started without the API's environment variables, and it can only ask the gate for requests; a real engine needs a real isolation boundary.
+- **The engine's child process is not a virtual machine.** A fault in Node or the kernel defeats it, and on a host without a proven sandbox it rests on Node's experimental permission model alone (see the operator notes above).
+- **During the first tenth of a second of a start, `SIGUSR1` can still open a Node debugger** in the API or a child before their guard runs; the guard closes it. Node 22.12 has no option to disable the signal.
 - **The query string is not part of what the Rules authorise;** only the path is.
 
 ## Audit log
@@ -676,6 +693,8 @@ npm run sdk:record-check -- releases/0.1.0 --online        # the same, then asks
 | `AR_OPS_TOKEN` | API (operator routes, `/ops`) | none — operator routes answer 404 |
 | `AR_OPS_WEBHOOK_URL`, `AR_OPS_WEBHOOK_SECRET` | API (SLO burn alerts) | none — alerts are logged only |
 | `AR_PROVE_CAMPAIGNS=1` | API | off — Campaigns cannot be created |
+| `AR_PROVE_ENGINE` | API | `stand-in`. `model` selects the model-driven engine, which **cannot be turned on in this version**: the API starts, `GET /v1/ops/prove` says why it is off, and no Campaign can be created. Any other value stops the start |
+| `AR_PROVE_MODEL_KEY` | API | none. Read once at start and deleted from the API's environment. It stays visible in the environment of whatever started the API, so start the API directly (see [Pentest Campaigns](#pentest-campaigns)) |
 | `AR_PROBES=1` | API (synthetic probes) | off — SLO-06 is not measured; any value but unset, empty, `0` or `1` stops the start |
 | `AR_GATE_KEY_FILE` | release gate | `~/.config/airverse/gate-key.json` |
 | `AR_NEXT_DIST_DIR` | Console | `.next` — the browser e2e sets `.next/e2e` so it can run beside a dev server |

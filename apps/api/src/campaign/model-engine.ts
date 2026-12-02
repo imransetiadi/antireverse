@@ -17,6 +17,7 @@ import { MODEL_ENGINE_VARIABLES, type ModelEngineOffReason } from "@antireverse/
 import {
   type Broker,
   type EngineChildEntry,
+  type NetworkDenial,
   type NetworkDenyWrapper,
   scrubKey,
   selfTestNetworkDenied,
@@ -80,6 +81,8 @@ export async function startModelEngine(input: {
   campaignsEnabled: boolean;
   testing?: ModelEngineTesting | undefined;
   logger?: Logger | undefined;
+  /** What the start-up self-test of the sandbox came to, when the caller ran it. */
+  sandbox?: NetworkDenial | undefined;
 }): Promise<ModelEngine> {
   const { env, testing } = input;
   // First, whatever follows: this process keeps no key.
@@ -100,7 +103,9 @@ export async function startModelEngine(input: {
   else if (model === null || model === "") reason = "model_missing";
   else if (key === undefined) reason = "key_missing";
   else {
-    const denial = await selfTestNetworkDenied(testing.wrapper === undefined ? {} : { wrapper: testing.wrapper });
+    // The sandbox's self-test, run once at the start by the caller (or here, for a caller that did not).
+    const denial =
+      input.sandbox ?? (await selfTestNetworkDenied(testing.wrapper === undefined ? {} : { wrapper: testing.wrapper }));
     if (!denial.denied) reason = "network_denial_unproven";
     else {
       try {

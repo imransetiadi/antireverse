@@ -297,6 +297,8 @@ describe("data directory", () => {
         { version: "0042_campaign_review6.sql" },
         { version: "0043_probes.sql" },
         { version: "0044_campaign_model.sql" },
+        { version: "0045_campaign_model_findings.sql" },
+        { version: "0046_campaign_model_review.sql" },
       ]);
     } finally {
       await second.close();

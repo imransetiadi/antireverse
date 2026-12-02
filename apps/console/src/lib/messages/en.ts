@@ -1623,6 +1623,44 @@ export const en = {
   "campaigns.unavailable": "The Campaigns could not be read. Reload the page to try again.",
   "campaign.notice.label": "About these results",
   "campaign.engine": "Engine",
+  "campaign.engine.model": "The AI model that chose the requests",
+  "finding.kind.judged": "Judged by AI",
+  "finding.kind.judged.help": "The AI model's opinion. Airverse did not verify it.",
+  "finding.kind.verified": "Verified by Airverse",
+  "finding.kind.verified.help": "Airverse checked the response itself and found what this finding says.",
+  "campaign.evidence.excerpt.judged": "No text of the response is kept for a finding judged by AI.",
+  "campaign.evidence.note.judged":
+    "Nothing of the response's text is kept for a finding judged by AI: only its status, its media type and how large it was.",
+  "campaign.evidence.note.verified":
+    "Only the text around what Airverse's check matched is kept, redacted before it was stored: keys, tokens, email addresses, card numbers and cookie values are replaced. Nothing else of a response is stored.",
+  "campaign.finding.class": "Class {id}",
+  "campaign.finding.path.literal": "Path chosen by the AI",
+  "campaign.finding.path.literal.help":
+    "Text the AI model wrote. It is shown as it was sent, cut to 80 characters, and it is not a statement by Airverse.",
+  "campaign.checks.model":
+    "A Campaign run by an AI model has no fixed list of checks: the AI model chose what to request.",
+  "campaign.requests.source.ownership": "Ownership check by Airverse",
+  "campaign.requests.source.link": "Link from a response",
+  "campaign.requests.source.seed": "Seed path",
+  "campaign.requests.source.literal": "Path chosen by the AI",
+  "campaign.requests.source.repeat": "Repeat by Airverse",
+  "campaign.requests.source.control": "Control request by Airverse",
+  "ops.prove.sandbox": "Sandbox of engine children",
+  "ops.prove.sandbox.proven": "Proven: engine children run inside the sandbox of the operating system.",
+  "ops.prove.sandbox.wrapper_unproven":
+    "Not proven ({reason}): the scripted engine still runs inside the sandbox, which the test at the start could not prove. The model engine stays off.",
+  "ops.prove.sandbox.no_wrapper":
+    "None on this host: the scripted engine runs without a sandbox of the operating system, with network access limited only by Node. The model engine stays off.",
+  "ops.prove.sandbox.not_tested": "Not tested: Campaigns are off.",
+  "campaign.evidence.size": "Size of the response:",
+  "campaign.evidence.size.atMost": "At most {bytes} bytes",
+  "campaign.effect.model":
+    "At most {requests} requests, {rate} per second, within {minutes} minutes. The AI model uses at most {turns} turns. Only GET and HEAD are sent, without a body, cookies or credentials.",
+  "campaign.new.modelProcessing": "Send this target's responses to {provider}",
+  "campaign.new.modelProcessing.help":
+    "An AI model ({model}, run by {provider}) chooses the requests of this Campaign. To do that it is sent each response of the target, cut to 3,000 bytes. Your agreement is stored with the Campaign and its audit entry.",
+  "error.campaign.modelProcessing":
+    "Nothing was launched. Agree that the target's responses are sent to the model provider.",
   "campaign.engine.tag": "Engine: {name}",
   "campaign.status.queued": "Queued",
   "campaign.status.running": "Running",
@@ -1774,6 +1812,9 @@ export const en = {
   "campaign.finding.state.confirmed": "Confirmed",
   "campaign.finding.state.help.unverified": "Seen once. The automatic repeat has not confirmed it.",
   "campaign.finding.state.help.confirmed": "Seen again by one automatic repeat.",
+  "campaign.finding.state.repeated": "Response repeated",
+  "campaign.finding.state.help.repeated":
+    "The same request gave a response of the same status, type and size again. Nobody checked the judgment.",
   "campaign.finding.check": "Check {id}",
   "campaign.finding.path": "Path",
   "campaign.finding.seen": "First seen {first} UTC, last seen {last} UTC",

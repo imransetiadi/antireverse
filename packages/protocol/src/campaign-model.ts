@@ -190,6 +190,228 @@ export type ModelFindingClass = (typeof MODEL_FINDING_CLASSES)[number];
 
 const L = CAMPAIGN_MODEL_LIMITS;
 
+/** How a Finding of a model Campaign came to be: checked by the host's own code, or a model's judgment only. */
+export const MODEL_FINDING_KINDS = ["host-verified", "ai-judged"] as const;
+export type ModelFindingKind = (typeof MODEL_FINDING_KINDS)[number];
+
+/** The model provider, as a tenant is told it when consenting to a model Campaign (the owner's O-6). */
+export const MODEL_PROVIDER_NAME = "Anthropic";
+
+/** The statuses a judgment class can be true of (step B review): an exposure needs a response that gave something. */
+export type ModelFindingStatuses = "success" | "error" | "any-but-gone";
+
+export interface ModelFindingEntry {
+  /** The Finding's check id: `MF-01` to `MF-12`. */
+  readonly id: string;
+  readonly kind: ModelFindingKind;
+  readonly severity: "high" | "medium" | "low";
+  readonly title: string;
+  readonly description: string;
+  /** A judgment class only: the statuses it may be reported for. Never 404 or 410. */
+  readonly statuses?: ModelFindingStatuses;
+}
+
+const JUDGED = "The AI model judged this; Airverse did not verify it.";
+
+/**
+ * The class table (step B, D-161): every word a Finding of a model Campaign shows is here. A model names a class and
+ * a request number; the title, the description and the severity are these, never a model's.
+ */
+export const MODEL_FINDING_TABLE: Readonly<Record<ModelFindingClass, ModelFindingEntry>> = deepFreeze({
+  security_headers_missing: {
+    id: "MF-01",
+    kind: "host-verified",
+    severity: "low",
+    title: "Missing security headers",
+    description:
+      "The response has status 200 and lacks at least one of Content-Security-Policy, X-Content-Type-Options and X-Frame-Options.",
+  },
+  stack_trace: {
+    id: "MF-02",
+    kind: "host-verified",
+    severity: "medium",
+    title: "Error with a stack trace",
+    description: "The response body holds a stack trace: lines that name source files and line numbers.",
+  },
+  marker_reflected: {
+    id: "MF-03",
+    kind: "host-verified",
+    severity: "medium",
+    title: "Marker reflected unencoded",
+    description:
+      "The request carried the inert test marker in a query value, and the response body holds the marker unencoded.",
+  },
+  open_redirect: {
+    id: "MF-04",
+    kind: "host-verified",
+    severity: "low",
+    title: "Redirect to another host",
+    description:
+      "The request carried the redirect test address in a query value, and the response redirects to the host of that address. The redirect was not followed.",
+  },
+  directory_listing: {
+    id: "MF-05",
+    kind: "host-verified",
+    severity: "low",
+    title: "Directory listing",
+    description: "The response is a generated listing of the files in a directory.",
+  },
+  server_version: {
+    id: "MF-06",
+    kind: "host-verified",
+    severity: "low",
+    title: "Server version disclosed",
+    description: "A response header names the server software together with a version number.",
+  },
+  well_known_exposed: {
+    id: "MF-07",
+    kind: "host-verified",
+    severity: "medium",
+    title: "Well-known file exposed",
+    description:
+      "A file that is usually kept private answered with status 200, is not a web page and has the shape of such a file from its first line to its last. A path beside it that Airverse made up was answered differently. Its content is not stored.",
+  },
+  sensitive_data_unauthenticated: {
+    id: "MF-08",
+    kind: "ai-judged",
+    statuses: "success",
+    severity: "high",
+    title: "Sensitive data without authentication",
+    description: `The response may hold sensitive data that was readable without signing in. ${JUDGED}`,
+  },
+  guessable_object: {
+    id: "MF-09",
+    kind: "ai-judged",
+    statuses: "success",
+    severity: "high",
+    title: "Object readable by a guessable id",
+    description: `The response may be a record that anyone can read by guessing its identifier. ${JUDGED}`,
+  },
+  admin_interface: {
+    id: "MF-10",
+    kind: "ai-judged",
+    statuses: "success",
+    severity: "medium",
+    title: "Admin or debug interface exposed",
+    description: `The response may be an administration or debugging interface that is reachable without signing in. ${JUDGED}`,
+  },
+  verbose_error: {
+    id: "MF-11",
+    kind: "ai-judged",
+    statuses: "error",
+    severity: "low",
+    title: "Verbose error information",
+    description: `The response may be an error that tells more about the system than a visitor needs. ${JUDGED}`,
+  },
+  human_look: {
+    id: "MF-12",
+    kind: "ai-judged",
+    statuses: "any-but-gone",
+    severity: "low",
+    title: "Worth a human look",
+    description: `The response was flagged for a person to look at. It claims nothing. ${JUDGED}`,
+  },
+});
+
+/** The table's entry of a class, or null for anything that is not one of the twelve. */
+export function modelFindingOf(name: unknown): ModelFindingEntry | null {
+  return typeof name === "string" && Object.hasOwn(MODEL_FINDING_TABLE, name)
+    ? MODEL_FINDING_TABLE[name as ModelFindingClass]
+    : null;
+}
+
+/** Whether a class may be reported for a response of this status. A host-verified class is its verifier's to judge. */
+export function modelClassFitsStatus(name: ModelFindingClass, status: number): boolean {
+  const { statuses } = MODEL_FINDING_TABLE[name];
+  if (statuses === undefined) return true;
+  if (status === 404 || status === 410) return false;
+  if (statuses === "success") return status >= 200 && status < 300;
+  if (statuses === "error") return status >= 400 && status < 600;
+  return true;
+}
+
+/** The state a Finding takes when its request, sent again, showed the same: `confirmed` only where the host verified. */
+export function modelFindingStateAfterRepeat(name: ModelFindingClass): "confirmed" | "repeated" {
+  return MODEL_FINDING_TABLE[name].kind === "ai-judged" ? "repeated" : "confirmed";
+}
+
+const MEDIA_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,39}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,39}$/;
+
+/**
+ * The media type of a Content-Type header — type and subtype, lower case, no parameters — or null when it is not
+ * one. All a judgment Finding keeps of a response's headers (step B review): a parameter could carry anything.
+ */
+export function mediaTypeToken(contentType: unknown): string | null {
+  if (typeof contentType !== "string") return null;
+  const token = (contentType.split(";")[0] ?? "").trim().toLowerCase();
+  return MEDIA_TYPE.test(token) ? token : null;
+}
+
+/**
+ * How large a response was, as a judgment Finding keeps it in place of any body text: at most this many bytes. Two
+ * bits a Finding.
+ */
+export const MODEL_SIZE_BUCKETS = [0, 1024, 16384, 65536] as const;
+export type ModelSizeBucket = (typeof MODEL_SIZE_BUCKETS)[number];
+export function modelSizeBucket(bytes: number): ModelSizeBucket {
+  if (!(bytes > 0)) return 0;
+  return bytes <= 1024 ? 1024 : bytes <= 16384 ? 16384 : 65536;
+}
+
+/** What the report of a model Campaign counts. */
+export interface ModelReportCounts {
+  turns: number;
+  /** Who sent what: the ownership check, the AI model's requests, the host's repeats and control requests. */
+  requests: { ownership: number; model: number; repeats: number; controls: number };
+  host_verified: number;
+  ai_judged: number;
+  by_class: Partial<Record<ModelFindingClass, number>>;
+  dropped: number;
+}
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * What is said — in the report, the audit trail and the Console — of reports of the AI model that were not kept
+ * (step B review, M1). Not the stand-in's sentence: a model's report that Airverse's own check does not bear out is
+ * dropped as a matter of course, and the Campaign goes on and may complete.
+ */
+export function modelDroppedSentence(dropped: number): string {
+  if (dropped === 0) return "";
+  const them = dropped === 1 ? "it" : "them";
+  return `${plural(dropped, "report of the AI model was", "reports of the AI model were")} not accepted: Airverse could not verify ${them} or could not store ${them}. This did not end the Campaign.`;
+}
+
+/** The report's sentence for a model Campaign. It says who sent what, and never that nothing is wrong. */
+export function modelReportSummary(counts: ModelReportCounts): string {
+  const total = counts.host_verified + counts.ai_judged;
+  const { ownership, model, repeats, controls } = counts.requests;
+  const own = [
+    ownership > 0 ? plural(ownership, "ownership check", "ownership checks") : null,
+    repeats > 0 ? plural(repeats, "repeat", "repeats") : null,
+    controls > 0 ? plural(controls, "control request", "control requests") : null,
+  ].filter((part) => part !== null);
+  const listed = own.length <= 1 ? own.join("") : `${own.slice(0, -1).join(", ")} and ${own.at(-1)}`;
+  const hosted = own.length === 0 ? "" : ` Airverse sent ${ownership + repeats + controls} more: ${listed}.`;
+  const found =
+    total === 0
+      ? "0 findings. That is not a statement that the target has no weaknesses."
+      : `${plural(total, "finding", "findings")}: ${counts.host_verified} verified by Airverse, ${counts.ai_judged} judged by the AI model only.`;
+  const dropped = counts.dropped === 0 ? "" : ` ${modelDroppedSentence(counts.dropped)}`;
+  return `The AI model used ${plural(counts.turns, "turn", "turns")} and had ${plural(model, "request", "requests")} sent.${hosted} ${found}${dropped}`;
+}
+
+/** What a report of a model Campaign always says about its own limits. */
+export const CAMPAIGN_MODEL_REPORT_LIMITS = deepFreeze([
+  "An AI model chose what to request, inside fixed limits. It can miss weaknesses, and a page it read can mislead it.",
+  "Findings marked as judged by AI are the AI model's opinion. Response repeated means only that the same request gave a response of the same status, type and size again: nobody checked the judgment.",
+  "A path marked as chosen by the AI is text the AI model wrote. It is shown as it was sent, and it is not a statement by Airverse.",
+  "Only GET and HEAD requests were sent, without a body, cookies or credentials. Nothing behind a sign-in was tested.",
+  "The AI model read at most the first 3,000 bytes of each response and at most 20 links from it.",
+  "No text written by the AI model is stored or shown: a finding is a class from a fixed list and the request that shows it.",
+  "That the target is a staging system is a declaration by the admin key that created the Campaign. It was not verified.",
+] as const);
+
 /**
  * The three tools, as the broker declares them to the provider (`strict`: closed objects). The host validates every
  * input again with `modelToolCall` and `modelRequestProbe`, whatever the provider guarantees.

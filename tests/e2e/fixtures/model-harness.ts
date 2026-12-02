@@ -41,6 +41,7 @@ export async function startModelHarness(
     });
     return {
       ...h,
+      modelConsent: true,
       provider,
       key,
       lines,

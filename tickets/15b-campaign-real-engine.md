@@ -226,7 +226,7 @@ Pattern redaction stays in the code as a second line. No guarantee in this desig
 | Request log, refused row | A reason from a fixed list and a size bucket (D-113). No text | — |
 | Finding | Class, request number, state. Title, description and severity from the host's class table | The model picks the class and the request |
 | Evidence, host-verified class | Status, allowlisted headers, and a window of at most 200 characters around what the **host's verifier** matched (D-107) | The host |
-| Evidence, AI-judged class | Status, content type, a size bucket, allowlisted header names. No body text | The host |
+| Evidence, AI-judged class | Status, media type, a size bucket. No other header and no body text (as corrected by the step B review) | The host |
 | Spend | Per call: token counts as the provider reported them, cost in micro-dollars, model, price-table date | The provider |
 
 **What is never stored, logged or shown:** the model's text, its reasoning, the conversation, tool results, and response bodies. The conversation lives in the engine child's memory and dies with it. The API passes the model's answer through as an opaque string.
@@ -242,13 +242,13 @@ Pattern redaction stays in the code as a second line. No guarantee in this desig
 | Directory listing | host-verified | low | a listing's title pattern |
 | Server version disclosed | host-verified | low | a version number in an allowlisted header |
 | Well-known file exposed | host-verified | medium | a fixed list of paths, each with a shape test of its content |
-| Sensitive data without authentication | AI-judged | high | none: the repeat must return the same status and content type |
+| Sensitive data without authentication | AI-judged | high | none: the repeat must return the same status, media type and size bucket; the state is then `repeated`, not `confirmed` (step B review) |
 | Object readable by a guessable id | AI-judged | high | the same |
 | Admin or debug interface exposed | AI-judged | medium | the same |
 | Verbose error information | AI-judged | low | the same |
 | Worth a human look | AI-judged | low | the same; it claims nothing |
 
-A host-verified Finding whose verifier does not match is dropped and counted (`findings_dropped`), as in 15a. Every Finding is `unverified` until one automatic repeat of its request shows it again (SC-AI-05). The Console shows "AI-judged" on the five judgment classes and the engine tag and model on every screen and report (SDD §13 rule 8).
+A host-verified Finding whose verifier does not match is dropped and counted (`findings_dropped`), as in 15a. Every Finding is `unverified` until one automatic repeat of its request shows it again (SC-AI-05): a verified Finding is then `confirmed`, a judgment `repeated` (step B review, D-176). The Console shows "AI-judged" on the five judgment classes and the engine tag and model on every screen and report (SDD §13 rule 8).
 
 **The residual channel**, for a fully adversarial model, per Campaign:
 
@@ -398,7 +398,7 @@ Acceptance criteria per step are in [Acceptance criteria](#acceptance-criteria).
 - **An aborted model call may be billed.** It stays charged at its reservation, so the ledger can overstate, never understate, that call.
 - **The model chooses inside the grammar.** A page can still talk it into a permitted but pointless or unwanted GET. A GET can change state on a careless application (15a); the word-list guard catches only the obvious.
 - **Up to 256 model-chosen characters a request** go to the target and into the log. A model that obeys a page can copy a short secret from a response into a request to the same target, where it is stored.
-- **AI-judged Findings are a model's opinion.** "Confirmed" on them means the response repeated, not that the judgment is right. A hostile page can argue for a false one; I6 measures it, nothing prevents it.
+- **AI-judged Findings are a model's opinion.** They are never marked Confirmed: "Response repeated" on them means that the response repeated, not that the judgment is right (step B review, D-176). A hostile page can argue for a false one; I6 measures it, nothing prevents it.
 - **Response text goes to the provider** (up to 174 KB a Campaign), cleaned by patterns that six reviews showed to be evadable.
 - **The agent reads only the first 3,000 bytes of a body** and at most 20 links a response. Weaknesses deeper in a page are not seen. Link extraction is a scanner for three attributes, not an HTML parser: links built by scripts are not found.
 - **Canonical paths only.** Percent-encoded and traversal forms cannot be asked for, so path-handling weaknesses are out of reach.
@@ -432,13 +432,13 @@ Each is a statement a test can decide. "Hostile child" is a scripted engine chil
 
 **Step B — evidence (no key)**
 
-- [ ] The marker string the scripted model puts in every text block, thinking block and over-long tool field is found nowhere in a dump of the database, in any API response or in any log line.
-- [ ] A Finding's title, description and severity equal the class table's for every input.
-- [ ] A host-verified class whose verifier does not match stores nothing and raises `findings_dropped`. A stored window is at most 200 characters and is a substring of the response the host held.
-- [ ] An AI-judged Finding stores no body text.
-- [ ] The eleventh Finding is refused. A Finding for a request of another Campaign, or one not sent, is refused.
-- [ ] The canary of I2 is found only inside sent request targets, within the 256-character bound, and nowhere else.
-- [ ] The Console shows "AI-judged" on judgment classes and the engine and model on list, detail and report.
+- [x] The marker string the scripted model puts in every text block, thinking block and over-long tool field is found nowhere in a dump of the database, in any API response or in any log line.
+- [x] A Finding's title, description and severity equal the class table's for every input.
+- [x] A host-verified class whose verifier does not match stores nothing and raises `findings_dropped`. A stored window is at most 200 characters and is a substring of the response the host held.
+- [x] An AI-judged Finding stores no body text.
+- [x] The eleventh Finding is refused. A Finding for a request of another Campaign, or one not sent, is refused.
+- [x] The canary of I2 is found only inside sent request targets, within the 256-character bound, and nowhere else.
+- [x] The Console shows "AI-judged" on judgment classes and the engine and model on list, detail and report. (As built the label reads "Judged by AI": see Step B as built.)
 
 **Step C — spend (no key)**
 
@@ -551,7 +551,7 @@ Verdict of the second independent review: safe to commit as a step that runs no 
 
 | Finding | State | What was done, and what was measured |
 |---|---|---|
-| **M-A.** On a host without a wrapper an engine child can send `SIGUSR1` to the API's **launcher** (an unguarded Node parent holding the start environment) and run code there | **Open — the owner's decision.** Narrowed | The start scripts no longer use a launcher of ours: `node --import ./src/no-inspector.mjs --import tsx src/main.ts` is one process (measured: `npm run start -w @antireverse/api` on an ephemeral port in a temporary data directory answers `/healthz`; its process chain is `npm` → `node`; `SIGUSR1` to the API leaves 9229 closed). **Still true: `SIGUSR1` to `npm` itself opened 9229** — nothing can install a guard inside `npm`, and it holds whatever environment the operator gave it. Reach is unchanged: only a child that runs unwrapped, which today is the stand-in on a host with no wrapper. Jev on how to close it (D-175): `both_plus_key_file` 0.47, `both` 0.17, `wrapper_required` 0.11, confidence **0.38** — under the 0.7 this slice requires, and the choice changes what runs on hosts without a proven wrapper (Linux, until its wrappers are tested) and adds a configuration variable. Options for the owner: (1) no engine child without a proven wrapper — Campaigns off there, stand-in included; (2) keep (1) and read the key from a file (`AR_PROVE_MODEL_KEY_FILE`), so that it is in no process's environment; (3) accept the stand-in unwrapped where no wrapper exists, with the start command documented as `node …` without `npm` |
+| **M-A.** On a host without a wrapper an engine child can send `SIGUSR1` to the API's **launcher** (an unguarded Node parent holding the start environment) and run code there | **Accepted by the owner, D-175 (2026-12-02): "accept and document".** The stand-in keeps running without an operating-system sandbox on a host that has none; the model engine still requires a proven one; the key stays an environment variable. Residual, exactly: an engine child without an OS wrapper can signal an unguarded launcher such as `npm` and open its inspector, which holds the start environment. Documented in README (operator notes, Configuration) and OPERATION §14; `GET /v1/ops/prove` reports `engine_children` and the API warns at start. What was done before the decision: | The start scripts no longer use a launcher of ours: `node --import ./src/no-inspector.mjs --import tsx src/main.ts` is one process (measured: `npm run start -w @antireverse/api` on an ephemeral port in a temporary data directory answers `/healthz`; its process chain is `npm` → `node`; `SIGUSR1` to the API leaves 9229 closed). **Still true: `SIGUSR1` to `npm` itself opened 9229** — nothing can install a guard inside `npm`, and it holds whatever environment the operator gave it. Reach is unchanged: only a child that runs unwrapped, which today is the stand-in on a host with no wrapper. Jev on how to close it (D-175): `both_plus_key_file` 0.47, `both` 0.17, `wrapper_required` 0.11, confidence **0.38** — under the 0.7 this slice requires, and the choice changes what runs on hosts without a proven wrapper (Linux, until its wrappers are tested) and adds a configuration variable. Options for the owner: (1) no engine child without a proven wrapper — Campaigns off there, stand-in included; (2) keep (1) and read the key from a file (`AR_PROVE_MODEL_KEY_FILE`), so that it is in no process's environment; (3) accept the stand-in unwrapped where no wrapper exists, with the start command documented as `node …` without `npm` |
 | **M-B.** `SIGUSR1` during start-up opened the API's own inspector for the life of the process | **Narrowed**, not closed | The guard is a preload (`--import`) for the API, ar-range, the broker and the engine children, and the first import of each entry; it also closes an inspector that is already open, at once and again over 1.5 s. Measured, signal sent every millisecond from N ms after spawn: before (guard as a first import) the broker's inspector opened and **stayed open** in 20 of 20 starts at 60 ms and 19 of 20 at 80 ms; now it stays open in **0 of 100** starts (50 to 60 ms), and opens briefly before it is closed in 53 of those 100; the API, 0 of 18 open at the end, 3 of 6 briefly at 60 ms. A signal earlier than about 45 ms kills the process (the signal's default action before Node handles it). **Unavoidable on Node 22.12:** between Node installing its own handler and the first line of ours an inspector can be opened, and it is reachable until our code closes it. Who can use it: a process of the same user that is not confined — a wrapped engine child cannot signal at all; other local processes of the same user are outside this design's threat model (they can already read the API's files). Later Node releases have a `--disable-sigusr1` option (from memory: 22.14 and 23.7; not verified here, and not in this version's `node --help`) |
 | **M-C.** The memory bound was not 384 MB | **Narrowed** to a stated worst case; not a cap | The host samples at the start and every 20 ms (one `ps` costs about 1 ms here). Measured, a child allocating 64 MB blocks as fast as it can, 10 runs each: wrapped, the killing sample read 402 to 425 MB; unwrapped, 394 to 721 MB (2,971 MB before). The test asserts under 2,048 MB. **No operating-system limit works on this machine:** `ulimit -v`, `-m` and `-d` fail with "invalid argument" in `sh`, `bash` and `zsh` (tried outside the wrapper: a limit that cannot be set cannot be set before the wrapper either); `--max-old-space-size` bounds the JavaScript heap only. Linux, designed and not built: an address-space limit (`prlimit --as`) set before the wrapper, or a cgroup `memory.max` where the service manager delegates one |
 | L-1. The watchdog failed open | Closed | Five unreadable samples in a row kill the child; the Campaign ends `engine_unmonitored` (logged with every Campaign's end). One unreadable sample among readable ones is forgiven |
@@ -563,11 +563,98 @@ Verdict of the second independent review: safe to commit as a step that runs no 
 
 **Open before any step that holds a real key**
 
-1. M-A: the owner's choice among the three options above. Until then a real key must not be given to an API started through `npm` on a host where an engine child can run unwrapped.
+1. M-A is accepted (D-175). Its condition stands: a real key must not be given to an API started through `npm` on a host where an engine child runs unsandboxed; the README says how to start it.
 2. The start-up window of M-B exists on Node 22.12 whatever we do; raising the Node floor to a release with `--disable-sigusr1` would close it (not verified here).
 3. Memory is watched, not capped (M-C); Linux needs its limit built and tested.
 4. The Linux wrappers have still never run. Under `bwrap` the watched process is the wrapper, not the child.
 5. The key in the environment of whatever starts the API stays readable through `ps` by the same user (first review, unchanged).
+
+## Step B as built (2026-12-02; reviewed once — see "Step B review" below, which corrects this section)
+
+Still no real model: every test is driven by the fake provider and the scripted adversarial model. The statements below are as corrected after the independent review.
+
+**What is stored of a model Campaign**
+
+| Stored | Content | Who chose it |
+|---|---|---|
+| Finding | `check_id` (`MF-01` to `MF-12`), class, kind, the request's number and path, where that path came from (`path_source`), state. Title, description and severity are written from the protocol's class table (`MODEL_FINDING_TABLE`) | The model: the class and the request. The product: every word |
+| Evidence, host-verified | Method, target, status, the media type, the headers the class itself reads (the three security headers for `security_headers_missing`; `server` and `x-powered-by` for `server_version`; none for the others), each cut to 80 characters, and a window of at most 200 characters around what the host's verifier matched — kept only when it is a piece of the body the gate held. `well_known_exposed` keeps no window at all | The host |
+| Evidence, AI-judged | Method, target, status, the media type (type and subtype, no parameter) and a size bucket (at most 0, 1,024, 16,384 or 65,536 bytes). No other header, and no text of the body: the database refuses anything else (`campaign_findings_judged_closed`, migration 0046) | The host |
+| Request row | As in step A, plus `source`: `link`, `seed`, `literal`, `ownership`, `repeat` or `control` | The host |
+| Campaign | `model_processing` (the consent, written at creation, never changed) and `model_turns` | The creator; the host |
+
+A model's report must name a request this Campaign sent at the model's request. A host-verified class whose verifier does not match is dropped and counted in `findings_dropped`; the model is answered `Noted.` either way, so it learns nothing about what was kept. A judgment is taken only for a GET whose body the model was given and whose status its class can have (refused otherwise: D-178). A stored Finding is `unverified` until the host sends its request once more (`source: repeat`) and the verifier matches again: it is then `confirmed`. A judgment whose repeat has the same status, media type and size bucket becomes `repeated` — never `confirmed` (D-176). The first evidence stays stored. The host sends one repeat for a method and target, and at most ten requests of its own (repeats and control requests) in a Campaign. Ten Findings are kept; the eleventh report, a report of the same class for the same path, and a report with any other member are refused calls.
+
+**Decisions and differences**
+
+- **The Console says "Judged by AI", not "AI-judged".** The Console's copy rule (UIUX.md §3 and §10, enforced by a test) allows no hyphenated word in prose. The API's value stays `ai-judged`. The ticket's wording of this criterion is the owner's to change or to overrule.
+- A model Campaign with dropped reports does **not** end as failed (a stand-in's does): a model's unverifiable claim is not a fault of ours. The count is in the Campaign and in the report's sentence.
+- `well_known_exposed` stores no window: a `.env` or `.htpasswd` is exactly the text that must not be kept.
+- The consent is required only where the service runs the model engine; the list of Campaigns then carries the engine and the provider's name (`Anthropic`) for the form.
+- Migration 0045 has an era seed in the upgrade test since the review: a model Campaign with a verified and a judged Finding, read through the API after the upgrade.
+- Not built here: README and OPERATION text for step B (step E); the downloaded report file's layout is unchanged (it carries the new fields as JSON).
+
+**What model or target text can still reach storage or a screen**
+
+| Channel | Bound | Where |
+|---|---|---|
+| Model: which class, for which request | 10 × (3.6 bits of class + 4.9 bits of request number among 29) ≈ 85 bits, and their order (about 22 bits) | Findings |
+| Model: how many reports the host could not verify, how many turns | about 5 bits each | The Campaign row, the report |
+| Model: literal request text | unchanged from step A: at most 256 characters a request, in the request log; a Finding's path and target repeat a row of that log. The Console shows a path the model wrote cut to 80 characters, marked "Path chosen by the AI", as text and never as a link (D-177) | Request log, Findings |
+| Model: any sentence, title, severity, description, reasoning | **0** — no field takes one; a report with another member is refused | — |
+| Target: text of a response body | at most 200 characters a host-verified Finding, 10 Findings: 2,000 characters, redacted by patterns as in 15a; 0 for a judgment class | Evidence |
+| Target: header values | a host-verified Finding: the media type (at most 81 characters) and at most three headers of 80 characters each (`security_headers_missing`), two (`server_version`) or none (the other five classes); a judgment: the media type only | Evidence |
+| Target: size and status | 2 bits and the status code a Finding | Evidence |
+
+**Limits**
+
+- A judgment Finding is never marked Confirmed. "Response repeated" says that the same request gave a response of the same status, media type and size bucket again; nobody checked the judgment, and the label, its help text and the report say so.
+- The verifiers are patterns. A stack trace in another shape, a listing with another title or a private file not on the list is not verified, and the report is dropped.
+- A model can make the host send up to ten requests of its own by reporting (repeats and control requests together); they are inside the 40 requests, are spaced like every request, and a target is repeated once however often it is reported. With the model's own two requests a target is therefore requested at most three times, plus one control request beside a usually-private file.
+- The marker and secret searches cover what the request role can read of the database, every Campaign route, the audit export, the operator's state and the log lines — not operator-only tables.
+
+## Step B review (2026-12-02)
+
+An independent review of the uncommitted step B found 5 MEDIUM and 7 LOW. All are fixed here, each with a test; nothing was committed. No real provider, no key.
+
+**Decisions** (Jev, `jev_decide`)
+
+| # | Decision | Jev |
+|---|---|---|
+| D-176 | A judgment whose response repeated takes a state of its own, `repeated`; `confirmed` is a verified Finding's only | `new_state_repeated` 0.82, confidence 0.78. Jev marked the requirement "no change to how a stand-in's or a verified Finding is stored" as contradicted; the worker disagrees — their rows and states are unchanged, the state list gained a value |
+| D-177 | A Finding on a path the model wrote is allowed; `path_source` is stored; the Console shows such a path as text, cut to 80 characters, marked "Path chosen by the AI", never as a link | `inert_marked_path` 0.99 |
+| D-178 | A judgment on a HEAD, on a withheld body, or on a status its class cannot have is a refused call (`malformed_probe`), not a dropped report: the model learns it was not taken | `refuse_both` 0.83, confidence 0.80 |
+| D-179 | The database's class table is an immutable SQL function, `campaign_finding_classes()`, not a table: product text, no tenant column, not changeable by the request role, and no entry in the table inventories | `sql_function` 0.93, confidence 0.92 |
+
+**MEDIUM**
+
+| # | Finding | State | What changed |
+|---|---|---|---|
+| M1 | The Console and the audit trail said of a completed model Campaign that Findings "could not be stored, so this Campaign ended as failed" | Closed | One sentence from the protocol (`modelDroppedSentence`), used by the report, the audit entry and the Console: "N reports of the AI model were not accepted: Airverse could not verify them or could not store them. This did not end the Campaign." The stand-in's sentence stays the stand-in's |
+| M2 | `well_known_exposed` matched a page that answers every path | Closed for the four listed files | The shape is the shape of the whole body (every line), the response is not HTML, not cut and not withheld — and the host sends a control request for a made-up path beside the file (`source: control`, inside the budgets, the scope and the Rules); the Finding is kept only when the control's answer is not that file. A control the Rules do not allow is not sent, counts no refusal and ends nothing; the report is then dropped. `/server-status` (an HTML page by nature) and `/.DS_Store` (binary: the gate never held it as text) left the list |
+| M3 | `open_redirect` took any redirect to another host | Closed | The gate holds the host a `Location` names (never stored, never given to an engine); the verifier requires it to be the host of the canary address the HOST put into the request |
+| M4 | A self-test that failed made the stand-in run without the wrapper | Closed | Three states (`campaign/sandbox.ts`): `no_wrapper` (unsandboxed, D-175), `wrapper_unproven` (the stand-in still runs through the wrapper; the model engine stays off), `proven`. A self-test that could not run (`no_answer`, `control_failed`) is tried three times in all. `engine_children.state` on `GET /v1/ops/prove`, a log line for each of the two unproven states, and the Console's operator page shows it |
+| M5 | "Confirmed" on a judgment overclaimed | Closed | A judgment is taken only for a GET whose body the model was given, with a status its class can have (`success`, `error`, or anything but 404 and 410 for `human_look`); the repeat must match status, media type and size bucket; the first evidence stays (the database refuses a change of it); the state is `repeated`, shown as "Response repeated"; the report's limits say what that means |
+
+**LOW**
+
+- **L6 (evidence headers).** A judgment keeps the media type only. A verified Finding keeps the media type and the headers its class reads, cut to 80 characters; the database refuses a longer value. The table above is corrected.
+- **L7 (repeats outside `sameTargetMax`).** One repeat for a method and target, read again for a later Finding on it; ten host requests in a Campaign, control requests included.
+- **L8 (database checks).** Migration `0046_campaign_model_review.sql`: the class is one of the twelve and its check id, kind, severity, title and description are that class's (a trigger against `campaign_finding_classes()`, which a test compares with the protocol's table word for word); a judgment's evidence is closed (its eight keys, empty excerpt, media type only, a size bucket of the list); `repeated` only for a judgment and `confirmed` never for one; `path_source` set for a model Finding; a model Finding's evidence is written once; `source` gains `control`. Rows written under 0045 are converted (0045 was never released). 0045's comment said the database refused "a class that is not one": it refused only a word that is not lower case — 0046 is what makes the sentence true.
+- **L9 (test honesty).** A protocol test fails when `FindingInputSchema` is loosened; a database test writes a well-formed class that is not one of the twelve and a class with another class's words.
+- **L10 (the report's counts).** By sender, from the request rows' own `source`: "The AI model used N turns and had M requests sent. Airverse sent K more: 1 ownership check, R repeats and C control requests."
+- **L11 (a judgment's card).** Its own note ("Nothing of the response's text is kept for a finding judged by AI: only its status, its media type and how large it was."), "Class MF-09" in place of "Check MF-09", no "Matched text" heading; a model Campaign's Checks section says that it has no fixed list of checks.
+- **L12 (README).** An unsandboxed child has network access; the macOS sandbox does not hide `/` or `/System/Library`.
+- **Also.** `well_known_exposed` and `open_redirect` descriptions say what is now checked. The request log names who had each request sent. The upgrade test seeds a model Campaign at 0045 and reads its Findings and report at the head.
+
+**Not test-first.** The host changes in `model-host.ts` (control request, repeat bounds, `path_source`) and the Console changes were written after their tests but the tests were first run after the code; mutation controls stand in for the missing red run (see the report of this round).
+
+**What is still open after this review**
+
+- The control request tells a catch-all from a file for the four listed paths only, and only by one sibling path; a system that answers made-up dot paths differently from real ones on purpose can still pass or fail it.
+- `repeated` compares a size bucket of four sizes: two different responses of the same status, media type and bucket count as the same.
+- A control request that passed the authorization read and is then refused inside the gate (the Rules replaced in that instant, a budget) is handled as any refused request of the gate: it can end the Campaign.
+- The Linux wrappers remain untested; on Linux expect `wrapper_unproven` or `no_wrapper`.
 
 ## Verified on this machine
 

@@ -1,17 +1,21 @@
 import {
   CAMPAIGN_INTENSITIES,
   CAMPAIGN_LIMITS,
+  CAMPAIGN_MODEL_LIMITS,
   type CampaignEndReason,
+  type CampaignEngine,
   type CampaignFindingState,
   type CampaignIntensity,
   type CampaignLocation,
   type CampaignRefusalReason,
+  type CampaignRequest,
   type CampaignSendFailure,
   type CampaignStatus,
   type Intensity,
   intensityRank,
   isPathExcluded,
   type RulesOfEngagementVersion,
+  STAND_IN_ENGINE,
   type Target,
   VERIFICATION_FILE_PATH,
 } from "@antireverse/protocol";
@@ -146,12 +150,30 @@ export const SEND_FAILURE_LABEL: Readonly<Record<CampaignSendFailure, MessageKey
 export const FINDING_STATE_LABEL: Readonly<Record<CampaignFindingState, MessageKey>> = {
   unverified: "campaign.finding.state.unverified",
   confirmed: "campaign.finding.state.confirmed",
+  repeated: "campaign.finding.state.repeated",
 };
 
 export const FINDING_STATE_HELP: Readonly<Record<CampaignFindingState, MessageKey>> = {
   unverified: "campaign.finding.state.help.unverified",
   confirmed: "campaign.finding.state.help.confirmed",
+  repeated: "campaign.finding.state.help.repeated",
 };
+
+/** Who had a request of a model Campaign sent, and how its path came to be (slice 15b). */
+export const REQUEST_SOURCE_LABEL: Readonly<Record<NonNullable<CampaignRequest["source"]>, MessageKey>> = {
+  ownership: "campaign.requests.source.ownership",
+  link: "campaign.requests.source.link",
+  seed: "campaign.requests.source.seed",
+  literal: "campaign.requests.source.literal",
+  repeat: "campaign.requests.source.repeat",
+  control: "campaign.requests.source.control",
+};
+
+/** Characters shown of a path the AI model wrote (D-177). */
+export const LITERAL_PATH_SHOWN = 80;
+/** Text the AI model wrote, as it is shown: cut, never a link. */
+export const cutLiteral = (text: string): string =>
+  text.length > LITERAL_PATH_SHOWN ? `${text.slice(0, LITERAL_PATH_SHOWN)}…` : text;
 
 /** Where a redirect pointed; it was never followed. */
 export const LOCATION_LABEL: Readonly<Record<CampaignLocation, MessageKey>> = {
@@ -160,7 +182,16 @@ export const LOCATION_LABEL: Readonly<Record<CampaignLocation, MessageKey>> = {
 };
 
 /** What a Campaign does, in the numbers of the protocol's fixed limits. */
-export function campaignEffect(): string {
+export function campaignEffect(engine?: Pick<CampaignEngine, "name">): string {
+  // A model Campaign has its own fixed budgets (slice 15b).
+  if (engine !== undefined && engine.name !== STAND_IN_ENGINE.name) {
+    return t("campaign.effect.model", {
+      requests: CAMPAIGN_MODEL_LIMITS.requestsMax,
+      rate: Math.round(1000 / CAMPAIGN_LIMITS.minSpacingMs),
+      minutes: CAMPAIGN_MODEL_LIMITS.wallTimeS / 60,
+      turns: CAMPAIGN_MODEL_LIMITS.turnsMax,
+    });
+  }
   return t("campaign.effect", {
     requests: CAMPAIGN_LIMITS.requestsMax,
     rate: Math.round(1000 / CAMPAIGN_LIMITS.minSpacingMs),

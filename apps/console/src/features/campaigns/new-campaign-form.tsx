@@ -2,6 +2,8 @@
 
 import {
   AUDIT_LIMITS,
+  CAMPAIGN_MODEL_NOTICE,
+  type CampaignEngine,
   type CampaignIntensity,
   campaignAuthorisationPhrase,
   type RulesOfEngagementVersion,
@@ -25,6 +27,7 @@ const IDS = {
   intensity: "campaign-intensity",
   confirm: "campaign-confirm",
   staging: "campaign-staging",
+  modelProcessing: "campaign-model-processing",
   reason: "campaign-reason",
 } as const;
 
@@ -64,17 +67,24 @@ interface FormProps {
   targets: readonly Target[];
   /** The current Rules of Engagement, which the Campaign is bound to. */
   rules: RulesOfEngagementVersion;
+  /** Where the service runs the model engine (slice 15b): the engine a new Campaign runs with, and its provider. */
+  engine?: CampaignEngine | undefined;
+  provider?: string | undefined;
 }
 
 interface FieldsProps extends FormProps {
   values: NewCampaignValues;
   errors: readonly SummaryError[];
   reason: string;
+  engine?: CampaignEngine | undefined;
+  provider?: string | undefined;
 }
 
 // Mounted anew after every refusal (see `key` below), so that the refilled values are its starting state. The phrase
 // and the staging declaration are never refilled: both are made again for every attempt.
-function Fields({ targets, rules, values, errors, reason }: FieldsProps) {
+function Fields({ targets, rules, values, errors, reason, engine, provider }: FieldsProps) {
+  // Where the service runs the model engine, the form says so and asks for the consent it needs (slice 15b).
+  const model = engine !== undefined && engine.name !== STAND_IN_ENGINE.name ? engine : null;
   const intensities = offeredIntensities(rules.intensity);
   const [targetId, setTargetId] = useState(
     targets.some((target) => target.id === values.target) ? values.target : (targets[0]?.id ?? ""),
@@ -200,9 +210,9 @@ function Fields({ targets, rules, values, errors, reason }: FieldsProps) {
           {t("campaign.new.effect.title")}
         </h2>
         <p data-testid="campaign-effect" className="body-4 text-fg">
-          {campaignEffect()}
+          {campaignEffect(model ?? undefined)}
         </p>
-        <CampaignNotice engine={STAND_IN_ENGINE} notice="" />
+        <CampaignNotice engine={model ?? STAND_IN_ENGINE} notice={model === null ? "" : CAMPAIGN_MODEL_NOTICE} />
       </section>
 
       <section
@@ -256,6 +266,28 @@ function Fields({ targets, rules, values, errors, reason }: FieldsProps) {
           </p>
           <FieldsetError id={IDS.staging} message={error("staging")} />
         </div>
+        {model === null ? null : (
+          <div className="flex flex-col gap-1">
+            <label className={`${CHOICE} title-4 text-fg`}>
+              <input
+                id={IDS.modelProcessing}
+                type="checkbox"
+                name="model_processing"
+                value="on"
+                required
+                aria-required="true"
+                aria-invalid={error("model_processing") ? true : undefined}
+                aria-describedby={described(IDS.modelProcessing, error("model_processing"))}
+                className={BOX}
+              />
+              {t("campaign.new.modelProcessing", { provider: provider ?? "" })}
+            </label>
+            <p id={`${IDS.modelProcessing}-help`} data-testid="campaign-model-processing-help" className={HELP}>
+              {t("campaign.new.modelProcessing.help", { provider: provider ?? "", model: model.model })}
+            </p>
+            <FieldsetError id={IDS.modelProcessing} message={error("model_processing")} />
+          </div>
+        )}
         <div className="max-w-xl">
           <Input
             id={IDS.reason}
@@ -287,7 +319,7 @@ function Fields({ targets, rules, values, errors, reason }: FieldsProps) {
  * JavaScript; the browser holds the submit back while the phrase, the declaration or the reason is missing, and the
  * Server Action checks everything again. A refusal keeps the target, the intensity and the reason.
  */
-export function NewCampaignForm({ targets, rules }: FormProps) {
+export function NewCampaignForm({ targets, rules, engine, provider }: FormProps) {
   const [state, formAction] = useActionState(createCampaignAction, null);
   const errors = state?.errors ?? [];
   const fields = {
@@ -295,6 +327,10 @@ export function NewCampaignForm({ targets, rules }: FormProps) {
     intensity: { id: IDS.intensity, label: t("campaign.new.intensity") },
     confirm: { id: IDS.confirm, label: t("campaign.new.confirm") },
     staging: { id: IDS.staging, label: t("campaign.new.staging") },
+    model_processing: {
+      id: IDS.modelProcessing,
+      label: t("campaign.new.modelProcessing", { provider: provider ?? "" }),
+    },
     reason: { id: IDS.reason, label: t("reason.label") },
   };
   return (
@@ -307,6 +343,8 @@ export function NewCampaignForm({ targets, rules }: FormProps) {
         values={state?.values ?? { target: "", intensity: "" }}
         errors={errors}
         reason={state?.reason ?? ""}
+        engine={engine}
+        provider={provider}
       />
     </form>
   );

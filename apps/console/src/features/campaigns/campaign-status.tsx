@@ -46,14 +46,19 @@ export function CampaignStatusChip({ status }: { status: CampaignStatus }) {
 const STATE_TONE: Record<CampaignFindingState, string> = {
   unverified: "bg-transparent text-fg-muted",
   confirmed: "bg-current/16 text-fg",
+  repeated: "bg-transparent text-fg-muted",
 };
 
 const STATE_ICON: Record<CampaignFindingState, IconName> = {
   unverified: "seal-question",
   confirmed: "check-circle",
+  repeated: "seal-question",
 };
 
-/** Whether one automatic repeat showed a Finding again: Unverified or Confirmed. */
+/**
+ * Whether one automatic repeat showed a Finding again: Unverified or Confirmed — or, for a judgment of the AI model,
+ * Response repeated: the response came again, which says nothing about the judgment (D-176).
+ */
 export function FindingStateChip({ state }: { state: CampaignFindingState }) {
   return (
     <span
@@ -64,6 +69,24 @@ export function FindingStateChip({ state }: { state: CampaignFindingState }) {
     >
       <Icon name={STATE_ICON[state]} />
       {t(FINDING_STATE_LABEL[state])}
+    </span>
+  );
+}
+
+/**
+ * How a Finding of a model Campaign came to be (slice 15b): checked by Airverse's own code, or the AI model's
+ * judgment only. The judgment kind is marked wherever such a Finding is shown.
+ */
+export function FindingKindChip({ kind }: { kind: "host-verified" | "ai-judged" }) {
+  const judged = kind === "ai-judged";
+  return (
+    <span
+      data-testid="finding-kind"
+      data-kind={kind}
+      title={t(judged ? "finding.kind.judged.help" : "finding.kind.verified.help")}
+      className={`${CHIP} ${judged ? "border-sev-medium text-fg" : "border-border-strong text-fg-muted"}`}
+    >
+      {t(judged ? "finding.kind.judged" : "finding.kind.verified")}
     </span>
   );
 }

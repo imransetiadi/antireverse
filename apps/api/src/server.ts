@@ -2,7 +2,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { CAMPAIGNS_VARIABLE, type CampaignCatalogProbe } from "@antireverse/protocol";
-import { refuseInspectorSignal } from "@antireverse/prove";
+import { type NetworkDenial, type NetworkDenyWrapper, refuseInspectorSignal } from "@antireverse/prove";
 import { serve } from "@hono/node-server";
 import { type AppDeps, createApp } from "./app.ts";
 import type { Assessor } from "./assess/assessor.ts";
@@ -16,7 +16,9 @@ import {
   type CampaignRunner,
   type CampaignTesting,
   createCampaignRunner,
+  type EngineSandbox,
 } from "./campaign/runner.ts";
+import { proveEngineSandbox } from "./campaign/sandbox.ts";
 import { DEFAULT_HOST } from "./config.ts";
 import { createPurgeJob, type PurgeJob, type PurgeOptions } from "./data/purge.ts";
 import { createRetentionJob, type RetentionJob, type RetentionOptions } from "./data/retention.ts";
@@ -157,6 +159,11 @@ export interface StartApiOptions {
     engine?: CampaignEngineRunner;
     /** With a scripted `engine` only (tests): the probes that script may send. Default: the stand-in's catalog. */
     probes?: readonly CampaignCatalogProbe[];
+    /**
+     * Tests only (slice 15b, D-175): the sandbox wrapper of engine children — another one, or none (null) as on a
+     * host without one. No environment variable and no request field sets it.
+     */
+    sandboxWrapper?: NetworkDenyWrapper | null;
     /**
      * Tests only (slice 15b, step A): runs the model engine against a fake provider on a loopback address. No
      * environment variable and no request field sets it; without it no environment turns the model engine on in
@@ -339,11 +346,36 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
   const campaignsEnabled = options.campaigns?.enabled ?? process.env[CAMPAIGNS_VARIABLE] === "1";
   // Slice 15b: the model engine. Whatever it comes to, the key variable is deleted from this process's environment
   // here; where the engine is on, the broker — and only the broker — was given the key.
+  // Whether engine children run inside the operating system's sandbox on this host: tested once, here, when
+  // Campaigns are on (D-175; step B review, M4 — campaign/sandbox.ts). The stand-in runs either way: through the
+  // wrapper wherever there is one, under Node's permission model alone where there is none. The operator is told
+  // which — here in the log and on GET /v1/ops/prove. The model engine runs only on a proof.
+  const wrapperOverride =
+    options.campaigns?.sandboxWrapper !== undefined
+      ? options.campaigns.sandboxWrapper
+      : options.campaigns?.model?.wrapper;
+  const proof = campaignsEnabled ? await proveEngineSandbox({ wrapper: wrapperOverride }) : null;
+  const denial: NetworkDenial | null =
+    proof === null ? null : { denied: proof.sandboxed, reason: proof.reason as NetworkDenial["reason"] };
+  const sandbox: EngineSandbox =
+    proof === null
+      ? { state: "not_tested", sandboxed: false, reason: "not_tested" }
+      : { state: proof.state, sandboxed: proof.sandboxed, reason: proof.reason, wrapper: wrapperOverride };
+  if (proof?.state === "no_wrapper") {
+    logger.warn(
+      `campaign engine children run WITHOUT an operating-system sandbox on this host (${proof.reason}): the stand-in runs under Node's permission model alone; the model engine stays off`,
+    );
+  } else if (proof?.state === "wrapper_unproven") {
+    logger.warn(
+      `the operating-system sandbox of campaign engine children is NOT PROVEN on this host (${proof.reason}): the stand-in still runs inside it; the model engine stays off`,
+    );
+  }
   let modelEngine: ModelEngine;
   try {
     modelEngine = await startModelEngine({
       env: process.env,
       campaignsEnabled,
+      sandbox: denial ?? undefined,
       testing: options.campaigns?.model,
       logger,
     });
@@ -355,6 +387,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     db,
     enabled: campaignsEnabled,
     model: modelEngine,
+    sandbox,
     resolver: network.resolver,
     authorize,
     now: options.now,

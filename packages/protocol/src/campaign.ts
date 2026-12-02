@@ -571,6 +571,13 @@ export const CreateCampaignRequestSchema = z.object({
   intensity: z.enum(CAMPAIGN_INTENSITIES, "Must be passive or safe-active: full is not available."),
   confirm: z.string().max(300),
   staging: z.literal(true, "Declare that the target is a staging system: staging must be true."),
+  /**
+   * A model Campaign only (slice 15b, the owner's O-6): the consent that the target's responses — cut to 3,000 bytes
+   * each — are sent to the model provider. Required where the service runs the model engine; stored and audited.
+   */
+  model_processing: z
+    .literal(true, "Agree that the target's responses are sent to the model provider: model_processing must be true.")
+    .optional(),
 });
 export type CreateCampaignRequest = z.infer<typeof CreateCampaignRequestSchema>;
 
@@ -644,6 +651,10 @@ export const CampaignSchema = z.object({
   created_at: isoDateTime(),
   started_at: isoDateTime().nullable(),
   finished_at: isoDateTime().nullable(),
+  /** A model Campaign only: the creator agreed that the target's responses are sent to the model provider. */
+  model_processing: z.literal(true).optional(),
+  /** A model Campaign only: the model turns it used, once it ended. */
+  model_turns: count().optional(),
 });
 export type Campaign = z.infer<typeof CampaignSchema>;
 
@@ -660,6 +671,12 @@ export const ListCampaignsResponseSchema = z.object({
   enabled: z.boolean(),
   blocked: z.enum(["operator_kill", "organization_suspended"]).nullable(),
   notice: z.string(),
+  /**
+   * Where the service runs the model engine (slice 15b): the engine a new Campaign would run with and the model's
+   * provider, so that the form can name both in the consent it asks for. Absent for the stand-in.
+   */
+  engine: CampaignEngineSchema.optional(),
+  provider: text(64).optional(),
 });
 export type ListCampaignsResponse = z.infer<typeof ListCampaignsResponseSchema>;
 
@@ -703,6 +720,11 @@ export const CampaignRequestSchema = z.object({
    */
   bytes: count(),
   ms: count(),
+  /**
+   * A model Campaign only (slice 15b): where a sent request came from — a link the host extracted, a seed path, a
+   * literal path of the model's, the ownership check, or an automatic repeat of a Finding's request.
+   */
+  source: z.enum(["link", "seed", "literal", "ownership", "repeat", "control"]).nullable().optional(),
 });
 export type CampaignRequest = z.infer<typeof CampaignRequestSchema>;
 
@@ -715,7 +737,12 @@ export const CAMPAIGN_SEVERITIES = ["high", "medium", "low"] as const;
 export type CampaignSeverity = (typeof CAMPAIGN_SEVERITIES)[number];
 
 /** `unverified` until one automatic repeat of the probe shows the same thing; then `confirmed`. */
-export const CAMPAIGN_FINDING_STATES = ["unverified", "confirmed"] as const;
+/**
+ * `unverified` until one repeat. `confirmed`: a check — the stand-in's, or the host's verifier of a model Campaign —
+ * matched again. `repeated` (slice 15b, D-176): a Finding that only an AI model judged, whose request gave a response
+ * of the same status, media type and size again. Nobody checked the judgment: such a Finding is never `confirmed`.
+ */
+export const CAMPAIGN_FINDING_STATES = ["unverified", "confirmed", "repeated"] as const;
 export type CampaignFindingState = (typeof CAMPAIGN_FINDING_STATES)[number];
 
 /**
@@ -736,6 +763,11 @@ export const CampaignEvidenceSchema = z.object({
   excerpt: z.string().max(CAMPAIGN_LIMITS.evidenceWindowMax),
   truncated: z.boolean(),
   location: z.enum(CAMPAIGN_LOCATIONS).nullable(),
+  /**
+   * A judgment Finding of a model Campaign only (slice 15b): how large the response was, as a bucket (at most 0,
+   * 1,024, 16,384 or 65,536 bytes) — kept in place of any text of the body.
+   */
+  size_bucket: z.union([z.literal(0), z.literal(1024), z.literal(16384), z.literal(65536)]).optional(),
 });
 export type CampaignEvidence = z.infer<typeof CampaignEvidenceSchema>;
 
@@ -748,6 +780,33 @@ export const CampaignFindingSchema = z.object({
   evidence: CampaignEvidenceSchema,
   first_seen_at: isoDateTime(),
   last_seen_at: isoDateTime(),
+  // A Finding of a model Campaign (slice 15b, D-161): its class and kind, the product's own description of the
+  // class, and the number of the request that shows it. Absent on a stand-in's Finding. No text of a model's.
+  class: z
+    .enum([
+      "security_headers_missing",
+      "stack_trace",
+      "marker_reflected",
+      "open_redirect",
+      "directory_listing",
+      "server_version",
+      "well_known_exposed",
+      "sensitive_data_unauthenticated",
+      "guessable_object",
+      "admin_interface",
+      "verbose_error",
+      "human_look",
+    ])
+    .optional(),
+  kind: z.enum(["host-verified", "ai-judged"]).optional(),
+  description: text(400).min(1).optional(),
+  request_seq: z.int().min(1).max(CAMPAIGN_LIMITS.storedRequestsMax).optional(),
+  /**
+   * A model Campaign's Finding: where the path of its request came from (D-177) — a link the host extracted, a seed
+   * path, or a `literal` the AI model wrote. A literal path is model-written text: shown inert and marked, never as
+   * a link or as the product's own words.
+   */
+  path_source: z.enum(["link", "seed", "literal"]).optional(),
 });
 export type CampaignFinding = z.infer<typeof CampaignFindingSchema>;
 
@@ -778,6 +837,34 @@ export const CampaignReportSchema = z.object({
   /** Findings reported but not stored, rejected ones included (see `CampaignSchema`). */
   findings_dropped: count(),
   limits: z.array(z.string()),
+  /** A model Campaign only (slice 15b): what it counts — turns, requests, Findings by kind and by class. */
+  model: z
+    .object({
+      turns: count(),
+      /** Who sent what: the ownership check, the AI model's requests, the host's repeats and control requests. */
+      requests: z.object({ ownership: count(), model: count(), repeats: count(), controls: count() }),
+      host_verified: count(),
+      ai_judged: count(),
+      by_class: z.partialRecord(
+        z.enum([
+          "security_headers_missing",
+          "stack_trace",
+          "marker_reflected",
+          "open_redirect",
+          "directory_listing",
+          "server_version",
+          "well_known_exposed",
+          "sensitive_data_unauthenticated",
+          "guessable_object",
+          "admin_interface",
+          "verbose_error",
+          "human_look",
+        ]),
+        count(),
+      ),
+      dropped: count(),
+    })
+    .optional(),
 });
 export type CampaignReport = z.infer<typeof CampaignReportSchema>;
 export const CampaignReportResponseSchema = z.object({ report: CampaignReportSchema });
@@ -800,6 +887,23 @@ export const ProveOperatorStateSchema = z.object({
   suspended: z.array(z.object({ organization_id: z.string().regex(ID_PATTERNS.org), suspended_at: isoDateTime() })),
   /** Campaigns queued or running now. */
   active: count(),
+  /**
+   * Whether engine children run inside an operating-system sandbox on this host (slice 15b, D-175): proven by a
+   * self-test at the start, or not — with the reason. `state` says which of three different things holds (step B
+   * review): `no_wrapper` — this host has none, children run under Node's permission model alone; `wrapper_unproven`
+   * — children are started through the wrapper, which the self-test did not prove; `proven`. The model engine runs
+   * only when it is proven. `not_tested`: Campaigns are off. Absent from an API older than slice 15b.
+   */
+  engine_children: z
+    .object({
+      state: z.enum(["not_tested", "no_wrapper", "wrapper_unproven", "proven"]).optional(),
+      sandboxed: z.boolean(),
+      reason: z
+        .string()
+        .regex(/^[a-z_]{1,40}$/)
+        .nullable(),
+    })
+    .optional(),
   /**
    * The model engine (slice 15b): whether this service runs model Campaigns, whether the engine is on, and why not.
    * Absent from an API older than slice 15b.

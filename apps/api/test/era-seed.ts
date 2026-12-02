@@ -58,6 +58,8 @@ export interface EraTenant {
   targetId: string;
   roeId: string;
   campaignId: string;
+  /** A model Campaign, seeded at 0045 for the first tenant. */
+  modelCampaignId: string;
   /** The ids of the Events seeded at 0001. */
   eventIds: string[];
   /** The audit entries seeded at 0031 (and, for the first tenant, one more at 0039). */
@@ -91,6 +93,7 @@ function tenant(name: string): EraTenant {
     targetId: newId("tgt"),
     roeId: newId("roe"),
     campaignId: newId("cmp"),
+    modelCampaignId: newId("cmp"),
     eventIds: [],
     auditEntries: 0,
     auditHead: { seq: 0, hash: "0".repeat(64) },
@@ -638,6 +641,111 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
       appId,
       ctx.at,
     ]);
+  },
+
+  // A model Campaign that ran and completed, as 0045 stored one (the step B review, migration 0046, rewrites these
+  // rows): a verified Finding with a long header value, and a judgment that 0045 called `confirmed` and whose evidence
+  // named other headers and a parameter of the content type. The titles and descriptions are the class table's.
+  "0045_campaign_model_findings.sql": async (db, ctx) => {
+    const t = ctx.a;
+    const id = t.modelCampaignId;
+    await db.query(
+      `INSERT INTO campaigns (organization_id, id, target_id, host, roe_id, roe_sha256, intensity, engine, status,
+         staging_declared, created_by, created_at, model_processing)
+       VALUES ($1, $2, $3, $4, $5, $6, 'safe-active', '{"name":"model","version":"1","model":"claude-opus-5-5"}',
+         'queued', true, $7, $8, true)`,
+      [
+        t.organizationId,
+        id,
+        t.targetId,
+        `shop-${t.organizationId.slice(4, 12)}.example.com`,
+        t.roeId,
+        sha256(t.roeId),
+        t.adminKeyId,
+        ctx.at,
+      ],
+    );
+    await db.query(
+      "UPDATE campaigns SET status = 'running', started_at = $2, pinned_address = '203.0.113.10' WHERE id = $1",
+      [id, ctx.at],
+    );
+    for (const [seq, target, source, status] of [
+      [1, "/.well-known/airverse-verification.txt", "ownership", 200],
+      [2, "/api/orders/x", "literal", 500],
+      [3, "/api/orders/x", "repeat", 500],
+      [4, "/api/orders/1001", "link", 200],
+      [5, "/api/orders/1001", "repeat", 200],
+    ] as const) {
+      await db.query(
+        `INSERT INTO campaign_requests (organization_id, campaign_id, seq, at, method, target, outcome, status, bytes,
+           ms, source)
+         VALUES ($1, $2, $3, $4, 'GET', $5, 'sent', $6, 120, 15, $7)`,
+        [t.organizationId, id, seq, ctx.at, target, status, source],
+      );
+    }
+    const finding = (checkId: string, name: string, kind: string, severity: string, title: string, text: string) =>
+      `INSERT INTO campaign_findings (organization_id, campaign_id, check_id, path, title, severity, state, evidence,
+         first_seen_at, last_seen_at, class, kind, description, request_seq)
+       VALUES ($1, $2, '${checkId}', $3, '${title}', '${severity}', 'confirmed', $4, $5, $5, '${name}', '${kind}',
+         '${text}', $6)`;
+    await db.query(
+      finding(
+        "MF-02",
+        "stack_trace",
+        "host-verified",
+        "medium",
+        "Error with a stack trace",
+        "The response body holds a stack trace: lines that name source files and line numbers.",
+      ),
+      [
+        t.organizationId,
+        id,
+        "/api/orders/x",
+        JSON.stringify({
+          method: "GET",
+          target: "/api/orders/x",
+          status: 500,
+          headers: { "content-type": "text/html; charset=utf-8", server: `nginx/1.25.3 ${"x".repeat(120)}` },
+          excerpt: "at loadOrder (/srv/orders.js:42:11)",
+          truncated: false,
+          location: null,
+        }),
+        ctx.at,
+        2,
+      ],
+    );
+    await db.query(
+      finding(
+        "MF-09",
+        "guessable_object",
+        "ai-judged",
+        "high",
+        "Object readable by a guessable id",
+        "The response may be a record that anyone can read by guessing its identifier. The AI model judged this; Airverse did not verify it.",
+      ),
+      [
+        t.organizationId,
+        id,
+        "/api/orders/1001",
+        JSON.stringify({
+          method: "GET",
+          target: "/api/orders/1001",
+          status: 200,
+          headers: { "content-type": "Application/JSON; charset=utf-8", server: "[present]" },
+          excerpt: "",
+          truncated: false,
+          location: null,
+          size_bucket: 1024,
+        }),
+        ctx.at,
+        4,
+      ],
+    );
+    await db.query(
+      `UPDATE campaigns SET status = 'completed', end_reason = 'agent_done', finished_at = $2, model_turns = 6
+       WHERE id = $1`,
+      [id, ctx.at],
+    );
   },
 };
 

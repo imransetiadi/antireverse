@@ -1,5 +1,6 @@
 import {
   CAMPAIGN_LIMITS,
+  CAMPAIGN_MODEL_LIMITS,
   type Campaign,
   type CampaignAskedBucket,
   type CampaignChecks,
@@ -14,6 +15,10 @@ import {
   type CampaignStatus,
   campaignAskedBucket,
   campaignNotice,
+  MODEL_FINDING_TABLE,
+  type ModelFindingClass,
+  type ModelFindingKind,
+  modelFindingStateAfterRepeat,
   type ProveOperatorState,
   statusOfEndReason,
 } from "@antireverse/protocol";
@@ -50,12 +55,14 @@ interface CampaignRow {
   requests_sent: number;
   requests_refused: number;
   response_bytes: string | number;
+  model_processing: boolean;
+  model_turns: number | null;
 }
 
 const COLUMNS = `c.id, c.target_id, c.host, c.roe_id, c.roe_sha256, c.intensity, c.engine, c.status, c.end_reason,
   c.created_by, c.pinned_address, c.checks_ran, c.checks_reported, c.checks_skipped, c.checks_inconclusive,
   c.findings_dropped, c.stop_requested_at,
-  c.stop_requested_by, c.stop_reason, c.created_at, c.started_at, c.finished_at,
+  c.stop_requested_by, c.stop_reason, c.created_at, c.started_at, c.finished_at, c.model_processing, c.model_turns,
   (SELECT count(*)::int FROM campaign_requests r WHERE r.campaign_id = c.id AND r.outcome IN ('sending', 'sent'))
     AS requests_sent,
   (SELECT count(*)::int FROM campaign_requests r WHERE r.campaign_id = c.id AND r.outcome = 'refused')
@@ -102,6 +109,9 @@ function toCampaign(row: CampaignRow): Campaign {
     created_at: row.created_at.toISOString(),
     started_at: iso(row.started_at),
     finished_at: iso(row.finished_at),
+    // A model Campaign only (slice 15b): the consent it was created with, and the turns it used.
+    ...(row.model_processing ? { model_processing: true as const } : {}),
+    ...(row.model_turns === null ? {} : { model_turns: row.model_turns }),
   };
 }
 
@@ -116,14 +126,16 @@ export interface NewCampaign {
   engine: CampaignEngine;
   createdBy: string;
   createdAt: Date;
+  /** A model Campaign: the creator agreed that the target's responses are sent to the model provider. */
+  modelProcessing?: boolean;
 }
 
 /** Stores a queued Campaign. A second queued or running one of the Organization raises a unique violation (23505). */
 export async function insertCampaign(q: Queryable, input: NewCampaign): Promise<Campaign> {
   await q.query(
     `INSERT INTO campaigns (organization_id, id, target_id, host, roe_id, roe_sha256, intensity, engine, status,
-       staging_declared, created_by, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'queued', true, $9, $10::timestamptz)`,
+       staging_declared, created_by, created_at, model_processing)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'queued', true, $9, $10::timestamptz, $11)`,
     [
       input.organizationId,
       input.id,
@@ -135,6 +147,7 @@ export async function insertCampaign(q: Queryable, input: NewCampaign): Promise<
       JSON.stringify(input.engine),
       input.createdBy,
       input.createdAt.toISOString(),
+      input.modelProcessing === true,
     ],
   );
   const stored = await findCampaign(q, input.id);
@@ -226,11 +239,14 @@ export async function endCampaign(
     checks: CampaignChecks | null;
     at: Date;
     findingsDropped?: number;
+    /** A model Campaign: the model turns it used. */
+    modelTurns?: number;
   },
 ): Promise<boolean> {
   const { rows } = await q.query(
     `UPDATE campaigns SET status = $2, end_reason = $3, checks_ran = $4, checks_reported = $5, checks_skipped = $6,
-       checks_inconclusive = $9, findings_dropped = $8, finished_at = GREATEST($7::timestamptz, COALESCE(started_at, created_at))
+       checks_inconclusive = $9, findings_dropped = $8, model_turns = $10,
+       finished_at = GREATEST($7::timestamptz, COALESCE(started_at, created_at))
      WHERE id = $1 AND status IN ('queued', 'running') RETURNING id`,
     [
       id,
@@ -242,6 +258,7 @@ export async function endCampaign(
       end.at.toISOString(),
       end.findingsDropped ?? 0,
       end.checks?.inconclusive ?? null,
+      end.modelTurns ?? null,
     ],
   );
   return rows.length === 1;
@@ -311,8 +328,8 @@ export async function insertCampaignRequest(
 ): Promise<void> {
   await q.query(
     `INSERT INTO campaign_requests (organization_id, campaign_id, seq, at, method, target, outcome, reason, status,
-       failure, bytes, ms, asked_chars)
-     VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+       failure, bytes, ms, asked_chars, source)
+     VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
     [
       organizationId,
       id,
@@ -328,6 +345,8 @@ export async function insertCampaignRequest(
       Math.min(Math.round(entry.ms), 2_000_000_000),
       // How much a refused probe asked for, as a bucket (D-113); what it asked for is not stored (D-110).
       entry.outcome === "refused" ? campaignAskedBucket(entry.asked ?? 0) : null,
+      // A model Campaign's sent rows say where the request came from; a refused row and a stand-in's say nothing.
+      entry.outcome === "refused" ? null : (entry.source ?? null),
     ],
   );
 }
@@ -380,15 +399,41 @@ interface RequestRow {
   bytes: string | number | bigint;
   ms: number;
   asked_chars: CampaignAskedBucket | null;
+  source: NonNullable<CampaignRequest["source"]> | null;
 }
 
 export async function listCampaignRequests(q: Queryable, id: string): Promise<CampaignRequest[]> {
   const { rows } = await q.query<RequestRow>(
-    `SELECT seq, at, method, target, outcome, reason, status, failure, bytes, ms, asked_chars FROM campaign_requests
+    `SELECT seq, at, method, target, outcome, reason, status, failure, bytes, ms, asked_chars, source FROM campaign_requests
      WHERE campaign_id = $1 ORDER BY seq LIMIT $2`,
     [id, CAMPAIGN_LIMITS.storedRequestsMax],
   );
-  return rows.map((row) => ({ ...row, at: row.at.toISOString(), bytes: Number(row.bytes) }));
+  return rows.map(({ source, ...row }) => ({
+    ...row,
+    at: row.at.toISOString(),
+    bytes: Number(row.bytes),
+    ...(source === null ? {} : { source }),
+  }));
+}
+
+/**
+ * Who sent the requests of a model Campaign, from the rows' own `source` (step B review, L10): the ownership check,
+ * the model's requests (by a link, a seed or a path it wrote), the host's repeats and its control requests. A row
+ * that was refused was never sent and is not counted; a stand-in's rows say nothing.
+ */
+export async function countCampaignRequestSenders(
+  q: Queryable,
+  id: string,
+): Promise<{ ownership: number; model: number; repeats: number; controls: number }> {
+  const { rows } = await q.query<{ ownership: number; model: number; repeats: number; controls: number }>(
+    `SELECT count(*) FILTER (WHERE source = 'ownership')::int AS ownership,
+       count(*) FILTER (WHERE source IN ('link', 'seed', 'literal'))::int AS model,
+       count(*) FILTER (WHERE source = 'repeat')::int AS repeats,
+       count(*) FILTER (WHERE source = 'control')::int AS controls
+     FROM campaign_requests WHERE campaign_id = $1`,
+    [id],
+  );
+  return rows[0] ?? { ownership: 0, model: 0, repeats: 0, controls: 0 };
 }
 
 export interface ReportedFinding {
@@ -440,6 +485,81 @@ export async function reportFinding(
   return "unverified";
 }
 
+/** A Finding of a model Campaign, as the host reports it: a class, the request that shows it, the host's evidence. */
+export interface ReportedModelFinding {
+  class: ModelFindingClass;
+  seq: number;
+  /** The path of that request. */
+  path: string;
+  /** Where that path came from: a link the host extracted, a seed, or text the model wrote (D-177). */
+  path_source: "link" | "seed" | "literal";
+  evidence: CampaignEvidence;
+  at: Date;
+}
+
+/**
+ * Stores a Finding of a model Campaign (slice 15b, D-161): its id, title, description, severity and kind are the
+ * class table's — nothing of them is the caller's, let alone a model's. `unverified` until `confirmModelFinding`.
+ * Null when the Campaign already holds its ten Findings, or this class for this path. The database refuses a request
+ * number that is not a sent request of the Campaign, and body text on an AI-judged class (23514).
+ */
+export async function reportModelFinding(
+  q: Queryable,
+  organizationId: string,
+  campaignId: string,
+  finding: ReportedModelFinding,
+): Promise<"unverified" | null> {
+  const entry = MODEL_FINDING_TABLE[finding.class];
+  const { rows } = await q.query<{ n: number; same: number }>(
+    `SELECT count(*)::int AS n, count(*) FILTER (WHERE check_id = $2 AND path = $3)::int AS same
+     FROM campaign_findings WHERE campaign_id = $1`,
+    [campaignId, entry.id, finding.path],
+  );
+  if ((rows[0]?.n ?? 0) >= CAMPAIGN_MODEL_LIMITS.findingsMax || (rows[0]?.same ?? 0) > 0) return null;
+  await q.query(
+    `INSERT INTO campaign_findings (organization_id, campaign_id, check_id, path, title, severity, state, evidence,
+       first_seen_at, last_seen_at, class, kind, description, request_seq, path_source)
+     VALUES ($1, $2, $3, $4, $5, $6, 'unverified', $7::jsonb, $8::timestamptz, $8::timestamptz, $9, $10, $11, $12,
+       $13)`,
+    [
+      organizationId,
+      campaignId,
+      entry.id,
+      finding.path,
+      entry.title,
+      entry.severity,
+      JSON.stringify(finding.evidence),
+      finding.at.toISOString(),
+      finding.class,
+      entry.kind,
+      entry.description,
+      finding.seq,
+      finding.path_source,
+    ],
+  );
+  return "unverified";
+}
+
+/**
+ * The request of a model Campaign's Finding, sent again by the host, showed the same: a verified Finding is
+ * `confirmed`, a judgment `repeated` — its response repeated, which says nothing about the judgment (D-176). The
+ * evidence stays what the first response showed.
+ */
+export async function confirmModelFinding(
+  q: Queryable,
+  campaignId: string,
+  name: ModelFindingClass,
+  path: string,
+  at: Date,
+): Promise<boolean> {
+  const { rows } = await q.query(
+    `UPDATE campaign_findings SET state = $4, last_seen_at = $5::timestamptz
+     WHERE campaign_id = $1 AND check_id = $2 AND path = $3 AND class IS NOT NULL RETURNING check_id`,
+    [campaignId, MODEL_FINDING_TABLE[name].id, path, modelFindingStateAfterRepeat(name), at.toISOString()],
+  );
+  return rows.length === 1;
+}
+
 interface FindingRow {
   check_id: string;
   path: string;
@@ -449,18 +569,28 @@ interface FindingRow {
   evidence: CampaignEvidence;
   first_seen_at: Date;
   last_seen_at: Date;
+  class: ModelFindingClass | null;
+  kind: ModelFindingKind | null;
+  description: string | null;
+  request_seq: number | null;
+  path_source: "link" | "seed" | "literal" | null;
 }
 
 export async function listCampaignFindings(q: Queryable, id: string): Promise<CampaignFinding[]> {
   const { rows } = await q.query<FindingRow>(
-    `SELECT check_id, path, title, severity, state, evidence, first_seen_at, last_seen_at FROM campaign_findings
+    `SELECT check_id, path, title, severity, state, evidence, first_seen_at, last_seen_at, class, kind, description,
+       request_seq, path_source FROM campaign_findings
      WHERE campaign_id = $1 ORDER BY check_id, path LIMIT $2`,
     [id, CAMPAIGN_LIMITS.findingsMax],
   );
-  return rows.map((row) => ({
+  return rows.map(({ class: name, kind, description, request_seq, path_source, ...row }) => ({
     ...row,
     first_seen_at: row.first_seen_at.toISOString(),
     last_seen_at: row.last_seen_at.toISOString(),
+    // A model Campaign's Finding: all five, or none.
+    ...(name === null || kind === null || description === null || request_seq === null || path_source === null
+      ? {}
+      : { class: name, kind, description, request_seq, path_source }),
   }));
 }
 

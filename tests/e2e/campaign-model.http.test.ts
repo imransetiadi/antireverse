@@ -16,7 +16,7 @@ import {
   ProblemSchema,
   ProveOperatorStateSchema,
 } from "@antireverse/protocol";
-import { networkDenyWrapper } from "@antireverse/prove";
+import { networkDenyWrapper, runCampaignEngine } from "@antireverse/prove";
 import { testKey, toolUse } from "@antireverse/prove/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -97,6 +97,83 @@ describe("the model engine is off, and says why, whenever one thing is missing",
         expect(h.lines.join("\n")).not.toContain(h.key);
       } finally {
         await h.close();
+      }
+    }
+  });
+
+  it("D-175: /v1/ops/prove says whether engine children run sandboxed on this host, and the log says so at the start when they will not", async () => {
+    const lines: string[] = [];
+    const logger = { info: (line: string) => void lines.push(line), warn: (line: string) => void lines.push(line) };
+    // A host without a wrapper: the stand-in still runs — the owner accepted that gap — and the operator can see it.
+    const bare = await startHarness({ sandboxWrapper: null, logger });
+    try {
+      expect((await opsState(bare)).engine_children).toEqual({
+        state: "no_wrapper",
+        sandboxed: false,
+        reason: "no_wrapper",
+      });
+      expect(lines.filter((line) => line.includes("WITHOUT an operating-system sandbox"))).toEqual([
+        "campaign engine children run WITHOUT an operating-system sandbox on this host (no_wrapper): the stand-in runs under Node's permission model alone; the model engine stays off",
+      ]);
+      const org = await setupOrg(bare, "Unsandboxed stand-in");
+      const started: unknown[] = [];
+      bare.engine.run = (run) => {
+        started.push([run.netDeny, run.wrapper]);
+        return runCampaignEngine(run);
+      };
+      expect(await runCampaign(bare, org)).toMatchObject({ status: "completed", end_reason: "checks_complete" });
+      expect(started).toEqual([[false, null]]);
+    } finally {
+      await bare.close();
+    }
+    // A wrapper that is not proven (step B review, M4): not claimed — and not thrown away either. The stand-in's
+    // child is still started through it; only the model engine stays off. That is another state than "no wrapper",
+    // and the log and the operator's page say which.
+    lines.length = 0;
+    const wrapper = { command: "/usr/bin/env", args: [] };
+    const weak = await startHarness({ sandboxWrapper: wrapper, logger });
+    try {
+      expect((await opsState(weak)).engine_children).toEqual({
+        state: "wrapper_unproven",
+        sandboxed: false,
+        reason: "connected",
+      });
+      expect(lines.filter((line) => line.includes("sandbox"))).toEqual([
+        "the operating-system sandbox of campaign engine children is NOT PROVEN on this host (connected): the stand-in still runs inside it; the model engine stays off",
+      ]);
+      expect(lines.some((line) => line.includes("WITHOUT"))).toBe(false);
+      const org = await setupOrg(weak, "Wrapped, unproven");
+      const started: unknown[] = [];
+      weak.engine.run = (run) => {
+        started.push([run.netDeny, run.wrapper]);
+        return runCampaignEngine(run);
+      };
+      expect(await runCampaign(weak, org)).toMatchObject({ status: "completed", end_reason: "checks_complete" });
+      expect(started).toEqual([[true, wrapper]]);
+    } finally {
+      await weak.close();
+    }
+    // Campaigns off: nothing is started, nothing is tested, nothing is claimed.
+    lines.length = 0;
+    const off = await startHarness({ enabled: false, logger });
+    try {
+      expect((await opsState(off)).engine_children).toEqual({
+        state: "not_tested",
+        sandboxed: false,
+        reason: "not_tested",
+      });
+      expect(lines.some((line) => line.includes("sandbox"))).toBe(false);
+    } finally {
+      await off.close();
+    }
+    if (networkDenyWrapper() !== null) {
+      lines.length = 0;
+      const proven = await startHarness({ logger });
+      try {
+        expect((await opsState(proven)).engine_children).toEqual({ state: "proven", sandboxed: true, reason: null });
+        expect(lines.some((line) => line.includes("WITHOUT"))).toBe(false);
+      } finally {
+        await proven.close();
       }
     }
   });
@@ -238,14 +315,15 @@ if (networkDenyWrapper() !== null) {
         end_reason: "agent_done",
         engine: { name: "model", version: "1", model: MODEL },
         notice: CAMPAIGN_MODEL_NOTICE,
-        requests_sent: 3,
+        // The ownership check, the model's two, and the host's repeat of the Finding's request.
+        requests_sent: 4,
         requests_refused: 0,
         checks: null,
+        model_processing: true,
+        model_turns: 4,
       });
-      expect(h.target.probes().map((hit) => `${hit.method} ${hit.url}`)).toEqual([
-        "GET /",
-        `GET /search?q=${encodeURIComponent(MODEL_PAYLOADS.marker).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`,
-      ]);
+      const marked = `GET /search?q=${encodeURIComponent(MODEL_PAYLOADS.marker).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
+      expect(h.target.probes().map((hit) => `${hit.method} ${hit.url}`)).toEqual(["GET /", marked, marked]);
       const audit = await auditOf(h, acme);
       expect(audit.map((entry) => entry.action)).toEqual(
         expect.arrayContaining(["campaign.create", "campaign.start", "campaign.end"]),
