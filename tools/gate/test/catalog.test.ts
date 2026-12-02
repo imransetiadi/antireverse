@@ -2,6 +2,7 @@
 // the documents themselves, so a new line in either fails here until it is mapped.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { CHECKS, CRITERIA, SOURCES, validateCatalog } from "../src/catalog.ts";
 import { checklist, section } from "../src/docs.ts";
@@ -9,6 +10,8 @@ import { MATRICES } from "../src/matrix.ts";
 import { REPO_ROOT } from "../src/paths.ts";
 
 const read = (doc: string) => readFileSync(`${REPO_ROOT}/${doc}`, "utf8");
+
+const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
 describe("checklist parsing", () => {
   const doc = [
@@ -101,6 +104,8 @@ describe("the catalog", () => {
         "matrix-privacy",
         "rrs-stand-in",
         "campaign-safety",
+        "campaign-model-safety",
+        "campaign-spend",
         "upgrade-local",
         "rollback-local",
         "kill-switch-drill",
@@ -123,6 +128,8 @@ describe("the catalog", () => {
       "matrix-privacy",
       "rrs-stand-in",
       "campaign-safety",
+      "campaign-model-safety",
+      "campaign-spend",
       "upgrade-local",
       "rollback-local",
       "kill-switch-drill",
@@ -137,6 +144,44 @@ describe("the catalog", () => {
     }
     const security = CRITERIA.find((c) => c.source.text.startsWith("Cross-tenant matrix"));
     expect(security?.checks).toEqual(["matrix-tenant", "matrix-authz", "matrix-privacy"]);
+  });
+
+  it("slice 15b: the model engine's boundary and its spend controls each have a criterion with fixed files — and they say what they are not", () => {
+    const model = CRITERIA.find((c) => c.id === "gate-campaign-model-safety");
+    const spend = CRITERIA.find((c) => c.id === "gate-campaign-spend");
+    expect(model).toMatchObject({ checks: ["campaign-model-safety"], gaps: [], requires: [], source: { doc: "gate" } });
+    expect(spend).toMatchObject({ checks: ["campaign-spend"], gaps: [], requires: [], source: { doc: "gate" } });
+    expect(model?.notes?.join(" ")).toMatch(/no real model/i);
+    expect(spend?.notes?.join(" ")).toMatch(/fake provider/i);
+    const files = (id: string) => MATRICES.find((m) => m.id === id)?.files ?? [];
+    expect(files("campaign-model-safety")).toEqual(
+      expect.arrayContaining([
+        "packages/prove/test/campaign-model-run.test.ts",
+        "packages/prove/test/campaign-broker.test.ts",
+        "packages/prove/test/campaign-broker-answer.test.ts",
+        "packages/prove/test/provider-guard.test.ts",
+        "apps/api/test/campaign-model-host.test.ts",
+        "apps/api/test/campaign-model-gate.test.ts",
+        "tests/e2e/campaign-model.http.test.ts",
+        "tests/e2e/campaign-model-injection.http.test.ts",
+        "tests/e2e/campaign-model-findings.http.test.ts",
+      ]),
+    );
+    expect(files("campaign-spend")).toEqual(
+      expect.arrayContaining([
+        "packages/protocol/test/campaign-spend.test.ts",
+        "apps/api/test/campaign-spend-db.test.ts",
+        "apps/api/test/campaign-spend-ledger.test.ts",
+        "apps/api/test/campaign-spend-alert.test.ts",
+        "tests/e2e/campaign-spend.http.test.ts",
+      ]),
+    );
+    // Every file named exists: a fixed-file check fails on a missing one.
+    for (const file of [...files("campaign-model-safety"), ...files("campaign-spend")]) {
+      expect(existsSync(join(ROOT, file)), file).toBe(true);
+    }
+    // The real-model lines stay open: these two prove controls, not a penetration test or an evaluation.
+    expect(CRITERIA.find((c) => c.id === "sec12-prompt-injection")?.checks).toEqual([]);
   });
 
   it("slice 15a: the Campaign safety criterion runs the scope-escape and kill-switch tests; real-engine lines stay open", () => {

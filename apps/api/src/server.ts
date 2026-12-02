@@ -173,6 +173,11 @@ export interface StartApiOptions {
      * this step (the spend controls are step C). The key is read from `AR_PROVE_MODEL_KEY` either way, and deleted.
      */
     model?: ModelEngineTesting;
+    /**
+     * Step D, the evaluation command only (tests/e2e/eval): the model engine against the real provider. No
+     * environment variable and no request sets it.
+     */
+    evaluation?: boolean;
   };
   /**
    * The synthetic probes (slice 18g). `enabled`: default true only when the environment variable `AR_PROBES` is `1`
@@ -384,6 +389,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
       campaignsEnabled,
       sandbox: denial ?? undefined,
       testing: options.campaigns?.model,
+      evaluation: options.campaigns?.evaluation,
       logger,
       now: options.now,
       disabled: spendAtStart.modelDisabled,

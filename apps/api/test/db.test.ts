@@ -300,6 +300,7 @@ describe("data directory", () => {
         { version: "0045_campaign_model_findings.sql" },
         { version: "0046_campaign_model_review.sql" },
         { version: "0047_campaign_spend.sql" },
+        { version: "0048_campaign_spend_review.sql" },
       ]);
     } finally {
       await second.close();

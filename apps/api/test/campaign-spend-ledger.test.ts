@@ -103,6 +103,11 @@ describe("step C review: the price file and the engine's start", () => {
       // A quote inside a name does not end the name.
       writeFileSync(file, `{"models":{"a\\"b":${entry},"a\\"b":${cheap}}}`);
       expect(() => loadPriceTable(file)).toThrow(/twice/);
+      // Second review: a RATE written twice inside one entry — the cheap one would win silently.
+      writeFileSync(file, `{"models":{"${MODEL}":${entry.replace('"input":4000000', '"input":4000000,"input":1')}}}`);
+      expect(() => loadPriceTable(file)).toThrow(/twice/);
+      writeFileSync(file, `{"models":{"${MODEL}":${entry}},"models":{"${MODEL}":${cheap}}}`);
+      expect(() => loadPriceTable(file)).toThrow(/twice/);
       // A member name that repeats inside different entries is no duplicate.
       writeFileSync(file, `{"models":{"${MODEL}":${entry},"other":${entry}}}`);
       expect(Object.keys(loadPriceTable(file).models)).toEqual([MODEL, "other"]);
@@ -162,6 +167,65 @@ describe("step C review: the price file and the engine's start", () => {
     await expect(reason({ campaignUsdMax: "3", monthUsdMax: "45", lifetimeUsdMax: "fifty" })).rejects.toThrow(
       /AR_PROVE_SPEND_LIFETIME_USD_MAX/,
     );
+  });
+
+  it("step D: the real-provider path is chosen by the evaluation command's own option — by no environment variable — and cannot run inside a test", async () => {
+    const env = () => ({
+      AR_PROVE_ENGINE: "model",
+      AR_PROVE_MODEL: MODEL,
+      AR_PROVE_MODEL_KEY: "test-key-not-a-key",
+      AR_PROVE_SPEND_CAMPAIGN_USD_MAX: "3",
+      AR_PROVE_SPEND_MONTH_USD_MAX: "45",
+      AR_PROVE_SPEND_LIFETIME_USD_MAX: "50",
+    });
+    const proven = { denied: true, reason: null } as const;
+    // Whatever the environment says — also variables that sound like a switch — the service stays off.
+    for (const extra of [
+      {},
+      { AR_PROVE_EVALUATION: "1" },
+      { AR_PROVE_MODEL_ON: "1", AR_PROVE_ENGINE_ON: "true", AR_PROVE_ALLOW_PROVIDER: "1", NODE_ENV: "production" },
+      { ANTHROPIC_API_KEY: "test-key-not-a-key", ANTHROPIC_BASE_URL: "http://127.0.0.1:9" },
+    ]) {
+      const started = await startModelEngine({
+        env: { ...env(), ...extra },
+        campaignsEnabled: true,
+        sandbox: proven,
+        now: () => new Date(NOW),
+      });
+      expect(started.state(), JSON.stringify(extra)).toMatchObject({ on: false, reason: "evaluation_only" });
+      expect(started.broker()).toBeNull();
+    }
+    // The evaluation command's option selects the real path: inside a test run the broker refuses to be started
+    // for the provider's own host (the guard of step A), so nothing is dialled — and the key variable is gone.
+    const held = env();
+    const evaluation = await startModelEngine({
+      env: held,
+      campaignsEnabled: true,
+      sandbox: proven,
+      evaluation: true,
+      now: () => new Date(NOW),
+    });
+    expect(evaluation.state()).toMatchObject({ on: false, reason: "broker_not_started" });
+    expect(evaluation.broker()).toBeNull();
+    expect(held.AR_PROVE_MODEL_KEY).toBeUndefined();
+    // And it does not lift one precondition: an unproven sandbox, a missing cap, a missing price, a missing key.
+    const off = async (
+      over: Record<string, string | undefined>,
+      sandbox = proven as { denied: boolean; reason: null | "no_wrapper" },
+    ) =>
+      (
+        await startModelEngine({
+          env: { ...env(), ...over },
+          campaignsEnabled: true,
+          sandbox,
+          evaluation: true,
+          now: () => new Date(NOW),
+        })
+      ).state().reason;
+    expect(await off({}, { denied: false, reason: "no_wrapper" })).toBe("network_denial_unproven");
+    expect(await off({ AR_PROVE_SPEND_LIFETIME_USD_MAX: undefined })).toBe("spend_cap_unset");
+    expect(await off({ AR_PROVE_MODEL: "claude-unknown" })).toBe("price_missing");
+    expect(await off({ AR_PROVE_MODEL_KEY: undefined })).toBe("key_missing");
   });
 
   it("M1: an anomaly that no operator cleared keeps the engine off after a restart", async () => {
@@ -256,6 +320,8 @@ describe("the ledger", () => {
     model,
     usage: reported,
     content: "[]",
+    tools: 0,
+    tool: null,
   });
   const rowsOf = async (organizationId: string, campaignId: string) =>
     (
@@ -321,6 +387,12 @@ describe("the ledger", () => {
       // that crashed in the middle of the call, the broker's own ceiling.
       ["aborted", { ok: false, error: "aborted" }, { state: "unreported", charged: full, anomaly: null, input: null }],
       ["timeout", { ok: false, error: "timeout" }, { state: "unreported", charged: full, anomaly: null, input: null }],
+      // An answer the broker refused to pass on (D-185): sent and billed, and an anomaly.
+      [
+        "answer anomaly",
+        { ok: false, error: "answer_anomaly" },
+        { state: "anomaly", charged: full, anomaly: "answer", input: null },
+      ],
       [
         "provider error",
         { ok: false, error: "provider_error" },
@@ -394,6 +466,7 @@ describe("the ledger", () => {
       expect(row, name).toMatchObject({ turn, reserved: full, ...expected });
     }
     expect(anomalies).toEqual([
+      "answer",
       "unpriced",
       "unpriced",
       "missing",

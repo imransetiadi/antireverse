@@ -110,6 +110,8 @@ export function scriptedBroker(
         model: turn.model ?? model,
         usage: { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
         content: JSON.stringify(turn.content),
+        // As the real broker: the tool call is read from the answer itself.
+        ...toolsOf(turn.content),
       };
     },
   };
@@ -122,6 +124,18 @@ export function scriptedBroker(
       running = false;
       for (const listener of exits.splice(0)) listener();
     },
+  };
+}
+
+function toolsOf(content: unknown[]): { tools: number; tool: { id: string; name: string; input: unknown } | null } {
+  const calls = content.filter(
+    (block): block is { type: string; id: string; name: string; input: unknown } =>
+      typeof block === "object" && block !== null && (block as { type?: unknown }).type === "tool_use",
+  );
+  const first = calls[0];
+  return {
+    tools: calls.length,
+    tool: first === undefined ? null : { id: first.id, name: first.name, input: first.input },
   };
 }
 

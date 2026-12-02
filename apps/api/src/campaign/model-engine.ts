@@ -141,6 +141,12 @@ export async function startModelEngine(input: {
   disabled?: boolean | undefined;
   /** A spend anomaly no operator has cleared, as the database holds it at the start: the engine stays off. */
   tripped?: boolean | undefined;
+  /**
+   * Step D: the evaluation command — and nothing else — runs the engine against the REAL provider. Passed by that
+   * command's own code (tests/e2e/eval); no environment variable and no request sets it, and it lifts none of the
+   * other preconditions. Inside a test run the broker refuses to start for the provider's host.
+   */
+  evaluation?: boolean | undefined;
   now?: (() => Date) | undefined;
 }): Promise<ModelEngine> {
   const { env, testing } = input;
@@ -181,11 +187,12 @@ export async function startModelEngine(input: {
   else if (input.tripped === true) reason = "spend_anomaly";
   else if (key === undefined) reason = "key_missing";
   // No environment turns the model engine on in this version: the evaluation harness of step D is the only place.
-  else if (testing === undefined) reason = "evaluation_only";
+  else if (testing === undefined && input.evaluation !== true) reason = "evaluation_only";
   else {
     // The sandbox's self-test, run once at the start by the caller (or here, for a caller that did not).
     const denial =
-      input.sandbox ?? (await selfTestNetworkDenied(testing.wrapper === undefined ? {} : { wrapper: testing.wrapper }));
+      input.sandbox ??
+      (await selfTestNetworkDenied(testing?.wrapper === undefined ? {} : { wrapper: testing.wrapper }));
     if (!denial.denied) reason = "network_denial_unproven";
     else {
       try {
@@ -199,7 +206,9 @@ export async function startModelEngine(input: {
             // The broker's own ceiling: the month's cap, counted by the broker itself since it started.
             ceiling: { microUsdMax: Math.min(monthCapMicro, lifetimeCapMicro), price: priced.price },
           },
-          testing: { baseUrl: testing.providerBaseUrl },
+          // A test names a fake on a loopback address. The evaluation names nothing: the broker then dials the
+          // provider's own host, hard-coded in the broker — the only place a real call can come from.
+          ...(testing === undefined ? {} : { testing: { baseUrl: testing.providerBaseUrl } }),
         });
         // Gone once: the model engine is off until the API restarts. It is never started again.
         broker.onExit(() => {

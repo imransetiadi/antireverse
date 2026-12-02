@@ -729,12 +729,25 @@ export const BrokerResultSchema = z.discriminatedUnion("ok", [
     model: z.string().max(128).nullable(),
     usage: ModelUsageSchema.nullable(),
     content: z.string().max(L.transcriptBytesMax),
+    /** How many tool calls the answer holds, and the first one — read by the broker from the provider's own answer. */
+    tools: z.int().min(0).max(64),
+    tool: z
+      .strictObject({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/), name: z.string().max(64), input: z.unknown() })
+      .nullable(),
   }),
   z.strictObject({
     ok: z.literal(false),
     id: z.int(),
     /** `ceiling`, `tripped` and `malformed_request`: the broker refused BEFORE sending — nothing went out. */
-    error: z.enum(["aborted", "timeout", "provider_error", "ceiling", "tripped", "malformed_request"]),
+    error: z.enum([
+      "aborted",
+      "timeout",
+      "provider_error",
+      "answer_anomaly",
+      "ceiling",
+      "tripped",
+      "malformed_request",
+    ]),
   }),
 ]);
 export type BrokerResult = z.infer<typeof BrokerResultSchema>;

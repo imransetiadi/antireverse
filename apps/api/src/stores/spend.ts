@@ -89,7 +89,7 @@ export interface SpendSettlement {
   chargedMicro: number;
   /** The tokens the provider reported, where it reported four integers. */
   tokens: ModelTokens | null;
-  anomaly: "missing" | "malformed" | "over_bound" | "unpriced" | "served_model" | null;
+  anomaly: "missing" | "malformed" | "over_bound" | "unpriced" | "served_model" | "answer" | null;
   at: Date;
 }
 
@@ -179,6 +179,21 @@ export async function setModelTrip(q: Queryable, tripped: boolean, at: Date, rea
     reason.slice(0, 500),
   ]);
   return rows[0]?.changed === true;
+}
+
+export interface ModelEvent {
+  at: string;
+  kind: "trip" | "clear" | "disable" | "enable";
+  reason: string;
+}
+
+/** The last events of the model switches — trips, clearings, disablings, enablings — newest first. Without a tenant. */
+export async function recentModelEvents(q: Queryable, limit = 20): Promise<ModelEvent[]> {
+  const { rows } = await q.query<{ at: Date | string; kind: ModelEvent["kind"]; reason: string }>(
+    "SELECT at, kind, reason FROM prove_model_events_recent($1)",
+    [limit],
+  );
+  return rows.map((row) => ({ at: new Date(row.at).toISOString(), kind: row.kind, reason: row.reason }));
 }
 
 /** Records that the operator was told of a level of a month. */

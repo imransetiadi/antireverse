@@ -261,6 +261,20 @@ if (init.first !== undefined) {
     await nextLine();
     send(FORBIDDEN_TOOLS[Number(act.split(":")[2])]);
     await new Promise(() => {});
+  } else if (act.startsWith("hostile:lie:")) {
+    // An honest turn, then a lie about what the model answered (step C second review): another tool-use id, no call
+    // where there was one, a request of its own under the model's id, a call where there was none.
+    send({ t: "turn" });
+    const answer = await nextLine();
+    const call = JSON.parse(answer.content).find((block) => block.type === "tool_use");
+    const kind = act.split(":")[2];
+    if (kind === "id") send({ t: "tool", name: call.name, input: call.input, id: "toolu_replayed" });
+    else if (kind === "none") send({ t: "no_tool" });
+    else if (kind === "input")
+      send({ t: "tool", name: "request", input: { method: "GET", path: "/of-the-childs-own" }, id: call.id });
+    else if (kind === "name") send({ t: "tool", name: "done", input: call.input, id: call.id });
+    else send({ t: "tool", name: "request", input: { method: "GET", path: "/invented" }, id: "toolu_invented" });
+    await new Promise(() => {});
   } else if (act === "hostile:silent") {
     await new Promise(() => {});
   } else if (act === "hostile:silent-after-answer") {

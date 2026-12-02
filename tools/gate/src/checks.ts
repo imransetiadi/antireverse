@@ -187,6 +187,9 @@ export function createExecutors(ctx: CheckContext): Executors {
     "matrix-privacy": matrix("matrix-privacy"),
     // Slice 15a: fixed files, run and judged like a matrix (every test of every file ran and passed).
     "campaign-safety": matrix("campaign-safety"),
+    // Slice 15b: the model engine's boundary and its spend controls, fixed files likewise. No model call is made.
+    "campaign-model-safety": matrix("campaign-model-safety"),
+    "campaign-spend": matrix("campaign-spend"),
     // Slice 18h: the local upgrade check, the rollback rehearsal and the kill-switch drill, fixed files likewise.
     "upgrade-local": matrix("upgrade-local"),
     "rollback-local": matrix("rollback-local"),

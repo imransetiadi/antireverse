@@ -13,6 +13,7 @@ import {
 import {
   campaignSpend,
   markAlertAnnounced,
+  recentModelEvents,
   reserveSpend,
   setModelSwitch,
   setModelTrip,
@@ -399,6 +400,57 @@ describe("migration 0047: the spend ledger", () => {
       await none((q) => markAlertAnnounced(q, "2026-12", 80));
       await none((q) => markAlertAnnounced(q, "2026-12", 50));
       expect(await month()).toMatchObject({ alertLevel: 80, announcedLevel: 80 });
+      await end(orgA, campaign);
+    });
+
+    it("second review: every trip and clearing, every disabling and enabling is kept with its reason — clearing does not erase why it tripped", async () => {
+      await reset();
+      const before = (await none((q) => recentModelEvents(q, 50))).length;
+      await none((q) => setModelTrip(q, true, new Date(DEC), "spend anomaly (unpriced) in Campaign cmp_x"));
+      await none((q) => setModelTrip(q, false, new Date(DEC + 60_000), "ledger checked, table updated"));
+      await none((q) => setModelSwitch(q, true, new Date(DEC + 120_000), "cost review"));
+      await none((q) => setModelSwitch(q, false, new Date(DEC + 180_000), "review done"));
+      const events = await none((q) => recentModelEvents(q, 50));
+      expect(events.slice(0, events.length - before)).toEqual([
+        { at: new Date(DEC + 180_000).toISOString(), kind: "enable", reason: "review done" },
+        { at: new Date(DEC + 120_000).toISOString(), kind: "disable", reason: "cost review" },
+        { at: new Date(DEC + 60_000).toISOString(), kind: "clear", reason: "ledger checked, table updated" },
+        { at: new Date(DEC).toISOString(), kind: "trip", reason: "spend anomaly (unpriced) in Campaign cmp_x" },
+      ]);
+      // The switch row still says why it tripped.
+      const { rows } = await owner((q) =>
+        q.query<{ model_tripped: boolean; model_trip_reason: string }>(
+          "SELECT model_tripped, model_trip_reason FROM prove_switch",
+        ),
+      );
+      expect(rows).toEqual([{ model_tripped: false, model_trip_reason: "spend anomaly (unpriced) in Campaign cmp_x" }]);
+      // Append-only, whoever writes; and the request role reaches it through the function only.
+      expect(await sqlState(owner((q) => q.query("UPDATE prove_model_events SET reason = 'x'")))).toBe("23514");
+      expect(await sqlState(owner((q) => q.query("DELETE FROM prove_model_events")))).toBe("23514");
+      for (const sql of [
+        "SELECT 1 FROM prove_model_events",
+        "INSERT INTO prove_model_events (at, kind, reason) VALUES (now(), 'clear', 'x')",
+      ])
+        expect(await sqlState(none((q) => q.query(sql))), sql).toBe("42501");
+    });
+
+    it("second review: an answer anomaly is a kind of anomaly the ledger can record", async () => {
+      await reset();
+      const campaign = await running(orgA);
+      await reserve(orgA, campaign, 1, 170_000);
+      expect(
+        await scope(orgA, (q) =>
+          settleSpend(q, {
+            campaignId: campaign,
+            turn: 1,
+            state: "anomaly",
+            chargedMicro: 170_000,
+            tokens: null,
+            anomaly: "answer",
+            at: new Date(DEC),
+          }),
+        ),
+      ).toBe(true);
       await end(orgA, campaign);
     });
   });

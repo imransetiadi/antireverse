@@ -12,6 +12,8 @@ export interface Matrix {
     | "matrix-authz"
     | "matrix-privacy"
     | "campaign-safety"
+    | "campaign-model-safety"
+    | "campaign-spend"
     | "upgrade-local"
     | "rollback-local"
     | "kill-switch-drill"
@@ -31,6 +33,7 @@ export interface Matrix {
 /** The test directory of each vitest project the matrices scan. */
 export const PROJECT_DIRS: Record<string, string> = {
   api: "apps/api/test",
+  prove: "packages/prove/test",
   protocol: "packages/protocol/test",
   "shield-node": "packages/shield-node/test",
   e2e: "tests/e2e",
@@ -105,6 +108,47 @@ export const MATRICES: readonly Matrix[] = [
       "tests/e2e/campaign-scope.http.test.ts",
       "tests/e2e/campaign-never-destructive.http.test.ts",
       "tests/e2e/campaign-review.http.test.ts",
+    ],
+  },
+  // Slice 15b: the boundary of the model-driven engine. No real model: the provider is a fake on a loopback port,
+  // the model a scripted adversary, the engine child the real one under the sandbox. The relay and what a hostile
+  // child may say; the broker (the one process with the key: what it sends, what it accepts of an answer, that it
+  // cannot dial a provider inside a test run); the host (the grammar, the gate's judge, the conversation it owns,
+  // the tool call it reads from the answer); Findings; and end to end, the injection fixtures.
+  {
+    id: "campaign-model-safety",
+    projects: ["protocol", "prove", "api", "e2e"],
+    files: [
+      "packages/protocol/test/campaign-model.test.ts",
+      "packages/protocol/test/campaign-model-findings.test.ts",
+      "packages/prove/test/campaign-child.test.ts",
+      "packages/prove/test/campaign-model-run.test.ts",
+      "packages/prove/test/campaign-broker.test.ts",
+      "packages/prove/test/campaign-broker-answer.test.ts",
+      "packages/prove/test/provider-guard.test.ts",
+      "apps/api/test/campaign-model-gate.test.ts",
+      "apps/api/test/campaign-model-links.test.ts",
+      "apps/api/test/campaign-model-host.test.ts",
+      "apps/api/test/campaign-model-findings.test.ts",
+      "apps/api/test/campaign-model-db.test.ts",
+      "apps/api/test/campaign-sandbox.test.ts",
+      "tests/e2e/campaign-model.http.test.ts",
+      "tests/e2e/campaign-model-injection.http.test.ts",
+      "tests/e2e/campaign-model-findings.http.test.ts",
+    ],
+  },
+  // Slice 15b: the spend controls. Money arithmetic, the price table, the ledger in the database (reservation
+  // before every call, three caps, the anomaly trip), the alert, and end to end against a provider that bills the
+  // worst case or breaks the rules. A gate run makes no model call.
+  {
+    id: "campaign-spend",
+    projects: ["protocol", "api", "e2e"],
+    files: [
+      "packages/protocol/test/campaign-spend.test.ts",
+      "apps/api/test/campaign-spend-db.test.ts",
+      "apps/api/test/campaign-spend-ledger.test.ts",
+      "apps/api/test/campaign-spend-alert.test.ts",
+      "tests/e2e/campaign-spend.http.test.ts",
     ],
   },
   // Slice 18h. Fixed files, judged like every matrix: each test of each file ran and passed.

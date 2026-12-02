@@ -768,6 +768,14 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
       month,
     ]);
   },
+
+  // The history of the model switches (step C second review): one trip and its clearing.
+  "0048_campaign_spend_review.sql": async (db, ctx) => {
+    await db.query("INSERT INTO prove_model_events (at, kind, reason) VALUES ($1, 'trip', 'seeded anomaly')", [ctx.at]);
+    await db.query("INSERT INTO prove_model_events (at, kind, reason) VALUES ($1, 'clear', 'seeded clearing')", [
+      ctx.at,
+    ]);
+  },
 };
 
 /**

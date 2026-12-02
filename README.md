@@ -452,6 +452,7 @@ Each takes a JSON body `{ "reason": "…" }`. A kill or a suspension may be sent
   ```
 
   That is what the `start` script runs; run it yourself, or let your process manager run it, so that no `npm` process sits above the API. `npm run dev` and `npm run dev:api` are fine for development: they run the same command under `npm`, on a machine where nothing secret is in the environment.
+- **The first paid model call is the owner's to make, by one command** (`tests/e2e/eval/cli.ts`; today it prints its plan with `--dry-run` and cannot call a model yet). Before it: set a spend limit for the key at the provider; check `apps/api/config/model-prices.json` against the provider's price page and update its date; set the key only in the shell that runs the command; read the dry run; then one call, and compare its charge with the provider's console. The full list is in `tickets/15b-campaign-real-engine.md`, "Step D as built".
 - **The model engine never runs without a proven sandbox**, and in this version no setting turns it on at all (see [Configuration](#configuration)).
 
 **Honest limits:**

@@ -11,7 +11,7 @@ import type { Logger } from "../log.ts";
 import { problem } from "../problem.ts";
 import type { SloService } from "../slo/service.ts";
 import { operatorState, setKillSwitch, setSuspension } from "../stores/campaigns.ts";
-import { setModelSwitch, setModelTrip, spendOperatorState } from "../stores/spend.ts";
+import { recentModelEvents, setModelSwitch, setModelTrip, spendOperatorState } from "../stores/spend.ts";
 import { validateJson } from "../validate.ts";
 
 // Slice 18d: the operator routes. `GET /v1/ops/slo` (JSON, `SloReportSchema`) and `GET /metrics` (Prometheus text) take
@@ -82,6 +82,7 @@ export function opsRoutes(deps: {
           model_disabled: spend.modelDisabled,
           model_disabled_at: spend.modelDisabledAt,
           organizations: spend.organizations,
+          events: await db.tx("none", (q) => recentModelEvents(q)),
         },
       };
     };

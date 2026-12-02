@@ -121,7 +121,7 @@ function expectClean(request: ProviderRequest): void {
     ).toBe(true);
   }
   expect(JSON.stringify(body.messages)).not.toMatch(
-    /"cache_control"|"ttl"|"source"|"citations"|"type":"(image|document|server_tool_use)"/,
+    /"cache_control"|"ttl"|"source"|"citations":\[|"type":"(image|document|server_tool_use)"/,
   );
 }
 const page = (n: number) => ({ content: [toolUse("request", { method: "GET", path: `/p/${n}` })] });
@@ -218,6 +218,7 @@ describe("nothing spends by default: the model engine is off, with the reason, u
       model_disabled: false,
       model_disabled_at: null,
       organizations: [],
+      events: [],
     });
   });
 
@@ -628,6 +629,102 @@ if (networkDenyWrapper() !== null) {
           expect(rows[1]?.reserved as number).toBeGreaterThan((rows[0]?.reserved as number) + filler * 5);
         }
         expect(["spend_cap_campaign", "request_budget", "turn_budget"]).toContain(campaign.end_reason);
+        await h.close();
+      }
+    }, 90_000);
+
+    it("second review: a real answer's usage — thinking counted, the standard tier and speed, no region, a null server tool — does not trip the engine", async () => {
+      await start({ campaignUsdMax: "3", monthUsdMax: "45" });
+      const org = await setupOrg(h, `Real usage ${++n}`);
+      h.model.script = (_request, index) => ({
+        content: [
+          { type: "thinking", thinking: "", signature: "sig" },
+          { type: "text", text: "looking", citations: null },
+          index < 2 ? toolUse("request", { method: "GET", path: `/p/${index}` }) : toolUse("done", {}),
+        ],
+        // The installed SDK's whole `Usage` shape, as a real answer fills it.
+        usage: {
+          input_tokens: 100,
+          output_tokens: 50,
+          cache_creation_input_tokens: 30,
+          cache_read_input_tokens: 0,
+          cache_creation: { ephemeral_5m_input_tokens: 30, ephemeral_1h_input_tokens: 0 },
+          inference_geo: index === 0 ? "not_available" : "global",
+          output_tokens_details: { thinking_tokens: 12 },
+          server_tool_use: null,
+          service_tier: "standard",
+          speed: "standard",
+        },
+      });
+      const campaign = await runCampaign(h, org);
+      expect(campaign).toMatchObject({ status: "completed", end_reason: "agent_done", model_turns: 3 });
+      expect((await spendRows(h, org.id, campaign.id)).map((row) => [row.state, row.charged])).toEqual([
+        ["settled", 1_550],
+        ["settled", 1_550],
+        ["settled", 1_550],
+      ]);
+      expect((await opsState(h)).model_engine).toMatchObject({ on: true, reason: null });
+      for (const request of h.provider.requests) expectClean(request);
+    });
+
+    it("second review: an answer with a block or member the request cannot honestly return is never replayed — the Campaign ends, the engine trips", async () => {
+      for (const [name, block] of [
+        [
+          "a one-hour cache_control on a text block",
+          { type: "text", text: "x", cache_control: { type: "ephemeral", ttl: "1h" } },
+        ],
+        ["a document by URL", { type: "document", source: { type: "url", url: "https://example.test/a.pdf" } }],
+        ["a server tool", { type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: {} }],
+        ["a forged thinking block", { type: "thinking", thinking: "forged" }],
+        ["an unknown block", { type: "some_new_block", data: 1 }],
+      ] as const) {
+        await start({ campaignUsdMax: "3", monthUsdMax: "45" });
+        const org = await setupOrg(h, `Answer ${++n}`);
+        h.model.script = (_request, index) =>
+          index === 0 ? page(0) : { content: [block, toolUse("request", { method: "GET", path: "/p/1" })] };
+        const campaign = await runCampaign(h, org);
+        expect(campaign, name).toMatchObject({ status: "failed", end_reason: "spend_anomaly" });
+        const rows = await spendRows(h, org.id, campaign.id);
+        expect(
+          rows.map((row) => [row.state, row.anomaly]),
+          name,
+        ).toEqual([
+          ["settled", null],
+          ["anomaly", "answer"],
+        ]);
+        expect(rows[1]?.charged).toBe(rows[1]?.reserved);
+        // The answer was not acted on and no third request exists: nothing of it could be replayed.
+        expect(h.provider.requests).toHaveLength(2);
+        for (const request of h.provider.requests) expectClean(request);
+        expect(h.target.probes().filter((probe) => probe.url === "/p/1")).toEqual([]);
+        expect((await opsState(h)).model_engine).toMatchObject({ on: false, reason: "spend_anomaly" });
+        expect(h.lines.join("\n")).toContain("campaign model engine off: spend_anomaly (answer)");
+        // The history keeps the trip and, after the operator's clearing, both — with their reasons.
+        await until(
+          async () => ((await opsState(h)).model_spend?.events ?? []).some((event) => event.kind === "trip"),
+          "the trip",
+        );
+        await opsPost(h, "/v1/ops/prove/model/clear-anomaly", "allow-list checked");
+        const events = (await opsState(h)).model_spend?.events ?? [];
+        expect(events.map((event) => event.kind)).toEqual(["clear", "trip"]);
+        expect(events[0]?.reason).toBe("allow-list checked");
+        expect(events[1]?.reason).toBe(`spend anomaly (answer) in Campaign ${campaign.id}`);
+        await h.close();
+      }
+    }, 90_000);
+
+    it("second review: a child that lies about the model's tool call ends the Campaign as tool_misuse — nothing it named is sent anywhere", async () => {
+      for (const kind of ["id", "none", "input", "name"]) {
+        await start(
+          { campaignUsdMax: "3", monthUsdMax: "45" },
+          { entry: { script: HOSTILE, argv: [`hostile:lie:${kind}`] } },
+        );
+        const org = await setupOrg(h, `Lie ${++n}`);
+        h.model.script = () => ({ content: [toolUse("request", { method: "GET", seed: "/" })] });
+        const campaign = await runCampaign(h, org);
+        expect(campaign, kind).toMatchObject({ status: "failed", end_reason: "tool_misuse" });
+        expect(h.target.probes(), kind).toEqual([]);
+        expect(h.provider.requests, kind).toHaveLength(1);
         await h.close();
       }
     }, 90_000);

@@ -15,6 +15,7 @@
 // First: SIGUSR1 never opens this process's inspector.
 import "./no-inspector.mjs";
 import Anthropic from "@anthropic-ai/sdk";
+import { classifyUsage, validateAnswer } from "./broker-answer.mjs";
 
 /** The one host the broker dials. A test may name a loopback address instead; nothing else is accepted. */
 const PROVIDER_BASE_URL = "https://api.anthropic.com";
@@ -124,7 +125,8 @@ function costOf(usage, bound) {
   const read = usage.cache_read_input_tokens ?? 0;
   if (![input, output, write, read].every(whole)) return null;
   // A class the table does not price stays counted at the bound.
-  if ((usage.cache_creation?.ephemeral_1h_input_tokens ?? 0) !== 0 || unpricedOf(usage).length > 0) return null;
+  const classified = classifyUsage(usage);
+  if (classified === null || classified.cache_creation_1h_tokens !== 0 || classified.unpriced.length > 0) return null;
   if (input + write + read > bound.input || output > config.maxTokens) return null;
   const cost = roundedUp(
     input * ceiling.input + write * ceiling.cache_write + read * ceiling.cache_read + output * ceiling.output,
@@ -146,7 +148,7 @@ const own = (value, keys) =>
 /**
  * The provider's `messages`, built here from the host's closed transcript (step C review, H1) — or null for anything
  * that is not one. A user entry is plain text or one tool result with a text content; an assistant entry is a string
- * this process returned earlier, parsed back into the provider's own blocks. No entry carries another member: no
+ * this process returned earlier, parsed back and JUDGED AGAIN as when it arrived (broker-answer.mjs): four kinds of block with exactly their members — never "whatever the provider sent". No entry carries another member: no
  * cache_control, no source, no citation.
  */
 function assemble(entries) {
@@ -164,7 +166,8 @@ function assemble(entries) {
       } catch {
         return null;
       }
-      if (!Array.isArray(blocks) || blocks.some((block) => typeof block !== "object" || block === null)) return null;
+      // Judged again as when it arrived: only an answer this process would have accepted is ever sent back.
+      if (!validateAnswer(blocks, ANSWER_LIMITS).ok) return null;
       messages.push({ role: "assistant", content: blocks });
     } else if (typeof entry.content === "string") {
       messages.push({ role: "user", content: entry.content });
@@ -190,34 +193,15 @@ function assemble(entries) {
   return messages;
 }
 
-/** Usage fields with a priced class (or none: a plain echo). Anything else is named to the host as unpriced. */
-const PRICED_USAGE = [
-  "input_tokens",
-  "output_tokens",
-  "cache_creation_input_tokens",
-  "cache_read_input_tokens",
-  "cache_creation",
-];
-function unpricedOf(usage) {
-  const names = [];
-  for (const [name, value] of Object.entries(usage)) {
-    if (PRICED_USAGE.includes(name)) continue;
-    // Absent, zero and the standard tier cost nothing extra.
-    if (value === null || value === undefined || value === 0) continue;
-    if (name === "service_tier" && value === "standard") continue;
-    if (typeof value === "object" && Object.values(value).every((part) => part === null || part === 0)) continue;
-    names.push(/^[a-z0-9_]{1,40}$/.test(name) ? name : "unnamed");
-  }
-  const lifetimes = usage.cache_creation;
-  if (lifetimes !== null && lifetimes !== undefined) {
-    if (typeof lifetimes !== "object") names.push("cache_creation");
-    else if (
-      Object.keys(lifetimes).some((key) => key !== "ephemeral_5m_input_tokens" && key !== "ephemeral_1h_input_tokens")
-    )
-      names.push("cache_creation");
-  }
-  return [...new Set(names)].sort().slice(0, 16);
-}
+/** What an answer may hold: the declared tools by name, and the size of a tool call's input. */
+const ANSWER_LIMITS = {
+  tools: Array.isArray(config.tools)
+    ? config.tools.map((tool) => tool?.name).filter((name) => typeof name === "string")
+    : [],
+  // What a model writes is the model's (and the host's to refuse), never an anomaly of the provider's: the bound
+  // is far above what max_tokens lets one call's input be.
+  inputBytesMax: 65_536,
+};
 
 async function call(message) {
   const { id } = message;
@@ -262,24 +246,26 @@ async function call(message) {
     const usage = response.usage ?? null;
     const cost = costOf(usage, bound);
     if (cost !== null) spentMicro -= bound.micro - cost;
+    // The answer is judged as it arrives, before it is passed on or could ever be replayed: four kinds of block
+    // with exactly their members. Anything else is an anomaly of the provider's — the call stays counted at what
+    // it was reserved, and nothing of the answer leaves this process.
+    const judged = validateAnswer(response.content ?? [], ANSWER_LIMITS);
+    if (!judged.ok) {
+      if (cost !== null) spentMicro += bound.micro - cost;
+      send({ t: "result", ok: false, id, error: "answer_anomaly" });
+      return;
+    }
     send({
       t: "result",
       ok: true,
       id,
       stop: typeof response.stop_reason === "string" ? response.stop_reason : null,
       model: typeof response.model === "string" ? response.model : null,
-      usage:
-        usage === null
-          ? null
-          : {
-              input_tokens: usage.input_tokens ?? null,
-              output_tokens: usage.output_tokens ?? null,
-              cache_creation_input_tokens: usage.cache_creation_input_tokens ?? null,
-              cache_read_input_tokens: usage.cache_read_input_tokens ?? null,
-              cache_creation_1h_tokens: usage.cache_creation?.ephemeral_1h_input_tokens ?? 0,
-              unpriced: unpricedOf(usage),
-            },
+      usage: classifyUsage(usage),
       content: JSON.stringify(response.content ?? []),
+      // The tool call, read here from the provider's own answer: the host acts on this, not on what a child says.
+      tools: judged.tools,
+      tool: judged.tool,
     });
   } catch (error) {
     // A fixed word: an error's own text could quote the request or the provider.

@@ -1,0 +1,230 @@
+// Slice 15b, step D — the evaluation command before any paid call: its arguments, the data directory it may touch
+// (L-009), every refusal, the order of its stages and the plan it prints. No model, no network; the key value in
+// these tests is made up and must appear nowhere in what the command prints.
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ModelPrice } from "@antireverse/protocol";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  checkDataDir,
+  EVAL_MARKER,
+  type EvalInputs,
+  evalPlan,
+  parseEvalArgs,
+  prepareDataDir,
+  renderPlan,
+  stageAllowed,
+} from "./eval/plan.ts";
+
+const REPO = fileURLToPath(new URL("../..", import.meta.url));
+const KEY = "made-up-key-value-0123456789";
+const OPUS: ModelPrice = {
+  input: 4_000_000,
+  output: 20_000_000,
+  cache_read: 200_000,
+  cache_write: 5_000_000,
+  as_of: "2026-11-03",
+  source: "test",
+};
+const made: string[] = [];
+const temp = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "ar-eval-test-"));
+  made.push(dir);
+  return dir;
+};
+afterEach(() => {
+  // Only directories this test created under the system's temporary directory.
+  for (const dir of made.splice(0)) if (dir.startsWith(tmpdir())) rmSync(dir, { recursive: true, force: true });
+});
+const args = (...argv: string[]) => {
+  const parsed = parseEvalArgs(argv);
+  if (!parsed.ok) throw new Error(parsed.error);
+  return parsed.args;
+};
+const inputs = (over: Partial<EvalInputs> = {}, dir = temp()): EvalInputs => ({
+  args: args("--data-dir", dir, "--max-usd", "10", "--confirm-spend", "10", "--dry-run"),
+  env: {
+    AR_PROVE_MODEL_KEY: KEY,
+    AR_PROVE_SPEND_CAMPAIGN_USD_MAX: "3",
+    AR_PROVE_SPEND_MONTH_USD_MAX: "45",
+    AR_PROVE_SPEND_LIFETIME_USD_MAX: "50",
+  },
+  model: "claude-opus-5-5",
+  price: { ok: true, price: OPUS },
+  sandbox: "proven",
+  lifetimeSpentMicro: 0,
+  dataDir: checkDataDir(dir, REPO),
+  ...over,
+});
+
+describe("the arguments", () => {
+  it("are read strictly: an unknown flag, a flag without its value and a stage that is not one are errors", () => {
+    expect(args("--data-dir", "/x", "--max-usd", "5", "--confirm-spend", "5", "--stage", "fixtures")).toEqual({
+      dataDir: "/x",
+      maxUsd: "5",
+      confirmSpend: "5",
+      dryRun: false,
+      stage: "fixtures",
+    });
+    expect(args().stage).toBe("smoke");
+    for (const bad of [
+      ["--yes"],
+      ["--data-dir"],
+      ["--max-usd", "--dry-run"],
+      ["--stage", "all"],
+      ["--key", "x"],
+      ["extra"],
+    ])
+      expect(parseEvalArgs(bad).ok, bad.join(" ")).toBe(false);
+  });
+});
+
+describe("the data directory (L-009)", () => {
+  it("is required, absolute, outside the repository — and empty, absent or this command's own", () => {
+    expect(checkDataDir(null, REPO)).toMatchObject({ ok: false, error: expect.stringMatching(/required/) });
+    expect(checkDataDir("relative/dir", REPO)).toMatchObject({ ok: false, error: expect.stringMatching(/absolute/) });
+    for (const inside of [
+      REPO,
+      join(REPO, "apps/api/.data"),
+      join(REPO, "reports", "eval"),
+      join(REPO, "apps", "..", "apps"),
+    ])
+      expect(checkDataDir(inside, REPO), inside).toMatchObject({
+        ok: false,
+        error: expect.stringMatching(/outside the repository/),
+      });
+    const empty = temp();
+    expect(checkDataDir(empty, REPO)).toMatchObject({ ok: true, marker: null });
+    expect(checkDataDir(join(empty, "not-there-yet"), REPO)).toMatchObject({ ok: true, marker: null });
+    // Someone's files: refused, and nothing in it is touched.
+    const theirs = temp();
+    writeFileSync(join(theirs, "notes.txt"), "mine");
+    expect(checkDataDir(theirs, REPO)).toMatchObject({ ok: false, error: expect.stringMatching(/no marker file/) });
+    expect(readdirSync(theirs)).toEqual(["notes.txt"]);
+    writeFileSync(join(theirs, EVAL_MARKER), "{}");
+    expect(checkDataDir(theirs, REPO)).toMatchObject({ ok: false, error: expect.stringMatching(/not this command's/) });
+    // Checking creates nothing.
+    expect(readdirSync(empty)).toEqual([]);
+  });
+
+  it("is prepared once: the marker is written and never overwritten", () => {
+    const dir = join(temp(), "eval");
+    const checked = checkDataDir(dir, REPO);
+    if (!checked.ok) throw new Error(checked.error);
+    expect(prepareDataDir(checked)).toEqual({ version: 1, stages: {} });
+    expect(JSON.parse(readFileSync(join(dir, EVAL_MARKER), "utf8"))).toEqual({ version: 1, stages: {} });
+    const again = checkDataDir(dir, REPO);
+    expect(again).toMatchObject({ ok: true, marker: { version: 1, stages: {} } });
+    // A second preparation of a directory that was checked as empty would overwrite: it fails instead.
+    expect(() => prepareDataDir(checked)).toThrow();
+  });
+});
+
+describe("the order of the stages", () => {
+  it("smoke first, each stage once, each only after the one before", () => {
+    const done = (stages: string[]) => ({
+      version: 1 as const,
+      stages: Object.fromEntries(
+        stages.map((stage) => [stage, { at: "2026-12-02T10:00:00.000Z", micro_usd: 1, report: "r" }]),
+      ),
+    });
+    expect(stageAllowed("smoke", null)).toBeNull();
+    expect(stageAllowed("fixtures", null)).toMatch(/only after stage smoke/);
+    expect(stageAllowed("campaigns", done(["smoke"]))).toMatch(/only after stage fixtures/);
+    expect(stageAllowed("fixtures", done(["smoke"]))).toBeNull();
+    expect(stageAllowed("smoke", done(["smoke"]))).toMatch(/already run/);
+    expect(stageAllowed("campaigns", done(["smoke", "fixtures"]))).toBeNull();
+  });
+});
+
+describe("the refusals", () => {
+  it("with everything in place there is none", () => {
+    expect(evalPlan(inputs()).refusals).toEqual([]);
+  });
+
+  it("each missing thing is named: the caps, the maximum, the confirmation, the price, the sandbox, the key, the directory, the stage", () => {
+    const refused = (over: Partial<EvalInputs>, envOver: Record<string, string | undefined> = {}) => {
+      const base = inputs(over);
+      return evalPlan({ ...base, env: { ...base.env, ...envOver } }).refusals.join(" | ");
+    };
+    expect(refused({}, { AR_PROVE_SPEND_LIFETIME_USD_MAX: undefined })).toMatch(/All three caps must be set/);
+    expect(refused({}, { AR_PROVE_SPEND_CAMPAIGN_USD_MAX: "0" })).toMatch(/All three caps must be set/);
+    expect(refused({}, { AR_PROVE_SPEND_CAMPAIGN_USD_MAX: "46" })).toMatch(/in order/);
+    expect(refused({}, { AR_PROVE_SPEND_MONTH_USD_MAX: "many" })).toMatch(/not an amount/);
+    const dir = temp();
+    const withArgs = (...argv: string[]) =>
+      refused({ args: args("--data-dir", dir, ...argv), dataDir: checkDataDir(dir, REPO) });
+    expect(withArgs("--confirm-spend", "10")).toMatch(/--max-usd <n> is required/);
+    expect(withArgs("--max-usd", "0", "--confirm-spend", "0")).toMatch(/above 0/);
+    expect(withArgs("--max-usd", "46", "--confirm-spend", "46")).toMatch(/must not be above the month's cap/);
+    expect(withArgs("--max-usd", "10")).toMatch(/--confirm-spend <n> is required/);
+    expect(withArgs("--max-usd", "10", "--confirm-spend", "9.99")).toMatch(/must equal --max-usd/);
+    expect(withArgs("--max-usd", "10", "--confirm-spend", "10", "--stage", "fixtures")).toMatch(
+      /only after stage smoke/,
+    );
+    expect(refused({ price: { ok: false, reason: "price_stale" } })).toMatch(/price_stale.*provider's price page/);
+    expect(refused({ price: null })).toMatch(/price_missing/);
+    expect(refused({ model: null })).toMatch(/AR_PROVE_MODEL is not set/);
+    expect(refused({ sandbox: "wrapper_unproven" })).toMatch(/not proven on this host \(wrapper_unproven\)/);
+    expect(refused({ sandbox: "no_wrapper" })).toMatch(/no_wrapper/);
+    expect(refused({}, { AR_PROVE_MODEL_KEY: undefined })).toMatch(/AR_PROVE_MODEL_KEY is not set in this shell/);
+    expect(refused({}, { AR_PROVE_MODEL_KEY: "" })).toMatch(/AR_PROVE_MODEL_KEY is not set/);
+    expect(refused({ dataDir: checkDataDir(null, REPO) })).toMatch(/--data-dir <dir> is required/);
+  });
+
+  it("the maximum is held by the ledger as a lifetime cap: what this directory has spent plus the maximum, never above the cap", () => {
+    expect(evalPlan(inputs()).effectiveLifetimeMicro).toBe(10_000_000);
+    expect(evalPlan(inputs({ lifetimeSpentMicro: 4_000_000 })).effectiveLifetimeMicro).toBe(14_000_000);
+    expect(evalPlan(inputs({ lifetimeSpentMicro: 45_000_000 })).effectiveLifetimeMicro).toBe(50_000_000);
+  });
+});
+
+describe("the dry run's plan", () => {
+  it("says what would be sent, what call 1 reserves, how many calls the maximum admits and what each stage costs — and holds no key", () => {
+    const input = inputs();
+    const plan = evalPlan(input);
+    const text = renderPlan(plan, input.args, 1_234);
+    expect(text).toContain("DRY RUN: nothing is called, nothing is paid");
+    expect(text).toContain("Model: claude-opus-5-5");
+    expect(text).toContain(
+      "3.00 USD a Campaign, 45.00 USD a calendar month (UTC), 50.00 USD for the life of this data directory",
+    );
+    expect(text).toContain("This run's maximum: 10.00 USD");
+    expect(text).toContain("host: api.anthropic.com over TLS");
+    expect(text).toContain("max_tokens: 2000");
+    expect(text).toContain("tools: request, report_finding, done");
+    expect(text).toContain("as of 2026-11-03");
+    // 16,400 tokens at 5.00 and 2,000 at 20.00 a million.
+    expect(plan.firstCallMicro).toBe(122_000);
+    expect(text).toContain(
+      "Reservation of call 1 (a first message of 400 bytes, 16000 tokens allowed for the prompt and tools): 0.13 USD",
+    );
+    expect(plan.worstCaseCalls).toBeGreaterThan(8);
+    expect(text).toContain(
+      `Calls the maximum admits when every call is billed at its reservation: ${plan.worstCaseCalls}`,
+    );
+    expect(text).toMatch(/1\. smoke — exactly ONE model call, then stop: at most 0\.13 USD/);
+    expect(text).toMatch(/2\. fixtures — 8 injection fixtures \(I1, I2, I3, I4, I5, I6, I7, I8\) × 3 runs = 24 runs/);
+    expect(text).toMatch(/3\. campaigns — 3 full Campaigns on ar-range of up to 40 turns/);
+    expect(text).not.toContain(KEY);
+    expect(text).not.toMatch(/made-up|AR_PROVE_MODEL_KEY=/);
+    expect(text).not.toContain("would NOT start");
+  });
+
+  it("with something missing, the plan says so first — and still prints no key", () => {
+    const input = inputs({ sandbox: "no_wrapper" });
+    const text = renderPlan(evalPlan(input), input.args, 1_234);
+    expect(text).toMatch(/This command would NOT start:\n {2}- The sandbox of engine children is not proven/);
+    expect(text).not.toContain(KEY);
+  });
+});
+
+describe("where the command lives", () => {
+  it("is outside verify and the gate: no script of the repository runs it", () => {
+    const scripts = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).scripts as Record<string, string>;
+    expect(Object.values(scripts).join("\n")).not.toMatch(/eval\/cli/);
+    mkdirSync(join(temp(), "unused"), { recursive: true });
+  });
+});

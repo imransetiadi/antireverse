@@ -160,13 +160,23 @@ if (networkDenyWrapper() !== null) {
             use("request", { method: "GET", seed: "/robots.txt" }),
           ],
         },
-        { ok: true, stop: "tool_use", model: "claude-opus-5-5", usage: null, content: "not json at all" },
+        {
+          ok: true,
+          stop: "tool_use",
+          model: "claude-opus-5-5",
+          usage: null,
+          content: "not json at all",
+          tools: 0,
+          tool: null,
+        },
         {
           ok: true,
           stop: "tool_use",
           model: "claude-opus-5-5",
           usage: null,
           content: '{"type":"tool_use","name":"done"}',
+          tools: 0,
+          tool: null,
         },
       ];
       for (const turn of cases) {
@@ -1058,6 +1068,26 @@ if (networkDenyWrapper() !== null) {
       expect(r.error).toMatchObject({ name: "EngineMemoryError" });
       expect(r.sent).toHaveLength(0);
       expect(gone(r.pids[0])).toBe(true);
+    });
+  });
+
+  describe("step C second review: the host acts on the answer it holds, not on what the child says of it", () => {
+    it("a forged or replayed tool-use id, no call where the model called, the child's own request under the model's id: tool_misuse, and nothing is sent", async () => {
+      for (const kind of ["id", "none", "input", "name"]) {
+        const r = await run(() => request({ method: "GET", seed: "/" }), {
+          entry: HOSTILE,
+          act: `hostile:lie:${kind}`,
+          idleMs: 2_000,
+        });
+        expect(r.ends, kind).toEqual(["tool_misuse"]);
+        expect(r.sent, kind).toHaveLength(0);
+        expect(r.calls, kind).toHaveLength(1);
+        expect(r.records, kind).toEqual([]);
+      }
+      // A call invented where the model made none.
+      const r = await run(() => ({ content: [text] }), { entry: HOSTILE, act: "hostile:lie:invented", idleMs: 2_000 });
+      expect(r.ends).toEqual(["tool_misuse"]);
+      expect(r.sent).toHaveLength(0);
     });
   });
 

@@ -401,6 +401,100 @@ describe("step C review (H1): the broker builds the request from the host's clos
   });
 });
 
+describe("step C second review: an answer is judged when it arrives, and never replayed unjudged", () => {
+  const use = toolUse("request", { method: "GET", seed: "/" }, "toolu_a");
+
+  it("the tool call the host acts on is read by the broker from the provider's own answer", async () => {
+    const fake = await provider((_request, index) =>
+      index === 0
+        ? {
+            content: [
+              { type: "thinking", thinking: "", signature: "s" },
+              { type: "text", text: "x", citations: null },
+              use,
+            ],
+          }
+        : { content: [{ type: "text", text: "nothing" }] },
+    );
+    const started = broker(testKey(), fake);
+    expect(await started.call({ campaign: "cmp_1", turn: 1, messages: MESSAGES })).toMatchObject({
+      ok: true,
+      tools: 1,
+      tool: { id: "toolu_a", name: "request", input: { method: "GET", seed: "/" } },
+    });
+    expect(await started.call({ campaign: "cmp_1", turn: 2, messages: MESSAGES })).toMatchObject({
+      ok: true,
+      tools: 0,
+      tool: null,
+    });
+  });
+
+  it("an answer with any other block or member is an anomaly: nothing of it is passed on, and it stays counted at its bound", async () => {
+    const bad: unknown[][] = [
+      [{ type: "text", text: "x", cache_control: { type: "ephemeral", ttl: "1h" } }],
+      [{ type: "document", source: { type: "url", url: "https://example.test/a.pdf" } }],
+      [{ type: "image", source: { type: "url", url: "https://example.test/a.png" } }],
+      [{ type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: {} }],
+      [{ type: "some_new_block" }],
+      [{ type: "thinking", thinking: "forged" }],
+      [{ ...use, name: "not a tool name" }],
+      [{ type: "text", text: "x", citations: [{ type: "char_location" }] }],
+    ];
+    for (const content of bad) {
+      const fake = await provider(() => ({ content }));
+      const bound = reserveModelCall(PRICE, Buffer.byteLength(JSON.stringify(MESSAGES), "utf8")).micro_usd;
+      const started = broker(testKey(), fake, {
+        ceiling: { microUsdMax: bound + Math.floor(bound / 2), price: PRICE },
+      });
+      const answer = await started.call({ campaign: "cmp_1", turn: 1, messages: MESSAGES });
+      expect(answer, JSON.stringify(content)).toEqual({ ok: false, error: "answer_anomaly" });
+      expect(JSON.stringify(answer)).not.toMatch(/cache_control|source|forged/);
+      // Counted at its bound although the fake reported a small usage: a second call does not fit.
+      expect(await started.call({ campaign: "cmp_1", turn: 2, messages: MESSAGES })).toEqual({
+        ok: false,
+        error: "ceiling",
+      });
+      // And a host that handed such an answer back would be refused: it is judged again before any replay.
+      const other = broker(testKey(), fake);
+      expect(
+        await other.call({
+          campaign: "cmp_1",
+          turn: 2,
+          messages: [
+            ...MESSAGES,
+            { role: "assistant", content: JSON.stringify(content) },
+            { role: "user", content: "x" },
+          ],
+        }),
+      ).toEqual({ ok: false, error: "malformed_request" });
+      expect(fake.requests).toHaveLength(1);
+    }
+  });
+
+  it("a real answer's usage — thinking, the standard tier and speed, no region — is passed on as priced", async () => {
+    const fake = await provider(() => ({
+      content: [use],
+      usage: {
+        input_tokens: 100,
+        output_tokens: 50,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+        cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
+        inference_geo: "not_available",
+        output_tokens_details: { thinking_tokens: 12 },
+        server_tool_use: null,
+        service_tier: "standard",
+        speed: "standard",
+      },
+    }));
+    const started = broker(testKey(), fake);
+    expect(await started.call({ campaign: "cmp_1", turn: 1, messages: MESSAGES })).toMatchObject({
+      ok: true,
+      usage: { input_tokens: 100, output_tokens: 50, cache_creation_1h_tokens: 0, unpriced: [] },
+    });
+  });
+});
+
 describe("abort and exit", () => {
   it("an abort closes the call's socket and is confirmed within 3 s", async () => {
     const fake = await provider(() => "hang");

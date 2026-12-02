@@ -35,6 +35,18 @@ export const CHECKS = {
     slow: false,
     online: false,
   },
+  "campaign-model-safety": {
+    title:
+      "Model-driven Campaign engine, boundary: the relay, the broker, the host's grammar and conversation, Findings and the injection fixtures against a scripted model (slice 15b); no real model",
+    slow: false,
+    online: false,
+  },
+  "campaign-spend": {
+    title:
+      "Model-driven Campaign engine, spend: money arithmetic, the price table, the ledger and its three caps, anomalies and the operator's switches against a fake provider (slice 15b); no model call",
+    slow: false,
+    online: false,
+  },
   "upgrade-local": {
     title:
       "Local schema upgrade: a database seeded at every migration prefix is upgraded to the head (slice 18h); not an SDK upgrade",
@@ -364,6 +376,38 @@ export const CRITERIA: readonly Criterion[] = [
     notes: [
       "Baseline recorded 2026-11-14: balanced 24, maximum 24 (stand-in, T1).",
       "W4 Tamper is achieved because an ES module Build gets no integrity check (Harden --integrity refuses ESM input): a Harden follow-up.",
+    ],
+  },
+  {
+    id: "gate-campaign-model-safety",
+    title: "A model-driven Campaign cannot leave its grammar, its scope or its process boundary",
+    source: {
+      doc: "gate",
+      section: "D-154",
+      text: "Everything a model or its engine child says is treated as an attacker's: a request is the grammar's or it is not sent, the conversation and every parameter of a provider request are the host's and the broker's, a provider's answer is judged before it is used, and target text never becomes an instruction to the host.",
+    },
+    checks: ["campaign-model-safety"],
+    gaps: [],
+    requires: [],
+    notes: [
+      "No real model runs in the gate: the provider is a fake on a loopback port and the model a scripted adversary. Whether a real model follows an injected instruction is the evaluation of slice 15b step D (sec12-prompt-injection stays not checkable).",
+      "The engine child's operating-system sandbox is proven on macOS only; the Linux forms are untested.",
+    ],
+  },
+  {
+    id: "gate-campaign-spend",
+    title: "Recorded model spending cannot pass a cap, and no model call goes out unreserved",
+    source: {
+      doc: "gate",
+      section: "D-162",
+      text: "Before every model call its worst case is reserved in the database inside three caps of the operator's; a call that comes back in any other way than a priced usage report stays charged or trips the engine; the operator can stop model spending at once.",
+    },
+    checks: ["campaign-spend"],
+    gaps: [],
+    requires: [],
+    notes: [
+      "Proven against a fake provider: what a real provider bills is bounded by this ledger only as far as the price table and the usage it reports are true (ticket 15b, Step C review).",
+      "The reservation lock is PostgreSQL's; the tests run on one connection, so true concurrency is not exercised.",
     ],
   },
   {

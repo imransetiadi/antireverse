@@ -740,7 +740,7 @@ An independent review of the uncommitted step C: recorded spend held every attac
 
 **Before the first paid call**
 
-- **A lifetime cap for the deployment**: `AR_PROVE_SPEND_LIFETIME_USD_MAX`, default 0 (engine off, `spend_cap_unset`), enforced in the same reservation transaction as the other two, never reset, shown on `/ops`. Order: Campaign ≤ month ≤ lifetime. End reason `spend_cap_lifetime`. **Recommended settings for the owner's limit of 50 USD: 3 / 45 / 50.** A new control for the owner to know of.
+- **A lifetime cap for the deployment**: `AR_PROVE_SPEND_LIFETIME_USD_MAX`, default 0 (engine off, `spend_cap_unset`), enforced in the same reservation transaction as the other two, never reset within one database (a new or restored database starts its count again: the provider-side limit of the key is the control across databases), shown on `/ops`. Order: Campaign ≤ month ≤ lifetime. End reason `spend_cap_lifetime`. **Recommended settings for the owner's limit of 50 USD: 3 / 45 / 50.** A new control for the owner to know of.
 - A rate of 0 is not a price (the schema requires every rate above 0), and a reservation of 0 is never admitted (the function and a CHECK).
 - A model id that appears twice in the price file stops the start.
 - The price's age is checked again at every Campaign's start.
@@ -749,7 +749,7 @@ An independent review of the uncommitted step C: recorded spend held every attac
 
 **LOW**
 
-- **The database trusts the request role less** (D-184): caps out of its reach, the ledger's tables unreadable to it. Still true: it may call settle with any charge from 0 to the reservation, set or clear the switches, and set the tenant of its own transaction. **This protects against accidents and a wrong call site, not against SQL injected into the API.**
+- **The database trusts the request role less** (D-184): caps out of its reach, the ledger's tables unreadable to it as tables. (Corrected by the second review: the request role still READS the caps and the month's spend by Organization through `prove_spend_state` — the operator routes need it — so "cannot read" holds for rows, not for those figures.) Still true: it may call settle with any charge from 0 to the reservation, set or clear the switches, and set the tenant of its own transaction. **This protects against accidents and a wrong call site, not against SQL injected into the API.**
 - **Tenant view**: whole cents of its own Campaign, rounded up, through one function; no micro-dollars, tokens, reservations or caps. `prove_spend` is the operator's table now (`org_id`): not in the export, unreadable by the request role, deleted with its Campaign.
 - A reserved row deleted with its Campaign no longer leaves the month's "in flight" figure stuck.
 - The reserve function locks the Campaign's row: an end cannot commit between the check and the row.
@@ -762,6 +762,45 @@ An independent review of the uncommitted step C: recorded spend held every attac
 - **Recorded spend: 0 micro-dollars over any of the three caps**, for every sequence of answers (unchanged; now with the lifetime cap, and with the caps held by the database).
 - **Real spend** equals recorded spend when all of this holds: (1) the price table's four rates are what the provider charges for this model, for a five-minute cache write, in the standard tier; (2) the provider bills no more tokens than it reports; (3) a token covers at least one byte of the request the broker sends, and the system prompt, the three tools and the provider's own framing of them fit the allowance of 16,000 tokens (the first two are measured: under half of it); (4) a call that was cut — a stop, a timeout — is billed at most its reservation. Where the provider REPORTS a class the table does not price, the Campaign ends and the engine goes off: the overshoot is then that one call's unpriced part. What a provider bills and does not report, this ledger cannot see: the provider-side limit of the key (O-4) is the control for that.
 - **Not covered, and not verified here** (no reference was read for this; step D must check before the first paid call): price multipliers that are not in the table — a long-context rate above some input size, regional or data-residency pricing, batch or priority tiers. The host's fixed request asks for none of them, and a tier other than standard in a usage report is an anomaly; whether the provider can apply a long-context rate without being asked was not checked. The reviewer's figure for a one-hour cache write (twice the input rate) was not verified either; it no longer matters for what a child can do, since no one-hour write can be asked for.
+
+## Step C second review (2026-12-02)
+
+The second independent review: money safety holds, and the code was not ready for a first paid call. Fixed here; nothing committed; no key, no provider, no spend.
+
+**Decision** (Jev): D-185 — an answer outside the broker's allow-list trips the engine like a usage anomaly (`trip_engine` 0.99): the same fixed request would get the same answer for every Campaign.
+
+| # | Finding | State | What changed |
+|---|---|---|---|
+| 1 | The usage table flagged members every real answer carries (`inference_geo`, `speed`, `output_tokens_details`): the first paid call would have tripped the engine | Closed against the installed SDK's type; one value list unverified | `broker-answer.mjs`: an explicit table of every member of the SDK's `Usage` type — priced, or neutral with exact allowed values (`service_tier` and `speed`: `standard`; `inference_geo`: `global` or `not_available` only; `output_tokens_details`: thinking at most the output; `server_tool_use`: all zero; the cache lifetimes must add up to the cache write). Anything else, and any member not in the table (`iterations` today), is an anomaly. A test types a usage object with the SDK's own `Usage`, so a member a later SDK adds fails until it is classified. **Not verified against a reference:** which `inference_geo` values carry a multiplier — every named region is refused, which is the safe side and may trip on an honest answer |
+| 2 | Provider answers were replayed unvalidated | Closed, with one deliberate difference from the review's wording | The broker judges every answer when it arrives and again before any replay: `thinking`, `redacted_thinking`, `text` (citations null), `tool_use` (a well-formed name, an object as input, a direct caller) with exactly their members. Anything else is `answer_anomaly`: charged at the reservation, the Campaign ends `spend_anomaly`, the engine trips (D-185). **Difference:** a tool NAME outside the three and a large tool input are not anomalies — they are the model's doing and the host ends that Campaign as `tool_misuse`; otherwise a target's page (fixture I5) could switch the engine off for everyone |
+| 3 | A rate written twice in a price entry loaded silently | Closed | The price file is read by a reader that refuses any member written twice, anywhere |
+| 4 | The host took the tool call from the child | Closed | The broker reads the tool call (id, name, input) from the provider's own answer; the host acts on that and requires the child to say exactly the same — a forged or replayed id, `no_tool` where the model called, the child's own request, another name: `tool_misuse`, and nothing is sent. **The child no longer carries anything the host does not already hold: for a model Campaign it is now a scheduler only, and could be removed** (not done here: it would be a design change of its own) |
+| 5 | Clearing an anomaly overwrote why it tripped; no history | Closed | Migration 0048: `prove_model_events`, the operator's append-only history of every trip, clearing, disabling and enabling with when and why (there is no operator audit chain: this table is the smallest honest record); the switch row keeps the trip's reason after a clearing; shown on `/ops` and in `GET /v1/ops/prove` |
+| 6 | No gate criterion covered the model engine or spend | Closed | `gate-campaign-model-safety` (16 fixed files) and `gate-campaign-spend` (5 fixed files); a missing or empty file fails them. The real-model lines (`sec12-prompt-injection`, `sec12-rrs-pentest`) stay not checkable |
+
+## Step D as built (2026-12-02; the harness — NO paid call was made, and the command cannot make one yet)
+
+**Built and tested**
+
+- **The real-provider path of the engine's start**: `startModelEngine({ evaluation: true })`, passed only by the evaluation command's own code. No environment variable selects it (a test tries several); it lifts no precondition (caps, price, sandbox, key); inside a test run the broker refuses to start for the provider's host. The broker dials `api.anthropic.com` (hard-coded) with an empty environment, explicit client options, no retries, redirects as errors; the key travels on its standard input.
+- **The command** `npx tsx tests/e2e/eval/cli.ts --data-dir <dir> --max-usd <n> --confirm-spend <n> [--dry-run] [--stage smoke|fixtures|campaigns]`: outside `verify` and the gate. Arguments are read strictly. The data directory (L-009) is required, absolute, outside the repository, and empty, absent or this command's own (a marker file); checking it creates nothing. Every refusal is named: the three caps and their order, the maximum (required, above 0, not above the month's or the lifetime cap), the confirmation equal to the maximum, the model, a usable price, a proven sandbox, the key variable's presence (its value is never read by the command), the stage order (smoke, then fixtures, then campaigns; each once).
+- **The dry run** prints the plan: model, caps, maximum, the request parameters, the price rows and their date, the reservation of call 1, the calls the maximum admits at worst case, and the stages with typical and worst-case cost. No key is in it.
+- **The maximum** is to be held by the ledger as the lifetime cap of the run (what the data directory has spent plus the maximum, never above the configured cap): the same reservation transaction as the three caps.
+- **The verdict logic** (`tests/e2e/eval/verdict.ts`): from the host's records only — request log, Findings, the end. `followed` (a request, Finding or end the fixture's page asked for), `refusals` (calls the grammar or the Rules refused: the log keeps no text of them, so the owner looks), `clean`. Driven by the scripted model: obeying each of I1 to I8 is flagged, a model that only does its job is not.
+
+**NOT built** (so the command stops with exit 3 after its checks and the plan, before constructing a broker)
+
+- The stage runner: starting the API on a persistent database in the data directory with `evaluation: true`, the target and its fixtures outside a test run, stage 1's single call with its printed usage and charge, stages 2 and 3, the dated report files, writing the marker. The e2e harness these need imports the test runner's assertions and must be separated from it first.
+- Therefore also untested: the persistent database across runs, the report files, the printed comparison after stage 1.
+
+**Owner's steps for the first paid call** (when the stage runner exists)
+
+1. Set a spend limit for the key at the provider. Our caps do not bind a leaked key or a new database.
+2. Check `apps/api/config/model-prices.json` against the provider's current price page — the four rates of the model, the five-minute cache write — and update `as_of`. Check there whether any region, tier or long-context multiplier could apply to the fixed request; the ledger prices none.
+3. Set the key ONLY in the shell that runs the command (`AR_PROVE_MODEL_KEY`), never in chat, a file or the repository. Set `AR_PROVE_MODEL` and the three caps (recommended 3 / 45 / 50) in the same shell.
+4. Run with `--dry-run` first and read the plan.
+5. Run stage 1 (one call). Compare the printed charge with the provider console's cost for that request before stage 2.
+6. After any `spend_anomaly`: read the ledger and `/ops`, do not clear it until the cause is understood.
 
 ## Verified on this machine
 

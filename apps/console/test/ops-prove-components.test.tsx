@@ -155,6 +155,35 @@ describe("ProveSwitch", () => {
       expect(screen.queryByTestId("prove-model-form")).toBeNull();
     });
 
+    it("second review: lists the history of the model switches — each trip, clearing, disabling and enabling with its reason — as text", () => {
+      const events = [
+        { at: "2026-12-02T09:00:00.000Z", kind: "clear" as const, reason: "ledger checked" },
+        { at: "2026-12-02T08:00:00.000Z", kind: "trip" as const, reason: "spend anomaly (answer) in Campaign cmp_x" },
+        { at: "2026-12-01T08:00:00.000Z", kind: "enable" as const, reason: "review done" },
+        { at: "2026-12-01T07:00:00.000Z", kind: "disable" as const, reason: "<b>cost</b> review" },
+      ];
+      const { unmount } = render(
+        <ProveSwitch state={operatorState({ model_engine: engine, model_spend: { ...spend, events } })} />,
+      );
+      const rows = within(screen.getByTestId("prove-model-events")).getAllByRole("listitem");
+      expect(rows.map((row) => row.textContent)).toEqual([
+        expect.stringMatching(/^2026-12-02 09:00.* UTC: Anomaly cleared\. ledger checked$/),
+        expect.stringMatching(/UTC: Spend anomaly\. spend anomaly \(answer\) in Campaign cmp_x$/),
+        expect.stringMatching(/UTC: Model spending turned on\. review done$/),
+        expect.stringMatching(/UTC: Model spending turned off\. <b>cost<\/b> review$/),
+      ]);
+      expect(screen.getByTestId("prove-model-events").querySelector("b")).toBeNull();
+      unmount();
+      // None yet, and an API that does not send the history.
+      const none = render(
+        <ProveSwitch state={operatorState({ model_engine: engine, model_spend: { ...spend, events: [] } })} />,
+      );
+      expect(screen.getByTestId("prove-model-events").textContent).toBe("None");
+      none.unmount();
+      render(<ProveSwitch state={operatorState({ model_engine: engine, model_spend: spend })} />);
+      expect(screen.queryByTestId("prove-model-events")).toBeNull();
+    });
+
     it("says once what the model switch did", () => {
       const { rerender } = render(
         <ProveSwitch state={operatorState()} done={{ change: "model-disable", stopped: 1 }} />,

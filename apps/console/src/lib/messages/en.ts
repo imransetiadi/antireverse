@@ -1667,6 +1667,13 @@ export const en = {
     "a usage report broke the spending rules. Check the ledger, clear the anomaly, then restart the API.",
   "ops.model.reason.broker_ceiling":
     "the process that calls the model reached its own ceiling. Check the ledger, then restart the API.",
+  "ops.model.events": "History of the model switches",
+  "ops.model.events.none": "None",
+  "ops.model.events.row": "{time} UTC: {what} {reason}",
+  "ops.model.events.trip": "Spend anomaly.",
+  "ops.model.events.clear": "Anomaly cleared.",
+  "ops.model.events.disable": "Model spending turned off.",
+  "ops.model.events.enable": "Model spending turned on.",
   "ops.model.lifetime": "Spent in all",
   "ops.model.lifetime.value": "{spent} USD of {cap} USD since this service first ran",
   "ops.model.month": "Spent this month",

@@ -72,11 +72,25 @@ export type BrokerAnswer =
       usage: Record<string, unknown> | null;
       /** The answer's content, opaque. */
       content: string;
+      /**
+       * How many tool calls the answer holds and the first one, read by the BROKER from the provider's own answer
+       * (step C second review): what the host acts on. Nothing an engine child says stands in for it.
+       */
+      tools: number;
+      tool: { id: string; name: string; input: unknown } | null;
     }
   | {
       ok: false;
       /** `ceiling`, `tripped`, `malformed_request`: refused by the broker before sending — nothing went out. */
-      error: "aborted" | "timeout" | "provider_error" | "ceiling" | "tripped" | "malformed_request" | "unavailable";
+      error:
+        | "aborted"
+        | "timeout"
+        | "provider_error"
+        | "answer_anomaly"
+        | "ceiling"
+        | "tripped"
+        | "malformed_request"
+        | "unavailable";
     };
 
 export interface Broker {
@@ -217,6 +231,8 @@ export function startBroker(options: StartBrokerOptions): Broker {
         model: result.model,
         usage: result.usage as Record<string, unknown> | null,
         content: result.content,
+        tools: result.tools,
+        tool: result.tool,
       });
     } else resolve({ ok: false, error: result.error });
   };

@@ -910,6 +910,20 @@ export const ModelSpendStateSchema = z.object({
   /** The operator's switch: no model call starts while it is set. */
   model_disabled: z.boolean(),
   model_disabled_at: isoDateTime().nullable(),
+  /**
+   * The last events of the model switches, newest first: every trip and clearing of a spend anomaly, every disabling
+   * and enabling of model spending, with when and why. Absent from an API older than the step C second review.
+   */
+  events: z
+    .array(
+      z.object({
+        at: isoDateTime(),
+        kind: z.enum(["trip", "clear", "disable", "enable"]),
+        reason: z.string().max(500),
+      }),
+    )
+    .max(50)
+    .optional(),
   /** This month by Organization, largest first — for the operator only. */
   organizations: z.array(z.object({ organization_id: z.string().max(64), micro_usd: micro() })).max(100),
 });

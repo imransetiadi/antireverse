@@ -152,7 +152,11 @@ export function createSpendLedger(options: {
             settlement =
               answer.error === "ceiling" || answer.error === "tripped" || answer.error === "malformed_request"
                 ? { state: "released", chargedMicro: 0, tokens: null, anomaly: null }
-                : { state: "unreported", chargedMicro: bound.micro_usd, tokens: null, anomaly: null };
+                : answer.error === "answer_anomaly"
+                  ? // The provider answered with content outside what the request can honestly return (D-185): it
+                    // was sent and billed — the reservation — and it is an anomaly like a usage report that is one.
+                    { state: "anomaly", chargedMicro: bound.micro_usd, tokens: null, anomaly: "answer" }
+                  : { state: "unreported", chargedMicro: bound.micro_usd, tokens: null, anomaly: null };
           } else {
             const judged = judgeModelUsage(answer.usage, bound, price);
             if (answer.model === null || !served.includes(answer.model)) {

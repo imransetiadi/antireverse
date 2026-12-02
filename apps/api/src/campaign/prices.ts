@@ -17,22 +17,21 @@ export function loadPriceTable(path: string = PRICE_TABLE_PATH): ModelPriceTable
   } catch {
     throw new TypeError("The model price table cannot be read.");
   }
-  // JSON.parse keeps the last of two members with one name, silently: a model priced twice is refused instead.
-  const repeated = repeatedModel(text);
-  if (repeated !== null) throw new TypeError("The model price table names a model twice.");
+  // JSON.parse keeps the last of two members with one name, silently: a model or a rate written twice is refused.
+  if (repeatedMember(text)) throw new TypeError("The model price table holds a member twice.");
   const table = ModelPriceTableSchema.safeParse(parsed);
   if (!table.success) throw new TypeError("The model price table is not valid.");
   return table.data;
 }
 
 /**
- * A member name that appears twice directly inside `models`, or null. A small scan of the text: strings (with their
- * escapes) are read as JSON reads them, and only names at that one depth are compared.
+ * Whether any object of the text holds one member name twice — anywhere: a model named twice, a rate written twice
+ * inside one entry (step C second review). A small reader of its own: strings (with their escapes) are read as JSON
+ * reads them, and every object keeps the names it has seen.
  */
-function repeatedModel(text: string): string | null {
-  const path: string[] = [];
-  const seen = new Set<string>();
-  let pendingKey: string | null = null;
+function repeatedMember(text: string): boolean {
+  /** The names seen in each open object; null for an open array. */
+  const open: (Set<string> | null)[] = [];
   let last: string | null = null;
   for (let at = 0; at < text.length; at++) {
     const char = text[at];
@@ -42,28 +41,29 @@ function repeatedModel(text: string): string | null {
       try {
         last = JSON.parse(text.slice(at, end + 1)) as string;
       } catch {
-        return null;
+        return false;
       }
       at = end;
     } else if (char === ":") {
-      pendingKey = last;
-    } else if (char === "{" || char === "[") {
-      path.push(char === "{" ? (pendingKey ?? "") : "[");
-      pendingKey = null;
-      // An object opened as the value of a member of the top-level `models` object.
-      if (char === "{" && path.length === 3 && path[1] === "models") {
-        const name = path[2] as string;
-        if (seen.has(name)) return name;
-        seen.add(name);
+      // The string before a colon is a member name of the innermost object.
+      const names = open[open.length - 1];
+      if (names !== null && names !== undefined && last !== null) {
+        if (names.has(last)) return true;
+        names.add(last);
       }
+      last = null;
+    } else if (char === "{") {
+      open.push(new Set());
+      last = null;
+    } else if (char === "[") {
+      open.push(null);
+      last = null;
     } else if (char === "}" || char === "]") {
-      path.pop();
-      pendingKey = null;
-    } else if (char === ",") {
-      pendingKey = null;
+      open.pop();
+      last = null;
     }
   }
-  return null;
+  return false;
 }
 
 const DAY_MS = 86_400_000;

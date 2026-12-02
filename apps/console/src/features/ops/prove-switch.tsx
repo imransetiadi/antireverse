@@ -91,6 +91,14 @@ const MODEL_REASON: Readonly<Record<string, MessageKey>> = {
   broker_ceiling: "ops.model.reason.broker_ceiling",
 };
 
+/** What happened to the model switches, in words. */
+const EVENT_LABEL: Readonly<Record<"trip" | "clear" | "disable" | "enable", MessageKey>> = {
+  trip: "ops.model.events.trip",
+  clear: "ops.model.events.clear",
+  disable: "ops.model.events.disable",
+  enable: "ops.model.events.enable",
+};
+
 function modelEngineText(engine: NonNullable<ProveOperatorState["model_engine"]>): string {
   if (engine.on) return t("ops.model.engine.on", { model: engine.model ?? "" });
   const reason = engine.reason ?? "";
@@ -206,6 +214,29 @@ function ModelSpending({
             )}
           </dd>
         </div>
+        {spend.events === undefined ? null : (
+          <div className={`${FACT} md:col-span-2 lg:col-span-3`}>
+            <dt className="body-4 text-fg-muted">{t("ops.model.events")}</dt>
+            <dd data-testid="prove-model-events">
+              {spend.events.length === 0 ? (
+                <span className="body-4 text-fg">{t("ops.model.events.none")}</span>
+              ) : (
+                <ul className="flex list-none flex-col gap-1">
+                  {spend.events.map((event) => (
+                    // The reason is an operator's or the ledger's text: shown as text only.
+                    <li key={`${event.at}:${event.kind}:${event.reason}`} className="break-words body-5 text-fg">
+                      {t("ops.model.events.row", {
+                        time: formatDateTime(event.at).text,
+                        what: t(EVENT_LABEL[event.kind]),
+                        reason: event.reason,
+                      })}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </dd>
+          </div>
+        )}
       </dl>
       <form action={action} data-testid="prove-model-form" className={FORM}>
         <h4 className="heading-6">{t(spend.model_disabled ? "ops.model.enable.title" : "ops.model.disable.title")}</h4>

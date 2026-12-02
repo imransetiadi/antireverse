@@ -265,6 +265,8 @@ export async function runModelCampaign(deps: ModelCampaignDeps): Promise<void> {
   });
   /** The conversation as it is sent to the provider: owned here, appended to here, by nothing else. */
   const transcript: BrokerMessage[] = [{ role: "user", content: first }];
+  /** What the last answer holds of tool calls, by the broker's reading; null once it was acted on. */
+  let held: { tools: number; tool: { id: string; name: string; input: unknown } | null } | null = null;
 
   try {
     await runModelEngine({
@@ -317,9 +319,26 @@ export async function runModelCampaign(deps: ModelCampaignDeps): Promise<void> {
         cut = answer.stop === "max_tokens";
         // Opaque: kept for the next turn and passed to the engine child, unread.
         transcript.push({ role: "assistant", content: answer.content });
+        // The tool call of this turn, as the BROKER read it from the provider's own answer: what the host acts on.
+        held = { tools: answer.tools, tool: answer.tool };
         return { content: answer.content };
       },
-      async tool(call) {
+      async tool(said) {
+        // The engine child says which call the model made; the host already knows (step C second review). What the
+        // child says must be exactly that — the same call, or none where there was none. Anything else is a child
+        // that lies: the Campaign ends, and nothing it named is acted on.
+        const answer = held;
+        held = null;
+        if (answer === null || answer.tools > 1) return end("tool_misuse");
+        const call = answer.tool;
+        const same =
+          call === null
+            ? said === null
+            : said !== null &&
+              said.id === call.id &&
+              said.name === call.name &&
+              JSON.stringify(said.input) === JSON.stringify(call.input);
+        if (!same) return end("tool_misuse");
         const step = await answerTool(call);
         // The result goes into the conversation under the model's tool-use id, as the host built it.
         if (!("end" in step)) {

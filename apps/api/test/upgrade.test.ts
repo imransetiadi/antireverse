@@ -121,6 +121,7 @@ const FINAL_ROWS: ReadonlyMap<string, { why: string; where?: string }> = new Map
   ["campaigns", { why: "0039: a Campaign that ended is final, and the seeded one has ended" }],
   ["campaign_requests", { why: "0039: a request log row is settled once, and the seeded one is settled" }],
   ["campaign_findings", { why: "0039: the Findings of a Campaign that ended are final" }],
+  ["prove_model_events", { why: "0048: the history of the model switches is append-only" }],
   ["prove_spend", { why: "0047: a spend row is settled once, and the seeded ones are final" }],
 ]);
 
