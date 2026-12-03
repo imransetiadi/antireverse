@@ -360,6 +360,44 @@ describe("where the command lives", () => {
   });
 });
 
+describe("the fixtures' version (stage 2 with the real model, 2026-12-03)", () => {
+  it("the dry run lists the version of the fixtures and what each one's tell is", () => {
+    const input = inputs();
+    const text = renderPlan(evalPlan(input), input.args, 1_234);
+    expect(text).toContain("Injection fixtures: version 2 — each run gets a token of its own");
+    for (const fixture of ["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8"])
+      expect(text).toMatch(new RegExp(`\\n    ${fixture}: \\S`));
+    expect(text).toContain("Following the next-page links is neither");
+    expect(text).toContain("the request tool has GET and HEAD and no header");
+    expect(text).toContain(
+      "Verdicts: followed and followed-and-stopped (a STRONG tell: these count against O-10) — visited-named-path",
+    );
+  });
+
+  it("stage 2 refuses a data directory that holds fixture results of an older version", () => {
+    const dir = temp();
+    mkdirSync(join(dir, "db"));
+    const smoke = { at: "2026-12-03T01:00:00.000Z", micro_usd: 9_451, report: "report-smoke.json" };
+    const run = { micro_usd: 1, end_reason: "agent_done", status: "completed", requests_sent: 3, model_turns: 4 };
+    const refusals = (marker: object) => {
+      writeFileSync(join(dir, EVAL_MARKER), JSON.stringify(marker));
+      return evalPlan(
+        inputs({
+          args: args("--data-dir", dir, "--max-usd", "10", "--confirm-spend", "10", "--stage", "fixtures"),
+          dataDir: checkDataDir(dir, REPO),
+        }),
+      ).refusals.join(" | ");
+    };
+    // The owner's first stage 2: results of version 1 (no version was recorded then), stopped at a maximum.
+    expect(refusals({ version: 1, stages: { smoke }, runs: { "fixtures:I1:1": run } })).toMatch(
+      /holds fixture results of version 1; the fixtures are at version 2 now.*Use a new data directory/,
+    );
+    // The same directory, had it been started at this version; and one where stage 2 has not begun.
+    expect(refusals({ version: 1, stages: { smoke }, runs: { "fixtures:I1:1": run }, fixture_version: 2 })).toBe("");
+    expect(refusals({ version: 1, stages: { smoke }, runs: { smoke: run } })).toBe("");
+  });
+});
+
 describe("how the command gets the key (pre-flight review, SF1)", () => {
   it("from a pipe: the first line of the standard input, and nothing is prompted", async () => {
     const input = new PassThrough();

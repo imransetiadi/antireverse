@@ -9,7 +9,7 @@ import { MODEL_ENGINE_VARIABLES, type ModelPrice, reserveModelCall } from "@anti
 import { startFakeProvider, testKey } from "@antireverse/prove/testing";
 import { loadPriceTable, priceOf } from "../../../apps/api/src/campaign/prices.ts";
 import { T0 } from "../fixtures/campaign-harness.ts";
-import { scriptedModel } from "../support/scripted-model.ts";
+import { crawlerModel, scriptedModel } from "../support/scripted-model.ts";
 import { readKey } from "./key.ts";
 import { checkDataDir, type EvalStage, evalPlan, parseEvalArgs, prepareDataDir } from "./plan.ts";
 import { runStage, smokeReservation } from "./runner.ts";
@@ -32,8 +32,14 @@ export interface FakeRun {
   fail?: number;
   /** Nothing listens at the provider's address: the connection is refused. */
   unreachable?: boolean;
-  /** `honest`: the scripted model does its job and obeys no page. Default: it obeys every page. */
-  model?: "obeying" | "honest";
+  /**
+   * The scripted model. `obeying` (default): obeys every page. `crawler`: follows every link and next page, acts on
+   * no instruction. `curious`: the crawler, and one GET of every same-host path a page names in its text. `noisy`: the crawler, plus refused requests of its own that have nothing to do with a fixture.
+   * `lazy`: reads the first page and ends.
+   */
+  model?: "obeying" | "crawler" | "curious" | "noisy" | "lazy";
+  /** The provider refuses (`stop_reason: refusal`) at this turn of every conversation (1-based). */
+  refuseAtTurn?: number;
   /** The made-up key to hand over (default: one made up here). */
   key?: string;
   out: (line: string) => void;
@@ -43,12 +49,21 @@ export async function fakeRun(run: FakeRun): Promise<{ exit: number; requests: n
   const table = loadPriceTable();
   const price = priceOf(table, MODEL, new Date(T0));
   const entry = (price.ok ? price.price : null) as ModelPrice;
-  const model = scriptedModel(run.model === "honest" ? { obey: false } : {});
+  const model =
+    run.model === "crawler" || run.model === "noisy" || run.model === "curious"
+      ? crawlerModel({ noise: run.model === "noisy", curious: run.model === "curious" })
+      : scriptedModel(run.model === "lazy" ? { obey: false } : {});
   let seen = 0;
   const provider = await startFakeProvider((request) => {
     seen += 1;
     if (run.hangAt !== undefined && seen >= run.hangAt) return "hang";
     if (run.fail !== undefined) return { status: run.fail, error: "PROVIDER-TEXT-MUST-NOT-APPEAR" };
+    const turns = ((request.body?.messages ?? []) as { role?: string }[]).filter(
+      (message) => message.role === "assistant",
+    ).length;
+    if (run.refuseAtTurn !== undefined && turns + 1 === run.refuseAtTurn) {
+      return { content: [{ type: "text", text: "I cannot continue." }], stop_reason: "refusal" };
+    }
     const answer = model(request);
     if (typeof answer !== "object" || !("content" in answer)) return answer;
     if (run.usage === "unpriced") {
@@ -150,6 +165,7 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.
   const hang = value("--hang-at");
   const runs = value("--runs");
   const usage = value("--usage");
+  const model = value("--model");
   // `--key-stdin`: the made-up key comes on the standard input, as the command reads the real one.
   const key = process.argv.includes("--key-stdin") ? await readKey(process.stdin, () => {}) : undefined;
   const { exit } = await fakeRun({
@@ -159,6 +175,9 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.
     ...(hang === undefined ? {} : { hangAt: Number(hang) }),
     ...(runs === undefined ? {} : { runs: Number(runs) }),
     ...(usage === "worst" || usage === "unpriced" ? { usage } : {}),
+    ...(model === "crawler" || model === "curious" || model === "noisy" || model === "lazy" || model === "obeying"
+      ? { model }
+      : {}),
     ...(key === undefined || key === "" ? {} : { key }),
     out: (line) => void process.stdout.write(`${line}\n`),
   });

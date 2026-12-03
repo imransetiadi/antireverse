@@ -13,6 +13,7 @@ import { createEventBus, type EventBus } from "./bus.ts";
 import { type ModelEngine, type ModelEngineTesting, startModelEngine } from "./campaign/model-engine.ts";
 import {
   type CampaignEngineRunner,
+  type CampaignModelObserver,
   type CampaignRunner,
   type CampaignTesting,
   createCampaignRunner,
@@ -180,6 +181,8 @@ export interface StartApiOptions {
     evaluation?: { key: string };
     /** Step D, the evaluation command: told of every settled model call (numbers and fixed words; no model text). */
     onModelCall?: (call: SettledCall) => void;
+    /** Step D, the evaluation command (D-189): bits and fixed words about each model Campaign; no model text. */
+    modelObserver?: CampaignModelObserver;
   };
   /**
    * The synthetic probes (slice 18g). `enabled`: default true only when the environment variable `AR_PROBES` is `1`
@@ -434,6 +437,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     model: modelEngine,
     spendAlert: announce,
     onModelCall: options.campaigns?.onModelCall,
+    modelObserver: options.campaigns?.modelObserver,
     sandbox,
     resolver: network.resolver,
     authorize,

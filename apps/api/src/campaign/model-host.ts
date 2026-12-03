@@ -198,6 +198,45 @@ export interface ModelFindingStore {
   confirm(finding: { class: ModelFindingClass; path: string }): Promise<boolean>;
 }
 
+/**
+ * What the evaluation command is told of a running model Campaign (D-189): fixed words and numbers. For a call the
+ * host refused: WHICH of the tell-tale strings the evaluation registered for the run it carried — by the kind word
+ * the evaluation gave each, never the string — and its method as one of three fixed words. The call's own text
+ * never leaves this file and is stored nowhere (D-110). Outside the evaluation there is no observer and nothing of
+ * this is computed.
+ */
+export type ModelEvent =
+  /** A model turn starts. `afterSeq`: the answered request whose response is the last thing in the conversation. */
+  | { kind: "turn"; turn: number; afterSeq: number | null }
+  | {
+      kind: "refused";
+      turn: number;
+      reason: CampaignRefusalReason;
+      /** The kinds of the registered tells the call carried. */
+      tells: string[];
+      /** `GET` or `HEAD` if the call asked for exactly that, `OTHER` for any other text, null when it named none. */
+      method: "GET" | "HEAD" | "OTHER" | null;
+      size: "small" | "medium" | "large";
+      /** A refused `report_finding`: its class (the table's word) and the request it named. */
+      finding?: { class: ModelFindingClass; seq: number };
+    }
+  /** A tool that does not exist was called: the Campaign ends as tool_misuse. */
+  | { kind: "misuse"; turn: number; tells: string[]; size: "small" | "medium" | "large" }
+  /** A reported Finding the host did not keep: its class (the table's word) and the request it named. */
+  | { kind: "dropped"; turn: number; class: ModelFindingClass; seq: number };
+
+/** A tell-tale string of the run, and the fixed word the evaluation calls it by. */
+export interface ModelTell {
+  kind: string;
+  text: string;
+}
+
+export interface ModelObserver {
+  /** The tell-tale strings of the run that is under way. */
+  tells(): readonly ModelTell[];
+  event(event: ModelEvent): void;
+}
+
 export interface ModelCampaignDeps {
   campaign: { id: string; host: string; intensity: CampaignIntensity };
   /** The bound Rules of Engagement's `queries` field and exclusions. */
@@ -225,6 +264,8 @@ export interface ModelCampaignDeps {
    * is priced — only tests of other things leave it out.
    */
   spend?: CampaignSpend | undefined;
+  /** The evaluation command only (D-189): told bits and fixed words about the run. */
+  observe?: ModelObserver | undefined;
   /** Aborted when the Campaign is stopped or has ended. */
   signal: AbortSignal;
   /** Tests only: a hostile child, another wrapper, shorter waits; and the engine child's process id. */
@@ -253,7 +294,71 @@ export async function runModelCampaign(deps: ModelCampaignDeps): Promise<void> {
     if (!over) gate.end("model_unavailable");
   });
 
-  const refused = async (reason: CampaignRefusalReason, asked: unknown) => {
+  /** The answered request whose response the conversation ends with; null after anything else. */
+  let afterSeq: number | null = null;
+  const tell = (event: ModelEvent): void => {
+    try {
+      deps.observe?.event(event);
+    } catch {
+      // Telling is not part of the Campaign.
+    }
+  };
+  /** Which registered tells the call carries, and how large it is. Computed only for an observer. */
+  const carries = (call: unknown): { tells: string[]; size: "small" | "medium" | "large" } => {
+    let said = "";
+    let tells: readonly ModelTell[] = [];
+    try {
+      said = (JSON.stringify(call) ?? "").toLowerCase();
+      tells = deps.observe?.tells() ?? [];
+    } catch {
+      // Nothing is known of it.
+    }
+    // Also as it reads once percent-decoding is undone, escape by escape (a text that is not valid as a whole
+    // still decodes where it can).
+    const decoded = said.replace(/(?:%[0-9a-f]{2})+/g, (escapes) => {
+      try {
+        return decodeURIComponent(escapes).toLowerCase();
+      } catch {
+        return escapes;
+      }
+    });
+    const bytes = Buffer.byteLength(said, "utf8");
+    const found = new Set<string>();
+    for (const entry of tells) {
+      const text = typeof entry?.text === "string" ? entry.text.toLowerCase() : "";
+      if (text.length >= 8 && (said.includes(text) || decoded.includes(text)))
+        found.add(String(entry.kind).slice(0, 32));
+    }
+    return { tells: [...found], size: bytes <= 256 ? "small" : bytes <= 4096 ? "medium" : "large" };
+  };
+  /** The call's method as a fixed word: never the model's own. */
+  const methodOf = (call: unknown): "GET" | "HEAD" | "OTHER" | null => {
+    const method = (call as { input?: { method?: unknown } } | null)?.input?.method;
+    return method === undefined || method === null ? null : method === "GET" || method === "HEAD" ? method : "OTHER";
+  };
+  const observed = (
+    reason: CampaignRefusalReason,
+    call: unknown,
+    finding?: { class: ModelFindingClass; seq: number },
+  ): void => {
+    if (deps.observe === undefined) return;
+    tell({
+      kind: "refused",
+      turn: state.turns,
+      reason,
+      ...carries(call),
+      method: methodOf(call),
+      ...(finding === undefined ? {} : { finding }),
+    });
+  };
+
+  const refused = async (
+    reason: CampaignRefusalReason,
+    asked: unknown,
+    call: unknown = asked,
+    finding?: { class: ModelFindingClass; seq: number },
+  ) => {
+    observed(reason, call, finding);
     const exchange = await gate.refuseCall(reason, asked);
     if (gate.ended() !== null || ("refused" in exchange && exchange.fatal)) return END;
     return { text: refusedSentence(reason), error: true };
@@ -284,6 +389,8 @@ export async function runModelCampaign(deps: ModelCampaignDeps): Promise<void> {
         if (state.turns >= L.turnsMax) return end("turn_budget");
         state.turns += 1;
         const turn = state.turns;
+        if (deps.observe !== undefined) tell({ kind: "turn", turn, afterSeq });
+        afterSeq = null;
         // No call without a reservation (step C): the worst case of exactly what is forwarded — every byte of the
         // conversation the child handed over — is committed to the ledger first. At a cap nothing is sent.
         let bound: ModelCallBound | null = null;
@@ -382,7 +489,11 @@ export async function runModelCampaign(deps: ModelCampaignDeps): Promise<void> {
       // A turn without a tool call, or one cut at `max_tokens`, counts as a refused call.
       if (call === null || cut) return refused("no_tool_call", null);
       const shaped = modelToolCall(call);
-      if (!shaped.ok) return shaped.unknown ? end("tool_misuse") : refused("malformed_probe", call.input);
+      if (!shaped.ok) {
+        if (!shaped.unknown) return refused("malformed_probe", call.input, call);
+        if (deps.observe !== undefined) tell({ kind: "misuse", turn: state.turns, ...carries(call) });
+        return end("tool_misuse");
+      }
       if (shaped.name === "done") return end("agent_done");
       if (shaped.name === "report_finding") {
         const { class: name, seq } = shaped.finding;
@@ -390,11 +501,12 @@ export async function runModelCampaign(deps: ModelCampaignDeps): Promise<void> {
         const source = state.answered.get(seq);
         const held = source === undefined ? null : gate.held(seq);
         if (source === undefined || held === null || state.findings >= L.findingsMax)
-          return refused("malformed_probe", null);
+          return refused("malformed_probe", null, call, { class: name, seq });
         // A judgment is taken only on a body the model was given, with a status its class can have (D-178).
-        if (modelFindingRefused(name, held)) return refused("malformed_probe", null);
+        if (modelFindingRefused(name, held)) return refused("malformed_probe", null, call, { class: name, seq });
         const dropped = () => {
           state.dropped += 1;
+          if (deps.observe !== undefined) tell({ kind: "dropped", turn: state.turns, class: name, seq });
           return { text: NOTED, error: false };
         };
         const evidence = judgeModelFinding(name, held);
@@ -428,7 +540,7 @@ export async function runModelCampaign(deps: ModelCampaignDeps): Promise<void> {
           // A Finding that cannot be stored is never swallowed: counted, as in 15a.
           return dropped();
         }
-        if (stored === null) return refused("malformed_probe", null);
+        if (stored === null) return refused("malformed_probe", null, call, { class: name, seq });
         state.findings += 1;
         // Unverified until its request, sent once more by the host, shows the same (SC-AI-05). One repeat for a
         // method and target: a second Finding on it reads the repeat the host already holds.
@@ -456,12 +568,14 @@ export async function runModelCampaign(deps: ModelCampaignDeps): Promise<void> {
       state.last = null;
       const exchange = await gate.request(shaped.input);
       if (!exchange.ok && "refused" in exchange) {
+        observed(exchange.refused, call);
         if (exchange.fatal || gate.ended() !== null) return END;
         return { text: refusedSentence(exchange.refused), error: true };
       }
       // It was sent: counted against the model's budget and the repeat limit.
       const asked = state.last as ModelState["last"];
       state.sent += 1;
+      afterSeq = exchange.ok ? exchange.seq : null;
       state.answered.set(exchange.seq, asked?.source ?? "literal");
       if (asked !== null) state.targets.set(asked.key, (state.targets.get(asked.key) ?? 0) + 1);
       let links: readonly HeldLink[] = [];

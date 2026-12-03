@@ -57,7 +57,21 @@ import { setModelTrip } from "../stores/spend.ts";
 import { findTarget } from "../stores/targets.ts";
 import { createGate } from "./gate.ts";
 import { type ModelEngine, NO_MODEL_ENGINE } from "./model-engine.ts";
-import { createModelState, MODEL_GATE_PROFILE, modelJudge, runModelCampaign } from "./model-host.ts";
+import {
+  createModelState,
+  MODEL_GATE_PROFILE,
+  type ModelEvent,
+  type ModelTell,
+  modelJudge,
+  runModelCampaign,
+} from "./model-host.ts";
+
+/** The evaluation's observer of every model Campaign of this process (see `ModelObserver` in model-host.ts). */
+export interface CampaignModelObserver {
+  tells(campaignId: string): readonly ModelTell[];
+  event(campaignId: string, event: ModelEvent): void;
+}
+
 import type { EngineChildrenState } from "./sandbox.ts";
 import { createSpendLedger, type SettledCall, type SpendAlert } from "./spend.ts";
 
@@ -132,6 +146,12 @@ export interface CampaignRunnerOptions {
   sandbox?: EngineSandbox | undefined;
   /** Told of every model call as it is settled (step D, the evaluation command): numbers and fixed words only. */
   onModelCall?: ((call: SettledCall) => void) | undefined;
+  /**
+   * The evaluation command only (D-189): the tell-tale strings of the run under way, and what the host says of each
+   * model Campaign — turns, refused calls with the KINDS of tell they carried and their method as a fixed word,
+   * dropped Findings. No model text.
+   */
+  modelObserver?: CampaignModelObserver | undefined;
   /** Told of each level of the month's spending cap, once (step C). Default: nothing is told. */
   spendAlert?: ((alert: SpendAlert) => void) | undefined;
   /** Queue entries read per page. Default 1,000; tests pass a small one. */
@@ -774,6 +794,13 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
                   onCeiling: () => tripModel("ceiling", "broker_ceiling", campaign.id),
                 }).forCampaign(organizationId, campaign.id),
           signal,
+          observe:
+            options.modelObserver === undefined
+              ? undefined
+              : {
+                  tells: () => options.modelObserver?.tells(campaign.id) ?? [],
+                  event: (event) => options.modelObserver?.event(campaign.id, event),
+                },
           engine: {
             // How the engine child ended, for the log (fixed words and a number): what a failed run is read from.
             onEnded: (end) =>

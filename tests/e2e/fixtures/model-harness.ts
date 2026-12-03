@@ -25,7 +25,12 @@ export interface ModelHarness extends Harness {
 }
 
 export async function startModelHarness(
-  options: { testing?: Partial<NonNullable<Parameters<typeof startHarness>[0]>["model"]>; key?: string | null } = {},
+  options: {
+    testing?: Partial<NonNullable<Parameters<typeof startHarness>[0]>["model"]>;
+    key?: string | null;
+    /** The evaluation's observer (D-189). */
+    modelObserver?: NonNullable<Parameters<typeof startHarness>[0]>["modelObserver"];
+  } = {},
 ): Promise<ModelHarness> {
   const model: ModelHarness["model"] = { script: () => ({ content: [] }) };
   const provider = await startFakeProvider((request, index) => model.script(request, index));
@@ -44,6 +49,7 @@ export async function startModelHarness(
         ...options.testing,
       },
       logger: { info: (line) => void lines.push(line), warn: (line) => void lines.push(line) },
+      ...(options.modelObserver === undefined ? {} : { modelObserver: options.modelObserver }),
     });
     return {
       ...h,

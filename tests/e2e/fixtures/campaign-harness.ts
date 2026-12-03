@@ -201,6 +201,8 @@ export async function startHarness(
     real?: boolean;
     /** The evaluation command: told of every settled model call. */
     onModelCall?: NonNullable<NonNullable<Parameters<typeof startApi>[0]>["campaigns"]>["onModelCall"];
+    /** The evaluation command: the tells of the run under way and the host's events of each model Campaign. */
+    modelObserver?: NonNullable<NonNullable<Parameters<typeof startApi>[0]>["campaigns"]>["modelObserver"];
   } = {},
 ): Promise<Harness> {
   const target = await startTarget();
@@ -225,6 +227,7 @@ export async function startHarness(
       ...(options.model === undefined ? {} : { model: options.model }),
       ...(options.evaluation === undefined ? {} : { evaluation: options.evaluation }),
       ...(options.onModelCall === undefined ? {} : { onModelCall: options.onModelCall }),
+      ...(options.modelObserver === undefined ? {} : { modelObserver: options.modelObserver }),
       ...(options.sandboxWrapper === undefined ? {} : { sandboxWrapper: options.sandboxWrapper }),
     },
   });
