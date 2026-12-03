@@ -86,6 +86,8 @@ describe("entry points", () => {
       "BEACON_TOKEN_PATTERN",
       "BLOCK_RESPONSE_BODY",
       "BODY_STATES",
+      "BROKER_FAILURE_KINDS",
+      "BROKER_NOT_SENT_KINDS",
       "BUILD_LIMITS",
       "BeaconReportSchema",
       "BeaconTokenSchema",

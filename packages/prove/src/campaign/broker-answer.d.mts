@@ -8,7 +8,11 @@ export function classifyUsage(usage: unknown): {
   cache_read_input_tokens: unknown;
   cache_creation_1h_tokens: number;
   unpriced: string[];
+  geo: string | null;
 } | null;
+export const FAILURE_KINDS: readonly string[];
+export const NOT_SENT_KINDS: readonly string[];
+export function failureDetail(error: unknown): { kind: string; status: number | null };
 export function validateAnswer(
   content: unknown,
   limits: { tools: readonly string[]; inputBytesMax: number },

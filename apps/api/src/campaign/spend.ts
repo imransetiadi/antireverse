@@ -43,6 +43,34 @@ export interface SpendAlert {
 
 export type SpendAnomaly = NonNullable<SpendSettlement["anomaly"]>;
 
+/** The names the broker gave: short tokens only (the schema checked them; this is the same rule, again). */
+const reportedNames = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((name): name is string => typeof name === "string" && /^[a-z0-9_]{1,40}$/.test(name)).slice(0, 16)
+    : [];
+
+/** One settled model call, as the ledger saw it. */
+export interface SettledCall {
+  campaignId: string;
+  turn: number;
+  /** The provider's stop reason and the model that served; null for a call without an answer. */
+  stop: string | null;
+  served: string | null;
+  /** Why there was no answer; null when there was one. */
+  error: string | null;
+  /** Of a provider error: its class and HTTP status, as the broker named them (closed words; null otherwise). */
+  kind: string | null;
+  status: number | null;
+  /** The usage members the broker could not price (their names), and where the provider says it ran (a token). */
+  unpriced: string[];
+  geo: string | null;
+  state: SpendSettlement["state"];
+  anomaly: SpendSettlement["anomaly"];
+  tokens: SpendSettlement["tokens"];
+  reservedMicro: number;
+  chargedMicro: number;
+}
+
 /** The ledger of one Campaign, as model-host.ts uses it. */
 export interface CampaignSpend {
   /**
@@ -95,6 +123,11 @@ export function createSpendLedger(options: {
   alert?: ((alert: SpendAlert) => void) | undefined;
   /** Told of every anomaly: the model engine goes off. */
   onAnomaly?: ((kind: SpendAnomaly) => void) | undefined;
+  /**
+   * Told of every call as it is settled (step D: the evaluation command prints it): numbers and fixed words — the
+   * stop reason, the served model id, the tokens the provider reported, the charge. Never a model's text.
+   */
+  onCall?: ((call: SettledCall) => void) | undefined;
   /** Told when the broker's own ceiling — not this ledger — refused a call (D-182): the engine goes off. */
   onCeiling?: (() => void) | undefined;
 }): SpendLedger {
@@ -184,6 +217,26 @@ export function createSpendLedger(options: {
             } catch {
               // The Campaign still ends as an anomaly.
             }
+          }
+          try {
+            options.onCall?.({
+              campaignId,
+              turn,
+              stop: answer.ok ? answer.stop : null,
+              served: answer.ok ? answer.model : null,
+              error: answer.ok ? null : answer.error,
+              kind: answer.ok ? null : (answer.kind ?? null),
+              status: answer.ok ? null : (answer.status ?? null),
+              unpriced: answer.ok ? reportedNames(answer.usage?.unpriced) : [],
+              geo: answer.ok && typeof answer.usage?.geo === "string" ? answer.usage.geo.slice(0, 40) : null,
+              state: settlement.state,
+              anomaly: settlement.anomaly,
+              tokens: settlement.tokens,
+              reservedMicro: bound.micro_usd,
+              chargedMicro: settlement.chargedMicro,
+            });
+          } catch {
+            // Telling is not part of the ledger.
           }
           try {
             await db.tx({ organizationId }, (q) => settleSpend(q, { campaignId, turn, ...settlement, at: now() }));

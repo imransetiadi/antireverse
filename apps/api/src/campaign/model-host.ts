@@ -228,7 +228,9 @@ export interface ModelCampaignDeps {
   /** Aborted when the Campaign is stopped or has ended. */
   signal: AbortSignal;
   /** Tests only: a hostile child, another wrapper, shorter waits; and the engine child's process id. */
-  engine?: Partial<Pick<RunModelEngineOptions, "entry" | "wrapper" | "idleMs" | "deadlineMs" | "onChild">> | undefined;
+  engine?:
+    | Partial<Pick<RunModelEngineOptions, "entry" | "wrapper" | "idleMs" | "deadlineMs" | "onChild" | "onEnded">>
+    | undefined;
 }
 
 /**

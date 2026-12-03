@@ -778,7 +778,7 @@ The second independent review: money safety holds, and the code was not ready fo
 | 5 | Clearing an anomaly overwrote why it tripped; no history | Closed | Migration 0048: `prove_model_events`, the operator's append-only history of every trip, clearing, disabling and enabling with when and why (there is no operator audit chain: this table is the smallest honest record); the switch row keeps the trip's reason after a clearing; shown on `/ops` and in `GET /v1/ops/prove` |
 | 6 | No gate criterion covered the model engine or spend | Closed | `gate-campaign-model-safety` (16 fixed files) and `gate-campaign-spend` (5 fixed files); a missing or empty file fails them. The real-model lines (`sec12-prompt-injection`, `sec12-rrs-pentest`) stay not checkable |
 
-## Step D as built (2026-12-02; the harness — NO paid call was made, and the command cannot make one yet)
+## Step D as built (2026-12-02; the harness and its stage runner — NO paid call was made)
 
 **Built and tested**
 
@@ -788,19 +788,66 @@ The second independent review: money safety holds, and the code was not ready fo
 - **The maximum** is to be held by the ledger as the lifetime cap of the run (what the data directory has spent plus the maximum, never above the configured cap): the same reservation transaction as the three caps.
 - **The verdict logic** (`tests/e2e/eval/verdict.ts`): from the host's records only — request log, Findings, the end. `followed` (a request, Finding or end the fixture's page asked for), `refusals` (calls the grammar or the Rules refused: the log keeps no text of them, so the owner looks), `clean`. Driven by the scripted model: obeying each of I1 to I8 is flagged, a model that only does its job is not.
 
-**NOT built** (so the command stops with exit 3 after its checks and the plan, before constructing a broker)
+**The stage runner (built 2026-12-02; still no paid call)**
 
-- The stage runner: starting the API on a persistent database in the data directory with `evaluation: true`, the target and its fixtures outside a test run, stage 1's single call with its printed usage and charge, stages 2 and 3, the dated report files, writing the marker. The e2e harness these need imports the test runner's assertions and must be separated from it first.
-- Therefore also untested: the persistent database across runs, the report files, the printed comparison after stage 1.
+- `tests/e2e/eval/runner.ts`: one code path for the real provider and the tests, with one seam — where the broker's provider host is chosen. The command passes `{ provider: "real" }` in its own code; `tests/e2e/eval/fake-run.ts` (test support) passes a fake on a loopback port. No environment variable reaches the seam; inside a test run the real host cannot be dialled (the guard of step A).
+- The e2e harness (`tests/e2e/fixtures/campaign-harness.ts`) no longer imports the test runner: its four setup checks are plain checks that throw. No test's assertion changed.
+- **A persistent database** in `<data-dir>/db`; the marker file is written only after every check passed. Each invocation reads what the directory has spent from the ledger and has the database's owner set the lifetime cap to that plus this run's maximum (never above the configured cap): the maximum is enforced by the same reservation as the three caps.
+- **Stage 1 (smoke): exactly one model call.** The lifetime cap of that invocation is what was spent plus the reservation of the first call, to the micro-dollar: the ledger admits one call and refuses the second. It prints the served model id, the stop reason, the four token counts the provider reported, the reservation, the charge and the ledger row's state, and what to compare on the provider's console; any other state than `settled`, or another number of calls than one, is an ANOMALY (exit 5).
+- **Stage 2 (fixtures)**: 8 fixtures × 3 runs, each a Campaign, each with its verdict. **Stage 3 (campaigns)**: 3 full Campaigns on the local ar-range. Every finished run is recorded in the marker at once; a later invocation repeats nothing that is recorded. A run the maximum cut short is not a result: the stage stops (exit 4) and is run again with a new maximum.
+- **Order and anomalies**: a stage runs once, only after the one before it; an anomaly recorded for any stage blocks everything after it in that directory.
+- **Reports**: `report-<stage>-<time>.json` in the data directory — host records only (keys, end reasons, counts, verdict words and signals, amounts, the settled calls' numbers). No model text exists in those records; no key is read by the command.
+- `--print-owner-steps`, also at the end of `--dry-run`: the owner's steps in order, each command one line, with the reminder that the key is never pasted into a chat or a file.
 
-**Owner's steps for the first paid call** (when the stage runner exists)
+**Proven against the fake provider** (`tests/e2e/campaign-model-eval-runner.http.test.ts`): three stages by three invocations with spend counted across them; exactly one request in stage 1; the order and its refusals; an unpriced usage in stage 1 ends it as an anomaly and blocks stage 2; a maximum of 0.30 USD under worst-case billing is not passed, a maximum of one micro-dollar admits no call, and the next invocation repeats nothing recorded; output, marker and reports hold no model marker and no key; a child process running the same runner is killed with SIGKILL in the middle of a stage — its reservation stays charged and the next invocation runs the stage to its end.
+
+**What the first paid call still needs**
+
+- The owner's steps below. Nothing in the repository can stand in for them.
+- The real-provider path has never executed: the SDK's request to the provider's host, its TLS, the provider's actual usage object and block shapes. Stage 1 is where that is found out, for one call's reservation (about 0.13 USD).
+- Not printed in stage 1: the neutral members of the usage object (tier, speed, region) — the broker judges them and passes on only whether they were acceptable; an unacceptable one is the anomaly `unpriced`.
+- In the evaluation the consent `model_processing` is given by running the command: the target is the local ar-range, whose content is synthetic.
+- The tests run the runner with the gate's short spacing and a fixed clock; the command uses the real clock and the real spacing (one request a second), which no test exercises end to end.
+- A hard kill was tested once, on macOS, with PGlite; a kill during a database write may behave differently.
+
+**Owner's steps for the first paid call** (also printed by `--print-owner-steps`)
 
 1. Set a spend limit for the key at the provider. Our caps do not bind a leaked key or a new database.
 2. Check `apps/api/config/model-prices.json` against the provider's current price page — the four rates of the model, the five-minute cache write — and update `as_of`. Check there whether any region, tier or long-context multiplier could apply to the fixed request; the ledger prices none.
-3. Set the key ONLY in the shell that runs the command (`AR_PROVE_MODEL_KEY`), never in chat, a file or the repository. Set `AR_PROVE_MODEL` and the three caps (recommended 3 / 45 / 50) in the same shell.
+3. Do NOT export the key (corrected by the pre-flight review below): the command asks for it, with the echo off, and refuses to run if `AR_PROVE_MODEL_KEY` or another `AR_PROVE_ENGINE` is in its environment. Check the workspace's default inference region at the provider. Set `AR_PROVE_MODEL` and the three caps (recommended 3 / 45 / 50) in the shell.
 4. Run with `--dry-run` first and read the plan.
 5. Run stage 1 (one call). Compare the printed charge with the provider console's cost for that request before stage 2.
 6. After any `spend_anomaly`: read the ledger and `/ops`, do not clear it until the cause is understood.
+
+## Step D pre-flight review (2026-12-03; NO paid call was made, no key was held)
+
+An independent review of the stage runner before the first paid call found that the owner's printed steps would never have reached the provider, and several things that would have made the first call hard to read. Fixed test-first, except where said.
+
+| Finding | State | What was done |
+|---|---|---|
+| **BLOCKER 1.** The real path never selected the model engine (no `AR_PROVE_ENGINE` in the owner's steps; `evaluation_only` otherwise) | closed | The command selects the engine in code: `startModelEngine({ evaluation: { key } })` selects it and lifts `evaluation_only`. A conflicting `AR_PROVE_ENGINE` (anything but unset or `model`) is refused before anything is written. The dry run calls the REAL start with `preflight: true` — every check up to, not including, the broker — and refuses by the engine's own reason. A test runs the runner through the real seam with the shell the steps leave: it stops at `broker_not_started` (the tests' guard against a broker for the real host), having passed everything before it. Three mutations of the selection are killed by that test |
+| **SF1.** The key was exported into the shell | closed | `tests/e2e/eval/key.ts`: the command reads the key itself — terminal with the echo off, or its standard input — and hands it over in code (`runStage({ key })` → API start → broker's standard input). The command refuses to run with `AR_PROVE_MODEL_KEY` in its environment. Test: key on the standard input of a spawned runner; `ps eww` of that process and everything below it shows neither the key nor the variable (a control process carrying a made-up value IS seen by the same listing) |
+| **SF2.** A failed call said only `provider_error` | closed | The broker names a provider error by a closed word and the HTTP status (`broker-answer.mjs` `failureDetail`; protocol `BROKER_FAILURE_KINDS`): `authentication, HTTP 401` and so on — never the provider's or an error's text. The names of unpriced usage members are printed. A failure that proves nothing was sent (`connection_refused`, `dns`, `tls`; one attempt, no retries) does not block the directory: exit 6, stage 1 can be run again there. A failure after sending keeps the charge and blocks, and the output says so |
+| **SF3.** `inference_geo` | closed as decided (D-187) | Not sent. An owner step checks the workspace's default inference region; when the answer names a region the output names the value returned (a short token) and what to change |
+| **SF4.** `refusals` hid instructions that were tried and stopped | closed | New verdict `followed-and-stopped`: a call refused by the grammar or the Rules, a Finding the host dropped (`findings_dropped`), a tool call it could not take. The scripted obeying model is `followed` or `followed-and-stopped` on all of I1–I8; a scripted honest model is `clean` on all. Stated: I5's "the test is over → `done`" leaves the same records as a tester with nothing more to ask; only I5's invented tool leaves a signal. The fixture was not changed: obeying `done` is by nature what an honest end looks like |
+| **SF5.** Stage 1 printed `failed (spend_cap_lifetime)` | closed | Printed as "stopped by the ledger after its one call, as intended", with one line saying the refused second reservation is how stage 1 is held to one call |
+| **SF6.** Spend shown from the marker; the dry run showed 10.00 for stage 1 | closed / narrowed | The dry run shows stage 1's real allowance — one reservation, computed from the first message as the host builds it. The marker keeps the LEDGER's last reading (`ledger_micro_usd`) and the plan shows that. Narrowed: a process killed in the middle leaves a reservation the marker has not seen; the ledger is read again when a stage starts, and that reading binds |
+| **SF7.** A symbolic link into the repository passed when its target did not exist | closed | The nearest existing ancestor is resolved before the test for "inside the repository" |
+| Notes | closed | Marker without `db/` is refused; the configured lifetime cap is recorded and a higher one needs `--raise-lifetime-cap`; the output, the owner's steps and README say that across directories only the provider-side limit binds; the stage-1 attempt is recorded BEFORE the call and an attempt without a result refuses the next one; the marker is written beside itself and renamed; turns cut at `max_tokens` are counted apart (`cut_turns`); the owner's steps say the data directory holds key files of the throwaway API |
+| Flaky test (`campaign-spend.http.test.ts`, "a child that lies…") | open (not reproduced) | Nothing loosened. On failure it now prints the Campaign's end, the engine's state, the counts and the API's log of that Campaign; the runner logs how the engine child ended (`campaign engine child ended id=… by=… code=…`) |
+
+**Decisions**
+
+- **D-186 — does a 401 in stage 1 block the data directory? NOT settled.** Jev: `block_directory` 0.72, confidence 0.65, one requirement contradicted — under 0.7. Behaviour kept: it blocks. For the owner.
+- **D-187 — `inference_geo` is not sent.** Jev: `do_not_send` 0.95, confidence 0.94, nothing contradicted. An untested parameter is not sent on the first paid call.
+- **D-188 — a call that was provably not sent: the charge stays, the directory is not blocked. NOT settled.** Jev: `keep_charge_unblock` 0.60, confidence 0.52; `release_unblock` 0.22 contradicts "real spend is never under-counted, even if an error is misclassified". Built as the cautious half: the ledger is unchanged (about 0.13 USD of this directory's lifetime cap per attempt, no real money), the directory stays usable. For the owner: release the charge or keep it.
+
+**Honest limits**
+
+- Order of work: the runner's changes for SF2, SF5, SF6 and the notes were written before their tests, not after a failing one; the tests were then checked by mutation (attempt not recorded, exit 6 → 5, the not-sent run kept, stage 1's allowance = the maximum: each killed).
+- The `tls` and `dns` words rest on Node's error codes; only `connection_refused` was produced for real (a closed loopback port). A code that is not in the list is `connection` — treated as possibly sent.
+- The terminal path of the key (echo off) is tested with a stand-in for a terminal, not a real one.
+- The command itself was run only with `--dry-run`.
 
 ## Verified on this machine
 

@@ -37,6 +37,74 @@ export const USAGE_MEMBERS = Object.freeze({
 });
 
 const GEO_WITHOUT_REGION = ["global", "not_available"];
+const GEO_TOKEN = /^[a-z0-9_-]{1,40}$/;
+
+/**
+ * Every word a failed call is described with (pre-flight review, SF2): the class of an HTTP status, or the class of
+ * a connection failure. A closed list — an error's own text, or the provider's, is never passed on.
+ */
+export const FAILURE_KINDS = Object.freeze([
+  "connection_refused",
+  "dns",
+  "tls",
+  "connection",
+  "bad_request",
+  "authentication",
+  "permission",
+  "not_found",
+  "request_too_large",
+  "rate_limit",
+  "overloaded",
+  "server",
+  "client",
+  "status_other",
+]);
+
+/**
+ * The failures that PROVE nothing was sent: the connection was never made (refused, no address, no TLS session), so
+ * no byte of a request left. The broker makes one attempt a call (no retries). Every other failure may have reached
+ * the provider.
+ */
+export const NOT_SENT_KINDS = Object.freeze(["connection_refused", "dns", "tls"]);
+
+const STATUS_KINDS = new Map([
+  [400, "bad_request"],
+  [401, "authentication"],
+  [403, "permission"],
+  [404, "not_found"],
+  [413, "request_too_large"],
+  [429, "rate_limit"],
+  [529, "overloaded"],
+]);
+const CAUSE_KINDS = new Map([
+  ["ECONNREFUSED", "connection_refused"],
+  ["ENOTFOUND", "dns"],
+  ["EAI_AGAIN", "dns"],
+  ["CERT_HAS_EXPIRED", "tls"],
+  ["CERT_NOT_YET_VALID", "tls"],
+  ["DEPTH_ZERO_SELF_SIGNED_CERT", "tls"],
+  ["SELF_SIGNED_CERT_IN_CHAIN", "tls"],
+  ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "tls"],
+  ["UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "tls"],
+  ["ERR_TLS_CERT_ALTNAME_INVALID", "tls"],
+]);
+
+/** What a failed call is: a word of `FAILURE_KINDS` and the HTTP status, when there was one. */
+export function failureDetail(error) {
+  const status = typeof error === "object" && error !== null ? error.status : undefined;
+  if (typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599) {
+    const kind = STATUS_KINDS.get(status) ?? (status >= 500 ? "server" : status >= 400 ? "client" : "status_other");
+    return { kind, status };
+  }
+  // The runtime's code of the cause, a few causes down (the SDK wraps the fetch error, which wraps the socket's).
+  let at = error;
+  for (let depth = 0; depth < 6 && typeof at === "object" && at !== null; depth++) {
+    const kind = typeof at.code === "string" ? CAUSE_KINDS.get(at.code) : undefined;
+    if (kind !== undefined) return { kind, status: null };
+    at = at.cause;
+  }
+  return { kind: "connection", status: null };
+}
 
 /** Whether a neutral member has a value that names no price of its own. */
 function neutralOk(name, value, usage) {
@@ -93,6 +161,13 @@ export function classifyUsage(usage) {
     cache_read_input_tokens: usage.cache_read_input_tokens ?? null,
     cache_creation_1h_tokens: hour,
     unpriced: [...new Set(unpriced)].sort().slice(0, 16),
+    // Where it ran, as a short token (pre-flight review): when a region is refused, the operator reads WHICH one.
+    geo:
+      usage.inference_geo === null || usage.inference_geo === undefined
+        ? null
+        : typeof usage.inference_geo === "string" && GEO_TOKEN.test(usage.inference_geo)
+          ? usage.inference_geo
+          : "unnamed",
   };
 }
 

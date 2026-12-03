@@ -202,7 +202,7 @@ describe("step C review: the price file and the engine's start", () => {
       env: held,
       campaignsEnabled: true,
       sandbox: proven,
-      evaluation: true,
+      evaluation: { key: "test-key-not-a-key" },
       now: () => new Date(NOW),
     });
     expect(evaluation.state()).toMatchObject({ on: false, reason: "broker_not_started" });
@@ -218,14 +218,63 @@ describe("step C review: the price file and the engine's start", () => {
           env: { ...env(), ...over },
           campaignsEnabled: true,
           sandbox,
-          evaluation: true,
+          evaluation: { key: "test-key-not-a-key" },
           now: () => new Date(NOW),
         })
       ).state().reason;
     expect(await off({}, { denied: false, reason: "no_wrapper" })).toBe("network_denial_unproven");
     expect(await off({ AR_PROVE_SPEND_LIFETIME_USD_MAX: undefined })).toBe("spend_cap_unset");
     expect(await off({ AR_PROVE_MODEL: "claude-unknown" })).toBe("price_missing");
-    expect(await off({ AR_PROVE_MODEL_KEY: undefined })).toBe("key_missing");
+    // (The evaluation's key is the command's: its absence is tested with the pre-flight above.)
+  });
+
+  it("pre-flight review: the evaluation selects the engine itself, takes the key from the command — never from the environment — and its pre-flight is the real start up to the broker", async () => {
+    const env = () => ({
+      AR_PROVE_MODEL: MODEL,
+      AR_PROVE_SPEND_CAMPAIGN_USD_MAX: "3",
+      AR_PROVE_SPEND_MONTH_USD_MAX: "45",
+      AR_PROVE_SPEND_LIFETIME_USD_MAX: "50",
+    });
+    const proven = { denied: true, reason: null } as const;
+    const start = (over: Record<string, unknown> = {}, envOver: Record<string, string | undefined> = {}) =>
+      startModelEngine({
+        env: { ...env(), ...envOver },
+        campaignsEnabled: true,
+        sandbox: proven,
+        evaluation: { key: "test-key-not-a-key", preflight: true },
+        now: () => new Date(NOW),
+        ...over,
+      });
+    // No AR_PROVE_ENGINE in the environment: the evaluation selects the engine in code. The pre-flight passes
+    // every check of the real start and constructs no broker.
+    const ready = await start();
+    expect(ready.state()).toEqual({ selected: true, on: false, reason: null, model: MODEL });
+    expect(ready.broker()).toBeNull();
+    // The same start without the pre-flight goes on to the broker — which a test run refuses for the real host.
+    const real = await start({ evaluation: { key: "test-key-not-a-key" } });
+    expect(real.state()).toMatchObject({ on: false, reason: "broker_not_started" });
+    // Each precondition is the real one.
+    expect((await start({}, { AR_PROVE_SPEND_LIFETIME_USD_MAX: undefined })).state().reason).toBe("spend_cap_unset");
+    expect((await start({}, { AR_PROVE_MODEL: "claude-unknown" })).state().reason).toBe("price_missing");
+    expect((await start({ sandbox: { denied: false, reason: "no_wrapper" } })).state().reason).toBe(
+      "network_denial_unproven",
+    );
+    expect((await start({ evaluation: { key: "", preflight: true } })).state().reason).toBe("key_missing");
+    expect((await start({ tripped: true })).state().reason).toBe("spend_anomaly");
+    // A value of AR_PROVE_ENGINE that is not one still stops the start; a key in the environment is never the
+    // evaluation's key — it is deleted, and the key the command read is the one used.
+    await expect(start({}, { AR_PROVE_ENGINE: "bogus" })).rejects.toThrow(/AR_PROVE_ENGINE/);
+    const held: Record<string, string | undefined> = { ...env(), AR_PROVE_MODEL_KEY: "another-made-up-key" };
+    await startModelEngine({
+      env: held,
+      campaignsEnabled: true,
+      sandbox: proven,
+      evaluation: { key: "", preflight: true },
+      now: () => new Date(NOW),
+    }).then((engine) => {
+      expect(engine.state().reason).toBe("key_missing");
+    });
+    expect(held.AR_PROVE_MODEL_KEY).toBeUndefined();
   });
 
   it("M1: an anomaly that no operator cleared keeps the engine off after a restart", async () => {

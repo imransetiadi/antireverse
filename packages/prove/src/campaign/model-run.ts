@@ -33,6 +33,8 @@ export interface RunModelEngineOptions {
   idleMs?: number;
   /** Told the engine child's process id once it is started. */
   onChild?(pid: number | undefined): void;
+  /** Told how the engine child ended — fixed words and its exit code — for the host's log. */
+  onEnded?(end: { by: string; code: number | null }): void;
   /** Tests only: a hostile child in place of the relay, another wrapper or none. */
   entry?: EngineChildEntry;
   wrapper?: NetworkDenyWrapper | null;
@@ -112,6 +114,11 @@ export function runModelEngine(options: RunModelEngineOptions): Promise<void> {
     options.onChild?.(child.pid);
     signal?.addEventListener("abort", onAbort, { once: true });
     void child.ended.then((end) => {
+      try {
+        options.onEnded?.({ by: end.by, code: end.code });
+      } catch {
+        // Telling is not part of the run.
+      }
       if (end.by === "deadline")
         settle(() => reject(domError("The Campaign engine ran over its deadline.", "TimeoutError")));
       else if (end.by === "no_wrapper") fail("No network-denial wrapper: the model engine child was not started.");

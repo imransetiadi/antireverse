@@ -15,7 +15,7 @@
 // First: SIGUSR1 never opens this process's inspector.
 import "./no-inspector.mjs";
 import Anthropic from "@anthropic-ai/sdk";
-import { classifyUsage, validateAnswer } from "./broker-answer.mjs";
+import { classifyUsage, failureDetail, validateAnswer } from "./broker-answer.mjs";
 
 /** The one host the broker dials. A test may name a loopback address instead; nothing else is accepted. */
 const PROVIDER_BASE_URL = "https://api.anthropic.com";
@@ -275,7 +275,8 @@ async function call(message) {
         : error instanceof Anthropic.APIConnectionTimeoutError
           ? "timeout"
           : "provider_error";
-    send({ t: "result", ok: false, id, error: word });
+    // For a provider error: its class and HTTP status, from a closed list (never text).
+    send({ t: "result", ok: false, id, error: word, ...(word === "provider_error" ? failureDetail(error) : {}) });
   } finally {
     inFlight.delete(id);
   }

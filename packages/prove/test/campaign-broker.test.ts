@@ -180,8 +180,10 @@ describe("the broker's call", () => {
       await started.call({ campaign: "cmp_1", turn: 2, messages: MESSAGES }),
       await started.call({ campaign: "cmp_1", turn: 3, messages: MESSAGES }),
     ];
-    expect(results[0]).toEqual({ ok: false, error: "provider_error" });
-    expect(results[1]).toEqual({ ok: false, error: "provider_error" });
+    // Pre-flight review, SF2: the class of the failure and its HTTP status — fixed words, never the provider's text.
+    expect(results[0]).toEqual({ ok: false, error: "provider_error", kind: "authentication", status: 401 });
+    expect(results[1]).toEqual({ ok: false, error: "provider_error", kind: "server", status: 500 });
+    expect(JSON.stringify(results)).not.toContain("authentication_error");
     expect(results[2]?.ok).toBe(true);
     // maxRetries 0: a failed call is one request.
     expect(fake.requests).toHaveLength(3);
@@ -594,7 +596,8 @@ describe("review M-2: the broker follows no redirect", () => {
     for (const status of [301, 302, 307, 308]) {
       const fake = await provider(() => ({ redirect: `${decoy.url}/v1/messages`, status }));
       const result = await broker(key, fake).call({ campaign: "cmp_1", turn: 1, messages: MESSAGES });
-      expect(result).toEqual({ ok: false, error: "provider_error" });
+      // The request WAS sent: this is not one of the failures that prove nothing went out.
+      expect(result).toEqual({ ok: false, error: "provider_error", kind: "connection", status: null });
       expect(fake.requests).toHaveLength(1);
     }
     expect(decoy.requests).toEqual([]);
@@ -603,8 +606,17 @@ describe("review M-2: the broker follows no redirect", () => {
   it("a redirect to the same origin is an error too: the key is not sent a second time", async () => {
     const fake = await provider((_request, index) => (index === 0 ? { redirect: "/v1/elsewhere" } : done()));
     const result = await broker(testKey(), fake).call({ campaign: "cmp_1", turn: 1, messages: MESSAGES });
-    expect(result).toEqual({ ok: false, error: "provider_error" });
+    expect(result).toEqual({ ok: false, error: "provider_error", kind: "connection", status: null });
     expect(fake.requests).toHaveLength(1);
+  });
+
+  it("pre-flight review: a provider that cannot be reached is named as such — nothing was sent", async () => {
+    // A loopback port on which nothing listens: a fake is started for its address and closed again.
+    const gone = await startFakeProvider(done);
+    await gone.close();
+    const result = await broker(testKey(), gone).call({ campaign: "cmp_1", turn: 1, messages: MESSAGES });
+    expect(result).toEqual({ ok: false, error: "provider_error", kind: "connection_refused", status: null });
+    expect(gone.requests).toEqual([]);
   });
 });
 

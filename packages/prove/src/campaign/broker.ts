@@ -11,6 +11,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
+  type BrokerFailureKind,
   BrokerResultSchema,
   CAMPAIGN_MODEL_LIMITS,
   MODEL_ENGINE_VARIABLES,
@@ -91,6 +92,9 @@ export type BrokerAnswer =
         | "tripped"
         | "malformed_request"
         | "unavailable";
+      /** Of a `provider_error` the broker itself reported: its class and HTTP status (closed words, never text). */
+      kind?: BrokerFailureKind;
+      status?: number | null;
     };
 
 export interface Broker {
@@ -234,7 +238,14 @@ export function startBroker(options: StartBrokerOptions): Broker {
         tools: result.tools,
         tool: result.tool,
       });
-    } else resolve({ ok: false, error: result.error });
+    } else {
+      resolve({
+        ok: false,
+        error: result.error,
+        ...(result.kind === undefined ? {} : { kind: result.kind }),
+        ...(result.status === undefined ? {} : { status: result.status }),
+      });
+    }
   };
   child.stdout?.on("data", (chunk: Buffer) => {
     pending += chunk.toString("utf8");

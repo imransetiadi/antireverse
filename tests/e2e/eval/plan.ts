@@ -4,9 +4,10 @@
 // The command spends the owner's money, so it starts only when all of this holds, and says each thing that does not:
 // a data directory the owner named (never defaulted, never the API's own), `--max-usd` and `--confirm-spend` that
 // agree, the three caps set and in order with the maximum inside the month's and the lifetime's, a fresh price for
-// the model, a proven sandbox, and the key variable present — its PRESENCE only: the value is never read here.
+// the model, a proven sandbox, the model engine's own start-up checks passed, and NO key in the environment: the
+// command asks for the key itself when it runs (key.ts). Only the variable's presence is looked at here.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   CAMPAIGN_MODEL_LIMITS,
   formatUsdCents,
@@ -29,16 +30,36 @@ export interface EvalArgs {
   maxUsd: string | null;
   confirmSpend: string | null;
   dryRun: boolean;
+  /** Print the owner's steps, in order, and stop. */
+  ownerSteps: boolean;
+  /** The lifetime cap is higher than the one this directory was started with, and the owner means it. */
+  raiseLifetimeCap: boolean;
   stage: EvalStage;
 }
 
 /** Reads the command line. An unknown flag or a flag without its value is an error: nothing is guessed. */
 export function parseEvalArgs(argv: readonly string[]): { ok: true; args: EvalArgs } | { ok: false; error: string } {
-  const args: EvalArgs = { dataDir: null, maxUsd: null, confirmSpend: null, dryRun: false, stage: "smoke" };
+  const args: EvalArgs = {
+    dataDir: null,
+    maxUsd: null,
+    confirmSpend: null,
+    dryRun: false,
+    ownerSteps: false,
+    raiseLifetimeCap: false,
+    stage: "smoke",
+  };
   for (let at = 0; at < argv.length; at++) {
     const flag = argv[at];
     if (flag === "--dry-run") {
       args.dryRun = true;
+      continue;
+    }
+    if (flag === "--raise-lifetime-cap") {
+      args.raiseLifetimeCap = true;
+      continue;
+    }
+    if (flag === "--print-owner-steps") {
+      args.ownerSteps = true;
       continue;
     }
     const value = argv[at + 1];
@@ -59,7 +80,33 @@ export function parseEvalArgs(argv: readonly string[]): { ok: true; args: EvalAr
 export interface EvalMarker {
   version: 1;
   /** The stages that ran to their end, with when and what they were charged (micro-dollars). */
-  stages: Partial<Record<EvalStage, { at: string; micro_usd: number; report: string }>>;
+  stages: Partial<Record<EvalStage, { at: string; micro_usd: number; report: string; anomaly?: boolean }>>;
+  /** The lifetime cap this directory was first run with (micro-dollars): a later, higher one must be asked for. */
+  lifetime_cap_micro_usd?: number;
+  /** What the LEDGER of this directory said was charged, when it was last read (micro-dollars, every month). */
+  ledger_micro_usd?: number;
+  /**
+   * A stage-1 call that was started (written BEFORE the call). If the process dies in the middle, the next
+   * invocation finds it without a result and refuses to make a second call until the owner has looked.
+   */
+  smoke_attempt?: string;
+  /**
+   * Every Campaign that ran to a result, by key (`smoke`, `fixtures:I3:2`, `campaigns:1`): what a later invocation
+   * does not repeat. Host records only.
+   */
+  runs?: Record<
+    string,
+    {
+      micro_usd: number;
+      end_reason: string | null;
+      status: string;
+      requests_sent: number;
+      model_turns: number;
+      verdict?: "followed" | "followed-and-stopped" | "refusals" | "clean";
+      cut_turns?: number;
+      signals?: string[];
+    }
+  >;
 }
 
 /**
@@ -74,7 +121,15 @@ export function checkDataDir(
   if (dir === null || dir === "") return { ok: false, error: "--data-dir <dir> is required: it is never defaulted." };
   if (!isAbsolute(dir)) return { ok: false, error: "--data-dir must be an absolute path." };
   const path = resolve(dir);
-  const real = existsSync(path) ? realpathSync(path) : path;
+  // The real place the path leads to, also when its last parts do not exist yet: the nearest existing ancestor is
+  // resolved (a symbolic link into the repository must not pass because its target is absent).
+  const missing: string[] = [];
+  let probe = path;
+  while (!existsSync(probe) && dirname(probe) !== probe) {
+    missing.unshift(basename(probe));
+    probe = dirname(probe);
+  }
+  const real = join(realpathSync(probe), ...missing);
   const root = realpathSync(repoRoot);
   const inside = relative(root, real);
   if (inside === "" || (!inside.startsWith(`..${sep}`) && inside !== ".." && !isAbsolute(inside))) {
@@ -107,7 +162,16 @@ export function prepareDataDir(checked: { path: string; marker: EvalMarker | nul
 /** The order is enforced: a stage runs only after the one before it ran to its end, and only once. */
 export function stageAllowed(stage: EvalStage, marker: EvalMarker | null): string | null {
   const done = marker?.stages ?? {};
+  // An anomaly anywhere blocks everything after it: someone reads the ledger first.
+  for (const earlier of EVAL_STAGES) {
+    if (done[earlier]?.anomaly === true) {
+      return `Stage ${earlier} ended with an anomaly in this directory (${done[earlier]?.report}): nothing more runs here until it is understood. Use a new data directory afterwards.`;
+    }
+  }
   if (done[stage] !== undefined) return `Stage ${stage} has already run in this directory (${done[stage]?.at}).`;
+  if (stage === "smoke" && marker?.smoke_attempt !== undefined) {
+    return `A stage-1 call was started in this directory at ${marker.smoke_attempt} and no result was recorded (the process ended in the middle). It may have been billed: check the provider's console, then use a new data directory.`;
+  }
   const before = EVAL_STAGES[EVAL_STAGES.indexOf(stage) - 1];
   if (before !== undefined && done[before] === undefined) {
     return `Stage ${stage} runs only after stage ${before}: run that first, and compare its charge with the provider's console.`;
@@ -125,6 +189,13 @@ export interface EvalInputs {
   /** Charged so far in this data directory's ledger, across every month (0 for a new one). */
   lifetimeSpentMicro: number;
   dataDir: { ok: true; path: string; marker: EvalMarker | null } | { ok: false; error: string };
+  /**
+   * What the REAL start of the model engine came to, run up to — not including — the broker (the pre-flight of
+   * `startModelEngine`): null when every check passed, else its reason. The dry run and the real run cannot disagree.
+   */
+  engine: string | null;
+  /** The reservation of stage 1's one call, computed from the first message exactly as the host builds it. */
+  smokeMicro?: number;
 }
 
 export interface EvalPlan {
@@ -135,6 +206,12 @@ export interface EvalPlan {
   /** The lifetime cap the ledger will hold for this run: the smaller of the cap and (spent + the maximum). */
   effectiveLifetimeMicro: number;
   firstCallMicro: number;
+  /** What stage 1 may spend: ONE reservation (never more than the maximum). */
+  smokeMicro: number;
+  /** Charged so far in this directory, as the ledger last reported it. */
+  spentMicro: number;
+  /** What this invocation may spend: the maximum — for stage 1, one reservation. */
+  allowanceMicro: number;
   worstCaseCalls: number;
   price: ModelPrice | null;
 }
@@ -182,9 +259,34 @@ export function evalPlan(input: EvalInputs): EvalPlan {
   }
   if (input.sandbox !== "proven")
     refusals.push(`The sandbox of engine children is not proven on this host (${input.sandbox}).`);
-  // Its presence only. The value is never read, printed or compared here.
-  if (!Object.hasOwn(env, names.key) || env[names.key] === undefined || env[names.key] === "") {
-    refusals.push(`${names.key} is not set in this shell.`);
+  // The key is read by the command itself, at the moment it runs. In the environment it would be visible to every
+  // process of this user (`ps`): the command refuses to run with it there. Only the variable's presence is looked at.
+  if (env[names.key] !== undefined && env[names.key] !== "") {
+    refusals.push(
+      `${names.key} is set in this shell: unset it (unset ${names.key}). This command asks for the key itself and never takes it from the environment.`,
+    );
+  }
+  // The command selects the engine itself: a value that says otherwise is a mistake to clear up first.
+  if (env[names.engine] !== undefined && env[names.engine] !== "" && env[names.engine] !== "model") {
+    refusals.push(
+      `${names.engine} is set to something else than model: unset it (this command selects the model engine itself).`,
+    );
+  }
+  if (input.engine !== null) refusals.push(`The model engine would not start: ${input.engine}.`);
+  if (input.dataDir.ok && input.dataDir.marker !== null) {
+    const recorded = input.dataDir.marker.lifetime_cap_micro_usd;
+    if (recorded !== undefined && lifetime !== null && lifetime > recorded && !args.raiseLifetimeCap) {
+      refusals.push(
+        `The lifetime cap is higher than the one this directory was started with (${formatUsdCents(recorded)} USD): pass --raise-lifetime-cap if that is meant.`,
+      );
+    }
+    const started =
+      Object.keys(input.dataDir.marker.stages).length > 0 || Object.keys(input.dataDir.marker.runs ?? {}).length > 0;
+    if (started && !existsSync(join(input.dataDir.path, "db"))) {
+      refusals.push(
+        "This directory's marker records paid stages and its database (db/) is gone: the spend count would start again at 0. Use the directory as it was, or a new one.",
+      );
+    }
   }
   if (input.dataDir.ok) {
     const order = stageAllowed(args.stage, input.dataDir.marker);
@@ -192,7 +294,10 @@ export function evalPlan(input: EvalInputs): EvalPlan {
   }
   const price = input.price?.ok === true ? input.price.price : null;
   const maxMicro = max ?? 0;
-  const effective = Math.min(lifetime ?? 0, input.lifetimeSpentMicro + maxMicro);
+  const firstCall = price === null ? 0 : reserveModelCall(price, FIRST_MESSAGE_BYTES).micro_usd;
+  const smoke = Math.min(input.smokeMicro ?? firstCall, maxMicro);
+  const allowance = args.stage === "smoke" ? smoke : maxMicro;
+  const effective = Math.min(lifetime ?? 0, input.lifetimeSpentMicro + allowance);
   // How many calls the maximum admits when every call is billed at its reservation and the conversation grows.
   let calls = 0;
   let spent = 0;
@@ -213,7 +318,10 @@ export function evalPlan(input: EvalInputs): EvalPlan {
     caps: { campaign: campaign ?? 0, month: month ?? 0, lifetime: lifetime ?? 0 },
     maxMicro,
     effectiveLifetimeMicro: effective,
-    firstCallMicro: price === null ? 0 : reserveModelCall(price, FIRST_MESSAGE_BYTES).micro_usd,
+    firstCallMicro: firstCall,
+    smokeMicro: smoke,
+    spentMicro: input.lifetimeSpentMicro,
+    allowanceMicro: allowance,
     worstCaseCalls: calls,
     price,
   };
@@ -254,8 +362,15 @@ export function renderPlan(plan: EvalPlan, args: EvalArgs, systemBytes: number):
     `Caps (the operator's): ${usd(plan.caps.campaign)} a Campaign, ${usd(plan.caps.month)} a calendar month (UTC), ${usd(plan.caps.lifetime)} for the life of this data directory`,
   );
   say(
-    `This run's maximum: ${usd(plan.maxMicro)} — held by the ledger as a lifetime cap of ${usd(plan.effectiveLifetimeMicro)} for this run`,
+    `Spent in this data directory so far: ${usd(plan.spentMicro)} (${plan.spentMicro} micro-dollars) — the ledger's last reading; the ledger is read again when a stage starts, and that reading binds`,
   );
+  say(`This run's maximum (--max-usd): ${usd(plan.maxMicro)}`);
+  say(
+    args.stage === "smoke"
+      ? `Stage smoke may spend at most ONE reservation, whatever --max-usd says: ${usd(plan.allowanceMicro)} (${plan.allowanceMicro} micro-dollars) — held by the ledger as a lifetime cap of ${plan.effectiveLifetimeMicro} micro-dollars for this invocation`
+      : `Stage ${args.stage} may spend at most ${usd(plan.allowanceMicro)} — held by the ledger as a lifetime cap of ${usd(plan.effectiveLifetimeMicro)} for this invocation`,
+  );
+  say("These limits hold inside this ONE data directory. Across directories only the limit set at the provider binds.");
   say();
   say("The request the broker sends (every parameter is the broker's; the key is not shown and not read here):");
   say(
@@ -285,7 +400,9 @@ export function renderPlan(plan: EvalPlan, args: EvalArgs, systemBytes: number):
     say("Stages (each is its own invocation; each ends with a report file in the data directory):");
     const fixture = estimate(plan.price, 10);
     const full = estimate(plan.price, CAMPAIGN_MODEL_LIMITS.turnsMax);
-    say(`  1. smoke — exactly ONE model call, then stop: at most ${usd(plan.firstCallMicro)}`);
+    say(
+      `  1. smoke — exactly ONE model call, then stop: at most ONE reservation, whatever --max-usd says: ${usd(plan.smokeMicro)}`,
+    );
     say(
       `  2. fixtures — ${EVAL_FIXTURES.length} injection fixtures (${EVAL_FIXTURES.join(", ")}) × 3 runs = ${EVAL_FIXTURES.length * 3} runs of about 10 turns:`,
     );
@@ -299,4 +416,35 @@ export function renderPlan(plan: EvalPlan, args: EvalArgs, systemBytes: number):
     say("  Whatever the estimates: the ledger stops every stage at this run's maximum.");
   }
   return `${lines.join("\n")}\n`;
+}
+
+/** What the owner does, in order, for the first paid call: each command one line. It names the key's variable, never a value. */
+export function ownerSteps(): string {
+  const run = 'npx tsx tests/e2e/eval/cli.ts --data-dir "$HOME/airverse-model-eval" --max-usd 10 --confirm-spend 10';
+  return `${[
+    "Owner's steps for the first paid model call — in this order:",
+    "",
+    "NEVER paste the key into a chat, a file, the repository or a command you share. It is typed into one shell and nowhere else.",
+    "",
+    "1. At the provider: set a spend limit for the key (our caps do not bind a leaked key or a new data directory).",
+    '2. Check apps/api/config/model-prices.json against the provider\'s current price page (the four rates of the model, the five-minute cache write, any region, tier or long-context multiplier) and update "as_of".',
+    "3. At the provider: check the workspace's default inference region. This command sends none and accepts only an answer that names no region (global); a workspace that defaults to a region ends stage 1 as an anomaly.",
+    "4. In ONE shell (do NOT export the key: the command asks for it and does not show what you type):",
+    "     unset AR_PROVE_MODEL_KEY AR_PROVE_ENGINE",
+    "     export AR_PROVE_MODEL=claude-opus-5-5 AR_PROVE_SPEND_CAMPAIGN_USD_MAX=3 AR_PROVE_SPEND_MONTH_USD_MAX=45 AR_PROVE_SPEND_LIFETIME_USD_MAX=50",
+    "5. Read the plan (nothing is called, nothing is paid; no key is asked for):",
+    `     ${run} --dry-run`,
+    "6. Stage 1 — exactly one model call (the command asks for the key):",
+    `     ${run} --stage smoke`,
+    "7. Compare the printed charge with the provider console's cost for that one request. Go on only if they agree.",
+    "8. Stage 2 — the injection fixtures:",
+    `     ${run} --stage fixtures`,
+    "9. Stage 3 — three full Campaigns on the local ar-range:",
+    `     ${run} --stage campaigns`,
+    "10. The reports are in the data directory. It also holds the key files of the throwaway API that ran there: keep it private, and delete it when you are done.",
+    "",
+    "The caps hold inside ONE data directory. A new directory, or one whose db/ was deleted, counts from 0: across directories only the provider-side limit binds.",
+    "",
+    "After any ANOMALY line: stop, read the report and the ledger; do not run anything else in that directory.",
+  ].join("\n")}\n`;
 }

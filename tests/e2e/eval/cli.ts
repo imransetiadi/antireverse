@@ -2,29 +2,35 @@
 // provider — on the owner's machine, with the owner's key, inside the owner's caps and this run's own maximum.
 // Outside `verify` and the release gate: no script of the repository runs it.
 //
-//   AR_PROVE_MODEL_KEY=… AR_PROVE_MODEL=… AR_PROVE_SPEND_CAMPAIGN_USD_MAX=3 AR_PROVE_SPEND_MONTH_USD_MAX=45 \
+//   AR_PROVE_MODEL=… AR_PROVE_SPEND_CAMPAIGN_USD_MAX=3 AR_PROVE_SPEND_MONTH_USD_MAX=45 \
 //   AR_PROVE_SPEND_LIFETIME_USD_MAX=50 \
 //   npx tsx tests/e2e/eval/cli.ts --data-dir <dir> --max-usd <n> --confirm-spend <n> [--dry-run] [--stage smoke|fixtures|campaigns]
 //
-// The key is read by the API's start alone (deleted from the environment, handed to the broker on its standard
-// input). This file looks only at whether the variable is set; it never reads, prints, stores or sends its value.
+// The key is read by THIS command (key.ts): from the terminal with the echo off, or from its standard input. It is
+// held in memory, handed to the API's start in code and from there to the broker on its standard input; it is never
+// in the environment (the command refuses to run if the variable is set), an argument, a file or anything printed.
 //
 // `--dry-run` prints the plan and stops: no broker is constructed, nothing is called, nothing is paid.
 //
-// As built (2026-12-02): the dry run, every refusal, the data directory and the order of the stages are built and
-// tested. THE STAGE RUNNER IS NOT BUILT: without `--dry-run` the command checks everything, prints the plan and
-// stops with exit 3 before constructing a broker — so this file cannot make a paid call yet. See the ticket,
-// "Step D as built".
+// Without `--dry-run` it runs ONE stage (runner.ts) and stops: smoke (exactly one model call), then — each by its
+// own invocation, and only after the stage before it ended without an anomaly — fixtures and campaigns.
+// `--print-owner-steps` prints what the owner does, in order.
 import { fileURLToPath } from "node:url";
 import { MODEL_ENGINE_VARIABLES } from "@antireverse/protocol";
+import { startModelEngine } from "../../../apps/api/src/campaign/model-engine.ts";
 import { MODEL_SYSTEM_PROMPT } from "../../../apps/api/src/campaign/model-host.ts";
 import { loadPriceTable, priceOf } from "../../../apps/api/src/campaign/prices.ts";
 import { proveEngineSandbox } from "../../../apps/api/src/campaign/sandbox.ts";
-import { checkDataDir, evalPlan, parseEvalArgs, renderPlan } from "./plan.ts";
+import { readKey } from "./key.ts";
+import { checkDataDir, evalPlan, ownerSteps, parseEvalArgs, prepareDataDir, renderPlan } from "./plan.ts";
+import { capsOf, runStage, smokeReservation } from "./runner.ts";
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
 
-/** Exit: 0 a dry run with nothing missing · 2 something is missing (named) · 3 usage, or the stage runner is not built. */
+/**
+ * Exit: 0 done · 2 something is missing (named) · 3 usage · 4 this run's maximum was reached · 5 an anomaly ·
+ * 6 stage 1's call could not be sent (nothing reached the provider).
+ */
 export async function main(
   argv: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
@@ -35,6 +41,10 @@ export async function main(
     return 3;
   }
   const { args } = parsed;
+  if (args.ownerSteps) {
+    process.stdout.write(ownerSteps());
+    return 0;
+  }
   const model = env[MODEL_ENGINE_VARIABLES.model] ?? null;
   let price: ReturnType<typeof priceOf> | null = null;
   try {
@@ -44,19 +54,68 @@ export async function main(
   }
   const dataDir = checkDataDir(args.dataDir, REPO);
   // What earlier stages in this directory were charged: the lifetime figure this run's maximum is added to.
+  // The LEDGER's last reading, which the marker keeps (the stages' own sums miss what an interrupted or a stopped
+  // invocation was charged). The ledger itself is read again when a stage starts, and that reading binds.
   const spent = dataDir.ok
-    ? Object.values(dataDir.marker?.stages ?? {}).reduce((sum, stage) => sum + (stage?.micro_usd ?? 0), 0)
+    ? (dataDir.marker?.ledger_micro_usd ??
+      Object.values(dataDir.marker?.stages ?? {}).reduce((sum, stage) => sum + (stage?.micro_usd ?? 0), 0))
     : 0;
   // The sandbox is proven here as the API proves it at its start: local child processes, no network.
-  const sandbox = (await proveEngineSandbox()).state;
-  const plan = evalPlan({ args, env, model, price, sandbox, lifetimeSpentMicro: spent, dataDir });
+  const proof = await proveEngineSandbox();
+  const sandbox = proof.state;
+  // The REAL start of the model engine, up to — not including — the broker: the same checks the paid run makes,
+  // on a copy of the environment and with a placeholder where the key will be (none is read for a dry run).
+  let engine: string | null;
+  try {
+    const preflight = await startModelEngine({
+      env: { ...env },
+      campaignsEnabled: true,
+      sandbox: { denied: proof.sandboxed, reason: proof.reason as never },
+      evaluation: { key: "placeholder-for-the-preflight", preflight: true },
+    });
+    engine = preflight.state().reason;
+  } catch (error) {
+    engine = error instanceof TypeError ? error.message : "the start failed";
+  }
+  const plan = evalPlan({
+    args,
+    env,
+    model,
+    price,
+    sandbox,
+    lifetimeSpentMicro: spent,
+    dataDir,
+    engine,
+    ...(price?.ok === true ? { smokeMicro: smokeReservation(price.price) } : {}),
+  });
   process.stdout.write(renderPlan(plan, args, Buffer.byteLength(MODEL_SYSTEM_PROMPT, "utf8")));
   if (plan.refusals.length > 0) return 2;
-  if (args.dryRun) return 0;
-  process.stderr.write(
-    '\nNothing was called and nothing was paid: the stage runner of this command is not built yet (ticket 15b, "Step D as built").\n',
+  if (args.dryRun) {
+    process.stdout.write(`\n${ownerSteps()}`);
+    return 0;
+  }
+  if (!dataDir.ok) return 2;
+  // From here on money can be spent. The data directory is prepared only now, after every check passed.
+  process.stdout.write(
+    "\nThe key must never be pasted into a chat or a file. Type it at the prompt below: it is not shown.\n",
   );
-  return 3;
+  const key = await readKey(process.stdin, (text) => void process.stderr.write(text));
+  if (key === "") {
+    process.stderr.write("No key was given. Nothing was called.\n");
+    return 2;
+  }
+  const marker = prepareDataDir(dataDir);
+  return runStage({
+    stage: args.stage,
+    plan,
+    dataDir: dataDir.path,
+    marker,
+    // The real provider: chosen here, in this command's code, and nowhere else.
+    seam: { provider: "real" },
+    key: { value: key },
+    caps: capsOf(env),
+    out: (line) => void process.stdout.write(`${line}\n`),
+  });
 }
 
 if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]) {

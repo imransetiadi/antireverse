@@ -702,6 +702,27 @@ export type ModelHostMessage =
   | { t: "answer"; content: string }
   | { t: "result"; text: string; error: boolean };
 
+/** Every word the broker describes a provider error with (the list of broker-answer.mjs; a test compares the two). */
+export const BROKER_FAILURE_KINDS = [
+  "connection_refused",
+  "dns",
+  "tls",
+  "connection",
+  "bad_request",
+  "authentication",
+  "permission",
+  "not_found",
+  "request_too_large",
+  "rate_limit",
+  "overloaded",
+  "server",
+  "client",
+  "status_other",
+] as const;
+export type BrokerFailureKind = (typeof BROKER_FAILURE_KINDS)[number];
+/** The failures that prove nothing was sent: the connection was never made. */
+export const BROKER_NOT_SENT_KINDS: readonly BrokerFailureKind[] = ["connection_refused", "dns", "tls"];
+
 /** The usage a provider reported for one call, as the broker passes it on (judged in step C). */
 export const ModelUsageSchema = z.object({
   input_tokens: z.unknown(),
@@ -717,6 +738,12 @@ export const ModelUsageSchema = z.object({
   unpriced: z
     .array(z.string().regex(/^[a-z0-9_]{1,40}$/))
     .max(16)
+    .optional(),
+  /** Where it ran, as the provider named it — a short token (`unnamed` for anything else), for the operator to read. */
+  geo: z
+    .string()
+    .regex(/^[a-z0-9_-]{1,40}$/)
+    .nullable()
     .optional(),
 });
 
@@ -748,6 +775,9 @@ export const BrokerResultSchema = z.discriminatedUnion("ok", [
       "tripped",
       "malformed_request",
     ]),
+    /** Of a `provider_error`: its class (a closed list) and the HTTP status, when there was one. Never text. */
+    kind: z.enum(BROKER_FAILURE_KINDS).optional(),
+    status: z.int().min(100).max(599).nullable().optional(),
   }),
 ]);
 export type BrokerResult = z.infer<typeof BrokerResultSchema>;

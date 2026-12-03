@@ -38,7 +38,6 @@ import {
   type RangeOptions,
   type RangeRequestLog,
 } from "@antireverse/range";
-import { expect } from "vitest";
 
 const tls = (name: string) =>
   readFileSync(new URL(`../../../apps/api/test/fixtures/prove-tls/${name}`, import.meta.url), "utf8");
@@ -194,6 +193,14 @@ export async function startHarness(
     sandboxWrapper?: NetworkDenyWrapper | null;
     /** The API's logger. Default: silent. */
     logger?: { info(line: string): void; warn(line: string): void };
+    /** The evaluation command (step D): a persistent database in this directory (a subdirectory of the owner's). */
+    dataDir?: string;
+    /** The evaluation command only: the model engine against the real provider (`startApi`'s own option). */
+    evaluation?: { key: string };
+    /** The evaluation command: the real clock, and the gate's real spacing between requests. */
+    real?: boolean;
+    /** The evaluation command: told of every settled model call. */
+    onModelCall?: NonNullable<NonNullable<Parameters<typeof startApi>[0]>["campaigns"]>["onModelCall"];
   } = {},
 ): Promise<Harness> {
   const target = await startTarget();
@@ -203,16 +210,21 @@ export async function startHarness(
   const engine: Harness["engine"] = { run: null };
   const api = await startApi({
     logger: options.logger ?? silent,
-    now: () => new Date(clock.ms),
+    ...(options.real === true ? {} : { now: () => new Date(clock.ms) }),
+    ...(options.dataDir === undefined ? {} : { dataDir: options.dataDir }),
     prove: { resolver: dns.resolver },
     recheck: { setTimer: () => ({}), clearTimer: () => {} },
     ops: { token: OPS_TOKEN, webhook: null },
     campaigns: {
       ...(options.enabled === "environment" ? {} : { enabled: options.enabled ?? true }),
       // `production`: no test-only option at all, as the API runs outside tests.
-      ...(options.production === true ? {} : { testing: { ca: CA, port: target.port, allowLoopback: true, ...FAST } }),
+      ...(options.production === true
+        ? {}
+        : { testing: { ca: CA, port: target.port, allowLoopback: true, ...(options.real === true ? {} : FAST) } }),
       engine: (run) => (engine.run ?? runCampaignEngine)(run),
       ...(options.model === undefined ? {} : { model: options.model }),
+      ...(options.evaluation === undefined ? {} : { evaluation: options.evaluation }),
+      ...(options.onModelCall === undefined ? {} : { onModelCall: options.onModelCall }),
       ...(options.sandboxWrapper === undefined ? {} : { sandboxWrapper: options.sandboxWrapper }),
     },
   });
@@ -262,6 +274,16 @@ export interface Org {
  * A new Organization with the host as a Verified Target (proven through the stand-in DNS) and signed Rules of
  * Engagement that cover it at any time of the week. The test target then serves this Organization's ownership file.
  */
+/**
+ * A step of the harness itself that must hold (a status it needs before it can go on). A plain check, not a test
+ * runner's assertion: this module is imported by the tests AND by the evaluation command (slice 15b, step D), which
+ * runs outside any test runner. A failed step throws, which fails a test exactly as before.
+ */
+function must(actual: number, expected: number, detail = ""): void {
+  if (actual !== expected)
+    throw new Error(`The harness expected status ${expected} and got ${actual}. ${detail}`.trim());
+}
+
 export async function setupOrg(h: Harness, name: string, roe: RoeOptions = {}): Promise<Org> {
   const { api } = h;
   const created = CreateOrganizationResponseSchema.parse(
@@ -272,7 +294,7 @@ export async function setupOrg(h: Harness, name: string, roe: RoeOptions = {}): 
     await (await call(api, "/v1/targets", { method: "POST", key, body: { host: HOST } })).json(),
   );
   h.dns.txt.set(added.verification.dns_name, [[added.verification.dns_value]]);
-  expect((await call(api, `/v1/targets/${added.target.id}/verify`, { method: "POST", key })).status).toBe(200);
+  must((await call(api, `/v1/targets/${added.target.id}/verify`, { method: "POST", key })).status, 200);
   const org: Org = {
     id: created.organization.id,
     key,
@@ -308,7 +330,7 @@ export async function signRoe(h: Harness, org: Org, roe: RoeOptions = {}): Promi
       confirm: confirmationPhrase(intensity),
     },
   });
-  expect(signed.status).toBe(201);
+  must(signed.status, 201);
   return RulesOfEngagementResponseSchema.parse(await signed.json()).version.id;
 }
 
@@ -329,13 +351,13 @@ export async function createCampaign(
     key: org.key,
     body: { ...campaignBody(org, intensity), ...(h.modelConsent === true ? { model_processing: true } : {}) },
   });
-  expect(response.status, await response.clone().text()).toBe(202);
+  must(response.status, 202, await response.clone().text());
   return CampaignResponseSchema.parse(await response.json()).campaign;
 }
 
 export async function readCampaign(h: Harness, org: Org, id: string): Promise<Campaign> {
   const response = await call(h.api, `/v1/campaigns/${id}`, { key: org.key });
-  expect(response.status).toBe(200);
+  must(response.status, 200);
   return CampaignResponseSchema.parse(await response.json()).campaign;
 }
 

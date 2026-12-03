@@ -19,7 +19,7 @@ import {
   type EngineSandbox,
 } from "./campaign/runner.ts";
 import { proveEngineSandbox } from "./campaign/sandbox.ts";
-import type { SpendAlert } from "./campaign/spend.ts";
+import type { SettledCall, SpendAlert } from "./campaign/spend.ts";
 import { createSpendAlerter } from "./campaign/spend-alert.ts";
 import { DEFAULT_HOST } from "./config.ts";
 import { createPurgeJob, type PurgeJob, type PurgeOptions } from "./data/purge.ts";
@@ -177,7 +177,9 @@ export interface StartApiOptions {
      * Step D, the evaluation command only (tests/e2e/eval): the model engine against the real provider. No
      * environment variable and no request sets it.
      */
-    evaluation?: boolean;
+    evaluation?: { key: string };
+    /** Step D, the evaluation command: told of every settled model call (numbers and fixed words; no model text). */
+    onModelCall?: (call: SettledCall) => void;
   };
   /**
    * The synthetic probes (slice 18g). `enabled`: default true only when the environment variable `AR_PROBES` is `1`
@@ -431,6 +433,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     enabled: campaignsEnabled,
     model: modelEngine,
     spendAlert: announce,
+    onModelCall: options.campaigns?.onModelCall,
     sandbox,
     resolver: network.resolver,
     authorize,

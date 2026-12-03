@@ -722,9 +722,21 @@ if (networkDenyWrapper() !== null) {
         const org = await setupOrg(h, `Lie ${++n}`);
         h.model.script = () => ({ content: [toolUse("request", { method: "GET", seed: "/" })] });
         const campaign = await runCampaign(h, org);
-        expect(campaign, kind).toMatchObject({ status: "failed", end_reason: "tool_misuse" });
-        expect(h.target.probes(), kind).toEqual([]);
-        expect(h.provider.requests, kind).toHaveLength(1);
+        // Printed when an assertion below fails (this test failed once under load and passed on every rerun): how
+        // the Campaign ended, how the engine child ended, the engine's state, and the API's log of this Campaign.
+        const seen = [
+          `lie ${kind}`,
+          `campaign: status=${campaign.status} end_reason=${campaign.end_reason} turns=${campaign.model_turns} requests=${campaign.requests_sent}`,
+          `engine: ${JSON.stringify(h.api.modelEngine.state())}`,
+          `provider requests: ${h.provider.requests.length}; target probes: ${h.target.probes().length}`,
+          `log: ${h.lines.filter((line) => line.includes(campaign.id) || line.includes("model engine")).join(" | ")}`,
+        ].join("\n");
+        expect(campaign, seen).toMatchObject({ status: "failed", end_reason: "tool_misuse" });
+        expect(h.target.probes(), seen).toEqual([]);
+        expect(h.provider.requests, seen).toHaveLength(1);
+        // The child's own end reaches the log, whatever it was (it may be written a moment after the Campaign's).
+        const ended = new RegExp(`campaign engine child ended id=${campaign.id} by=[a-z_]+ code=(-|\\d+)`);
+        await until(() => h.lines.some((line) => ended.test(line)), `the engine child's end in the log\n${seen}`);
         await h.close();
       }
     }, 90_000);

@@ -55,6 +55,8 @@ export interface ModelEngineTesting {
   served?: readonly string[];
   /** A hostile child in place of the relay. */
   entry?: EngineChildEntry;
+  /** A made-up key handed over in code, as the evaluation command hands over the real one (not through the environment). */
+  key?: string;
   /** The two caps, as the variables would hold them (dollars). Default: the variables — 0 when unset. */
   spend?: { campaignUsdMax: string; monthUsdMax: string; lifetimeUsdMax?: string };
   /** Another price table than the repository's. */
@@ -146,17 +148,38 @@ export async function startModelEngine(input: {
    * command's own code (tests/e2e/eval); no environment variable and no request sets it, and it lifts none of the
    * other preconditions. Inside a test run the broker refuses to start for the provider's host.
    */
-  evaluation?: boolean | undefined;
+  evaluation?:
+    | {
+        /**
+         * The provider key, as the command read it (from the terminal or its standard input): held in memory, handed
+         * to the broker on its standard input. The environment's key variable is never the evaluation's key.
+         */
+        key: string;
+        /**
+         * The dry run: every check of the real start, up to — and not including — the construction of the broker.
+         * With every check passed the state is then off with NO reason.
+         */
+        preflight?: boolean;
+      }
+    | undefined;
   now?: (() => Date) | undefined;
 }): Promise<ModelEngine> {
   const { env, testing } = input;
   // First, whatever follows: this process keeps no key.
-  let key = scrubKey(env);
+  const fromEnvironment = scrubKey(env);
+  // The evaluation's key comes from the command, never from the environment (which is scrubbed all the same).
+  let key =
+    input.evaluation !== undefined
+      ? input.evaluation.key === ""
+        ? undefined
+        : input.evaluation.key
+      : (testing?.key ?? fromEnvironment);
   const chosen = env[MODEL_ENGINE_VARIABLES.engine];
   if (chosen !== undefined && chosen !== "" && chosen !== "stand-in" && chosen !== "model") {
     throw new TypeError(`${MODEL_ENGINE_VARIABLES.engine} must be stand-in or model.`);
   }
-  const selected = testing !== undefined || chosen === "model";
+  // The evaluation command selects the engine itself, in code: its owner sets no AR_PROVE_ENGINE.
+  const selected = testing !== undefined || chosen === "model" || input.evaluation !== undefined;
   if (!selected) return NO_MODEL_ENGINE;
 
   const model = testing?.model ?? env[MODEL_ENGINE_VARIABLES.model] ?? null;
@@ -187,14 +210,16 @@ export async function startModelEngine(input: {
   else if (input.tripped === true) reason = "spend_anomaly";
   else if (key === undefined) reason = "key_missing";
   // No environment turns the model engine on in this version: the evaluation harness of step D is the only place.
-  else if (testing === undefined && input.evaluation !== true) reason = "evaluation_only";
+  else if (testing === undefined && input.evaluation === undefined) reason = "evaluation_only";
   else {
     // The sandbox's self-test, run once at the start by the caller (or here, for a caller that did not).
     const denial =
       input.sandbox ??
       (await selfTestNetworkDenied(testing?.wrapper === undefined ? {} : { wrapper: testing.wrapper }));
     if (!denial.denied) reason = "network_denial_unproven";
-    else {
+    else if (input.evaluation?.preflight === true) {
+      // The dry run stops here: everything above is the real start; no broker is constructed.
+    } else {
       try {
         broker = startBroker({
           key,

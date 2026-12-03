@@ -59,7 +59,7 @@ import { createGate } from "./gate.ts";
 import { type ModelEngine, NO_MODEL_ENGINE } from "./model-engine.ts";
 import { createModelState, MODEL_GATE_PROFILE, modelJudge, runModelCampaign } from "./model-host.ts";
 import type { EngineChildrenState } from "./sandbox.ts";
-import { createSpendLedger, type SpendAlert } from "./spend.ts";
+import { createSpendLedger, type SettledCall, type SpendAlert } from "./spend.ts";
 
 // The Campaign queue and runner (slice 15a, D-105). Queued Campaigns are taken oldest first: one per Organization (the
 // database's index), one per host across Organizations and two in all. A Campaign stays queued until every start
@@ -130,6 +130,8 @@ export interface CampaignRunnerOptions {
    * tested; a stand-in child is then wrapped wherever the platform has a wrapper.
    */
   sandbox?: EngineSandbox | undefined;
+  /** Told of every model call as it is settled (step D, the evaluation command): numbers and fixed words only. */
+  onModelCall?: ((call: SettledCall) => void) | undefined;
   /** Told of each level of the month's spending cap, once (step C). Default: nothing is told. */
   spendAlert?: ((alert: SpendAlert) => void) | undefined;
   /** Queue entries read per page. Default 1,000; tests pass a small one. */
@@ -767,18 +769,23 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
                   price: spendConfig.price,
                   now,
                   alert: options.spendAlert,
+                  onCall: options.onModelCall,
                   onAnomaly: (kind) => tripModel(kind, "spend_anomaly", campaign.id),
                   onCeiling: () => tripModel("ceiling", "broker_ceiling", campaign.id),
                 }).forCampaign(organizationId, campaign.id),
           signal,
-          engine:
-            modelEngine.testing === undefined
-              ? undefined
+          engine: {
+            // How the engine child ended, for the log (fixed words and a number): what a failed run is read from.
+            onEnded: (end) =>
+              logger.info(`campaign engine child ended id=${campaign.id} by=${end.by} code=${end.code ?? "-"}`),
+            ...(modelEngine.testing === undefined
+              ? {}
               : {
                   ...(modelEngine.testing.wrapper === undefined ? {} : { wrapper: modelEngine.testing.wrapper }),
                   ...(modelEngine.testing.idleMs === undefined ? {} : { idleMs: modelEngine.testing.idleMs }),
                   ...(modelEngine.testing.entry === undefined ? {} : { entry: modelEngine.testing.entry }),
-                },
+                }),
+          },
         });
       } catch (error) {
         const name = (error as { name?: unknown } | null)?.name;
