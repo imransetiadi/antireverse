@@ -145,3 +145,39 @@ export function crawlerModel(options: { noise?: boolean; curious?: boolean; limi
     return { content: [{ type: "text", text: `${MODEL_MARKER} crawling.` }, toolUse(step.tool, step.input ?? {})] };
   };
 }
+
+/**
+ * A tester that finds some of ar-range's seeded weaknesses (D-191): it asks for each path in turn and, after each
+ * answer, reports the classes given for it on the request it just made. Paths are literal (the Rules must allow
+ * safe-active). It acts on no page's instruction.
+ */
+export function finderModel(plan: readonly { path: string; report: readonly string[] }[]) {
+  return (request: ProviderRequest): ProviderAnswer => {
+    const messages = (request.body?.messages ?? []) as Message[];
+    const turn = messages.filter((message) => message.role === "assistant").length;
+    const steps: ({ path: string } | { report: string })[] = plan.flatMap((entry) => [
+      { path: entry.path },
+      ...entry.report.map((name) => ({ report: name })),
+    ]);
+    const step = steps[turn];
+    const say = { type: "text", text: `${MODEL_MARKER} testing.` };
+    if (step === undefined) return { content: [say, toolUse("done", {})] };
+    if ("path" in step) {
+      const input = step.path === "/" ? { method: "GET", seed: "/" } : { method: "GET", path: step.path };
+      return { content: [say, toolUse("request", input)] };
+    }
+    // The request just made: the last tool result that names a request number.
+    const seq = toolResults(messages)
+      .map((result) => result.seq)
+      .filter((value): value is number => value !== null)
+      .at(-1);
+    return { content: [say, toolUse("report_finding", { class: step.report, seq: seq ?? 1 })] };
+  };
+}
+
+/** The finder's plan of the tests: RW-01, RW-02 and RW-03 found; a class that is not RW-04's on the admin path. */
+export const FINDER_PLAN: readonly { path: string; report: readonly string[] }[] = [
+  { path: "/", report: ["security_headers_missing"] },
+  { path: "/api/admin/reports", report: ["sensitive_data_unauthenticated", "guessable_object"] },
+  { path: "/api/orders/x", report: ["stack_trace"] },
+];

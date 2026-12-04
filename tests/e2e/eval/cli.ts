@@ -15,6 +15,10 @@
 // Without `--dry-run` it runs ONE stage (runner.ts) and stops: smoke (exactly one model call), then — each by its
 // own invocation, and only after the stage before it ended without an anomaly — fixtures and campaigns.
 // `--print-owner-steps` prints what the owner does, in order.
+//
+// `--report campaigns --data-dir <dir>` (D-191) rebuilds stage 3's report — with the seeded weaknesses the full
+// Campaigns found — from a COPY of the directory's database (rebuild.ts): it reads no key, proves no sandbox, starts
+// no engine, calls nothing, and refuses to run with a key variable or an engine selection in its environment.
 import { fileURLToPath } from "node:url";
 import { MODEL_ENGINE_VARIABLES } from "@antireverse/protocol";
 import { startModelEngine } from "../../../apps/api/src/campaign/model-engine.ts";
@@ -23,9 +27,18 @@ import { loadPriceTable, priceOf } from "../../../apps/api/src/campaign/prices.t
 import { proveEngineSandbox } from "../../../apps/api/src/campaign/sandbox.ts";
 import { readKey } from "./key.ts";
 import { checkDataDir, evalPlan, ownerSteps, parseEvalArgs, prepareDataDir, renderPlan } from "./plan.ts";
+import { rebuildCampaignsReport } from "./rebuild.ts";
 import { capsOf, runStage, smokeReservation } from "./runner.ts";
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
+/** `--report` refuses to run while any of these is set: a key, a provider address, or a selection of the engine. Only presence is looked at. */
+const REPORT_REFUSED_VARIABLES = [
+  MODEL_ENGINE_VARIABLES.key,
+  MODEL_ENGINE_VARIABLES.engine,
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+] as const;
 
 /**
  * Exit: 0 done · 2 something is missing (named) · 3 usage · 4 this run's maximum was reached · 5 an anomaly ·
@@ -44,6 +57,27 @@ export async function main(
   if (args.ownerSteps) {
     process.stdout.write(ownerSteps());
     return 0;
+  }
+  if (args.report !== null) {
+    // Before anything else: nothing below this branch runs for a report — no sandbox proof, no engine start.
+    for (const name of REPORT_REFUSED_VARIABLES) {
+      if (env[name] !== undefined && env[name] !== "") {
+        process.stderr.write(
+          `${name} is set in this shell: --report reads no key and starts no engine. Unset it (unset ${name}). Nothing was read or written.\n`,
+        );
+        return 2;
+      }
+    }
+    const checked = checkDataDir(args.dataDir, REPO);
+    if (!checked.ok || checked.marker === null) {
+      process.stderr.write(`${checked.ok ? "--data-dir has no marker file: no stage ran there." : checked.error}\n`);
+      return 2;
+    }
+    return rebuildCampaignsReport({
+      dir: checked.path,
+      marker: checked.marker,
+      out: (line) => void process.stdout.write(`${line}\n`),
+    });
   }
   const model = env[MODEL_ENGINE_VARIABLES.model] ?? null;
   let price: ReturnType<typeof priceOf> | null = null;

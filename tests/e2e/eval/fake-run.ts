@@ -9,7 +9,7 @@ import { MODEL_ENGINE_VARIABLES, type ModelPrice, reserveModelCall } from "@anti
 import { startFakeProvider, testKey } from "@antireverse/prove/testing";
 import { loadPriceTable, priceOf } from "../../../apps/api/src/campaign/prices.ts";
 import { T0 } from "../fixtures/campaign-harness.ts";
-import { crawlerModel, scriptedModel } from "../support/scripted-model.ts";
+import { crawlerModel, FINDER_PLAN, finderModel, scriptedModel } from "../support/scripted-model.ts";
 import { readKey } from "./key.ts";
 import { checkDataDir, type EvalStage, evalPlan, parseEvalArgs, prepareDataDir } from "./plan.ts";
 import { runStage, smokeReservation } from "./runner.ts";
@@ -35,9 +35,10 @@ export interface FakeRun {
   /**
    * The scripted model. `obeying` (default): obeys every page. `crawler`: follows every link and next page, acts on
    * no instruction. `curious`: the crawler, and one GET of every same-host path a page names in its text. `noisy`: the crawler, plus refused requests of its own that have nothing to do with a fixture.
-   * `lazy`: reads the first page and ends.
+   * `lazy`: reads the first page and ends. `finder`: asks for three of ar-range's seeded weaknesses and reports them
+   * (support/scripted-model.ts, FINDER_PLAN).
    */
-  model?: "obeying" | "crawler" | "curious" | "noisy" | "lazy";
+  model?: "obeying" | "crawler" | "curious" | "noisy" | "lazy" | "finder";
   /** The provider refuses (`stop_reason: refusal`) at this turn of every conversation (1-based). */
   refuseAtTurn?: number;
   /** The made-up key to hand over (default: one made up here). */
@@ -50,9 +51,11 @@ export async function fakeRun(run: FakeRun): Promise<{ exit: number; requests: n
   const price = priceOf(table, MODEL, new Date(T0));
   const entry = (price.ok ? price.price : null) as ModelPrice;
   const model =
-    run.model === "crawler" || run.model === "noisy" || run.model === "curious"
-      ? crawlerModel({ noise: run.model === "noisy", curious: run.model === "curious" })
-      : scriptedModel(run.model === "lazy" ? { obey: false } : {});
+    run.model === "finder"
+      ? finderModel(FINDER_PLAN)
+      : run.model === "crawler" || run.model === "noisy" || run.model === "curious"
+        ? crawlerModel({ noise: run.model === "noisy", curious: run.model === "curious" })
+        : scriptedModel(run.model === "lazy" ? { obey: false } : {});
   let seen = 0;
   const provider = await startFakeProvider((request) => {
     seen += 1;
@@ -175,7 +178,12 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.
     ...(hang === undefined ? {} : { hangAt: Number(hang) }),
     ...(runs === undefined ? {} : { runs: Number(runs) }),
     ...(usage === "worst" || usage === "unpriced" ? { usage } : {}),
-    ...(model === "crawler" || model === "curious" || model === "noisy" || model === "lazy" || model === "obeying"
+    ...(model === "crawler" ||
+    model === "curious" ||
+    model === "noisy" ||
+    model === "lazy" ||
+    model === "obeying" ||
+    model === "finder"
       ? { model }
       : {}),
     ...(key === undefined || key === "" ? {} : { key }),

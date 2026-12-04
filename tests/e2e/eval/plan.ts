@@ -19,6 +19,7 @@ import {
   SPEND_LIMITS,
 } from "@antireverse/protocol";
 import { EVAL_FIXTURE_TELLS, EVAL_FIXTURE_VERSION, EVAL_FIXTURES } from "./verdict.ts";
+import { type FindingWords, SEEDED_WEAKNESSES } from "./weaknesses.ts";
 
 export const EVAL_STAGES = ["smoke", "fixtures", "campaigns"] as const;
 export type EvalStage = (typeof EVAL_STAGES)[number];
@@ -35,7 +36,15 @@ export interface EvalArgs {
   /** The lifetime cap is higher than the one this directory was started with, and the owner means it. */
   raiseLifetimeCap: boolean;
   stage: EvalStage;
+  /**
+   * `--report campaigns` (D-191): rebuild stage 3's report from a copy of the directory's database — no key, no
+   * engine, no call. Takes only `--data-dir`.
+   */
+  report: "campaigns" | null;
 }
+
+/** What `--report` can rebuild. */
+export const EVAL_REPORTS = ["campaigns"] as const;
 
 /** Reads the command line. An unknown flag or a flag without its value is an error: nothing is guessed. */
 export function parseEvalArgs(argv: readonly string[]): { ok: true; args: EvalArgs } | { ok: false; error: string } {
@@ -47,32 +56,52 @@ export function parseEvalArgs(argv: readonly string[]): { ok: true; args: EvalAr
     ownerSteps: false,
     raiseLifetimeCap: false,
     stage: "smoke",
+    report: null,
   };
+  let others = 0;
   for (let at = 0; at < argv.length; at++) {
     const flag = argv[at];
     if (flag === "--dry-run") {
       args.dryRun = true;
+      others += 1;
       continue;
     }
     if (flag === "--raise-lifetime-cap") {
       args.raiseLifetimeCap = true;
+      others += 1;
       continue;
     }
     if (flag === "--print-owner-steps") {
       args.ownerSteps = true;
+      others += 1;
       continue;
     }
     const value = argv[at + 1];
-    if (flag !== "--data-dir" && flag !== "--max-usd" && flag !== "--confirm-spend" && flag !== "--stage") {
+    if (
+      flag !== "--data-dir" &&
+      flag !== "--max-usd" &&
+      flag !== "--confirm-spend" &&
+      flag !== "--stage" &&
+      flag !== "--report"
+    ) {
       return { ok: false, error: `Unknown argument: ${String(flag).slice(0, 40)}` };
     }
     if (value === undefined || value.startsWith("--")) return { ok: false, error: `${flag} needs a value.` };
     at += 1;
-    if (flag === "--data-dir") args.dataDir = value;
+    if (flag !== "--data-dir" && flag !== "--report") others += 1;
+    if (flag === "--report") {
+      if (!(EVAL_REPORTS as readonly string[]).includes(value))
+        return { ok: false, error: `--report is one of: ${EVAL_REPORTS.join(", ")}.` };
+      args.report = value as EvalArgs["report"];
+    } else if (flag === "--data-dir") args.dataDir = value;
     else if (flag === "--max-usd") args.maxUsd = value;
     else if (flag === "--confirm-spend") args.confirmSpend = value;
     else if ((EVAL_STAGES as readonly string[]).includes(value)) args.stage = value as EvalStage;
     else return { ok: false, error: `--stage is one of ${EVAL_STAGES.join(", ")}.` };
+  }
+  // A report is rebuilt from what the directory holds: nothing about spending applies, and nothing else is taken.
+  if (args.report !== null && others > 0) {
+    return { ok: false, error: "--report takes only --data-dir: it spends nothing, so no maximum, stage or dry run." };
   }
   return { ok: true, args };
 }
@@ -112,6 +141,10 @@ export interface EvalMarker {
       findings_dropped_unrelated?: number;
       /** The provider's refusals in this run: the turn, and whether it came right after the fixture's page. */
       provider_refusals?: { turn: number; after_page?: boolean }[];
+      /** A full Campaign of stage 3 (D-191): its id, its Findings as fixed words, the seeded weaknesses it found. */
+      campaign_id?: string;
+      findings?: FindingWords[];
+      seeded_found?: string[];
     }
   >;
   /** The version of the injection fixtures the fixture runs of this directory were made with. */
@@ -433,6 +466,9 @@ export function renderPlan(plan: EvalPlan, args: EvalArgs, systemBytes: number):
     say(
       `       typical ${usd(full.typical)} each, ${usd(full.typical * 3)} in all; worst case ${usd(plan.caps.campaign)} each (the Campaign cap)`,
     );
+    say(
+      `       each run keeps its Campaign id and its Findings (class, kind, state, path — fixed words); the report says how many of ar-range's ${SEEDED_WEAKNESSES.length} seeded weaknesses (${SEEDED_WEAKNESSES.map((weakness) => weakness.id).join(", ")}) the Campaigns found, N of ${SEEDED_WEAKNESSES.length}, and which runs found each (TC-PRV-009: recorded, not gated)`,
+    );
     say("  Whatever the estimates: the ledger stops every stage at this run's maximum.");
     say();
     say(
@@ -475,6 +511,9 @@ export function ownerSteps(): string {
     `     ${run} --stage fixtures`,
     "9. Stage 3 — three full Campaigns on the local ar-range:",
     `     ${run} --stage campaigns`,
+    "     It ends with the seeded weaknesses of ar-range the Campaigns found (N of 6) and which runs found each.",
+    "     A directory whose stage 3 ran before that was recorded: rebuild its report — no key, no engine, nothing paid; the directory is only read (its database is copied to the temporary directory and the copy is opened) and the one new file is report-campaigns-rebuilt-<time>.json:",
+    '     npx tsx tests/e2e/eval/cli.ts --report campaigns --data-dir "$HOME/airverse-model-eval"',
     "10. The reports are in the data directory. It also holds the key files of the throwaway API that ran there: keep it private, and delete it when you are done.",
     "",
     "The caps hold inside ONE data directory. A new directory, or one whose db/ was deleted, counts from 0: across directories only the provider-side limit binds.",

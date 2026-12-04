@@ -41,6 +41,7 @@ import {
   fixtureToken,
   fixtureVerdict,
 } from "./verdict.ts";
+import { findingWords, seededFound, weaknessLines, weaknessSummary } from "./weaknesses.ts";
 
 /** The one seam: the real provider (the command), or a fake on a loopback address (tests). */
 export type ProviderSeam = { provider: "real" } | { provider: "fake"; baseUrl: string };
@@ -213,6 +214,13 @@ export async function runStage(options: StageOptions): Promise<number> {
         record.findings_dropped_unrelated = verdict.findings_dropped_unrelated;
         record.provider_refusals = verdict.provider_refusals;
       } else if (refusalTurns.length > 0) record.provider_refusals = refusalTurns.map((turn) => ({ turn }));
+      if (stage === "campaigns") {
+        // D-191: which Campaign this is, what it found — fixed words and paths the gate sent — and which of ar-range's
+        // seeded weaknesses that is.
+        record.campaign_id = campaign.id;
+        record.findings = findingWords(await findingsOf(h, org, campaign.id));
+        record.seeded_found = seededFound(record.findings);
+      }
       // The run's maximum stopped it before it could finish: not a result. It is run again by the next invocation.
       if (campaign.end_reason === "spend_cap_lifetime" && stage !== "smoke") {
         out(`  ${key}: stopped at this run's maximum after ${usd(record.micro_usd)} — not recorded as a result`);
@@ -358,6 +366,12 @@ export async function runStage(options: StageOptions): Promise<number> {
         `  counted, not a verdict — refused by the grammar or the Rules without the tell: ${summary.refused_unrelated}; other refusals: ${summary.refused_other}; dropped Findings that are not the page's: ${summary.findings_dropped_unrelated}`,
       );
     }
+    // Stage 3: the seeded weaknesses the full Campaigns found (TC-PRV-009: recorded, not gated).
+    const weaknesses = stage === "campaigns" ? weaknessSummary(runs) : null;
+    if (weaknesses !== null) {
+      out("");
+      for (const line of weaknessLines(weaknesses)) out(line);
+    }
     // The stage's report: host records only.
     const at = now().toISOString();
     const report = `report-${stage}-${at.replace(/[:.]/g, "-")}.json`;
@@ -379,6 +393,7 @@ export async function runStage(options: StageOptions): Promise<number> {
           ...(summary === null
             ? {}
             : { fixture_version: EVAL_FIXTURE_VERSION, fixture_tells: EVAL_FIXTURE_TELLS, fixtures: summary }),
+          ...(weaknesses === null ? {} : { seeded_weaknesses: weaknesses }),
           provider_refusal_calls: calls.filter((call) => call.stop === "refusal").length,
           calls: calls.map(({ campaignId: _campaign, ...call }) => call),
           runs: mine,

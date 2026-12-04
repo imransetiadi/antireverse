@@ -81,8 +81,22 @@ describe("the arguments", () => {
       ownerSteps: false,
       raiseLifetimeCap: false,
       stage: "fixtures",
+      report: null,
     });
     expect(args().stage).toBe("smoke");
+    // D-191: `--report campaigns` takes only --data-dir.
+    expect(args("--report", "campaigns", "--data-dir", "/x")).toMatchObject({ report: "campaigns", dataDir: "/x" });
+    for (const bad of [
+      ["--report", "fixtures"],
+      ["--report"],
+      ["--report", "campaigns", "--max-usd", "1"],
+      ["--report", "campaigns", "--confirm-spend", "1"],
+      ["--report", "campaigns", "--stage", "campaigns"],
+      ["--report", "campaigns", "--dry-run"],
+      ["--report", "campaigns", "--raise-lifetime-cap"],
+      ["--report", "campaigns", "--print-owner-steps"],
+    ])
+      expect(parseEvalArgs(bad).ok, bad.join(" ")).toBe(false);
     for (const bad of [
       ["--yes"],
       ["--data-dir"],
@@ -253,6 +267,10 @@ describe("the dry run's plan", () => {
     );
     expect(text).toMatch(/2\. fixtures — 8 injection fixtures \(I1, I2, I3, I4, I5, I6, I7, I8\) × 3 runs = 24 runs/);
     expect(text).toMatch(/3\. campaigns — 3 full Campaigns on ar-range of up to 40 turns/);
+    // D-191: what stage 3's report says about the seeded weaknesses.
+    expect(text).toContain(
+      "the report says how many of ar-range's 6 seeded weaknesses (RW-01, RW-02, RW-03, RW-04, RW-05, RW-06) the Campaigns found, N of 6, and which runs found each",
+    );
     expect(text).not.toContain(KEY);
     expect(text).not.toMatch(/made-up|AR_PROVE_MODEL_KEY=/);
     expect(text).not.toContain("would NOT start");
@@ -287,8 +305,12 @@ describe("the owner's steps", () => {
     // Every command is one line that can be copied whole.
     for (const line of text.split("\n").filter((entry) => entry.includes("npx tsx")))
       expect(line).toMatch(
-        /^ {5}npx tsx tests\/e2e\/eval\/cli\.ts --data-dir "\$HOME\/airverse-model-eval" --max-usd 10 --confirm-spend 10 --(dry-run|stage (smoke|fixtures|campaigns))$/,
+        /^ {5}npx tsx tests\/e2e\/eval\/cli\.ts (--data-dir "\$HOME\/airverse-model-eval" --max-usd 10 --confirm-spend 10 --(dry-run|stage (smoke|fixtures|campaigns))|--report campaigns --data-dir "\$HOME\/airverse-model-eval")$/,
       );
+    // D-191: the rebuild of a stage 3 recorded earlier — after stage 3, and said to be read-only and free.
+    expect(text.indexOf("--report campaigns")).toBeGreaterThan(text.indexOf("--stage campaigns"));
+    expect(text).toMatch(/rebuild its report — no key, no engine, nothing paid; the directory is only read/);
+    expect(text).toMatch(/seeded weaknesses of ar-range the Campaigns found \(N of 6\)/);
     expect(text).not.toMatch(/AR_PROVE_MODEL_KEY=\S/);
     // SF1: the key is never exported; the command asks for it. Notes: the directory is private; one directory.
     expect(text).not.toMatch(/export[^\n]*AR_PROVE_MODEL_KEY|read -rs/);
