@@ -825,7 +825,7 @@ The step D line "the report states how many of the seeded weaknesses the full Ca
 **Decisions**
 
 - **D-191 — a stage 3 already paid for is reported from its database, not run again.** Jev: `report_from_db` 0.95 (taken by the caller). How the runs are identified (D-191b): Jev `org_name_then_match` 0.99, confidence 0.99, nothing contradicted (`order_only` and `org_name_latest` contradict "refuses rather than guesses").
-- **D-192 — the table: six checks with class sets, or without RW-01, or one class each? NOT settled (for the owner).** Jev: `six_rw_with_class_sets` 0.67, confidence 0.60 — under 0.7; nothing contradicted for it (`five_without_rw01` and `exact_class_only` contradict "matches the 15a catalog"). Built as six. The report lists each check on its own line, so "of 5" without RW-01 (headers are missing on every route, not only behind the option) can be read from it; the matching rule is one function to change.
+- **D-192 — the table: six checks with class sets, or without RW-01, or one class each? Settled by the owner (2026-12-04): six checks, RW-01 counted.** Jev: `six_rw_with_class_sets` 0.67, confidence 0.60 — under 0.7; nothing contradicted for it (`five_without_rw01` and `exact_class_only` contradict "matches the 15a catalog"). Built as six. The report lists each check on its own line, so "of 5" without RW-01 (headers are missing on every route, not only behind the option) can be read from it; the matching rule is one function to change.
 
 **Honest limits**
 
