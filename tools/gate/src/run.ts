@@ -1,8 +1,11 @@
 // Child processes for the checks (slice 18e): a timeout that kills the whole process group, then anything the run
 // left listening on its own ports (review L1: a grandchild that detached into a group of its own), and the output
 // captured (both streams, interleaved) for parsing, with a trimmed excerpt for the report. The gate key's path is
-// never passed to a child.
+// never passed to a child, nor (slice 15b step E, D-194) a model provider's variables: a gate run makes no model call.
 import { execFileSync, spawn } from "node:child_process";
+// The one list of a provider's variables, also removed from every test worker. Importing it removes them from this
+// process's own environment too, which is intended: the gate needs none of them.
+import { PROVIDER_VARIABLES } from "../../../vitest.provider-guard.ts";
 import { stripAnsi } from "./parsers.ts";
 
 export interface RunOptions {
@@ -31,8 +34,12 @@ export interface RunResult {
 const MAX_OUTPUT = 64 * 1024 * 1024;
 /** SIGTERM first; what is still there this much later gets SIGKILL. */
 const KILL_GRACE_MS = 10_000;
-/** Environment variables a check never needs and never gets. */
-const WITHHELD = ["AR_GATE_KEY_FILE"];
+/**
+ * Environment variables a check never needs and never gets, whether the gate's environment or the check's options
+ * carry them: the gate's signing key, and a model provider's key, base URL and the switches that select the model
+ * engine. A shell that starts the gate may hold a key for other tools; no check can spend with it.
+ */
+const WITHHELD: readonly string[] = ["AR_GATE_KEY_FILE", ...PROVIDER_VARIABLES];
 
 /** The process ids listening on a TCP port (lsof); none when lsof is missing. */
 function listeners(port: number): number[] {

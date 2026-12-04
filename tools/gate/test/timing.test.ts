@@ -22,6 +22,7 @@ interface Project {
     exclude?: string[];
     fileParallelism?: boolean;
     testTimeout?: number;
+    hookTimeout?: number;
     sequence?: { groupOrder?: number };
   };
 }
@@ -35,15 +36,30 @@ describe("the list of files that run late", () => {
     expect(new Set(TIMING_FILES.map((entry) => entry.file)).size).toBe(TIMING_FILES.length);
     for (const entry of TIMING_FILES) {
       expect(existsSync(join(REPO_ROOT, entry.file)), entry.file).toBe(true);
-      expect(readFileSync(join(REPO_ROOT, entry.file), "utf8"), entry.file).toMatch(
-        /performance\.now\(\)|Date\.now\(\)/,
-      );
+      if (entry.bound === "test-timeout") {
+        // D-196: the bound is the project's own test timeout over a test that starts processes — no clock in the file.
+        expect(entry.kind, entry.file).toBe("start-up");
+        expect(project(entry.project)?.testTimeout, entry.file).toBeGreaterThan(0);
+      } else {
+        expect(readFileSync(join(REPO_ROOT, entry.file), "utf8"), entry.file).toMatch(
+          /performance\.now\(\)|Date\.now\(\)/,
+        );
+      }
       expect(entry.why.length, entry.file).toBeGreaterThan(40);
       expect(["cpu", "ratio", "start-up"]).toContain(entry.kind);
-      expect(entry.file.startsWith(`${project(entry.project)?.root.replace(/^\.\//, "")}/test/`), entry.file).toBe(
-        true,
-      );
+      // Where the project's include finds it: test/ under the project's root, or — e2e — the root itself.
+      const root = `${project(entry.project)?.root.replace(/^\.\//, "")}/`;
+      expect(entry.file.startsWith(root), entry.file).toBe(true);
+      const inRoot = project(entry.project)?.include?.includes("*.test.ts") === true;
+      const rel = entry.file.slice(root.length);
+      expect(rel.startsWith("test/") || (inRoot && !rel.includes("/")), entry.file).toBe(true);
     }
+    // Only D-196's files without a clock rely on the test timeout; every other entry keeps a clock of its own.
+    expect(
+      TIMING_FILES.filter((entry) => entry.bound !== undefined)
+        .map((entry) => entry.file)
+        .sort(),
+    ).toEqual(["tests/e2e/campaign-model-injection.http.test.ts", "tests/e2e/campaign-spend.http.test.ts"]);
     // The two that failed, and the rest of what the measurement found.
     for (const file of [
       "packages/guard/test/integrity.test.ts",
@@ -59,6 +75,10 @@ describe("the list of files that run late", () => {
       "packages/prove/test/tamper.test.ts",
       "packages/prove/test/stand-in.test.ts",
       "apps/api/test/integrity-review.test.ts",
+      // D-196: the model engine's end-to-end files, which timed out at 20 s at a load average of 40 to 50.
+      "tests/e2e/campaign-model.http.test.ts",
+      "tests/e2e/campaign-model-injection.http.test.ts",
+      "tests/e2e/campaign-spend.http.test.ts",
     ]) {
       expect(
         TIMING_FILES.map((entry) => entry.file),
@@ -81,6 +101,7 @@ describe("the root configuration", () => {
       expect(late?.root, name).toBe(ordinary?.root);
       expect(late?.environment, name).toBe(ordinary?.environment);
       expect(late?.testTimeout, name).toBe(ordinary?.testTimeout);
+      expect(late?.hookTimeout, name).toBe(ordinary?.hookTimeout);
       expect(late?.exclude, name).toBeUndefined();
     }
     // A project without late files has no late twin and no exclusion.
@@ -122,6 +143,21 @@ describe("the gate's matrices", () => {
       }
     }
     for (const name of Object.keys(PROJECT_DIRS)) expect(project(name), name).toBeDefined();
+    // D-196: the model engine's end-to-end files run in e2e-timing for both checks that name them.
+    for (const id of ["campaign-model-safety", "campaign-spend"]) {
+      const selected = selectMatrixFiles(MATRICES.find((m) => m.id === id) as (typeof MATRICES)[number], REPO_ROOT);
+      const projectOf = new Map(selected.map((entry) => [entry.file, entry.project]));
+      if (id === "campaign-model-safety") {
+        expect(projectOf.get("tests/e2e/campaign-model.http.test.ts"), id).toBe("e2e-timing");
+        expect(projectOf.get("tests/e2e/campaign-model-injection.http.test.ts"), id).toBe("e2e-timing");
+        expect(projectOf.get("tests/e2e/campaign-model-findings.http.test.ts"), id).toBe("e2e");
+      } else expect(projectOf.get("tests/e2e/campaign-spend.http.test.ts"), id).toBe("e2e-timing");
+    }
+    expect(project("e2e-timing")?.include).toEqual([
+      "campaign-model-injection.http.test.ts",
+      "campaign-model.http.test.ts",
+      "campaign-spend.http.test.ts",
+    ]);
   });
 });
 

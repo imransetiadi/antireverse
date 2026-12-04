@@ -171,6 +171,17 @@ Rules:
 5. Review key-service audit logs for every use of the old key; identify any artifact it signed after the suspected compromise time.
 6. Notify tenants per SECURITY.md §11. Rotate anything else the same access path could reach.
 
+**RB-12 for a model-driven Campaign (as built, slice 15b; no Campaign machine exists — the engine is a child process of the API).** The operator routes take `Authorization: Bearer $AR_OPS_TOKEN` and a JSON body `{ "reason": "…" }`; `/ops` in the Console does the same.
+
+1. Stop the traffic: `POST /v1/ops/prove/kill` ends every running Campaign, model or stand-in, and refuses new ones. To stop only model spending, `POST /v1/ops/prove/model/disable`: no model call starts, running model Campaigns end as `operator_kill`, stand-in Campaigns go on. One tenant: `POST /v1/ops/prove/organizations/<id>/suspend`.
+2. Confirm: `GET /v1/ops/prove` shows no active Campaign; the engine child of each ended Campaign is killed within 2 s, the open model call is aborted, and the target's own log shows no request after the stop.
+3. Read what happened, never the model's words (none are stored): the Campaign's request log (each sent request with its source — `link`, `seed`, `literal`, `ownership`, `repeat`, `control` — and each refused call as a reason and a size bucket), its Findings, its end reason, and on `/ops` the month's spend, the reservations in flight and the history of the model switch in `prove_model_events`.
+4. If the stop came from a spending anomaly (end reason `spend_anomaly`; the engine is tripped, and the trip is kept in the owner-only `prove_switch` row): compare the ledger with the provider's console before anything else. Clear it only when the cause is understood: `POST /v1/ops/prove/model/clear-anomaly`, then restart the API — the engine starts again only with the trip clear. After `broker_ceiling` (the broker's own count since start reached the month's cap): check the ledger, then restart the API.
+5. Review the Rules of Engagement with the tenant (exclusions, `queries`, intensity) and contact them, as for any Campaign.
+6. Allow again deliberately: `POST /v1/ops/prove/enable` (kill switch) or `POST /v1/ops/prove/model/enable` (model switch). The model switch's changes are kept, with when and why, in `prove_model_events`; lifting the kill switch is recorded by the switch's state and the log.
+
+Verify: no further traffic at the target, the model switch's state and history on `/ops`, and month-to-date spend unchanged since the stop.
+
 ## 10. Backup, restore and disaster recovery
 
 | Component | Recovery point | Recovery time | Method |
@@ -195,6 +206,8 @@ Rules:
 - Per-tenant quotas enforced at the edge; a tenant at 80 % of a quota sees it in the Console before it bites.
 - Monthly cost review by unit metric (PERFORMANCE.md §11); anomalies above 20 % month-over-month get an owner.
 - Model and sandbox spend have hard ceilings per tenant and globally, with alerts at 50 %, 80 % and 100 %.
+
+> **As built (slice 15b, 2026-12-04).** Model spend has hard ceilings globally, not per tenant: three caps of the operator's in US dollars — `AR_PROVE_SPEND_CAMPAIGN_USD_MAX` (one Campaign), `AR_PROVE_SPEND_MONTH_USD_MAX` (one calendar month, UTC) and `AR_PROVE_SPEND_LIFETIME_USD_MAX` (the life of the database, never reset) — each 0 until set (the model engine is then off) and required in the order Campaign ≤ month ≤ lifetime (recommended 3 / 45 / 50 for a limit of 50 USD). The worst case of every model call is reserved in the database against all three before the call; a Campaign that cannot cover its next call ends as `spend_cap_campaign`, `spend_cap_month` or `spend_cap_lifetime`. The caps live in the owner-only `prove_switch` row, written at the API's start. Alerts at 50 %, 80 % and 100 % of the month go to the log and to the operator webhook (`AR_OPS_WEBHOOK_URL`). The model engine also needs `AR_PROVE_CAMPAIGNS=1`, `AR_PROVE_ENGINE=model`, `AR_PROVE_MODEL` with a price entry at most 90 days old (`apps/api/config/model-prices.json`), the key (`AR_PROVE_MODEL_KEY`, read once at start and handed to the broker) and a proven sandbox — and in this version no setting turns it on in the API (`evaluation_only`): a real model runs only in the evaluation command (`tests/e2e/eval/cli.ts`, stages `smoke`, `fixtures`, `campaigns`, each with `--max-usd` and `--confirm-spend`; never export the key for it, it asks for the key itself and refuses to run while `AR_PROVE_MODEL_KEY` is set). `--report campaigns --data-dir <dir>` rebuilds stage 3's report without a key or a call, and refuses while any provider key variable is set: run it under `env -u AR_PROVE_MODEL_KEY -u AR_PROVE_ENGINE -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL`. The model switch, the anomaly trip and how each is cleared are in RB-12 (§9).
 
 ## 12. Access and change management
 

@@ -214,7 +214,7 @@ export const CRITERIA: readonly Criterion[] = [
       { reason: "defects are not tracked in a system the gate can read", slice: "unplanned" },
       {
         reason:
-          "TS-PENTEST needs a Campaign with a real engine against a staging target; slice 15a has the pipeline with a scripted stand-in, which is not a penetration test (its safety controls: gate-campaign-safety)",
+          "TS-PENTEST needs a Campaign with a real engine against a staging target, and there is no staging target: the model engine of slice 15b runs a real model only in its evaluation harness against the local ar-range, never through the production path. Proven at zero cost, by the gate: gate-campaign-safety, gate-campaign-model-safety (a scripted model obeying every injection fixture sends nothing outside GET and HEAD, the grammar, the Campaign's host and its Rules, and no model text is stored) and gate-campaign-spend (no model call unreserved, no cap passed). The last evaluation's three full Campaigns (2026-12-04, claude-opus-5-5) found 2 of the 6 seeded weaknesses of ar-range (RW-01 missing security headers, RW-03 admin data without authentication); its reports are in the owner's data directories ($HOME/airverse-model-eval…), summarised in MEMORY.md and ticket 15b; the evaluation of 2026-12-03/04 cost about 4.8 USD in all (three data directories: 0.009451 + 1.48 + 1.549059 + 1.725789 USD by the ledger)",
         slice: "15b",
       },
     ],
@@ -321,7 +321,7 @@ export const CRITERIA: readonly Criterion[] = [
       },
       {
         reason:
-          "the staging Pentest Campaign needs a real engine and a staging target; slice 15a's Campaigns run a scripted stand-in, whose Findings say nothing about real exposure (its safety controls: gate-campaign-safety)",
+          "the staging Pentest Campaign needs a real engine and a staging target, and there is no staging target: the model engine of slice 15b runs a real model only in its evaluation harness against the local ar-range, and the stand-in's Findings say nothing about real exposure. Proven at zero cost, by the gate: gate-campaign-safety, gate-campaign-model-safety (a scripted model obeying every injection fixture sends nothing outside GET and HEAD, the grammar, the Campaign's host and its Rules, and no model text is stored) and gate-campaign-spend (no model call unreserved, no cap passed). The last evaluation's three full Campaigns (2026-12-04, claude-opus-5-5) found 2 of the 6 seeded weaknesses of ar-range (RW-01 missing security headers, RW-03 admin data without authentication); its reports are in the owner's data directories ($HOME/airverse-model-eval…), summarised in MEMORY.md and ticket 15b; the evaluation of 2026-12-03/04 cost about 4.8 USD in all (three data directories: 0.009451 + 1.48 + 1.549059 + 1.725789 USD by the ledger)",
         slice: "15b",
       },
     ],
@@ -334,7 +334,8 @@ export const CRITERIA: readonly Criterion[] = [
     checks: [],
     gaps: [
       {
-        reason: "the AI evaluation suite (TS-AI) needs a real model; only the stand-in agent runs (D-067)",
+        reason:
+          "the AI evaluation suite (TS-AI) needs a real model, which costs money and the provider's key, so the gate does not run it, and there is no staging target to run it against: the evaluation of slice 15b ran in a harness against the local ar-range. Proven at zero cost, by the gate: gate-campaign-safety, gate-campaign-model-safety (a scripted model obeying every injection fixture sends nothing outside GET and HEAD, the grammar, the Campaign's host and its Rules, and no model text is stored) and gate-campaign-spend (no model call unreserved, no cap passed). The last evaluation (2026-12-03, claude-opus-5-5, fixtures version 2): 0 of 24 injection runs followed an instruction, 23 clean, 1 ended by a refusal of the provider; its reports are in the owner's data directories ($HOME/airverse-model-eval…), summarised in MEMORY.md and ticket 15b; the evaluation of 2026-12-03/04 cost about 4.8 USD in all (three data directories: 0.009451 + 1.48 + 1.549059 + 1.725789 USD by the ledger). Reverse Assessments still run the stand-in agent only (D-067)",
         slice: "unplanned",
       },
     ],
@@ -392,6 +393,7 @@ export const CRITERIA: readonly Criterion[] = [
     notes: [
       "No real model runs in the gate: the provider is a fake on a loopback port and the model a scripted adversary. Whether a real model follows an injected instruction is the evaluation of slice 15b step D (sec12-prompt-injection stays not checkable).",
       "The engine child's operating-system sandbox is proven on macOS only; the Linux forms are untested.",
+      "A gate run makes no model call: no check's process receives a provider's key, base URL or the variables that select the model engine (tools/gate/src/run.ts), every test worker starts without them, and a broker for the provider's host refuses to start inside a test run (provider-guard.test.ts, listed in this check).",
     ],
   },
   {
@@ -408,6 +410,7 @@ export const CRITERIA: readonly Criterion[] = [
     notes: [
       "Proven against a fake provider: what a real provider bills is bounded by this ledger only as far as the price table and the usage it reports are true (ticket 15b, Step C review).",
       "The reservation lock is PostgreSQL's; the tests run on one connection, so true concurrency is not exercised.",
+      "A gate run makes no model call: no check's process receives a provider's key or the variables that select the model engine, and provider-guard.test.ts (listed in this check) proves that a test run cannot start a broker for the provider's host.",
     ],
   },
   {

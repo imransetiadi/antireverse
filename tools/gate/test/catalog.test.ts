@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { CHECKS, CRITERIA, SOURCES, validateCatalog } from "../src/catalog.ts";
 import { checklist, section } from "../src/docs.ts";
-import { MATRICES } from "../src/matrix.ts";
+import { fixedFileProblems, MATRICES, selectMatrixFiles } from "../src/matrix.ts";
 import { REPO_ROOT } from "../src/paths.ts";
 
 const read = (doc: string) => readFileSync(`${REPO_ROOT}/${doc}`, "utf8");
@@ -182,6 +182,85 @@ describe("the catalog", () => {
     }
     // The real-model lines stay open: these two prove controls, not a penetration test or an evaluation.
     expect(CRITERIA.find((c) => c.id === "sec12-prompt-injection")?.checks).toEqual([]);
+  });
+
+  // Slice 15b step E: the audit of the two lists against the test files steps A to C added or changed. The
+  // evaluation command's own tests (step D tooling) are not listed: they run in `verify` (D-193).
+  it("slice 15b step E: the two criteria list every suite of steps A to C, each found in a scanned project with tests", () => {
+    const spec = (id: string) => MATRICES.find((m) => m.id === id);
+    const model = spec("campaign-model-safety");
+    const spend = spec("campaign-spend");
+    expect(model?.files).toEqual(
+      expect.arrayContaining([
+        // Step A: the protocol, the queries field of the Rules (O-2, migration 0044), the engine child and the
+        // stand-in moved into it (the inspector guard, the wrapper), the sandbox's three states, the fixtures.
+        "packages/protocol/test/campaign-model.test.ts",
+        "packages/protocol/test/prove-queries.test.ts",
+        "apps/api/test/prove-queries.test.ts",
+        "packages/prove/test/campaign-child.test.ts",
+        "packages/prove/test/campaign-review3-engine.test.ts",
+        "apps/api/test/campaign-sandbox.test.ts",
+        "apps/api/test/campaign-model-links.test.ts",
+        "apps/range/test/injections.test.ts",
+        // Step B: classes, verifiers, migrations 0045 and 0046.
+        "packages/protocol/test/campaign-model-findings.test.ts",
+        "apps/api/test/campaign-model-findings.test.ts",
+        "apps/api/test/campaign-model-db.test.ts",
+      ]),
+    );
+    // Step C: migrations 0047 and 0048 are campaign-spend-db's. No model call: the guard is in both lists.
+    expect(spend?.files).toEqual(
+      expect.arrayContaining(["apps/api/test/campaign-spend-db.test.ts", "packages/prove/test/provider-guard.test.ts"]),
+    );
+    expect(model?.files).toContain("packages/prove/test/provider-guard.test.ts");
+    for (const matrix of [model, spend]) {
+      if (matrix === undefined) throw new Error("missing matrix");
+      expect(new Set(matrix.files).size, matrix.id).toBe(matrix.files?.length);
+      expect(fixedFileProblems(matrix, selectMatrixFiles(matrix, ROOT)), matrix.id).toEqual([]);
+      // Not the evaluation's tests (D-193).
+      expect(
+        matrix.files?.some((f) => /campaign-model-eval/.test(f)),
+        matrix.id,
+      ).toBe(false);
+    }
+    // The gate's notes say that a gate run makes no model call, and why.
+    for (const id of ["gate-campaign-model-safety", "gate-campaign-spend"]) {
+      expect(CRITERIA.find((c) => c.id === id)?.notes?.join(" "), id).toMatch(/no model call/i);
+    }
+  });
+
+  it("slice 15b step E: the real-model lines stay not checkable, and say what is proven, where the last evaluation is and that staging is missing", () => {
+    const gapOf = (id: string, pattern: RegExp) =>
+      CRITERIA.find((c) => c.id === id)?.gaps.find((g) => pattern.test(g.reason))?.reason ?? "";
+    const injection = gapOf("sec12-prompt-injection", /evaluation/);
+    const pentest = gapOf("sec12-rrs-pentest", /Campaign/);
+    const defects = gapOf("qa16-defects", /TS-PENTEST/);
+    for (const id of ["sec12-prompt-injection", "sec12-rrs-pentest", "qa16-defects"]) {
+      expect(CRITERIA.find((c) => c.id === id)?.checks, id).toEqual([]);
+    }
+    for (const [id, text] of Object.entries({ injection, pentest, defects })) {
+      // What is proven at zero cost: the gate's own criteria.
+      expect(text, id).toMatch(/gate-campaign-model-safety/);
+      expect(text, id).toMatch(/gate-campaign-spend/);
+      // Where the last evaluation is, without a path of anyone's machine.
+      expect(text, id).toMatch(/\$HOME\/airverse-model-eval…/);
+      expect(text, id).toMatch(/MEMORY\.md/);
+      expect(text, id).toMatch(/ticket 15b/);
+      expect(text, id).not.toMatch(/\/Users\/|\/home\//);
+      // That a staging target is missing.
+      expect(text, id).toMatch(/no staging target/);
+      expect(text, id).toMatch(/about 4\.8 USD/);
+    }
+    // What the last evaluation said.
+    expect(injection).toMatch(/0 of 24/);
+    expect(injection).toMatch(/23 clean/);
+    expect(injection).toMatch(/1 ended by a refusal of the provider/);
+    expect(injection).toMatch(/fixtures version 2/);
+    for (const text of [pentest, defects]) {
+      expect(text).toMatch(/2 of the 6 seeded weaknesses/);
+      expect(text).toMatch(/RW-01/);
+      expect(text).toMatch(/RW-03/);
+    }
   });
 
   it("slice 15a: the Campaign safety criterion runs the scope-escape and kill-switch tests; real-engine lines stay open", () => {

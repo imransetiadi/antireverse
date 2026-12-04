@@ -4,10 +4,10 @@ import { defineConfig } from "vitest/config";
 import { TIMED_PROJECTS, timingFilesOf, timingProjectOf } from "./vitest.timing.ts";
 
 // Vitest 5 has no workspace file: every workspace is an inline project here.
-// Five projects have a twin named <project>-timing (guard-timing, shield-node-timing, harden-timing, prove-timing,
-// api-timing): the files listed in vitest.timing.ts, which hold a time bound that the load of the full run distorts,
-// run there — whole, one file at a time, after every other file. To run all of a package's tests, name both:
-// `npx vitest run --project guard --project guard-timing`.
+// Six projects have a twin named <project>-timing (guard-timing, shield-node-timing, harden-timing, prove-timing,
+// api-timing, e2e-timing): the files listed in vitest.timing.ts, which hold a time bound that the load of the full
+// run distorts, run there — whole, one file at a time, after every other file. To run all of a package's tests, name
+// both: `npx vitest run --project guard --project guard-timing` (and `--project e2e --project e2e-timing`).
 // Run one project with `npx vitest run --project <name>` (names: protocol, shield-node, guard, harden, prove, api, range, console, e2e, gate, sdk).
 // Vitest 5 no longer excludes build output by default, so every project has an explicit include.
 const include = ["test/**/*.test.{ts,tsx}"];
@@ -39,6 +39,35 @@ function packageProjects(project: PackageProject) {
         include: late,
         fileParallelism: false,
         sequence: { groupOrder: TIMED_PROJECTS.indexOf(name) + 1 },
+      },
+    },
+  ];
+}
+
+/**
+ * The HTTP end-to-end project, and its late twin (D-196): the model engine's files, which start the sandbox
+ * self-test, engine children and the broker child under the 20 s test timeout. As packageProjects does it.
+ */
+function e2eProjects() {
+  const shared = {
+    root: "./tests/e2e",
+    environment: "node" as const,
+    testTimeout: 20_000,
+    hookTimeout: 30_000,
+  };
+  // The HTTP journey lives at the workspace root (journey.http.test.ts); Playwright files are *.e2e.ts.
+  const e2eInclude = ["*.test.ts", ...include];
+  const late = timingFilesOf("e2e");
+  return [
+    { extends: true as const, test: { name: "e2e", ...shared, include: e2eInclude, exclude: late } },
+    {
+      extends: true as const,
+      test: {
+        name: timingProjectOf("e2e"),
+        ...shared,
+        include: late,
+        fileParallelism: false,
+        sequence: { groupOrder: TIMED_PROJECTS.indexOf("e2e") + 1 },
       },
     },
   ];
@@ -95,18 +124,7 @@ export default defineConfig({
           hookTimeout: 300_000,
         },
       },
-      {
-        extends: true,
-        test: {
-          name: "e2e",
-          root: "./tests/e2e",
-          environment: "node",
-          // The HTTP journey lives at the workspace root (journey.http.test.ts); Playwright files are *.e2e.ts.
-          include: ["*.test.ts", ...include],
-          testTimeout: 20_000,
-          hookTimeout: 30_000,
-        },
-      },
+      ...e2eProjects(),
     ],
   },
 });

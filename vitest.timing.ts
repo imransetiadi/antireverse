@@ -18,6 +18,11 @@ export interface TimingFile {
   file: string;
   /** What the bound measures. */
   kind: "cpu" | "ratio" | "start-up";
+  /**
+   * Where the bound is, when it is not a clock in the file: "test-timeout", the project's own test timeout over a test
+   * that starts processes (D-196). Absent, the file measures time itself.
+   */
+  bound?: "test-timeout";
   why: string;
 }
 
@@ -132,6 +137,26 @@ export const TIMING_FILES: readonly TimingFile[] = [
     kind: "cpu",
     why: "Redaction and the stand-in's detectors on hostile 64 KB bodies under 250 ms each. Alone up to 57 ms, in the full run 50 ms.",
   },
+  {
+    project: "e2e",
+    file: "tests/e2e/campaign-model.http.test.ts",
+    kind: "start-up",
+    why: "D-196: every test starts the model engine — the sandbox self-test, engine children and the broker child — and a stop must end the broker and the Campaign within bounds. Timed out at the 20 s test timeout in the release gate's full run at a load average of 40 to 50; alone, its 24 tests pass (47 of 47 with campaign-spend and kill-switch-drill).",
+  },
+  {
+    project: "e2e",
+    file: "tests/e2e/campaign-model-injection.http.test.ts",
+    kind: "start-up",
+    bound: "test-timeout",
+    why: "D-196: every test starts the model engine — the sandbox self-test, engine children and the broker child — within the 20 s test timeout. Timed out there in a `--project e2e` run beside other work (load average about 17); alone, its 10 tests pass in 7.4 s.",
+  },
+  {
+    project: "e2e",
+    file: "tests/e2e/campaign-spend.http.test.ts",
+    kind: "start-up",
+    bound: "test-timeout",
+    why: "D-196: every test starts the model engine — the sandbox self-test, engine children and the broker child — within the 20 s test timeout. Timed out there in the release gate's full run at a load average of 40 to 50; alone, its 16 tests pass (47 of 47 with campaign-model and kill-switch-drill).",
+  },
 ];
 
 /** Where each project's files live, relative to the repository root. */
@@ -141,6 +166,7 @@ const PROJECT_ROOTS: Readonly<Record<string, string>> = {
   harden: "packages/harden",
   prove: "packages/prove",
   api: "apps/api",
+  e2e: "tests/e2e",
 };
 
 /** The name of the project that runs a project's late files. */
