@@ -2,8 +2,10 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type BundlePatch,
   BundlePayloadSchema,
   type Environment,
+  EXAMPLE_CANARIES,
   POLICY_LIMITS,
   type PolicyRule,
   SignedBundleSchema,
@@ -12,7 +14,8 @@ import {
 import { bundleAudience, generateKey, hashKey, keyIdOf, newId } from "@antireverse/protocol/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AttestationKeys } from "../src/attestation/keys.ts";
-import { createBundleIssuer, type IssuedBundle } from "../src/bundle.ts";
+import { type BundleSubject, createBundleIssuer, type IssuedBundle, servedModes } from "../src/bundle.ts";
+import { PATCH_CATALOG } from "../src/patches/catalog.ts";
 import { createSigner } from "../src/signer.ts";
 import { insertKey } from "../src/stores/keys.ts";
 import {
@@ -958,5 +961,137 @@ describe("Policy Bundle", () => {
     expect(log).toContain("route=/v1/policy-bundle status=304");
     expect(log).toContain("route=/v1/signing-key status=200");
     expect(log).not.toMatch(/\/api\/admin|\/a\/production|rul_/);
+  });
+});
+
+// Slice 18i, step B (D-197, D-198): App safe mode is served, not stored. `servedModes` turns every Rule of every kind
+// and every Virtual patch to Monitor and adds the informational `safe_mode` member; Containment blocks, the allowlist,
+// Canaries and attestation keys are served as they are. The stored Policy is not touched.
+describe("servedModes: App safe mode in the bundle (slice 18i)", () => {
+  const SINCE = "2026-12-09T10:00:00.000Z";
+  const id = (n: number) => `rul_${String(n).padStart(24, "0")}`;
+  const patchOf = (n: number, mode: "monitor" | "enforce"): BundlePatch => {
+    const patch = PATCH_CATALOG.patches[n];
+    if (patch === undefined) throw new Error("The catalog has too few patches for this test.");
+    return {
+      id: patch.id,
+      mode,
+      ...(patch.methods === undefined ? {} : { methods: [...patch.methods] }),
+      ...(patch.path === undefined ? {} : { path: patch.path }),
+      conditions: patch.conditions.map((condition) => ({ ...condition })),
+      advisory: patch.advisories[0] as string,
+    };
+  };
+  const rules: PolicyRule[] = [
+    { id: id(1), name: "Admin", path: "/api/admin/**", methods: [], action: "block", mode: "enforce" },
+    {
+      id: id(2),
+      name: "Signed export",
+      path: "/api/export",
+      methods: ["POST"],
+      action: "block",
+      mode: "enforce",
+      requires: "signature",
+    },
+    {
+      id: id(3),
+      name: "Login limit",
+      path: "/login",
+      methods: ["POST"],
+      action: "throttle",
+      mode: "enforce",
+      limit: { requests: 5, window_s: 60, key: "ip", count: "requests" },
+    },
+    { id: id(4), name: "Watch", path: "/api/watch", methods: [], action: "block", mode: "monitor" },
+  ];
+  const subject: BundleSubject = Object.freeze({
+    audience: "0123456789abcdef0123456789abcdef",
+    epoch: "0123456789abcdef0123456789abcdef",
+    appId: "app_0123456789abcdef01234567",
+    environment: "production" as const,
+    version: 4,
+    rules: Object.freeze(rules.map((rule) => Object.freeze({ ...rule }))),
+    canaries: EXAMPLE_CANARIES,
+    blocks: Object.freeze([
+      {
+        id: "cnt_0123456789abcdef01234567",
+        kind: "prefix" as const,
+        ip_prefix: "203.0.113.0/24",
+        expires_at: new Date(T0 + DAY).toISOString(),
+      },
+    ]),
+    allowlist: Object.freeze(["198.51.100.0/24"]),
+    attestationKeys: ATTESTATION_KEYS,
+    patches: Object.freeze([Object.freeze(patchOf(0, "enforce")), Object.freeze(patchOf(1, "monitor"))]),
+  });
+
+  it("without safe mode serves the subject as it is", () => {
+    expect(servedModes(subject, null)).toBe(subject);
+  });
+
+  it("serves every Rule of every kind and every patch as Monitor, and adds safe_mode; nothing else changes", () => {
+    const served = servedModes(subject, { scope: "app", since: SINCE });
+    expect(served.rules.map((rule) => [rule.id, rule.mode])).toEqual(rules.map((rule) => [rule.id, "monitor"]));
+    // Only the mode: kind, requirement, limit, path and methods stay as stored.
+    expect(served.rules.map(({ mode: _mode, ...rest }) => rest)).toEqual(rules.map(({ mode: _mode, ...rest }) => rest));
+    expect(served.patches?.map((patch) => [patch.id, patch.mode])).toEqual(
+      subject.patches?.map((patch) => [patch.id, "monitor"]),
+    );
+    expect(served.patches?.map(({ mode: _mode, ...rest }) => rest)).toEqual(
+      subject.patches?.map(({ mode: _mode, ...rest }) => rest),
+    );
+    expect(served.safeMode).toEqual({ scope: "app", since: SINCE });
+    // Containments keep enforcing (D-198); Canaries, the allowlist and the attestation keys are untouched.
+    expect(served.blocks).toBe(subject.blocks);
+    expect(served.allowlist).toBe(subject.allowlist);
+    expect(served.canaries).toBe(subject.canaries);
+    expect(served.attestationKeys).toBe(subject.attestationKeys);
+    expect({ ...served, rules: subject.rules, patches: subject.patches, safeMode: undefined }).toEqual({
+      ...subject,
+      safeMode: undefined,
+    });
+    // The subject it was given (the stored Policy) is not changed: it is frozen, and still enforces.
+    expect(subject.rules[0]?.mode).toBe("enforce");
+    expect(subject.patches?.[0]?.mode).toBe("enforce");
+  });
+
+  it("the bundle carries safe_mode last, every mode monitor, the blocks as they are; it parses", () => {
+    const issuer = createBundleIssuer({ signer: createSigner(), now: () => new Date(T0) });
+    const issued = issuer.issue(servedModes(subject, { scope: "app", since: SINCE }));
+    const raw = JSON.parse(issued.signed.bundle) as Record<string, unknown>;
+    expect(Object.keys(raw).at(-1)).toBe("safe_mode");
+    const payload = BundlePayloadSchema.parse(raw);
+    expect(payload.safe_mode).toEqual({ scope: "app", since: SINCE });
+    const modes = [...payload.rules, ...(payload.signature_rules ?? []), ...(payload.limit_rules ?? [])].map(
+      (rule) => rule.mode,
+    );
+    expect(modes).toEqual(["monitor", "monitor", "monitor", "monitor"]);
+    expect(payload.patches?.map((patch) => patch.mode)).toEqual(["monitor", "monitor"]);
+    expect(payload.blocks).toEqual(subject.blocks);
+    // Without safe mode the bundle has no such member.
+    const plain = createBundleIssuer({ signer: createSigner(), now: () => new Date(T0) }).issue(subject);
+    expect(plain.signed.bundle).not.toContain("safe_mode");
+  });
+
+  it("the issuer issues again when safe mode is thrown and when it is lifted: same version, later each time", () => {
+    let now = T0;
+    const issuer = createBundleIssuer({ signer: createSigner(), now: () => new Date(now) });
+    const read = (issued: IssuedBundle) => BundlePayloadSchema.parse(JSON.parse(issued.signed.bundle));
+    const before = issuer.issue(subject);
+    expect(issuer.issue(subject)).toBe(before);
+    now += 1_000;
+    const thrown = issuer.issue(servedModes(subject, { scope: "app", since: SINCE }));
+    expect(thrown.etag).not.toBe(before.etag);
+    expect(read(thrown).version).toBe(read(before).version);
+    expect(Date.parse(read(thrown).issued_at)).toBeGreaterThan(Date.parse(read(before).issued_at));
+    expect(read(thrown).rules.every((rule) => rule.mode === "monitor")).toBe(true);
+    // Kept while nothing changes.
+    expect(issuer.issue(servedModes(subject, { scope: "app", since: SINCE }))).toBe(thrown);
+    // Lifted within the same millisecond: still later, and the stored modes again.
+    const lifted = issuer.issue(subject);
+    expect(lifted.etag).not.toBe(thrown.etag);
+    expect(Date.parse(read(lifted).issued_at)).toBeGreaterThan(Date.parse(read(thrown).issued_at));
+    expect(read(lifted).rules.map((rule) => rule.mode)).toEqual(["enforce", "monitor"]);
+    expect(read(lifted)).not.toHaveProperty("safe_mode");
   });
 });

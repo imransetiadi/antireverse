@@ -148,6 +148,9 @@ describe("route classes", () => {
       // Slice 18i, step A: the operator chain.
       "GET /v1/ops/audit",
       "GET /v1/ops/audit/verify",
+      // Slice 18i, step B: the operator's App safe mode.
+      "POST /v1/ops/safe-mode/apps/:appId/environments/:environment/enable",
+      "POST /v1/ops/safe-mode/apps/:appId/environments/:environment/disable",
       "GET /v1/apps/:appId/events/stream",
       "POST /v1/inventory",
       "OPTIONS /v1/attest",

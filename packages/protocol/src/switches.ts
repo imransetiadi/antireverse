@@ -1,0 +1,87 @@
+// Isomorphic: this module is safe for browsers. It must not import a Node built-in.
+import { z } from "zod";
+import { ENVIRONMENTS, ID_PATTERNS } from "./constants.ts";
+import { deepFreeze, isoDateTime, text } from "./shared.ts";
+
+// The kill switches of slice 18i. Step B: App safe mode (D-197 to D-200, D-207, D-209). While an App Environment is in
+// safe mode the API serves its bundle with every Rule (plain, signature, limit) and every Virtual patch in Monitor, and
+// an informational `safe_mode` member; Containment blocks keep enforcing (D-198). The stored Policy is not touched: no
+// new version, and lifting serves the stored modes again. It holds until a person lifts it (D-200). The admin key
+// throws and lifts it with a reason in `X-Airverse-Reason` (D-209); so does the operator, with `{ reason }`
+// (`ProveOperatorRequestSchema`, the body of every operator switch).
+
+/**
+ * Why a bundle is served in safe mode: its own App Environment (`app`), every App Environment (`global`, slice 18i
+ * step C), or both at once.
+ */
+export const SAFE_MODE_SCOPES = deepFreeze(["app", "global", "both"] as const);
+export type SafeModeScope = (typeof SAFE_MODE_SCOPES)[number];
+
+/**
+ * The bundle's optional `safe_mode` member (D-197): informational. The modes the bundle carries already say what
+ * Shield does; a Shield that knows the member reports it, and one that does not (Shield 0.1.0, which ignores unknown
+ * members) applies the same Monitor modes. `since`: when the earliest switch in force was thrown.
+ */
+export const BundleSafeModeSchema = z.object({
+  scope: z.enum(SAFE_MODE_SCOPES),
+  since: z.iso.datetime(),
+});
+export type BundleSafeMode = z.infer<typeof BundleSafeModeSchema>;
+
+/** Body of `PUT /v1/apps/:appId/environments/:environment/safe-mode` (admin key; a reason in the header, both ways). */
+export const SetSafeModeRequestSchema = z.object({ on: z.boolean() });
+export type SetSafeModeRequest = z.infer<typeof SetSafeModeRequestSchema>;
+
+/** Who threw a switch: one of the Organization's admin keys, or the Airverse operator. */
+export const SwitchActorSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("admin_key"), key_id: z.string().regex(ID_PATTERNS.key) }),
+  z.object({ kind: z.literal("operator") }),
+]);
+export type SwitchActor = z.infer<typeof SwitchActorSchema>;
+
+/**
+ * Who holds an App Environment's safe mode (D-210): one the operator holds is lifted by the operator only (an admin
+ * key's lift is a 409 `conflict`, reason `safe-mode-held-by-operator`); one an admin key holds, by either. The thrower
+ * holds it; an operator throw over an admin-held safe mode makes the operator the holder of the same period.
+ */
+export const SAFE_MODE_HOLDERS = deepFreeze(["admin_key", "operator"] as const);
+export type SafeModeHolder = (typeof SAFE_MODE_HOLDERS)[number];
+
+/** One App Environment in safe mode: since when, why, who threw it, and who holds it now (D-210). */
+export const AppSafeModeSchema = z.object({
+  app_id: z.string().regex(ID_PATTERNS.app),
+  environment: z.enum(ENVIRONMENTS),
+  since: isoDateTime(),
+  reason: text(500).min(1),
+  actor: SwitchActorSchema,
+  held_by: z.enum(SAFE_MODE_HOLDERS),
+});
+export type AppSafeMode = z.infer<typeof AppSafeModeSchema>;
+
+/** 200 of the App safe-mode switch, admin key or operator: the App Environment's state after the request. */
+export const AppSafeModeResponseSchema = z.object({
+  app_id: z.string().regex(ID_PATTERNS.app),
+  environment: z.enum(ENVIRONMENTS),
+  /** Null: not in safe mode. */
+  safe_mode: AppSafeModeSchema.nullable(),
+});
+export type AppSafeModeResponse = z.infer<typeof AppSafeModeResponseSchema>;
+
+/**
+ * `GET /v1/switches` (admin key): the switches in force for the Organization. Step B: its App Environments in safe
+ * mode, oldest first. Later steps of slice 18i add global safe mode and the Guard switch.
+ */
+export const SwitchesResponseSchema = z.object({
+  safe_mode: z.object({ app_environments: z.array(AppSafeModeSchema) }),
+});
+export type SwitchesResponse = z.infer<typeof SwitchesResponseSchema>;
+
+/** An App Environment put in safe mode by an admin key. */
+export const EXAMPLE_APP_SAFE_MODE: AppSafeMode = deepFreeze({
+  app_id: "app_0123456789abcdef01234567",
+  environment: "production",
+  since: "2026-12-09T10:00:00.000Z",
+  reason: "Rule rul_0123456789abcdef01234567 blocks real users at checkout; investigating.",
+  actor: { kind: "admin_key", key_id: "key_0123456789abcdef01234567" },
+  held_by: "admin_key",
+});

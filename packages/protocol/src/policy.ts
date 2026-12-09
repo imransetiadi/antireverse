@@ -7,6 +7,7 @@ import { ActorHashSchema, CidrSchema, CONTAINMENT_LIMITS } from "./containment.t
 import { IP_PREFIX_PATTERN } from "./events.ts";
 import { BundlePatchSchema, PATCH_LIMITS } from "./patches.ts";
 import { deepFreeze, HttpMethodSchema, RULE_PATH_MAX, RULE_PATH_PATTERN, text, trimmedText } from "./shared.ts";
+import { BundleSafeModeSchema } from "./switches.ts";
 
 // The Policy contract: Rules as the Console sends and the API stores them (plain, with a requirement, or with a
 // limit), and the signed bundle Shield applies. Every object schema is a plain `z.object`, which strips unknown keys. Shield validates the
@@ -374,6 +375,12 @@ export const BundlePayloadSchema = z
         `Patches hold at most ${PATCH_LIMITS.bundleBytesMax} bytes of JSON together.`,
       )
       .optional(),
+    /**
+     * Optional (slice 18i, D-197): present while the App Environment is served in safe mode — every Rule and every
+     * patch of this bundle is then in Monitor, the Containment blocks as they are. Informational: the modes already
+     * say what to do, and a Shield that strips the member (0.1.0 ignores unknown members) decides the same.
+     */
+    safe_mode: BundleSafeModeSchema.optional(),
   })
   .refine((payload) => payload.rules.length + (payload.signature_rules?.length ?? 0) <= POLICY_LIMITS.rulesMax, {
     message: `rules and signature_rules hold at most ${POLICY_LIMITS.rulesMax} Rules together.`,

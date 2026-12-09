@@ -49,6 +49,8 @@ export const CONFLICT_REASONS = deepFreeze([
   // The Rules of Engagement exclude the ownership file's path, which every Campaign must fetch at its start.
   "campaign-verification-path-excluded",
   "campaign-ended",
+  // Slice 18i (D-210): an admin key's lift of App safe mode the operator holds; only the operator lifts it.
+  "safe-mode-held-by-operator",
 ] as const);
 export type ConflictReason = (typeof CONFLICT_REASONS)[number];
 

@@ -3,7 +3,7 @@ import { bundleAudience } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import type { AttestationKeys } from "../attestation/keys.ts";
 import { type AppEnv, presentedKey, requireKey } from "../auth/authenticate.ts";
-import { createBundleIssuer } from "../bundle.ts";
+import { createBundleIssuer, servedModes } from "../bundle.ts";
 import type { Db } from "../db/db.ts";
 import { bundlePatches } from "../patches/activation.ts";
 import type { PatchCatalog } from "../patches/catalog.ts";
@@ -14,6 +14,7 @@ import { activeCanaries } from "../stores/canaries.ts";
 import { activeBlocks } from "../stores/containments.ts";
 import { databaseEpoch } from "../stores/epoch.ts";
 import { currentPolicy } from "../stores/policies.ts";
+import { activeSafeMode } from "../stores/safe-mode.ts";
 
 /** True when an `If-None-Match` header names this entity tag (the comparison is weak, as the header asks). */
 function matches(header: string | undefined, etag: string): boolean {
@@ -60,15 +61,21 @@ export function bundleRoutes(deps: {
     const at = now();
     // So are its active Virtual patches and their modes: a Finding opened, fixed, withdrawn or ignored, or a mode
     // changed, is a new bundle.
-    const { epoch, policy, canaries, blocks, allowlist, patches } = await db.tx({ organizationId }, async (q) => ({
-      epoch: await databaseEpoch(q),
-      policy: await currentPolicy(q, { organizationId, appId, environment }),
-      canaries: await activeCanaries(q, { organizationId, appId, environment }),
-      blocks: await activeBlocks(q, { organizationId, appId, environment }, at),
-      allowlist: await allowlistCidrs(q),
-      patches: await bundlePatches(q, deps.patches, { appId, environment }),
-    }));
-    const { signed, etag } = issuer.issue({
+    // Slice 18i: and whether the App Environment is in safe mode — served, not stored: every Rule and patch in
+    // Monitor, the same version, issued again (D-197).
+    const { epoch, policy, canaries, blocks, allowlist, patches, safeMode } = await db.tx(
+      { organizationId },
+      async (q) => ({
+        epoch: await databaseEpoch(q),
+        policy: await currentPolicy(q, { organizationId, appId, environment }),
+        canaries: await activeCanaries(q, { organizationId, appId, environment }),
+        blocks: await activeBlocks(q, { organizationId, appId, environment }, at),
+        allowlist: await allowlistCidrs(q),
+        patches: await bundlePatches(q, deps.patches, { appId, environment }),
+        safeMode: await activeSafeMode(q, { organizationId, appId, environment }),
+      }),
+    );
+    const subject = {
       audience: bundleAudience(key),
       epoch,
       appId,
@@ -81,7 +88,10 @@ export function bundleRoutes(deps: {
       patches,
       // Read on every request: a rotation that fell due changes the set, so the bundle is issued again.
       attestationKeys: deps.attestation.attestationKeys(),
-    });
+    };
+    const { signed, etag } = issuer.issue(
+      servedModes(subject, safeMode === null ? null : { scope: "app", since: safeMode.since }),
+    );
 
     if (matches(c.req.header("if-none-match"), etag)) return c.body(null, 304, { ETag: etag });
     return c.json(signed, 200, { ETag: etag });

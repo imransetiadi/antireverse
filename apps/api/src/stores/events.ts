@@ -1,6 +1,7 @@
 import type { Environment, ShieldEvent, StoredEvent } from "@antireverse/protocol";
 import type { Queryable } from "../db/db.ts";
 import type { ReplayEvent } from "../simulate/replay.ts";
+import { RECORDED_IN_SAFE_MODE_SQL } from "./safe-mode.ts";
 import { addRequests } from "./usage.ts";
 
 /** Where a batch comes from and when it arrived. Every member is taken from the Shield key or the clock. */
@@ -17,19 +18,26 @@ export interface EventOrigin {
  * `events` must be validated Events: each one is stored whole as the payload, and nothing else is.
  * The newly stored Events are metered as protected requests (slice 17a) in the same transaction, from the insert's
  * RETURNING count: a batch sent again adds nothing. Tenant transaction (the origin's Organization).
+ * Each newly stored identifier maps to whether the Event was recorded during safe mode of its App Environment (slice
+ * 18i, D-207): the same rule as `listEvents`, evaluated by the insert itself, so the live stream marks an Event
+ * without another query.
  */
-export async function insertEvents(q: Queryable, origin: EventOrigin, events: ShieldEvent[]): Promise<Set<string>> {
+export async function insertEvents(
+  q: Queryable,
+  origin: EventOrigin,
+  events: ShieldEvent[],
+): Promise<Map<string, boolean>> {
   const records = events.map((event) => ({ event_id: event.event_id, ts: event.ts, type: event.type, payload: event }));
-  const { rows } = await q.query<{ event_id: string }>(
-    `INSERT INTO events (organization_id, event_id, app_id, environment, ts, received_at, type, payload)
+  const { rows } = await q.query<{ event_id: string; safe_mode: boolean }>(
+    `INSERT INTO events AS e (organization_id, event_id, app_id, environment, ts, received_at, type, payload)
      SELECT $1::text, r.event_id, $2::text, $3::text, r.ts, $4::timestamptz, r.type, r.payload
      FROM jsonb_to_recordset($5::jsonb) AS r(event_id uuid, ts timestamptz, type text, payload jsonb)
      ON CONFLICT (organization_id, event_id) DO NOTHING
-     RETURNING event_id`,
+     RETURNING e.event_id, ${RECORDED_IN_SAFE_MODE_SQL} AS safe_mode`,
     [origin.organizationId, origin.appId, origin.environment, origin.receivedAt.toISOString(), JSON.stringify(records)],
   );
   await addRequests(q, origin, rows.length);
-  return new Set(rows.map((row) => row.event_id));
+  return new Map(rows.map((row) => [row.event_id, row.safe_mode]));
 }
 
 interface EventRow {
@@ -38,18 +46,23 @@ interface EventRow {
   environment: Environment;
   received_at: Date;
   payload: ShieldEvent;
+  safe_mode: boolean;
 }
 
-/** The newest Events of one App of the transaction's Organization: by time of receipt, then by identifier. */
+/**
+ * The newest Events of one App of the transaction's Organization: by time of receipt, then by identifier. An Event
+ * recorded while its App Environment was in safe mode carries `safe_mode: true` (slice 18i, D-207).
+ */
 export async function listEvents(
   q: Queryable,
   filter: { organizationId: string; appId: string; limit: number },
 ): Promise<StoredEvent[]> {
   const { rows } = await q.query<EventRow>(
-    `SELECT organization_id, app_id, environment, received_at, payload
-     FROM events
-     WHERE organization_id = $1 AND app_id = $2
-     ORDER BY received_at DESC, event_id DESC
+    `SELECT e.organization_id, e.app_id, e.environment, e.received_at, e.payload,
+       ${RECORDED_IN_SAFE_MODE_SQL} AS safe_mode
+     FROM events e
+     WHERE e.organization_id = $1 AND e.app_id = $2
+     ORDER BY e.received_at DESC, e.event_id DESC
      LIMIT $3`,
     [filter.organizationId, filter.appId, filter.limit],
   );
@@ -59,6 +72,7 @@ export async function listEvents(
     app_id: row.app_id,
     environment: row.environment,
     received_at: row.received_at.toISOString(),
+    ...(row.safe_mode ? { safe_mode: true as const } : {}),
   }));
 }
 

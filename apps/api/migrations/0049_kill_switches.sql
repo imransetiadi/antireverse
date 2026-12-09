@@ -16,6 +16,8 @@
 --
 -- `prove_switch_set` (0039) now answers whether the kill switch changed, under a row lock, so that a repeated kill or
 -- lift says so in its entry (step A review).
+--
+-- Step B (D-197 to D-200, D-207): App safe mode, at the end of this file.
 
 CREATE TABLE ops_audit_head (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
@@ -174,3 +176,124 @@ END
 $$;
 REVOKE ALL ON FUNCTION prove_switch_set(boolean, timestamptz, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION prove_switch_set(boolean, timestamptz, text) TO ar_app;
+
+-- Step B: App safe mode (D-197 to D-200, D-207, D-209). One row per interval of one App Environment in safe mode:
+-- `since` when it was thrown, with the reason and who threw it (an admin key, or the operator); `lifted_at` when it was
+-- lifted, with the lift's reason and who lifted it. At most one interval of an App Environment is open (not lifted):
+-- that is its state, which the bundle route reads on every request. Closed intervals stay: they mark the Events
+-- recorded inside them (D-207) and outlive nothing the Organization owns (purged with it, exported with it). The
+-- request role may read and add rows and set only the lift columns and the holder; a trigger holds for every role, the
+-- owner included: only the lift changes a row, from open to lifted, besides the holder of an open row passing from the
+-- admin key to the operator; a lifted row is final.
+-- `held_by` (D-210, the owner): who holds the open period. The thrower holds it; an operator throw over an admin-held
+-- period makes the operator the holder. An admin key cannot lift a period the operator holds (the API refuses it).
+CREATE TABLE safe_modes (
+  organization_id text NOT NULL REFERENCES organizations(id),
+  app_id text NOT NULL REFERENCES apps(id),
+  environment text NOT NULL CHECK (environment IN ('production', 'staging', 'development')),
+  since timestamptz NOT NULL,
+  reason text NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 500),
+  actor_kind text NOT NULL CHECK (actor_kind IN ('admin_key', 'operator')),
+  actor_key_id text CHECK (actor_key_id ~ '^key_[0-9a-f]{24}$'),
+  held_by text NOT NULL CHECK (held_by IN ('admin_key', 'operator')),
+  lifted_at timestamptz,
+  lifted_reason text CHECK (char_length(lifted_reason) BETWEEN 1 AND 500),
+  lifted_actor_kind text CHECK (lifted_actor_kind IN ('admin_key', 'operator')),
+  lifted_actor_key_id text CHECK (lifted_actor_key_id ~ '^key_[0-9a-f]{24}$'),
+  PRIMARY KEY (organization_id, app_id, environment, since),
+  -- An admin key names itself; the operator has no key.
+  CHECK ((actor_kind = 'admin_key') = (actor_key_id IS NOT NULL)),
+  -- The operator's throw is the operator's to lift.
+  CHECK (actor_kind = 'admin_key' OR held_by = 'operator'),
+  -- A lift is complete or absent, and never before the throw.
+  CHECK ((lifted_at IS NULL) = (lifted_reason IS NULL) AND (lifted_at IS NULL) = (lifted_actor_kind IS NULL)),
+  CHECK (lifted_actor_key_id IS NULL OR lifted_actor_kind = 'admin_key'),
+  CHECK (lifted_actor_kind IS DISTINCT FROM 'admin_key' OR lifted_actor_key_id IS NOT NULL),
+  CHECK (lifted_at IS NULL OR lifted_at >= since)
+);
+-- The open interval of an App Environment: at most one.
+CREATE UNIQUE INDEX safe_modes_open ON safe_modes (organization_id, app_id, environment) WHERE lifted_at IS NULL;
+
+GRANT SELECT, INSERT ON safe_modes TO ar_app;
+GRANT UPDATE (held_by, lifted_at, lifted_reason, lifted_actor_kind, lifted_actor_key_id) ON safe_modes TO ar_app;
+
+ALTER TABLE safe_modes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE safe_modes FORCE ROW LEVEL SECURITY;
+-- The same condition as on every tenant table (see 0001_init.sql for why NULLIF is required).
+CREATE POLICY safe_modes_tenant ON safe_modes
+  USING (organization_id = NULLIF(current_setting('app.tenant_id', true), ''))
+  WITH CHECK (organization_id = NULLIF(current_setting('app.tenant_id', true), ''));
+
+CREATE FUNCTION safe_modes_lift_only() RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF OLD.lifted_at IS NOT NULL THEN
+    RAISE EXCEPTION 'A lifted safe mode cannot change.' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.held_by IS DISTINCT FROM OLD.held_by AND NOT (OLD.held_by = 'admin_key' AND NEW.held_by = 'operator') THEN
+    RAISE EXCEPTION 'Only the operator may take over a safe mode.' USING ERRCODE = 'check_violation';
+  END IF;
+  IF (to_jsonb(NEW) - 'held_by' - 'lifted_at' - 'lifted_reason' - 'lifted_actor_kind' - 'lifted_actor_key_id')
+     IS DISTINCT FROM (to_jsonb(OLD) - 'held_by' - 'lifted_at' - 'lifted_reason' - 'lifted_actor_kind'
+       - 'lifted_actor_key_id') THEN
+    RAISE EXCEPTION 'Only lifting may change a safe mode.' USING ERRCODE = 'check_violation';
+  END IF;
+  -- A lift ends after the receipt of every stored Event received during the interval, so that lifting never unmarks
+  -- an Event already stored (an Event is marked by the earlier of its ts and its receipt).
+  IF NEW.lifted_at IS NOT NULL AND EXISTS (SELECT 1 FROM events e
+      WHERE e.organization_id = NEW.organization_id AND e.app_id = NEW.app_id AND e.environment = NEW.environment
+        AND e.received_at >= NEW.since AND e.received_at >= NEW.lifted_at) THEN
+    RAISE EXCEPTION 'A safe mode is lifted after the receipt of every Event stored during it.'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER safe_modes_lift_only BEFORE UPDATE ON safe_modes
+  FOR EACH ROW EXECUTE FUNCTION safe_modes_lift_only();
+
+-- A row is only ever added open, and after everything already recorded for its App Environment: after the start and
+-- the lift of every earlier interval, and after the receipt of every stored Event. An Event is marked by the earlier of
+-- its `ts` and its receipt, so adding an interval never changes the mark of an Event already stored (review of step B:
+-- the request role could otherwise add a back-dated, lifted interval). Not anchored to now(): the API's clock is the
+-- one that counts, and a test's clock is not the database's.
+CREATE FUNCTION safe_modes_add_only_after() RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.lifted_at IS NOT NULL OR NEW.lifted_reason IS NOT NULL OR NEW.lifted_actor_kind IS NOT NULL
+     OR NEW.lifted_actor_key_id IS NOT NULL THEN
+    RAISE EXCEPTION 'A safe mode is added open.' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.held_by IS DISTINCT FROM NEW.actor_kind THEN
+    RAISE EXCEPTION 'A safe mode is added held by its thrower.' USING ERRCODE = 'check_violation';
+  END IF;
+  IF EXISTS (SELECT 1 FROM safe_modes p
+      WHERE p.organization_id = NEW.organization_id AND p.app_id = NEW.app_id AND p.environment = NEW.environment
+        AND (p.since >= NEW.since OR p.lifted_at > NEW.since)) THEN
+    RAISE EXCEPTION 'A safe mode starts after every earlier one.' USING ERRCODE = 'check_violation';
+  END IF;
+  IF EXISTS (SELECT 1 FROM events e
+      WHERE e.organization_id = NEW.organization_id AND e.app_id = NEW.app_id AND e.environment = NEW.environment
+        AND e.received_at >= NEW.since) THEN
+    RAISE EXCEPTION 'A safe mode starts after the receipt of every stored Event.' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER safe_modes_add_only_after BEFORE INSERT ON safe_modes
+  FOR EACH ROW EXECUTE FUNCTION safe_modes_add_only_after();
+
+-- The operator's App safe mode names an App only: its Organization, or null when there is no such App. The operator
+-- routes run without a tenant; this answers that one question and nothing else about the App, and only there: in a
+-- tenant transaction it answers null, so no tenant learns another's Organization from an App id (review of step B).
+CREATE FUNCTION ops_app_organization(p_app_id text)
+RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
+AS $$
+  SELECT a.organization_id FROM public.apps a
+  WHERE a.id = p_app_id AND NULLIF(current_setting('app.tenant_id', true), '') IS NULL
+$$;
+REVOKE ALL ON FUNCTION ops_app_organization(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ops_app_organization(text) TO ar_app;

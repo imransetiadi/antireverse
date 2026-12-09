@@ -390,6 +390,26 @@ describe("an actor block", () => {
   });
 });
 
+// Slice 18i, step B (D-198): App safe mode serves every Rule as Monitor and adds an informational `safe_mode` member;
+// the Containment blocks are served as they are and keep blocking. This Shield's bundle check is the published 0.1.0's.
+describe("a block during App safe mode", () => {
+  it("still blocks its Actor and prefix while the Rules only observe", async () => {
+    const safe = {
+      rules: [{ ...ADMIN_RULE, mode: "monitor" as const }],
+      blocks: [ACTOR, PREFIX],
+      safe_mode: { scope: "app", since: new Date(NOW).toISOString() },
+    } as Partial<BundlePayload>;
+    const shielded = await contain(safe);
+    expect(shielded.shield.stats().lastPolicyError).toBeNull();
+    expect((await shielded.get(ATTACKER, "/api/data")).status).toBe(403);
+    expect((await shielded.get(NEIGHBOUR, "/api/data")).status).toBe(403);
+    // The Rule observes: the admin area reaches the handler from elsewhere.
+    expect((await shielded.get(ELSEWHERE, "/api/admin/reports")).status).toBe(200);
+    expect(shielded.ran.admin).toBe(1);
+    expect(shielded.ran.data).toBeUndefined();
+  });
+});
+
 describe("a prefix block", () => {
   it("blocks every client of the /24 and nothing outside it", async () => {
     const shielded = await contain({ blocks: [PREFIX] });

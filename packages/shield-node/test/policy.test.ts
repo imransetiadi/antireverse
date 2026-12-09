@@ -323,6 +323,45 @@ describe("Shield refuses a bundle that should not be trusted and keeps the last 
   });
 });
 
+// Slice 18i, step B (D-197): App safe mode reaches Shield as Monitor modes; the bundle also carries an informational
+// `safe_mode` member. Shield ignores members it does not know (as the published 0.1.0 does: its bundle check is this
+// one), so the member changes nothing in its decisions: with or without it, the same Rules apply.
+describe("a bundle served during App safe mode", () => {
+  const SAFE = { scope: "app", since: new Date(NOW).toISOString() };
+  const safeRules = [rule(1, { mode: "monitor" })];
+
+  it("verifies and applies with the safe_mode member: every Rule observes", async () => {
+    const { shield, publish } = harness();
+    await publish({ version: 3, rules: [rule(1)] });
+    expect(shield.decide(ADMIN_REQUEST)).toMatchObject({ action: "block", mode: "enforce" });
+    await publish({
+      version: 3,
+      issued_at: new Date(NOW + 1).toISOString(),
+      rules: safeRules,
+      safe_mode: SAFE,
+    } as Parameters<typeof payload>[1]);
+    expect(shield.stats()).toMatchObject({ policyVersion: 3, lastPolicyError: null });
+    expect(shield.decide(ADMIN_REQUEST)).toMatchObject({ action: "block", mode: "monitor", policyVersion: 3 });
+    // Lifted: the same version issued later, with the stored modes again.
+    await publish({ version: 3, issued_at: new Date(NOW + 2).toISOString(), rules: [rule(1)] });
+    expect(shield.decide(ADMIN_REQUEST)).toMatchObject({ action: "block", mode: "enforce", policyVersion: 3 });
+    await shield.close();
+  });
+
+  it("decides the same with the member removed, as a Shield that strips it sees the bundle", async () => {
+    const withMember = harness();
+    const without = harness();
+    await withMember.publish({ version: 3, rules: safeRules, safe_mode: SAFE } as Parameters<typeof payload>[1]);
+    await without.publish({ version: 3, rules: safeRules });
+    for (const request of [ADMIN_REQUEST, { method: "POST", path: "/api/admin/x" }, { method: "GET", path: "/" }]) {
+      expect(withMember.shield.decide(request)).toEqual(without.shield.decide(request));
+    }
+    expect(withMember.shield.stats().lastPolicyError).toBeNull();
+    await withMember.shield.close();
+    await without.shield.close();
+  });
+});
+
 describe("Shield and the expiry of a bundle", () => {
   it("a bundle of the applied version that was issued anew carries a later not_after", async () => {
     const { shield, publish } = harness();

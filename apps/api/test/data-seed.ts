@@ -29,6 +29,7 @@ import {
   createOrganization,
   json,
   makeTestApi,
+  put,
   shieldEvent,
   type TestApi,
   withReason,
@@ -290,6 +291,17 @@ export async function seedOrganization(api: TestApi, name: string, options: Seed
     post(`/v1/apps/${appId}/patches/${PATCH_CATALOG.patches[0]?.id}/mode`, { environment, mode: "monitor" }),
     200,
   );
+
+  // App safe mode (slice 18i), thrown and lifted: one interval.
+  for (const on of [true, false]) {
+    await ok(
+      api.app.request(
+        `/v1/apps/${appId}/environments/${environment}/safe-mode`,
+        put({ on }, withReason(bearer(admin))),
+      ),
+      200,
+    );
+  }
 
   // What a route seeds only with a full route inventory, logic file, beacon or verified target: written directly.
   await api.db.owner(async (q) => {

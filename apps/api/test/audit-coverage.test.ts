@@ -74,6 +74,11 @@ const EXCLUDED: Readonly<Record<string, string>> = {
     "operator token: one operator-chain entry (ops-audit.test.ts) and an operator entry in that Organization's chain",
   "POST /v1/ops/prove/organizations/:id/resume":
     "operator token: one operator-chain entry (ops-audit.test.ts) and an operator entry in that Organization's chain",
+  // Slice 18i, step B: the operator's App safe mode, both ways (safe-mode-routes.test.ts).
+  "POST /v1/ops/safe-mode/apps/:appId/environments/:environment/enable":
+    "operator token: one operator-chain entry, and one operator entry in that Organization's chain (safe-mode-routes.test.ts)",
+  "POST /v1/ops/safe-mode/apps/:appId/environments/:environment/disable":
+    "operator token: one operator-chain entry, and one operator entry in that Organization's chain (safe-mode-routes.test.ts)",
 };
 
 /** The Organization signup: public, and its entry is the new Organization's first (checked on its own below). */
@@ -556,6 +561,29 @@ describe("audit coverage", () => {
       sensitive: true,
       status: 200,
       run: (h) => post("/v1/subjects/erase", { ip_hash: SUBJECT_HASH }, h),
+    },
+    // Slice 18i, step B: App safe mode, thrown and lifted by the admin key; a reason both ways (D-209).
+    {
+      route: "PUT /v1/apps/:appId/environments/:environment/safe-mode",
+      action: "app.safe_mode.enable",
+      sensitive: true,
+      status: 200,
+      run: (h) =>
+        api.app.request(
+          `/v1/apps/${s.appId}/environments/production/safe-mode`,
+          put({ on: true }, { ...bearer(admin), ...h }),
+        ),
+    },
+    {
+      route: "PUT /v1/apps/:appId/environments/:environment/safe-mode",
+      action: "app.safe_mode.disable",
+      sensitive: true,
+      status: 200,
+      run: (h) =>
+        api.app.request(
+          `/v1/apps/${s.appId}/environments/production/safe-mode`,
+          put({ on: false }, { ...bearer(admin), ...h }),
+        ),
     },
     {
       route: "POST /v1/organization/deletion",

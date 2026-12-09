@@ -25,4 +25,5 @@ export * from "./prove.ts";
 export * from "./retention.ts";
 export * from "./signature.ts";
 export * from "./slo.ts";
+export * from "./switches.ts";
 export * from "./usage.ts";

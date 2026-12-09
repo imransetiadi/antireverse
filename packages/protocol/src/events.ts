@@ -149,6 +149,11 @@ export const StoredEventSchema = ShieldEventSchema.extend({
   app_id: z.string().regex(ID_PATTERNS.app),
   environment: z.enum(ENVIRONMENTS),
   received_at: z.iso.datetime(),
+  /**
+   * Slice 18i (D-207): present, and true, when the Event was recorded (`ts`) while its App Environment was in safe
+   * mode — every Rule and patch then only observed. Read from the safe-mode history, so it holds for every Shield.
+   */
+  safe_mode: z.literal(true).optional(),
 });
 export type StoredEvent = z.infer<typeof StoredEventSchema>;
 

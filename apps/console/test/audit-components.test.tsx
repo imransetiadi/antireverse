@@ -112,6 +112,11 @@ describe("audit query", () => {
     for (const kind of AUDIT_TARGET_KINDS) expect(t(TARGET_LABEL[kind]).length).toBeGreaterThan(0);
     expect(t(TARGET_LABEL.campaign)).toBe("Campaign");
   });
+
+  it("names the App safe-mode actions (slice 18i, step B)", () => {
+    expect(t(ACTION_LABEL["app.safe_mode.enable"])).toBe("App safe mode turned on");
+    expect(t(ACTION_LABEL["app.safe_mode.disable"])).toBe("App safe mode turned off");
+  });
 });
 
 describe("AuditLog", () => {

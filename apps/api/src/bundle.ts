@@ -6,6 +6,7 @@ import {
   type BundlePatch,
   type BundlePayload,
   type BundleRule,
+  type BundleSafeMode,
   type Canary,
   type Environment,
   POLICY_LIMITS,
@@ -48,6 +49,29 @@ export interface BundleSubject {
    * within `PATCH_LIMITS` (`selectShipped`). None or empty: no `patches` member, as before slice 20.
    */
   patches?: readonly BundlePatch[] | undefined;
+  /**
+   * Slice 18i (D-197): present while the App Environment is served in safe mode (`servedModes`): the bundle's
+   * informational `safe_mode` member. None: no such member, the bundle as before.
+   */
+  safeMode?: BundleSafeMode | undefined;
+}
+
+/**
+ * The subject as it is served (slice 18i, D-197, D-198): without safe mode, the subject itself; in safe mode, every
+ * Rule (plain, signature, limit) and every Virtual patch in Monitor, and the `safe_mode` member. Containment blocks,
+ * the allowlist, the Canaries and the attestation keys are served as they are — Containments keep enforcing. The
+ * stored Policy is not touched: this builds new objects and changes none it is given.
+ */
+export function servedModes(subject: BundleSubject, safeMode: BundleSafeMode | null): BundleSubject {
+  if (safeMode === null) return subject;
+  return {
+    ...subject,
+    rules: subject.rules.map((rule) => ({ ...rule, mode: "monitor" })),
+    ...(subject.patches === undefined
+      ? {}
+      : { patches: subject.patches.map((patch) => ({ ...patch, mode: "monitor" as const })) }),
+    safeMode: { scope: safeMode.scope, since: safeMode.since },
+  };
 }
 
 export interface IssuedBundle {
@@ -85,6 +109,8 @@ interface Kept {
   attestation: string;
   /** `patchDigest` of the Virtual patches the kept bundle carries. */
   patches: string;
+  /** `servedDigest` of the Rules' modes and the safe-mode member the kept bundle carries (slice 18i). */
+  served: string;
   issuedAt: number;
   /** The issuer's clock when it signed the bundle: the age counts from here (`issuedAt` may be 1 ms ahead). */
   signedAt: number;
@@ -159,6 +185,16 @@ function patchDigest(patches: readonly BundlePatch[]): string {
   return createHash("sha256").update(JSON.stringify(patches)).digest("hex");
 }
 
+/**
+ * Names what the API changes in a bundle without a new Policy version (slice 18i): the Rules' modes, in order, and the
+ * safe-mode member. Safe mode thrown or lifted changes it, so the kept bundle is replaced at once.
+ */
+function servedDigest(rules: readonly PolicyRule[], safeMode: BundleSafeMode | undefined): string {
+  return createHash("sha256")
+    .update(JSON.stringify([rules.map((rule) => [rule.id, rule.mode]), safeMode ?? null]))
+    .digest("hex");
+}
+
 /** A block as the bundle carries it: the members in the documented order, nothing else. */
 function bundleBlock(block: BundleBlock): BundleBlock {
   return block.kind === "actor"
@@ -214,6 +250,10 @@ export function createBundleIssuer(options: { signer: Signer; now?: () => Date; 
     }
     const patches = subject.patches ?? [];
     if (patches.length > 0) payload.patches = patches.map((patch) => ({ ...patch }));
+    // Slice 18i: last, and only in safe mode; a bundle out of safe mode is the bundle it was before, byte for byte.
+    if (subject.safeMode !== undefined) {
+      payload.safe_mode = { scope: subject.safeMode.scope, since: subject.safeMode.since };
+    }
     // Serialised exactly once: the signature covers these bytes, and these bytes are what is transmitted.
     const bundle = JSON.stringify(payload);
     const bytes = Buffer.from(bundle, "utf8");
@@ -241,6 +281,7 @@ export function createBundleIssuer(options: { signer: Signer; now?: () => Date; 
       const containment = containmentDigest(blocks, subject.allowlist ?? []);
       const attestation = attestationDigest(subject.attestationKeys ?? []);
       const patches = patchDigest(subject.patches ?? []);
+      const served = servedDigest(subject.rules, subject.safeMode);
       const age = current === undefined ? Number.NaN : at - current.signedAt;
       let entry: Kept;
       if (
@@ -251,6 +292,7 @@ export function createBundleIssuer(options: { signer: Signer; now?: () => Date; 
         current.containment === containment &&
         current.attestation === attestation &&
         current.patches === patches &&
+        current.served === served &&
         age >= 0 &&
         age < BUNDLE_REISSUE_AFTER_MS
       ) {
@@ -272,6 +314,7 @@ export function createBundleIssuer(options: { signer: Signer; now?: () => Date; 
           containment,
           attestation,
           patches,
+          served,
           issuedAt,
           signedAt: at,
           issued: sign(subject, blocks, issuedAt),

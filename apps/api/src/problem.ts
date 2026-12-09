@@ -226,6 +226,8 @@ export const CONFLICT_DETAILS: Readonly<Record<ConflictReason, string>> = {
   "campaign-verification-path-excluded":
     "The current Rules of Engagement exclude the ownership file's path (/.well-known/airverse-verification.txt), which every Campaign fetches at its start. Sign Rules that do not exclude it.",
   "campaign-ended": "The Campaign has ended or is already being stopped. A stop is final.",
+  "safe-mode-held-by-operator":
+    "The Airverse operator holds this App Environment's safe mode. Only the operator can lift it; contact support.",
 };
 
 /**

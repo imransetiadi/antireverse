@@ -806,6 +806,31 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
       );
       prev = hash;
     }
+    // App safe mode (step B), the first tenant's App: in production an interval thrown by its admin key and lifted by
+    // the operator (so that the production bundle the walk checks is served with the stored modes), and staging in
+    // safe mode now, thrown by the operator.
+    const t = ctx.a;
+    // Added open, then lifted: the only way a row is written (0049's triggers); each starts after the receipt of every
+    // seeded Event of its App Environment, as a throw does.
+    const after = (environment: string) =>
+      `GREATEST($4::timestamptz, (SELECT max(e.received_at) + interval '1 millisecond' FROM events e
+         WHERE e.organization_id = $1 AND e.app_id = $2 AND e.environment = '${environment}'))`;
+    await db.query(
+      `INSERT INTO safe_modes (organization_id, app_id, environment, since, reason, actor_kind, actor_key_id, held_by)
+       SELECT $1, $2, $3, ${after(ENVIRONMENT)}, 'seeded throw', 'admin_key', $5, 'admin_key'`,
+      [t.organizationId, t.appId, ENVIRONMENT, ctx.at, t.adminKeyId],
+    );
+    await db.query(
+      `UPDATE safe_modes SET lifted_at = since + interval '1 minute', lifted_reason = 'seeded lift',
+         lifted_actor_kind = 'operator'
+       WHERE organization_id = $1 AND app_id = $2 AND environment = $3 AND lifted_at IS NULL`,
+      [t.organizationId, t.appId, ENVIRONMENT],
+    );
+    await db.query(
+      `INSERT INTO safe_modes (organization_id, app_id, environment, since, reason, actor_kind, held_by)
+       SELECT $1, $2, $3, ${after("staging")}, 'seeded operator throw', 'operator', 'operator'`,
+      [t.organizationId, t.appId, "staging", new Date(ctx.at.getTime() + 120_000)],
+    );
   },
 };
 

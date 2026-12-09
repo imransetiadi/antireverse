@@ -10,6 +10,7 @@ import {
   ListEventsResponseSchema,
   OpsAuditVerifyResponseSchema,
   SignedBundleSchema,
+  SwitchesResponseSchema,
 } from "@antireverse/protocol";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -127,6 +128,7 @@ const FINAL_ROWS: ReadonlyMap<string, { why: string; where?: string }> = new Map
   ["prove_model_events", { why: "0048: the history of the model switches is append-only" }],
   ["ops_audit_entries", { why: "0049: the operator chain is append-only" }],
   ["ops_audit_head", { why: "0049: the operator chain's head moves only with an entry" }],
+  ["safe_modes", { why: "0049: a lifted safe mode cannot change", where: "lifted_at IS NULL" }],
   ["prove_spend", { why: "0047: a spend row is settled once, and the seeded ones are final" }],
 ]);
 
@@ -331,6 +333,22 @@ async function expectServed(api: TestApi, a: EraTenant, b: EraTenant, prefix: st
     })(),
   );
   const seeded = prefix >= "0049" ? 2 : 0;
+  // Slice 18i, step B: the first tenant's staging in safe mode from 0049 on (its production interval was lifted), and
+  // the other tenant's none.
+  const switches = SwitchesResponseSchema.parse(await get("/v1/switches", a.adminKey));
+  expect(switches.safe_mode.app_environments).toEqual(
+    prefix >= "0049"
+      ? [
+          expect.objectContaining({
+            app_id: a.appId,
+            environment: "staging",
+            actor: { kind: "operator" },
+            held_by: "operator",
+          }),
+        ]
+      : [],
+  );
+  expect(SwitchesResponseSchema.parse(await get("/v1/switches", b.adminKey)).safe_mode.app_environments).toEqual([]);
   expect(operator.verify).toEqual({ valid: true, entries: seeded, last_seq: seeded, first_broken_seq: null });
   // The audit chain of each tenant verifies, with every entry written before the upgrade.
   for (const tenant of [a, b]) {

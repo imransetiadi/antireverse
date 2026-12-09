@@ -1,5 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import {
+  type AppSafeModeResponse,
   ID_PATTERNS,
   type ListOpsAuditResponse,
   OpsAuditQuerySchema,
@@ -19,8 +20,10 @@ import { listOpsAudit, opsAudit, verifyOpsAudit } from "../ops-audit.ts";
 import { problem } from "../problem.ts";
 import type { SloService } from "../slo/service.ts";
 import { operatorState, setKillSwitch, setSuspension } from "../stores/campaigns.ts";
+import { appOrganization } from "../stores/safe-mode.ts";
 import { recentModelEvents, setModelSwitch, setModelTrip, spendOperatorState } from "../stores/spend.ts";
 import { validateJson, validateQuery } from "../validate.ts";
+import { safeModeScopeOf, switchAppSafeMode } from "./safe-mode.ts";
 
 // Slice 18d: the operator routes. `GET /v1/ops/slo` (JSON, `SloReportSchema`) and `GET /metrics` (Prometheus text) take
 // the operator token of `AR_OPS_TOKEN` only, as `Authorization: Bearer <token>`, compared in constant time over
@@ -46,6 +49,12 @@ import { validateJson, validateQuery } from "../validate.ts";
 // (the operator acted); a refused one (no reason, wrong token, unknown Organization) writes none.
 // - `GET /v1/ops/audit`: the chain, newest first (`cursor`, `limit`), `ListOpsAuditResponseSchema`.
 // - `GET /v1/ops/audit/verify`: the chain recomputed up to its head, `OpsAuditVerifyResponseSchema`.
+//
+// Slice 18i, step B (D-199): the operator's App safe mode.
+// - `POST /v1/ops/safe-mode/apps/:appId/environments/:environment/enable` and `…/disable`, `{ reason }`: as the
+//   admin key's switch (routes/safe-mode.ts), for any Organization's App. One operator-chain entry per accepted
+//   request; one entry in the App's Organization's chain, the operator as actor, when the state changed. An unknown
+//   App or Environment: 404, nothing written. Answers `AppSafeModeResponseSchema`.
 
 const BEARER = /^Bearer (\S+)$/i;
 
@@ -325,6 +334,55 @@ export function opsRoutes(deps: {
       );
     suspension(true);
     suspension(false);
+
+    const safeMode = (on: boolean) =>
+      routes.post(
+        `/v1/ops/safe-mode/apps/:appId/environments/:environment/${on ? "enable" : "disable"}`,
+        proveGuard,
+        body,
+        async (c) => {
+          const { reason } = c.req.valid("json");
+          const appId = c.req.param("appId");
+          const known = safeModeScopeOf("", appId, c.req.param("environment"));
+          if (known === null) return problem(c, "not-found");
+          const organizationId = await db.tx("none", (q) => appOrganization(q, appId));
+          if (organizationId === null) return problem(c, "not-found");
+          const scope = { ...known, organizationId };
+          const requestId = requestIdOf(c);
+          const at = now();
+          const outcome = await db.tx({ organizationId }, async (q) => {
+            const result = await switchAppSafeMode(q, scope, { on, at, reason, actor: { kind: "operator" } });
+            if (result.changed) {
+              await audit(q, operatorActor(organizationId, requestId, reason), {
+                action: on ? "app.safe_mode.enable" : "app.safe_mode.disable",
+                target: { kind: "app", id: appId },
+                appId,
+                summary: `The operator: ${result.summary}`,
+                at,
+              });
+            }
+            await opsAudit(q, {
+              action: on ? "app.safe_mode.enable" : "app.safe_mode.disable",
+              target: { kind: "app", id: `${appId}/${scope.environment}` },
+              organizationId,
+              appId,
+              reason,
+              summary: result.summary,
+              requestId,
+              at,
+            });
+            return result;
+          });
+          prove.logger?.warn(`app safe mode ${on ? "thrown" : "lifted"} by the operator changed=${outcome.changed}`);
+          return c.json({
+            app_id: appId,
+            environment: scope.environment,
+            safe_mode: outcome.state,
+          } satisfies AppSafeModeResponse);
+        },
+      );
+    safeMode(true);
+    safeMode(false);
   }
 
   routes.get("/v1/ops/slo", guard, async (c) => c.json(await (slo as SloService).report()));

@@ -172,12 +172,12 @@ Test first: each line below has a failing test, seen failing, before the code.
 - [x] `GET /v1/ops/audit` and `/verify` need the operator token; tenant keys get 401.
 
 **App safe mode (step B)**
-- [ ] Without a reason: 400, nothing changes. With one: the bundle of that App Environment serves every Rule and patch in Monitor, and only that App Environment.
-- [ ] The stored Policy is unchanged (same version, same modes); lifting serves the stored modes again.
-- [ ] A real Shield (current code, and the bundle shape 0.1.0 reads) stops blocking at its next poll and blocks again after the lift; measured once at the default poll, within 30 s.
-- [ ] Containment blocks keep blocking during safe mode.
-- [ ] Throw and lift each write one entry in the Organization's chain; another Organization sees nothing; the operator's throw also writes an operator-chain entry.
-- [ ] `GET /v1/switches` shows it; Events recorded during it are marked.
+- [x] Without a reason: 400, nothing changes. With one: the bundle of that App Environment serves every Rule and patch in Monitor, and only that App Environment.
+- [x] The stored Policy is unchanged (same version, same modes); lifting serves the stored modes again.
+- [x] A real Shield (current code, and the bundle shape 0.1.0 reads) stops blocking at its next poll and blocks again after the lift; measured once at the default poll, within 30 s.
+- [x] Containment blocks keep blocking during safe mode.
+- [x] Throw and lift each write one entry in the Organization's chain; another Organization sees nothing; the operator's throw also writes an operator-chain entry.
+- [x] `GET /v1/switches` shows it; Events recorded during it are marked.
 
 **Global safe mode (step C)**
 - [ ] Operator only; every App Environment of every Organization serves Monitor; the probe Organization (if the owner keeps D-201) does not.

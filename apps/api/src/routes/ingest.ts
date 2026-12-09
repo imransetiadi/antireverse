@@ -46,8 +46,11 @@ export function ingestRoutes(deps: {
       received_at: receivedAt.toISOString(),
     };
     for (const event of events) {
-      if (!stored.delete(event.event_id)) continue;
-      bus.publish({ ...event, ...stamp } satisfies StoredEvent);
+      const safeMode = stored.get(event.event_id);
+      if (safeMode === undefined) continue;
+      stored.delete(event.event_id);
+      // Marked as `listEvents` marks it (slice 18i, D-207): the insert computed the mark, no query per Event.
+      bus.publish({ ...event, ...stamp, ...(safeMode ? { safe_mode: true as const } : {}) } satisfies StoredEvent);
       // Slice 18d, SLO-04: received to published on the live bus, per Event.
       // Not the synthetic probes' own Events: the prober records their end-to-end sample itself.
       if (deps.slo !== undefined && deps.systemOrganizations?.has(organizationId) !== true) {

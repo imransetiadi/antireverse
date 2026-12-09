@@ -46,6 +46,7 @@ import { organizationRoutes } from "./routes/organizations.ts";
 import { patchRoutes } from "./routes/patches.ts";
 import { policyRoutes } from "./routes/policies.ts";
 import { proveRoutes } from "./routes/prove.ts";
+import { safeModeRoutes } from "./routes/safe-mode.ts";
 import { type SimulationOptions, simulateRoutes } from "./routes/simulate.ts";
 import { usageRoutes } from "./routes/usage.ts";
 import { createSigner, type Signer } from "./signer.ts";
@@ -280,6 +281,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", policyRoutes(deps));
   app.route("/", simulateRoutes(deps));
   app.route("/", bundleRoutes({ ...deps, attestation, patches }));
+  app.route("/", safeModeRoutes({ db: deps.db, now: deps.now }));
   app.route("/", patchRoutes({ db: deps.db, patches, now: deps.now }));
   app.route("/", incidentRoutes({ ...deps, patches }));
   app.route("/", containmentRoutes({ ...deps, patches }));

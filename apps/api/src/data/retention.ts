@@ -70,6 +70,10 @@ export const RETENTION_CLASSES: Readonly<Record<string, RetentionClass>> = Objec
   findings: { reason: "the current exposure; closed runtime Findings are deleted 30 days after they close (slice 19)" },
   policy_versions: { reason: "configuration: the Policy history that rollback and the audit refer to" },
   patch_modes: { reason: "configuration: one mode per virtual patch and Environment" },
+  safe_modes: {
+    reason:
+      "configuration history (slice 18i): the App safe-mode intervals, with who and why; they mark the Events recorded inside them and are kept with the Organization",
+  },
   allowlist_entries: { reason: "configuration: removed by the Organization" },
   alert_channels: { reason: "configuration: removed by the Organization" },
   alert_recipients: { reason: "configuration: removed with their channel" },

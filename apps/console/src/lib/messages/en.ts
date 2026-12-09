@@ -1293,6 +1293,8 @@ export const en = {
   "audit.action.campaign.operator_kill": "Campaigns stopped by the operator",
   "audit.action.campaign.operator_suspend": "Campaigns suspended by the operator",
   "audit.action.campaign.operator_resume": "Campaign suspension lifted by the operator",
+  "audit.action.app.safe_mode.enable": "App safe mode turned on",
+  "audit.action.app.safe_mode.disable": "App safe mode turned off",
   "audit.target.organization": "Organization",
   "audit.target.app": "App",
   "audit.target.build": "Build",
