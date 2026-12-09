@@ -684,8 +684,14 @@ export async function operatorState(
   };
 }
 
-export async function setKillSwitch(q: Queryable, killed: boolean, at: Date, reason: string): Promise<void> {
-  await q.query("SELECT prove_switch_set($1, $2, $3)", [killed, at.toISOString(), reason]);
+/** Throws or lifts the kill switch. True when the state changed (slice 18i: false when it was so already). */
+export async function setKillSwitch(q: Queryable, killed: boolean, at: Date, reason: string): Promise<boolean> {
+  const { rows } = await q.query<{ changed: boolean }>("SELECT prove_switch_set($1, $2, $3) AS changed", [
+    killed,
+    at.toISOString(),
+    reason,
+  ]);
+  return rows[0]?.changed === true;
 }
 
 /** Suspends or resumes one Organization. False when nothing changed (already so, or no such Organization). */

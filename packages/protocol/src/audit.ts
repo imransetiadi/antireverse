@@ -354,3 +354,98 @@ export const EXAMPLE_SIGNED_AUDIT_HEAD: SignedAuditHead = deepFreeze({
   key_id: "0123456789abcdef",
   signature: "A".repeat(86),
 });
+
+// --- The operator chain (slice 18i, step A; D-205) ---------------------------------------------------------------
+//
+// The operator's own audit log: one append-only, hash-chained list for the whole service (not one per Organization),
+// owner-only in the database, read and verified behind the operator token (`GET /v1/ops/audit`, `GET
+// /v1/ops/audit/verify`). Every operator switch writes one entry, both ways, in the switch's own transaction, with
+// the operator's reason. The actor is always the operator, so an entry names none. Hashing is the Organizations'
+// chain's: `hash = sha256(prev_hash ‖ canonicalJson(entry without hash))` (`opsAuditHash`), the first entry's
+// `prev_hash` is `AUDIT_GENESIS_HASH`, `seq` runs from 1 without gaps.
+
+/**
+ * Every action an operator-chain entry can name: a closed list. The `prove.*` actions are written from step A on; the
+ * safe-mode and Guard actions are reserved for the later steps of slice 18i, which write them.
+ */
+export const OPS_AUDIT_ACTIONS = deepFreeze([
+  "prove.kill",
+  "prove.enable",
+  "prove.organization.suspend",
+  "prove.organization.resume",
+  "prove.model.disable",
+  "prove.model.enable",
+  "prove.model.clear_anomaly",
+  // Reserved (slice 18i, steps B–D).
+  "app.safe_mode.enable",
+  "app.safe_mode.disable",
+  "platform.safe_mode.enable",
+  "platform.safe_mode.disable",
+  "guard.switch.update",
+  "platform.guard.update",
+] as const);
+export type OpsAuditAction = (typeof OPS_AUDIT_ACTIONS)[number];
+
+/**
+ * What an operator-chain entry's target is: `platform` (a service-wide switch: id `campaigns` for the Campaign kill
+ * switch, `campaign_model` for the model switch), `organization` (its `org_` id) or `app` (`<app id>/<environment>`
+ * or an App id).
+ */
+export const OPS_AUDIT_TARGET_KINDS = deepFreeze(["platform", "organization", "app"] as const);
+export type OpsAuditTargetKind = (typeof OPS_AUDIT_TARGET_KINDS)[number];
+
+/** One operator-chain entry. Optional members are absent, never null: the hash covers exactly the members present. */
+export const OpsAuditEntrySchema = z.object({
+  id: z.string().regex(ID_PATTERNS.opa),
+  seq: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
+  at: isoDateTime(),
+  action: z.enum(OPS_AUDIT_ACTIONS),
+  /** The Organization the switch acted on, when it acted on one. */
+  organization_id: z.string().regex(ID_PATTERNS.org).optional(),
+  app_id: z.string().regex(ID_PATTERNS.app).optional(),
+  target: z.object({ kind: z.enum(OPS_AUDIT_TARGET_KINDS), id: text(AUDIT_LIMITS.targetIdMax).min(1) }),
+  /** The operator's reason: every operator switch takes one. */
+  reason: text(AUDIT_LIMITS.reasonMax).min(1),
+  summary: text(AUDIT_LIMITS.summaryMax).min(1),
+  /** The id of the request that threw the switch (its `X-Request-Id` response header). */
+  request_id: z.uuid(),
+  prev_hash: HashSchema,
+  hash: HashSchema,
+});
+export type OpsAuditEntry = z.infer<typeof OpsAuditEntrySchema>;
+
+/** Query of `GET /v1/ops/audit`, newest first: `cursor` is the `next_cursor` of the previous page. */
+export const OpsAuditQuerySchema = AuditQuerySchema.pick({ cursor: true, limit: true });
+export type OpsAuditQuery = z.infer<typeof OpsAuditQuerySchema>;
+
+export const ListOpsAuditResponseSchema = z.object({
+  entries: z.array(OpsAuditEntrySchema),
+  /** Pass as `cursor` for the next page; null on the last page. */
+  next_cursor: z.string().nullable(),
+});
+export type ListOpsAuditResponse = z.infer<typeof ListOpsAuditResponseSchema>;
+
+/**
+ * `GET /v1/ops/audit/verify`: the operator chain recomputed from the first entry up to the head read first, as
+ * `GET /v1/audit/verify` does (`AUDIT_VERIFY_DOC`), and that head. The head is not signed: the operator reads it
+ * behind the operator token.
+ */
+export const OpsAuditVerifyResponseSchema = z.object({
+  verify: AuditVerifyResponseSchema.shape.verify,
+  head: z.object({ seq: z.int().min(0).max(Number.MAX_SAFE_INTEGER), hash: HashSchema, at: isoDateTime() }),
+});
+export type OpsAuditVerifyResponse = z.infer<typeof OpsAuditVerifyResponseSchema>;
+
+/** The operator chain's first entry. Its `hash` is `opsAuditHash` of the rest (a protocol test checks it). */
+export const EXAMPLE_OPS_AUDIT_ENTRY: OpsAuditEntry = deepFreeze({
+  id: "opa_0123456789abcdef01234567",
+  seq: 1,
+  at: "2026-12-09T10:00:00.000Z",
+  action: "prove.enable",
+  target: { kind: "platform", id: "campaigns" },
+  reason: "Incident 12 closed: the runaway Campaign is understood.",
+  summary: "The operator lifted the Campaign kill switch: new Campaigns can start.",
+  request_id: "6f1c2a4e-8d3b-4c5a-9e7f-0a1b2c3d4e5f",
+  prev_hash: AUDIT_GENESIS_HASH,
+  hash: "4ae7da569dbf2fbd9b2ce67e0aa26ac053f266b4dd36dd191fa88f0b0abb95d9",
+});

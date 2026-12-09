@@ -522,5 +522,25 @@ describe("Campaign routes", () => {
       const verify = (await (await get(org, "/v1/audit/verify")).json()) as { verify: { valid: boolean } };
       expect(verify.verify.valid).toBe(true);
     });
+
+    it("slice 18i: throwing the kill switch with no Campaign, and lifting it, each write one operator-chain entry", async () => {
+      const org = await organization();
+      const chain = async () => {
+        const res = await opsCall("/v1/ops/audit?limit=200");
+        expect(res.status).toBe(200);
+        return ((await res.json()) as { entries: { action: string; reason: string }[] }).entries;
+      };
+      const before = (await chain()).length;
+      expect((await opsCall("/v1/ops/prove/kill", { reason: "Nothing runs, still recorded" })).status).toBe(200);
+      expect((await opsCall("/v1/ops/prove/enable", { reason: "Lift recorded too" })).status).toBe(200);
+      const after = await chain();
+      const added = after.slice(0, after.length - before).reverse();
+      expect(added.map((entry) => [entry.action, entry.reason])).toEqual([
+        ["prove.kill", "Nothing runs, still recorded"],
+        ["prove.enable", "Lift recorded too"],
+      ]);
+      // No Campaign was stopped: no Organization's chain gets an entry for either.
+      expect((await entries(org)).some((entry) => entry.actor.kind === "operator")).toBe(false);
+    });
   });
 });

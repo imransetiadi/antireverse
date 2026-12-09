@@ -1,18 +1,26 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
-import { ID_PATTERNS, ProveOperatorRequestSchema, type ProveOperatorState, spendMonth } from "@antireverse/protocol";
+import {
+  ID_PATTERNS,
+  type ListOpsAuditResponse,
+  OpsAuditQuerySchema,
+  ProveOperatorRequestSchema,
+  type ProveOperatorState,
+  spendMonth,
+} from "@antireverse/protocol";
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
-import { audit, operatorActor } from "../audit.ts";
+import { audit, operatorActor, requestIdOf } from "../audit.ts";
 import type { AppEnv } from "../auth/authenticate.ts";
 import { NO_MODEL_ENGINE } from "../campaign/model-engine.ts";
 import type { CampaignService } from "../campaign/runner.ts";
 import type { Db } from "../db/db.ts";
 import type { Logger } from "../log.ts";
+import { listOpsAudit, opsAudit, verifyOpsAudit } from "../ops-audit.ts";
 import { problem } from "../problem.ts";
 import type { SloService } from "../slo/service.ts";
 import { operatorState, setKillSwitch, setSuspension } from "../stores/campaigns.ts";
 import { recentModelEvents, setModelSwitch, setModelTrip, spendOperatorState } from "../stores/spend.ts";
-import { validateJson } from "../validate.ts";
+import { validateJson, validateQuery } from "../validate.ts";
 
 // Slice 18d: the operator routes. `GET /v1/ops/slo` (JSON, `SloReportSchema`) and `GET /metrics` (Prometheus text) take
 // the operator token of `AR_OPS_TOKEN` only, as `Authorization: Bearer <token>`, compared in constant time over
@@ -30,11 +38,22 @@ import { validateJson } from "../validate.ts";
 //   `operator_kill`; stand-in Campaigns are untouched. Both directions are recorded with the switch (when, why) and
 //   in the log; a Campaign it ended gets the operator's entry in its Organization's audit chain.
 // Each takes `{ reason }`. A kill or a suspension writes one operator entry into the audit chain of each Organization
-// it affects; lifting the global switch affects no Organization and is recorded with the switch and in the log.
+// it affects; lifting the global switch affects no Organization.
+//
+// Slice 18i, step A (D-205): the operator chain. Every one of these switches also writes one entry, both ways, into
+// the operator chain (`src/ops-audit.ts`), in the switch's own transaction, with the reason — lifting the kill switch
+// and throwing it with nothing running included. Every accepted request writes one, also one that changes nothing
+// (the operator acted); a refused one (no reason, wrong token, unknown Organization) writes none.
+// - `GET /v1/ops/audit`: the chain, newest first (`cursor`, `limit`), `ListOpsAuditResponseSchema`.
+// - `GET /v1/ops/audit/verify`: the chain recomputed up to its head, `OpsAuditVerifyResponseSchema`.
 
 const BEARER = /^Bearer (\S+)$/i;
 
 const digest = (text: string): Buffer => createHash("sha256").update(text, "utf8").digest();
+
+/** The operator-chain targets of the service-wide Campaign switches. */
+const CAMPAIGNS = { kind: "platform", id: "campaigns" } as const;
+const CAMPAIGN_MODEL = { kind: "platform", id: "campaign_model" } as const;
 
 export function opsRoutes(deps: {
   slo?: SloService | undefined;
@@ -101,12 +120,35 @@ export function opsRoutes(deps: {
     });
     const body = validateJson(ProveOperatorRequestSchema);
 
+    routes.get("/v1/ops/audit", proveGuard, validateQuery(OpsAuditQuerySchema), async (c) => {
+      const query = c.req.valid("query");
+      // One more than asked: its presence says that another page follows.
+      const page = await db.tx("none", (q) => listOpsAudit(q, query.cursor, query.limit + 1));
+      const entries = page.slice(0, query.limit);
+      const last = entries.at(-1);
+      const nextCursor = page.length > query.limit && last !== undefined ? String(last.seq) : null;
+      return c.json({ entries, next_cursor: nextCursor } satisfies ListOpsAuditResponse);
+    });
+
+    routes.get("/v1/ops/audit/verify", proveGuard, async (c) => c.json(await verifyOpsAudit(db, now())));
+
     routes.get("/v1/ops/prove", proveGuard, async (c) => c.json(await state(0)));
 
     routes.post("/v1/ops/prove/kill", proveGuard, body, async (c) => {
       const { reason } = c.req.valid("json");
+      const at = now();
       // The durable switch first: from here on the gate refuses every probe and nothing new starts.
-      await db.tx("none", (q) => setKillSwitch(q, true, now(), reason));
+      await db.tx("none", async (q) => {
+        const changed = await setKillSwitch(q, true, at, reason);
+        await opsAudit(q, {
+          action: "prove.kill",
+          target: CAMPAIGNS,
+          reason,
+          summary: `The operator threw the Campaign kill switch: every queued or running Campaign ends; none starts${changed ? "" : " (it was thrown already)"}.`,
+          requestId: requestIdOf(c),
+          at,
+        });
+      });
       const stopped = await campaigns.operatorStop({
         reason: "operator_kill",
         requestId: randomUUID(),
@@ -118,7 +160,18 @@ export function opsRoutes(deps: {
 
     routes.post("/v1/ops/prove/enable", proveGuard, body, async (c) => {
       const { reason } = c.req.valid("json");
-      await db.tx("none", (q) => setKillSwitch(q, false, now(), reason));
+      const at = now();
+      await db.tx("none", async (q) => {
+        const changed = await setKillSwitch(q, false, at, reason);
+        await opsAudit(q, {
+          action: "prove.enable",
+          target: CAMPAIGNS,
+          reason,
+          summary: `The operator lifted the Campaign kill switch: new Campaigns can start${changed ? "" : " (it was lifted already)"}.`,
+          requestId: requestIdOf(c),
+          at,
+        });
+      });
       prove.logger?.warn("campaigns re-enabled by the operator");
       campaigns.wake();
       return c.json(await state(0));
@@ -126,8 +179,19 @@ export function opsRoutes(deps: {
 
     routes.post("/v1/ops/prove/model/disable", proveGuard, body, async (c) => {
       const { reason } = c.req.valid("json");
+      const at = now();
       // The durable switch first: from here on the ledger reserves nothing, so no model call starts.
-      await db.tx("none", (q) => setModelSwitch(q, true, now(), reason));
+      await db.tx("none", async (q) => {
+        const changed = await setModelSwitch(q, true, at, reason);
+        await opsAudit(q, {
+          action: "prove.model.disable",
+          target: CAMPAIGN_MODEL,
+          reason,
+          summary: `The operator disabled Campaign model spending${changed ? "" : " (it was disabled already)"}.`,
+          requestId: requestIdOf(c),
+          at,
+        });
+      });
       campaigns.model?.setDisabled(true);
       const stopped = (await campaigns.stopModel?.({ requestId: randomUUID(), operatorReason: reason })) ?? 0;
       prove.logger?.warn(`campaign model spending disabled by the operator stopped=${stopped}`);
@@ -136,7 +200,18 @@ export function opsRoutes(deps: {
 
     routes.post("/v1/ops/prove/model/enable", proveGuard, body, async (c) => {
       const { reason } = c.req.valid("json");
-      await db.tx("none", (q) => setModelSwitch(q, false, now(), reason));
+      const at = now();
+      await db.tx("none", async (q) => {
+        const changed = await setModelSwitch(q, false, at, reason);
+        await opsAudit(q, {
+          action: "prove.model.enable",
+          target: CAMPAIGN_MODEL,
+          reason,
+          summary: `The operator enabled Campaign model spending${changed ? "" : " (it was enabled already)"}.`,
+          requestId: requestIdOf(c),
+          at,
+        });
+      });
       campaigns.model?.setDisabled(false);
       prove.logger?.warn("campaign model spending enabled by the operator");
       campaigns.wake();
@@ -147,7 +222,18 @@ export function opsRoutes(deps: {
     // refuses for good): the API is restarted afterwards, and starts with the engine on only if the trip is clear.
     routes.post("/v1/ops/prove/model/clear-anomaly", proveGuard, body, async (c) => {
       const { reason } = c.req.valid("json");
-      await db.tx("none", (q) => setModelTrip(q, false, now(), reason));
+      const at = now();
+      await db.tx("none", async (q) => {
+        const changed = await setModelTrip(q, false, at, reason);
+        await opsAudit(q, {
+          action: "prove.model.clear_anomaly",
+          target: CAMPAIGN_MODEL,
+          reason,
+          summary: `The operator cleared the model spend anomaly trip${changed ? "" : " (none was set)"}.`,
+          requestId: requestIdOf(c),
+          at,
+        });
+      });
       prove.logger?.warn(
         "campaign model spend anomaly cleared by the operator: restart the API to run the model engine",
       );
@@ -165,7 +251,35 @@ export function opsRoutes(deps: {
           if (!ID_PATTERNS.org.test(organizationId)) return problem(c, "not-found");
           const requestId = randomUUID();
           const at = now();
-          const changed = await db.tx("none", (q) => setSuspension(q, organizationId, suspended, at, reason));
+          // The switch and its operator-chain entry in one transaction, scoped to the Organization so that it can
+          // tell whether the Organization exists: an unknown one gets no entry.
+          const outcome = await db.tx({ organizationId }, async (q) => {
+            const changed = await setSuspension(q, organizationId, suspended, at, reason);
+            if (!changed) {
+              // Nothing changed: either it was so already, or there is no such Organization.
+              const { suspended: list } = await operatorState(q);
+              if (suspended !== list.some((entry) => entry.organization_id === organizationId)) return "not-found";
+              const known = await q.query("SELECT 1 FROM organizations WHERE id = $1", [organizationId]);
+              // Resuming an unknown Organization answers as before (200, nothing to resume); it records nothing.
+              if (known.rows.length === 0) return "unchanged";
+            }
+            await opsAudit(q, {
+              action: suspended ? "prove.organization.suspend" : "prove.organization.resume",
+              target: { kind: "organization", id: organizationId },
+              organizationId,
+              reason,
+              summary: `${
+                suspended
+                  ? "The operator suspended this Organization's Campaigns"
+                  : "The operator lifted the suspension of this Organization's Campaigns"
+              }${changed ? "" : " (it was so already)"}.`,
+              requestId: requestIdOf(c),
+              at,
+            });
+            return changed ? "changed" : "unchanged";
+          });
+          if (outcome === "not-found") return problem(c, "not-found");
+          const changed = outcome === "changed";
           let stopped = 0;
           if (changed) {
             // First, with nothing awaited since the suspension was committed: the runner aborts this Organization's
@@ -195,11 +309,6 @@ export function opsRoutes(deps: {
             if (stopping !== null) stopped = await stopping;
             else campaigns.wake();
           } else {
-            // Nothing changed: either it was so already, or there is no such Organization.
-            const { suspended: list } = await db.tx("none", (q) => operatorState(q));
-            if (suspended !== list.some((entry) => entry.organization_id === organizationId)) {
-              return problem(c, "not-found");
-            }
             // Suspended already, and asked for again: the stop is run again. If an earlier one failed half-way, a
             // Campaign may still be open or lack the operator's entry; a stop with nothing left to do answers 0.
             if (suspended) {

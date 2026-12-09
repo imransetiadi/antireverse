@@ -7,6 +7,7 @@ import {
   CreateAppResponseSchema,
   ListAppsResponseSchema,
   ListEventsResponseSchema,
+  OpsAuditVerifyResponseSchema,
   SignedBundleSchema,
 } from "@antireverse/protocol";
 import { PGlite } from "@electric-sql/pglite";
@@ -45,6 +46,8 @@ import { batchOf, bearer, captureLogger, json, put, shieldEvent, verifySignature
 // Not rehearsed: the previous version's code on the upgraded schema. There is no previous build to run.
 
 const FILES = migrationFiles();
+/** The operator token of the API started here (slice 18i: the operator chain is read and written with it). */
+const OPS_TOKEN = "ops-token-for-the-rollback-rehearsal-0001";
 const HEAD = FILES[FILES.length - 1] as string;
 const PREVIOUS = FILES.slice(0, -1);
 
@@ -59,6 +62,7 @@ describe("rollback rehearsal: backup, upgrade, restore (slice 18h)", () => {
   let keyFiles: Record<string, string>;
   let publicKeys: { policy: string; audit: string; attestation: string[] };
   let upgradedAppId: string;
+  let opsEntriesBefore: number;
   const output: string[] = [];
 
   const cli = (...argv: string[]): number =>
@@ -75,7 +79,7 @@ describe("rollback rehearsal: backup, upgrade, restore (slice 18h)", () => {
       dataDir,
       logger,
       smtp: null,
-      ops: { token: null, webhook: null },
+      ops: { token: OPS_TOKEN, webhook: null },
       campaigns: { enabled: false },
       probes: { enabled: false },
     });
@@ -87,6 +91,9 @@ describe("rollback rehearsal: backup, upgrade, restore (slice 18h)", () => {
     expect(res.status, `${path}: ${await res.clone().text()}`).toBe(200);
     return res.json();
   };
+  /** The operator chain's verification (slice 18i). */
+  const opsVerify = async (api: RunningApi) =>
+    OpsAuditVerifyResponseSchema.parse(await get(api, "/v1/ops/audit/verify", OPS_TOKEN));
   const readKeyFiles = (): Record<string, string> =>
     Object.fromEntries(
       KEY_FILES.filter((name) => existsSync(join(dirname(dataDir), name))).map((name) => [
@@ -170,6 +177,19 @@ describe("rollback rehearsal: backup, upgrade, restore (slice 18h)", () => {
     expect(ingested.status).toBe(202);
     const signed = SignedBundleSchema.parse(await get(api, "/v1/policy-bundle", a.shieldKey));
     expect(BundlePayloadSchema.parse(JSON.parse(signed.bundle)).version).toBe(3);
+    // Slice 18i: the operator chain verifies with what the old version held, and takes an entry after the backup.
+    // The old version holds the two entries seeded at 0049 when it has that migration; else the upgrade creates the
+    // chain empty (today the head is 0049, so the old version has none).
+    opsEntriesBefore = PREVIOUS.includes("0049_kill_switches.sql") ? 2 : 0;
+    expect((await opsVerify(api)).verify).toEqual({
+      valid: true,
+      entries: opsEntriesBefore,
+      last_seq: opsEntriesBefore,
+      first_broken_seq: null,
+    });
+    const thrown = await fetch(`${api.url}/v1/ops/prove/kill`, json({ reason: "After the backup" }, bearer(OPS_TOKEN)));
+    expect(thrown.status, await thrown.clone().text()).toBe(200);
+    expect((await opsVerify(api)).verify).toMatchObject({ valid: true, entries: opsEntriesBefore + 1 });
 
     // While the API holds the directory, neither command touches it.
     const keysNow = readKeyFiles();
@@ -244,6 +264,13 @@ describe("rollback rehearsal: backup, upgrade, restore (slice 18h)", () => {
         first_broken_seq: null,
       });
     }
+    // The operator chain verifies with what it held before the upgrade; the entry written after the backup is gone.
+    expect((await opsVerify(api)).verify).toEqual({
+      valid: true,
+      entries: opsEntriesBefore,
+      last_seq: opsEntriesBefore,
+      first_broken_seq: null,
+    });
     // And it takes writes again.
     const next = await fetch(
       `${api.url}/v1/apps/${a.appId}/policies/production`,

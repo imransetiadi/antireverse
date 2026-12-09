@@ -8,6 +8,7 @@ import {
   ListAppsResponseSchema,
   ListCampaignFindingsResponseSchema,
   ListEventsResponseSchema,
+  OpsAuditVerifyResponseSchema,
   SignedBundleSchema,
 } from "@antireverse/protocol";
 import { PGlite } from "@electric-sql/pglite";
@@ -39,6 +40,8 @@ type Row = TableRow;
 type Snapshot = TableSnapshot;
 
 const FILES = migrationFiles();
+/** The operator token of the API started on each upgraded copy (slice 18i: the operator chain is read with it). */
+const OPS_TOKEN = "ops-token-for-the-upgrade-walk-0001";
 
 const canonical = (row: Row, columns: readonly string[]): string =>
   JSON.stringify(columns.map((column) => [column, row[column] ?? null]));
@@ -122,6 +125,8 @@ const FINAL_ROWS: ReadonlyMap<string, { why: string; where?: string }> = new Map
   ["campaign_requests", { why: "0039: a request log row is settled once, and the seeded one is settled" }],
   ["campaign_findings", { why: "0039: the Findings of a Campaign that ended are final" }],
   ["prove_model_events", { why: "0048: the history of the model switches is append-only" }],
+  ["ops_audit_entries", { why: "0049: the operator chain is append-only" }],
+  ["ops_audit_head", { why: "0049: the operator chain's head moves only with an entry" }],
   ["prove_spend", { why: "0047: a spend row is settled once, and the seeded ones are final" }],
 ]);
 
@@ -247,7 +252,7 @@ describe("upgrade from every earlier schema version (slice 18h)", () => {
         // 4. The head's own code on it, as the request role again, exactly as `attachDb` left the session.
         await copy.exec("SET ROLE ar_app");
         expect((await copy.query<{ role: string }>("SELECT current_user AS role")).rows[0]?.role).toBe("ar_app");
-        api = await makeTestApi({ db });
+        api = await makeTestApi({ db, opsToken: OPS_TOKEN });
         await expectIsolation(api, tenants.a, tenants.b, before);
         await expectServed(api, tenants.a, tenants.b, file);
       } finally {
@@ -316,6 +321,17 @@ async function expectServed(api: TestApi, a: EraTenant, b: EraTenant, prefix: st
     expect(bundle.version).toBe(2);
     expect(bundle.rules).toEqual([expect.objectContaining({ path: "/login", mode: "enforce" })]);
   }
+  // Slice 18i: the operator chain verifies, with the two entries seeded at 0049 (none before that version: the
+  // upgrade creates it empty).
+  const operator = OpsAuditVerifyResponseSchema.parse(
+    await (async () => {
+      const res = await api.app.request("/v1/ops/audit/verify", { headers: bearer(OPS_TOKEN) });
+      expect(res.status, await res.clone().text()).toBe(200);
+      return res.json();
+    })(),
+  );
+  const seeded = prefix >= "0049" ? 2 : 0;
+  expect(operator.verify).toEqual({ valid: true, entries: seeded, last_seq: seeded, first_broken_seq: null });
   // The audit chain of each tenant verifies, with every entry written before the upgrade.
   for (const tenant of [a, b]) {
     const { verify } = AuditVerifyResponseSchema.parse(await get("/v1/audit/verify", tenant.adminKey));

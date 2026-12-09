@@ -166,10 +166,10 @@ Proposed numbers D-197 to D-209; recorded in MEMORY §4 once the owner approves.
 Test first: each line below has a failing test, seen failing, before the code.
 
 **Audit gap and operator chain (step A)**
-- [ ] Lifting the Campaign kill switch writes an operator-chain entry with the reason; throwing it writes one even when no Campaign ran.
-- [ ] Suspend, resume, model disable/enable/clear-anomaly each write one operator-chain entry.
-- [ ] The operator chain verifies; altering or deleting a row is refused by the trigger, and a forged row fails verification.
-- [ ] `GET /v1/ops/audit` and `/verify` need the operator token; tenant keys get 401.
+- [x] Lifting the Campaign kill switch writes an operator-chain entry with the reason; throwing it writes one even when no Campaign ran.
+- [x] Suspend, resume, model disable/enable/clear-anomaly each write one operator-chain entry.
+- [x] The operator chain verifies; altering or deleting a row is refused by the trigger, and a forged row fails verification.
+- [x] `GET /v1/ops/audit` and `/verify` need the operator token; tenant keys get 401.
 
 **App safe mode (step B)**
 - [ ] Without a reason: 400, nothing changes. With one: the bundle of that App Environment serves every Rule and patch in Monitor, and only that App Environment.

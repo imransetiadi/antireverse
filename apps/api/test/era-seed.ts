@@ -3,13 +3,15 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  AUDIT_GENESIS_HASH,
   type AuditEntry,
   EXAMPLE_ASSESSMENT,
   EXAMPLE_BUILD_MANIFEST,
   EXAMPLE_POLICY_RULE,
   EXAMPLE_SHIELD_EVENT,
+  type OpsAuditEntry,
 } from "@antireverse/protocol";
-import { auditHash, generateKey, hashKey, newId } from "@antireverse/protocol/server";
+import { auditHash, generateKey, hashKey, newId, opsAuditHash } from "@antireverse/protocol/server";
 import type { PGlite } from "@electric-sql/pglite";
 import { migrate } from "../src/db/migrate.ts";
 
@@ -775,6 +777,35 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
     await db.query("INSERT INTO prove_model_events (at, kind, reason) VALUES ($1, 'clear', 'seeded clearing')", [
       ctx.at,
     ]);
+  },
+
+  // The operator chain (slice 18i, step A): the Campaign kill switch thrown and lifted, two linked entries. The
+  // trigger moves the head.
+  "0049_kill_switches.sql": async (db, ctx) => {
+    let prev = AUDIT_GENESIS_HASH;
+    for (const [seq, action, reason] of [
+      [1, "prove.kill", "seeded kill"],
+      [2, "prove.enable", "seeded lift"],
+    ] as const) {
+      const unhashed: Omit<OpsAuditEntry, "hash"> = {
+        id: newId("opa"),
+        seq,
+        at: new Date(ctx.at.getTime() + seq * 1_000).toISOString(),
+        action,
+        target: { kind: "platform", id: "campaigns" },
+        reason,
+        summary: `Seeded ${action}.`,
+        request_id: randomUUID(),
+        prev_hash: prev,
+      };
+      const hash = opsAuditHash(unhashed);
+      await db.query(
+        `INSERT INTO ops_audit_entries (id, seq, at, action, target_kind, target_id, reason, summary, request_id,
+           prev_hash, hash) VALUES ($1, $2, $3, $4, 'platform', 'campaigns', $5, $6, $7, $8, $9)`,
+        [unhashed.id, seq, unhashed.at, action, reason, unhashed.summary, unhashed.request_id, prev, hash],
+      );
+      prev = hash;
+    }
   },
 };
 

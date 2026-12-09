@@ -83,6 +83,9 @@ export const GLOBAL_TABLES: Readonly<Record<string, string>> = {
     "the operator's ledger of model calls (slice 15b): what each call of a Campaign was reserved and charged; `org_id`, not exported, unreadable by the request role, deleted with its Campaign (cascade). A tenant is shown its Campaign's cost in cents by the report",
   prove_model_events:
     "the operator's history of the model switches (slice 15b): when a spend anomaly tripped or was cleared and when model spending was turned off or on, with the reason; no tenant identifier, append-only",
+  ops_audit_entries:
+    "the operator chain (slice 18i): what the operator's switches did, both ways, with the reason; `org_id`, not exported or purged, no foreign key — the operator's record outlives a deleted Organization; append-only, unreadable by the request role",
+  ops_audit_head: "the operator chain's head (slice 18i): one row, the last seq and hash",
   prove_spend_months:
     "the operator's ledger of model spending by calendar month (slice 15b): a month, two amounts and an alert level, no tenant identifier — it outlives a deleted Organization's own spend rows on purpose",
   prove_suspensions:

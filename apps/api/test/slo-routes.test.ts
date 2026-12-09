@@ -145,6 +145,9 @@ describe("route classes", () => {
       "POST /v1/ops/prove/model/clear-anomaly",
       "POST /v1/ops/prove/organizations/:id/suspend",
       "POST /v1/ops/prove/organizations/:id/resume",
+      // Slice 18i, step A: the operator chain.
+      "GET /v1/ops/audit",
+      "GET /v1/ops/audit/verify",
       "GET /v1/apps/:appId/events/stream",
       "POST /v1/inventory",
       "OPTIONS /v1/attest",

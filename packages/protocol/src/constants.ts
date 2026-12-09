@@ -61,6 +61,8 @@ export const ID_PATTERNS = {
   del: /^del_[0-9a-f]{24}$/,
   /** A Pentest Campaign (slice 15a). */
   cmp: /^cmp_[0-9a-f]{24}$/,
+  /** An entry of the operator chain (slice 18i). */
+  opa: /^opa_[0-9a-f]{24}$/,
 } as const;
 export type IdPrefix = keyof typeof ID_PATTERNS;
 

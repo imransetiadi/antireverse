@@ -60,15 +60,20 @@ const EXCLUDED: Readonly<Record<string, string>> = {
   "POST /v1/prove/authorize": "admin, but a dry check: it changes nothing",
   // Slice 15a: the operator's switches take the operator token, not a key. A kill or a suspension writes its entry
   // into the chain of each Organization it affects (campaign-routes.test.ts and the scope-escape suite check them).
-  "POST /v1/ops/prove/kill": "operator token: one operator entry per affected Organization, checked elsewhere",
-  "POST /v1/ops/prove/enable": "operator token: affects no Organization; recorded with the switch",
+  // Slice 18i, step A: every one also writes one entry, both ways, into the operator chain (ops-audit.test.ts).
+  "POST /v1/ops/prove/kill":
+    "operator token: one operator-chain entry, and one operator entry per affected Organization, checked elsewhere",
+  "POST /v1/ops/prove/enable": "operator token: one operator-chain entry (ops-audit.test.ts); affects no Organization",
   "POST /v1/ops/prove/model/disable":
-    "operator token: one operator entry per Organization whose model Campaign it ended, checked elsewhere (campaign-spend e2e); the switch itself is recorded with its row and in the log",
-  "POST /v1/ops/prove/model/enable": "operator token: affects no Organization; recorded with the switch and in the log",
+    "operator token: one operator-chain entry (ops-audit.test.ts), and one operator entry per Organization whose model Campaign it ended, checked elsewhere (campaign-spend e2e)",
+  "POST /v1/ops/prove/model/enable":
+    "operator token: one operator-chain entry (ops-audit.test.ts); affects no Organization",
   "POST /v1/ops/prove/model/clear-anomaly":
-    "operator token: affects no Organization; recorded with the switch row (when, why) and in the log",
-  "POST /v1/ops/prove/organizations/:id/suspend": "operator token: an operator entry in that Organization's chain",
-  "POST /v1/ops/prove/organizations/:id/resume": "operator token: an operator entry in that Organization's chain",
+    "operator token: one operator-chain entry (ops-audit.test.ts); affects no Organization",
+  "POST /v1/ops/prove/organizations/:id/suspend":
+    "operator token: one operator-chain entry (ops-audit.test.ts) and an operator entry in that Organization's chain",
+  "POST /v1/ops/prove/organizations/:id/resume":
+    "operator token: one operator-chain entry (ops-audit.test.ts) and an operator entry in that Organization's chain",
 };
 
 /** The Organization signup: public, and its entry is the new Organization's first (checked on its own below). */
