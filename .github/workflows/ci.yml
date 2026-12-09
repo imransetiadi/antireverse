@@ -39,7 +39,11 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
+      # Full history: tests/e2e/fixtures/published-0.1.0.ts reads the released 0.1.0 sources from their commit
+      # (releases/0.1.0/sdk-manifest.json) with `git archive`, which a shallow clone does not hold.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
