@@ -1,0 +1,54 @@
+# CI: lint and type-check on Linux, the whole Vitest suite on macOS.
+#
+# The tests run on macOS because the suite is written for it today: the Campaign engine's sandbox is proven only with
+# macOS sandbox-exec (D-173, D-175), a few tests expect a case-insensitive file system, and one listens on "::".
+# On Linux those tests fail, and an unwrapped engine child can signal its launcher.
+# Vitest is started with node, not through npm, for the same reason operators start the API with node (D-175).
+# The Playwright browser journeys (`npm run e2e`) are not run here.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Lint and type-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm run typecheck
+
+  test:
+    name: Tests (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # prove's sandbox test (campaign-child.test.ts, "second review L-3") expects ~/.npmrc to exist, as it does on a
+      # developer's Mac, and asserts the sandboxed child gets EPERM on it. The runner's home has none, so the child
+      # gets ENOENT and the test fails. An empty file gives the test the home it was written for.
+      - name: Give the runner's home an .npmrc
+        run: touch "$HOME/.npmrc"
+      - name: Vitest (every project, timing twins last)
+        run: node node_modules/vitest/vitest.mjs run
