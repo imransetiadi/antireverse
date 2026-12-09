@@ -45,6 +45,16 @@ export interface GuardSubtle {
   digest(algorithm: "SHA-256", data: Uint8Array): Promise<ArrayBuffer>;
   /** Request signing (slice 04). Without it Guard still attests, and requests go out unsigned. */
   sign?(algorithm: { name: "ECDSA"; hash: "SHA-256" }, key: unknown, data: Uint8Array): Promise<ArrayBuffer>;
+  /** Imports `configKey` (0.2.0). Without it, or without Ed25519 support, every signed configuration is ignored. */
+  importKey?(
+    format: "raw",
+    keyData: Uint8Array,
+    algorithm: { name: "Ed25519" },
+    extractable: false,
+    keyUsages: ["verify"],
+  ): Promise<unknown>;
+  /** Verifies the signed configuration with `configKey` (0.2.0). */
+  verify?(algorithm: { name: "Ed25519" }, key: unknown, signature: Uint8Array, data: Uint8Array): Promise<boolean>;
 }
 
 /** The subset of `Crypto` Guard uses (`globalThis.crypto` by default). */
@@ -90,6 +100,17 @@ export interface GuardOptions {
    * 30 s after the first token) and sends `{ build, files: [{ i, h }], skipped }` with one early re-attest.
    */
   integrity?: boolean | undefined;
+  /**
+   * The Guard configuration key (0.2.0): the `public_key` that `GET /v1/guard-config-key` of your Airverse API answers,
+   * 43 base64url characters, pinned in the page as Shield pins `policyPublicKey`. With it Guard obeys the signed
+   * configuration each challenge carries: `off` stops the runtime (no attestation, token, signing, signals or integrity
+   * report; one challenge every 5 minutes to learn when it is on again), `integrity_off` the integrity collector.
+   * Each challenge sends a fresh `config_nonce` and only a configuration carrying it applies; one that is unsigned,
+   * wrongly signed, for another App or request, expired or older than the one applied is ignored.
+   * Without the key (or without WebCrypto Ed25519) every configuration is ignored, and the API stops Guard as it stops
+   * 0.1.0: by refusing it a token.
+   */
+  configKey?: string | undefined;
 }
 
 /** One request to sign, as it will be sent. */
@@ -143,7 +164,7 @@ export interface Guard {
    * bad input), or with a TypeError when there is no global `fetch`.
    */
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
-  /** The signal ids the environment shows now. */
+  /** The signal ids the environment shows now; none while the signed configuration says `off`. */
   signals(): AttestationSignal[];
   /** Schedules the first attest in idle time (requestIdleCallback, else setTimeout 0). */
   start(): void;

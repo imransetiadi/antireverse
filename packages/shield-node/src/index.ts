@@ -4,6 +4,7 @@ export { createShield } from "./shield.ts";
 export type {
   DecideInput,
   Decision,
+  SafeModeStats,
   Shield,
   ShieldConfig,
   ShieldErrorHandler,

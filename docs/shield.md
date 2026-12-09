@@ -100,7 +100,7 @@ Without a router Shield cannot name routes: the live feed shows `(unmatched)` as
 | `logger` | `console` | Receives at most one line per distinct condition. |
 | `counterStore` | in memory, per instance | Where limit Rules count. |
 
-`shield.stats()` reports what Shield is doing: Events sent and dropped, the applied Policy version, why the last Policy fetch changed nothing, whether actor hashing is on, and the inventory state. It never contains a key.
+`shield.stats()` reports what Shield is doing: Events sent and dropped, the applied Policy version, why the last Policy fetch changed nothing, whether actor hashing is on, and the inventory state. It never contains a key. From 0.2.0 (in the repository; npm has 0.1.0), `safeMode` says whether the applied Policy was served in safe mode: `{ scope, since }` with `scope` `app` (this App Environment's switch), `global` (the operator's) or `both`, or `null`. It only reports: the bundle already carries every Rule and patch in Monitor, and Shield 0.1.0 applies the same modes without saying why.
 
 ## Monitor and enforce
 

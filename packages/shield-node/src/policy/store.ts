@@ -3,7 +3,7 @@ import type { KeyObject } from "node:crypto";
 import type { ParsedCidr } from "../address.ts";
 import { type AppliedLimitRule, type LimitRuleInput, prepareLimitRule } from "../limits.ts";
 import { type MatchablePatch, type PatchInput, preparePatch } from "../patches.ts";
-import type { Decision } from "../types.ts";
+import type { Decision, SafeModeStats } from "../types.ts";
 import type { PathPattern } from "./match.ts";
 
 /** One Rule of the applied Policy, ready to match. */
@@ -71,6 +71,8 @@ export interface AppliedPolicy {
    * member was ignored as a whole. Internal: `ShieldStats` (contract C3) is unchanged.
    */
   readonly patchesSkipped: number;
+  /** The bundle's informational `safe_mode` member (slice 18i), or null. Read by `stats()` only, never by `decide`. */
+  readonly safeMode: Readonly<SafeModeStats> | null;
 }
 
 /** One Virtual patch of the applied Policy (slice 20), prepared once per bundle. */
@@ -145,6 +147,8 @@ export function buildPolicy(input: {
   limitRules?: readonly LimitRuleInput[];
   /** Left out: 0. */
   limitRulesSkipped?: number;
+  /** Left out: null. */
+  safeMode?: SafeModeStats | null;
 }): AppliedPolicy {
   const { version } = input;
   const compile = (rule: Pick<AppliedRule, "id" | "path" | "methods" | "mode" | "pattern">): AppliedRule => {
@@ -194,6 +198,7 @@ export function buildPolicy(input: {
     signatureRules: Object.freeze(signatureRules),
     limitRules: Object.freeze((input.limitRules ?? []).map((rule) => prepareLimitRule(rule, version))),
     limitRulesSkipped: input.limitRulesSkipped ?? 0,
+    safeMode: input.safeMode ? Object.freeze({ scope: input.safeMode.scope, since: input.safeMode.since }) : null,
     // Only the built-in Policy is Monitor mode as a whole: nothing was published, so nothing could be enforced.
     allow: Object.freeze({
       action: "allow",

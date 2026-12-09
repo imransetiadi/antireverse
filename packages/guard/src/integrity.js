@@ -13,7 +13,11 @@ import { sha256 } from "./crypto.js";
 
 /** @typedef {{ i: number, url: string, size: number }} PlannedFile `size` is Infinity when the file must not be fetched. */
 /** @typedef {{ build: string, files: { i: number, h: string }[], skipped: number }} Report */
-/** @typedef {{ aborted: boolean, cancel?: (() => void) | undefined }} Job A collection; `cancel` ends its request in flight. */
+/**
+ * @typedef {{ aborted: boolean, cancel?: (() => void) | undefined, deferred?: boolean }} Job A collection; `cancel` ends
+ * its request in flight. `deferred`: nothing was planned only because every Build left was claimed by another
+ * collection, not reported: a later collection may take one.
+ */
 /** @typedef {{ url: string, path: string, search: string, size: number, listed: boolean, loaded: boolean }} Script */
 /** @typedef {{ scripts: Script[], byPath: Map<string, Script[]>, markers: Map<string, (string | null)[]> }} Page The page's scripts in the order seen, the same by path, and every marker read. */
 /** @typedef {{ build: string, paths: (string | null)[], candidates: Script[], page: Page }} Planned A Build and the scripts that may be its first file. */
@@ -401,8 +405,18 @@ export async function collect(appId, crypto, navigator, storage, now, job) {
     const at = now();
     const memo = readMemo(storage, at);
     const claimed = claims();
-    const planned = plan((id) => `${appId}/${id}` in memo || `${appId}/${id}` in claimed);
-    if (planned.length === 0) return null;
+    let deferred = false;
+    const planned = plan((id) => {
+      const key = `${appId}/${id}`;
+      if (!(key in memo) && !(key in claimed)) return false;
+      // A Build another collection claimed (not one reported) may still come back to this one.
+      if (!isReported(memo[key], at)) deferred = true;
+      return true;
+    });
+    if (planned.length === 0) {
+      job.deferred = deferred;
+      return null;
+    }
     let late = false;
     timer = setTimeout(() => {
       late = true;
@@ -422,11 +436,8 @@ export async function collect(appId, crypto, navigator, storage, now, job) {
       const claim = at + INTEGRITY.claimMs - INTEGRITY.memoMs;
       claimed[key] = 1;
       remember(storage, key, claim, now());
-      // The memo entry is taken back only while it is still this claim: never a report another tab made meanwhile.
       const giveBack = () => {
-        delete claimed[key];
-        const present = now();
-        if (readMemo(storage, present)[key] === claim) remember(storage, key, 0, present);
+        release(storage, key, claim, now());
         return null;
       };
       // The anchor: the one candidate whose bytes hold the marker's literal. Every candidate must be examined.
@@ -519,6 +530,26 @@ export function remember(storage, key, time, at) {
 }
 
 /**
+ * Gives a Build's claims back: the page-wide one, and the memo entry while it is still `claim` — never a report
+ * another tab made meanwhile.
+ * @param {import("./index.js").GuardStorage | null} storage
+ * @param {string} key `appId/build`
+ * @param {number} claim The memo time the claim was written with.
+ * @param {number} at The present.
+ */
+export function release(storage, key, claim, at) {
+  delete claims()[key];
+  if (readMemo(storage, at)[key] === claim) remember(storage, key, 0, at);
+}
+
+/**
+ * Whether a memo time is a report, not a claim (a claim is written at least `memoMs - pendingMs` in the past).
+ * @param {number | undefined} time
+ * @param {number} at
+ */
+const isReported = (time, at) => (time ?? Number.NEGATIVE_INFINITY) > at + INTEGRITY.pendingMs - INTEGRITY.memoMs;
+
+/**
  * Whether the memo says this App and Build was reported (by any tab), not merely claimed: a claim is written with a
  * time at least `memoMs - pendingMs` in the past.
  * @param {import("./index.js").GuardStorage | null} storage
@@ -526,5 +557,5 @@ export function remember(storage, key, time, at) {
  * @param {number} at
  */
 export function reported(storage, key, at) {
-  return (readMemo(storage, at)[key] ?? Number.NEGATIVE_INFINITY) > at + INTEGRITY.pendingMs - INTEGRITY.memoMs;
+  return isReported(readMemo(storage, at)[key], at);
 }

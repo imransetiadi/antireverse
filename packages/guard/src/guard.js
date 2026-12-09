@@ -1,18 +1,21 @@
 // createGuard: challenge → attest → token, re-attested before expiry; sign() and fetch() sign requests with the
 // session key (slice 04). Nothing here throws to the page and nothing is logged: every failure ends as `null`, no
-// token, or an unsigned request.
+// token, or an unsigned request. From 0.2.0 (slice 18i) Guard obeys the signed configuration of the challenge when it
+// is given `configKey`: `off` stops the runtime, `integrity_off` the integrity collector (config.js).
+import { readConfig } from "./config.js";
 import {
   ATTESTATION_HEADER,
   CONTENT_HASH_HEADER,
   DEVICE_STORAGE_KEY,
   EMPTY_CONTENT_SHA256,
+  GUARD_CONFIG,
   GUARD_LIMITS,
   INTEGRITY,
   PATTERNS,
   SIGNATURE_HEADER,
 } from "./constants.js";
 import { base64url, createSessionKey, randomDeviceId, sha256, signText, tokenJti } from "./crypto.js";
-import { collect, remember, reported } from "./integrity.js";
+import { collect, release, remember, reported } from "./integrity.js";
 import {
   bodyBytes,
   callerContentType,
@@ -169,8 +172,8 @@ const INERT = Object.freeze({
 function snapshot(options) {
   if (!isRecord(options)) throw new TypeError("options must be an object");
   const source = /** @type {Partial<GuardOptions>} */ (options);
-  const { appId, endpoint, storage, now, fetch, crypto, navigator, integrity } = source;
-  return { appId, endpoint, storage, now, fetch, crypto, navigator, integrity };
+  const { appId, endpoint, storage, now, fetch, crypto, navigator, integrity, configKey } = source;
+  return { appId, endpoint, storage, now, fetch, crypto, navigator, integrity, configKey };
 }
 
 /**
@@ -229,6 +232,8 @@ function build(opts) {
   /** The report the next handshake carries. */
   /** @type {import("./integrity.js").Report | null} */
   let pending = null;
+  /** The memo time `hold` claimed the waiting report's Build with. */
+  let pendingClaim = 0;
   /** The collector's timer, visibility listener or idle callback. */
   /** @type {{ cancel: () => void } | null} */
   let watch = null;
@@ -239,6 +244,23 @@ function build(opts) {
   let collected = false;
   /** Whether the last handshake delivered a report: a further Build may then be collected. */
   let delivered = false;
+  // The signed configuration (slice 18i). The level applied, until when (Guard's clock, from receipt) and the API's
+  // `issued_at` of the configuration that set it: an older one is never applied. While `off` a handshake runs only
+  // when the 5-minute check is due (`checkDue`), so a page that keeps calling sign() makes no request.
+  /** @type {import("./config.js").Level} */
+  let level = "on";
+  let levelUntil = 0;
+  let appliedIssuedAt = Number.NEGATIVE_INFINITY;
+  let checkDue = true;
+
+  /** The level in force: an applied configuration lapses at its end, and Guard is then on again. */
+  function levelNow() {
+    if (level !== "on" && now() >= levelUntil) level = "on";
+    return level;
+  }
+
+  /** Whether the integrity collector may run and report. */
+  const integrityOn = () => opts.integrity !== false && levelNow() === "on";
 
   /** @returns {GuardFetch | null} */
   function resolveFetch() {
@@ -321,7 +343,19 @@ function build(opts) {
   function hold(report) {
     pending = report;
     const at = now();
-    remember(store(), `${appId}/${report.build}`, at + INTEGRITY.pendingMs - INTEGRITY.memoMs, at);
+    pendingClaim = at + INTEGRITY.pendingMs - INTEGRITY.memoMs;
+    remember(store(), `${appId}/${report.build}`, pendingClaim, at);
+  }
+
+  /**
+   * Drops the report that waits and gives its Build's claims back (review F1), so that the collector may take the
+   * Build again once Guard is on.
+   */
+  function dropPending() {
+    if (pending === null) return;
+    release(store(), `${appId}/${pending.build}`, pendingClaim, now());
+    pending = null;
+    collected = false;
   }
 
   /**
@@ -353,6 +387,7 @@ function build(opts) {
         watch = null;
         collected = true;
         const started = generation;
+        /** @type {import("./integrity.js").Job} */
         const running = { aborted: false };
         job = running;
         const report = await collect(
@@ -366,8 +401,14 @@ function build(opts) {
         if (job === running) job = null;
         // A report is kept even when stop() came as the collection ended: its Build stays claimed, so only this
         // Guard can still send it, with its next handshake.
-        if (report === null) return;
+        if (report === null) {
+          // Every Build was claimed by another collection: not done, a later token may collect.
+          if (running.deferred === true) collected = false;
+          return;
+        }
         hold(report);
+        // The level changed while it ran: the report is not sent, and its Build is given back.
+        if (!integrityOn()) return dropPending();
         if (!early || started !== generation) return;
         await inFlight;
         if (started !== generation) return;
@@ -386,7 +427,7 @@ function build(opts) {
 
   /** The first collection, `delayMs` after the first token or when the page is next visible after that. */
   function watchIntegrity() {
-    if (opts.integrity === false || collected || watch !== null) return;
+    if (!integrityOn() || collected || watch !== null) return;
     const timer = setTimeout(() => {
       watch = null;
       try {
@@ -406,6 +447,8 @@ function build(opts) {
    */
   async function run(early) {
     const started = generation;
+    // Off: nothing until the next check is due.
+    if (levelNow() === "off" && !checkDue) return null;
     try {
       const token = await handshake(started);
       if (token !== null) {
@@ -415,12 +458,18 @@ function build(opts) {
         if (started === generation) {
           schedule(token.lifetimeMs);
           watchIntegrity();
-          if (delivered) gather(false);
+          if (delivered && integrityOn()) gather(false);
         }
         return token.value;
       }
     } catch {
       // Any failure: no token.
+    }
+    if (levelNow() === "off") {
+      current = null;
+      signer = null;
+      if (started === generation) scheduleCheck();
+      return null;
     }
     if (early) return token();
     current = null;
@@ -438,7 +487,24 @@ function build(opts) {
     const crypto = optionOrGlobal(opts.crypto, "crypto");
     if (typeof appId !== "string" || endpoint === "" || fetch === null || crypto === null) return null;
 
-    const challenge = await post(fetch, `${endpoint}/v1/attest/challenge`, { app_id: appId });
+    // With a usable configuration key, a fresh value the configuration must carry (D-213): one answers this request
+    // only. Without one Guard asks for no configuration, as 0.1.0.
+    const configNonce =
+      typeof opts.configKey === "string" && PATTERNS.configKey.test(opts.configKey)
+        ? base64url(crypto.getRandomValues(new Uint8Array(16)))
+        : null;
+    const challenge = await post(
+      fetch,
+      `${endpoint}/v1/attest/challenge`,
+      configNonce === null ? { app_id: appId } : { app_id: appId, config_nonce: configNonce },
+    );
+    try {
+      const config = await readConfig(crypto, opts.configKey, appId, configNonce, challenge);
+      if (config !== null && config.issuedAt >= appliedIssuedAt) apply(config);
+    } catch {
+      // Not a configuration to apply.
+    }
+    if (levelNow() === "off") return null;
     const nonce = challenge.nonce;
     if (typeof nonce !== "string" || !PATTERNS.nonce.test(nonce)) return null;
 
@@ -448,7 +514,7 @@ function build(opts) {
     // The waiting integrity report goes with this request, and waits again when the request fails. Not after
     // stop(): the report then waits for a handshake made after it. And not when another tab reported its Build
     // meanwhile: then it is dropped.
-    let report = started === generation ? pending : null;
+    let report = started === generation && integrityOn() ? pending : null;
     if (report !== null) {
       pending = null;
       if (reported(store(), `${appId}/${report.build}`, now())) report = null;
@@ -492,6 +558,41 @@ function build(opts) {
       jti,
       privateKey: pair.privateKey,
     };
+  }
+
+  /**
+   * Applies a verified configuration. Any level but `on` stops the integrity collector at once and drops a report that
+   * waits (as stop() does, so that the collector can start again once Guard is on).
+   * @param {import("./config.js").Config} config
+   */
+  function apply(config) {
+    level = config.level;
+    levelUntil = now() + config.holdsMs;
+    appliedIssuedAt = config.issuedAt;
+    if (level === "on") return;
+    setWatch(null);
+    if (job !== null) {
+      job.aborted = true;
+      try {
+        job.cancel?.();
+      } catch {
+        // Nothing to cancel.
+      }
+      job = null;
+      collected = false;
+    }
+    dropPending();
+  }
+
+  /** While off: the next challenge in `offCheckMs`, and none before. */
+  function scheduleCheck() {
+    clearTimer();
+    checkDue = false;
+    timer = setTimeout(() => {
+      timer = null;
+      checkDue = true;
+      void attest();
+    }, GUARD_CONFIG.offCheckMs);
   }
 
   /** @param {boolean} [early] */
@@ -610,7 +711,7 @@ function build(opts) {
       return pageFetch(target, sendInit);
     },
     signals() {
-      return collectSignals(optionOrGlobal(opts.navigator, "navigator"));
+      return levelNow() === "off" ? [] : collectSignals(optionOrGlobal(opts.navigator, "navigator"));
     },
     start() {
       if (pendingStart !== null) return;
@@ -626,6 +727,8 @@ function build(opts) {
     stop() {
       generation += 1;
       clearTimer();
+      // An off Guard started again checks at its first use.
+      checkDue = true;
       cancelStart();
       setWatch(null);
       try {

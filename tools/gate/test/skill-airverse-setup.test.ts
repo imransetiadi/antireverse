@@ -474,7 +474,8 @@ describe("the guides' --test example", () => {
 });
 
 // The packages are on npm since 0.1.0. The default is to install them by name at an exact version; the preflight
-// names that version, reads only and asks no registry.
+// names that version, reads only and asks no registry. The version is the newest release recorded under releases/,
+// not the packages' own: those move to the next version before it is published (slice 18i: 0.2.0, not on npm).
 describe("skill airverse-setup: preflight for the npm path", () => {
   const scratch = mkdtempSync(join(tmpdir(), "airverse-skill-npm-"));
   afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -486,7 +487,12 @@ describe("skill airverse-setup: preflight for the npm path", () => {
     });
     return { status: result.status, report: JSON.parse(result.stdout) as Record<string, unknown> };
   };
-  const released = JSON.parse(read(join(root, "packages/shield-node/package.json"))).version as string;
+  const released = readdirSync(join(root, "releases"))
+    .filter((name) => /^\d+\.\d+\.\d+$/.test(name))
+    .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+    .at(-1) as string;
+  /** Whether version `a` is not older than `b` (x.y.z). */
+  const notOlder = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true }) >= 0;
 
   it("names the three packages at the repository's released version, never latest, and how to install and run them", () => {
     const { status, report } = run([]);
@@ -505,7 +511,8 @@ describe("skill airverse-setup: preflight for the npm path", () => {
     });
     expect(JSON.stringify(report.npm)).not.toMatch(/latest|\^|~/);
     for (const name of ["shield-node", "guard", "harden"]) {
-      expect(JSON.parse(read(join(root, "packages", name, "package.json"))).version, name).toBe(released);
+      const own = JSON.parse(read(join(root, "packages", name, "package.json"))).version as string;
+      expect(notOlder(own, released), `${name} ${own}`).toBe(true);
     }
   });
 

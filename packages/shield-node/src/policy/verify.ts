@@ -20,6 +20,7 @@ import {
   type LimitRuleInput,
 } from "../limits.ts";
 import { type PatchInput, readPatches } from "../patches.ts";
+import type { SafeModeStats } from "../types.ts";
 import { compilePattern } from "./match.ts";
 import { type AppliedPolicy, type AttestationKey, type BlockInput, buildPolicy } from "./store.ts";
 
@@ -124,6 +125,18 @@ export function audienceOf(shieldKey: string): string {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The bundle's optional `safe_mode` member (slice 18i), or null. Informational: the modes of the bundle are what
+ * applies, so a member this Shield cannot read is reported as null and never refuses the bundle.
+ */
+function readSafeMode(value: unknown): SafeModeStats | null {
+  if (!isObject(value)) return null;
+  const { scope, since } = value;
+  if (scope !== "app" && scope !== "global" && scope !== "both") return null;
+  if (typeof since !== "string" || timeOf(since) === null) return null;
+  return { scope, since };
 }
 
 /** Milliseconds of an ISO-8601 UTC time, or null. */
@@ -477,6 +490,7 @@ export function verifyBundle(envelope: unknown, context: VerifyContext): Verifie
       patchesSkipped,
       limitRules,
       limitRulesSkipped,
+      safeMode: readSafeMode(payload.safe_mode),
     }),
   };
 }

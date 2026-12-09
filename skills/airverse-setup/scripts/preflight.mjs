@@ -41,8 +41,9 @@ function findUp(start) {
   }
 }
 
-// The version of @antireverse/shield-node, guard and harden on npm that this skill installs. A test in the
-// repository keeps it equal to the packages' own version.
+// The version of @antireverse/shield-node, guard and harden on npm that this skill installs. Tests in the
+// repository keep it equal to the newest release recorded under releases/ (the packages' own version may be the next,
+// unpublished one).
 const RELEASED_VERSION = "0.1.0";
 const MANIFEST = "sdk-manifest.json";
 const SCHEMA = "airverse.sdk-artifacts/1";

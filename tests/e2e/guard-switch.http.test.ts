@@ -1,8 +1,7 @@
 // Slice 18i, step D over HTTP: the Guard kill switch as the pages and Shields in the field meet it today. Guard 0.1.0
-// and Shield 0.1.0 are published (built from bf1767a); `packages/guard/src` and `packages/shield-node/src` are unchanged
-// since then (`git diff bf1767a -- packages/guard packages/shield-node` touches tests only), so the workspace packages
-// imported here ARE the published 0.1.0 code. Step E (Guard 0.2.0) changes `packages/guard`: this file must then load
-// the 0.1.0 code from elsewhere (the tarball), or it stops proving what it says.
+// and Shield 0.1.0 are published (built from bf1767a). Since step E the workspace packages are 0.2.0, so the 0.1.0
+// Guard and Shield used here are the sources of the released commit, taken from git (fixtures/published-0.1.0.ts).
+// Step E adds one case for Guard 0.2.0 (the workspace package): it obeys the signed configuration.
 //
 // - Guard 0.1.0 reads only the challenge's nonce and ignores the signed configuration. While the App's Guard is `off`
 //   the API refuses `POST /v1/attest` with 403: a 0.1.0 page keeps its current token until it ends (it is not told),
@@ -11,11 +10,11 @@
 // - A 0.1.0 page tries again on its next use. The attestation limiter bounds what reaches the API: at most 60
 //   requests per caller prefix per minute, challenges and attestations together (measured below).
 
-import { createPublicKey, verify } from "node:crypto";
+import { createPublicKey, randomBytes, verify } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { type RunningApi, startApi } from "@antireverse/api";
-import { createGuard, type GuardFetch, type GuardResponse } from "@antireverse/guard";
+import { createGuard as createGuard020, type GuardFetch, type GuardResponse } from "@antireverse/guard";
 import {
   AUDIT_REASON_HEADER,
   ChallengeResponseSchema,
@@ -25,9 +24,10 @@ import {
   guardConfigMessage,
   ProblemSchema,
 } from "@antireverse/protocol";
-import { createShield, type Shield } from "@antireverse/shield-node";
+import type { Shield } from "@antireverse/shield-node";
 import express from "express";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadPublished } from "./fixtures/published-0.1.0.ts";
 
 const APPLIED_BUDGET_MS = 10_000;
 const PER_PREFIX_PER_MINUTE = 60;
@@ -38,6 +38,8 @@ let appId: string;
 let shield: Shield;
 let customer: http.Server;
 let customerUrl: string;
+/** Guard 0.1.0 and Shield 0.1.0, as published. */
+let released010: Awaited<ReturnType<typeof loadPublished>>;
 /** The page's clock: Guard's `now`. Moved forward to let a token run out without waiting five minutes. */
 const page = { ms: Date.now() };
 /** Every answer of the attestation endpoints to the page, in order. */
@@ -88,8 +90,9 @@ async function untilUnsigned(status: number): Promise<number> {
   }
 }
 
+/** A Guard 0.1.0 page. */
 function newGuard() {
-  return createGuard({
+  return released010.guard.createGuard({
     appId,
     endpoint: api.url,
     storage: null,
@@ -102,6 +105,7 @@ function newGuard() {
 }
 
 beforeAll(async () => {
+  released010 = await loadPublished();
   api = await startApi({ logger: { info() {}, warn() {} }, smtp: null, probes: { enabled: false } });
   const organization = CreateOrganizationResponseSchema.parse(
     await (await call("/v1/organizations", { method: "POST", body: { name: "Acme" } })).json(),
@@ -126,7 +130,7 @@ beforeAll(async () => {
   expect(published.status, await published.clone().text()).toBe(201);
 
   const signingKey = (await (await call("/v1/signing-key")).json()) as { public_key: string };
-  shield = createShield({
+  shield = released010.shield.createShield({
     key: created.shield_key.key,
     endpoint: api.url,
     policyPublicKey: signingKey.public_key,
@@ -152,12 +156,20 @@ afterAll(async () => {
     await new Promise<void>((resolve) => customer.close(() => resolve()));
   }
   await api?.close();
+  released010?.close();
 });
 
 describe("the Guard kill switch with the published 0.1.0 Guard and Shield (slice 18i, step D)", () => {
-  it("the challenge carries the signed configuration, verifiable with the published key; 0.1.0 is unaffected by it", async () => {
+  it("the challenge carries the signed configuration for the request that asked (D-213); 0.1.0 asks for none", async () => {
     const key = (await (await call("/v1/guard-config-key")).json()) as { public_key: string };
-    const res = await call("/v1/attest/challenge", { method: "POST", body: { app_id: appId } });
+    // As Guard 0.1.0 asks: a nonce, and no configuration.
+    const plain = await call("/v1/attest/challenge", { method: "POST", body: { app_id: appId } });
+    expect(ChallengeResponseSchema.parse(await plain.json())).not.toHaveProperty("config");
+    const configNonce = randomBytes(16).toString("base64url");
+    const res = await call("/v1/attest/challenge", {
+      method: "POST",
+      body: { app_id: appId, config_nonce: configNonce },
+    });
     const { config } = ChallengeResponseSchema.parse(await res.json());
     if (config === undefined) throw new Error("no configuration");
     const publicKey = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key.public_key }, format: "jwk" });
@@ -169,7 +181,11 @@ describe("the Guard kill switch with the published 0.1.0 Guard and Shield (slice
         Buffer.from(config.signature, "base64url"),
       ),
     ).toBe(true);
-    expect(GuardConfigSchema.parse(JSON.parse(config.payload))).toMatchObject({ app_id: appId, level: "on" });
+    expect(GuardConfigSchema.parse(JSON.parse(config.payload))).toMatchObject({
+      app_id: appId,
+      config_nonce: configNonce,
+      level: "on",
+    });
 
     const guard = newGuard();
     try {
@@ -227,6 +243,46 @@ describe("the Guard kill switch with the published 0.1.0 Guard and Shield (slice
     }
   });
 
+  it("the code under test is the published 0.1.0: Shield reports that version and knows no safe-mode stat", () => {
+    expect(released010.shield.SDK_VERSION as string).toBe("0.1.0");
+    expect(released010.commit).toBe("bf1767ab62bb7fb3f882401a9a89ed9771650dd3");
+    expect("safeMode" in shield.stats()).toBe(false);
+  });
+
+  it("Guard 0.2.0 with configKey: off stops it at the next handshake without an attestation; on resumes (step E)", async () => {
+    const key = (await (await call("/v1/guard-config-key")).json()) as { public_key: string };
+    const guard = createGuard020({
+      appId,
+      endpoint: api.url,
+      storage: null,
+      now: () => page.ms,
+      fetch: pageFetch,
+      crypto: globalThis.crypto as never,
+      navigator: { webdriver: false, userAgent: "Mozilla/5.0 (drill)" },
+      integrity: false,
+      configKey: key.public_key,
+    });
+    try {
+      expect(await guard.attest()).not.toBeNull();
+      await setLevel("off");
+      const from = answers.length;
+      expect(await guard.attest()).toBeNull();
+      // One challenge, answered with the signed off; no attestation is asked for.
+      expect(answers.slice(from)).toEqual([{ path: "/v1/attest/challenge", status: 200, at: expect.any(Number) }]);
+      expect(guard.token()).toBeNull();
+      expect(await guard.sign({ url: `${customerUrl}/api/export`, method: "POST" })).toEqual({});
+      expect(answers.length).toBe(from + 1);
+      await setLevel("on");
+      await untilUnsigned(403);
+      // Started again, it checks at once: on, so it attests and signs.
+      guard.stop();
+      expect(await guard.attest()).not.toBeNull();
+      expect((await guard.fetch(`${customerUrl}/api/export`, { method: "POST" })).status).toBe(200);
+    } finally {
+      guard.stop();
+    }
+  });
+
   it("a 0.1.0 page that retries is bounded by the attestation limiter (measured)", async () => {
     await setLevel("off");
     const guard = newGuard();
@@ -247,8 +303,12 @@ describe("the Guard kill switch with the published 0.1.0 Guard and Shield (slice
       attest403: count("/v1/attest", 403),
       refused429: seen.filter((answer) => answer.status === 429).length,
     };
-    // Each attempt is a challenge and, when it got a nonce, an attestation refused with 403: no token, ever.
-    expect(measured.attest403).toBe(measured.challenge200);
+    // Each attempt is a challenge and, when it got a nonce, an attestation refused: 403, or 429 when the limiter's
+    // minute filled between the two. No token, ever.
+    const attests = seen.filter((answer) => answer.path === "/v1/attest");
+    expect(attests.length).toBe(measured.challenge200);
+    expect(attests.filter((answer) => answer.status !== 403 && answer.status !== 429)).toEqual([]);
+    expect(measured.attest403).toBeGreaterThan(0);
     expect(measured.requests).toBe(measured.challenge200 + measured.attest403 + measured.refused429);
     // Every answer of the file not refused by the limiter came within one minute from one prefix: at most 60.
     const window = answers.filter((answer) => answer.status !== 429);

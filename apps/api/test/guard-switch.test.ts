@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -157,9 +157,13 @@ describe("the Guard kill switch, API side (slice 18i, step D)", () => {
       body: JSON.stringify(body),
     });
 
-  /** A challenge: the nonce and the configuration, verified with the published key and parsed. */
+  /**
+   * A challenge as Guard 0.2.0 asks for it (with a fresh `config_nonce`, D-213): the nonce and the configuration,
+   * verified with the published key, parsed and checked to name that value.
+   */
   async function challenge(appId: string, from = address()) {
-    const res = await post("/v1/attest/challenge", { app_id: appId }, from);
+    const configNonce = randomBytes(16).toString("base64url");
+    const res = await post("/v1/attest/challenge", { app_id: appId, config_nonce: configNonce }, from);
     expect(res.status, await res.clone().text()).toBe(200);
     const body = ChallengeResponseSchema.parse(await res.json());
     if (body.config === undefined) throw new Error("The challenge carries no configuration.");
@@ -167,7 +171,9 @@ describe("the Guard kill switch, API side (slice 18i, step D)", () => {
     expect(verifySignature(guardKey.publicKey, guardConfigMessage(body.config.payload), body.config.signature)).toBe(
       true,
     );
-    return { nonce: body.nonce, config: GuardConfigSchema.parse(JSON.parse(body.config.payload)) };
+    const config = GuardConfigSchema.parse(JSON.parse(body.config.payload));
+    expect(config.config_nonce).toBe(configNonce);
+    return { nonce: body.nonce, config };
   }
 
   const level = async (t: Tenant) => (await challenge(t.appId)).config.level;
@@ -260,12 +266,13 @@ describe("the Guard kill switch, API side (slice 18i, step D)", () => {
     expect(config).toEqual({
       format: 1,
       app_id: a.appId,
+      config_nonce: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/),
       level: "on",
       issued_at: new Date(T0 + 1_000).toISOString(),
       not_after: new Date(T0 + 1_000 + GUARD_CONFIG_LIFETIME_S * 1_000).toISOString(),
     });
     // Not a bundle signature: the Policy key does not verify it.
-    const res = await post("/v1/attest/challenge", { app_id: a.appId });
+    const res = await post("/v1/attest/challenge", { app_id: a.appId, config_nonce: "AAAAAAAAAAAAAAAAAAAAAA" });
     const signed = ChallengeResponseSchema.parse(await res.json()).config;
     expect(
       verifySignature(api.signer.publicKey, guardConfigMessage(signed?.payload ?? ""), signed?.signature ?? ""),
@@ -277,6 +284,19 @@ describe("the Guard kill switch, API side (slice 18i, step D)", () => {
     expect(attested.status).toBe(200);
     AttestResponseSchema.parse(await attested.json());
     expect(reports.length).toBe(before + 1);
+  });
+
+  // D-213: a configuration answers the request that asked for it, and only a request that asks gets one.
+  it("a challenge without config_nonce (Guard 0.1.0) gets its nonce and no configuration; a malformed one is refused", async () => {
+    const plain = await post("/v1/attest/challenge", { app_id: a.appId });
+    expect(plain.status).toBe(200);
+    const body = ChallengeResponseSchema.parse(await plain.json());
+    expect(body).not.toHaveProperty("config");
+    expect(body.nonce).toMatch(/^[0-9a-f]{32}$/);
+    await expectProblem(await post("/v1/attest/challenge", { app_id: a.appId, config_nonce: "short" }), 400);
+    // Two requests, two values, two configurations: neither carries the other's.
+    const [one, two] = [await challenge(a.appId), await challenge(a.appId)];
+    expect(one.config.config_nonce).not.toBe(two.config.config_nonce);
   });
 
   it("the admin switch needs a reason, and another Organization's App is not found; neither changes anything", async () => {

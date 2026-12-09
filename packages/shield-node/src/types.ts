@@ -5,7 +5,7 @@ import type { CounterStore } from "./counters.ts";
 /** `sdk.name` of every batch Shield sends. */
 export const SDK_NAME = "shield-node";
 /** `sdk.version` of every batch Shield sends. Equal to the version in package.json (pinned by a test). */
-export const SDK_VERSION = "0.1.0";
+export const SDK_VERSION = "0.2.0";
 
 export const SHIELD_DEFAULTS = {
   /** Milliseconds between the first buffered Event and the flush that sends it. */
@@ -198,6 +198,20 @@ export interface ShieldStats {
    * retried), `sent` (the API accepted it) or `failed` (no readable lockfile, refused, or retries exhausted).
    */
   inventory: "off" | "pending" | "sent" | "failed";
+  /**
+   * Safe mode (0.2.0, slice 18i): the applied bundle's informational `safe_mode` member — the App Environment's own
+   * switch (`app`), the operator's for every App (`global`) or both, and since when — or null. The bundle's Monitor
+   * modes are what Shield applies; this only reports why. Null for a bundle without the member or with one this Shield
+   * cannot read (which refuses nothing).
+   */
+  safeMode: SafeModeStats | null;
+}
+
+/** What `stats().safeMode` reports. */
+export interface SafeModeStats {
+  scope: "app" | "global" | "both";
+  /** When the earliest switch in force was thrown (ISO-8601, as the bundle says). */
+  since: string;
 }
 
 /** An Express-compatible middleware, typed against `node:http` so that Shield needs no Express types. */

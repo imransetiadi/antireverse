@@ -51,8 +51,9 @@ The attestation endpoints answer any origin (CORS `*`) without credentials, so y
 | `crypto` | `globalThis.crypto` | Random values and Web Crypto. |
 | `navigator` | the global `navigator` | What the signals read. |
 | `integrity` | `true` | `false` turns [tamper detection](#tamper-detection) off. |
+| `configKey` | none | From 0.2.0: the Guard configuration key, the `public_key` of `GET /v1/guard-config-key` on your API. With it Guard obeys the [kill switch](#kill-switch). |
 
-`now`, `fetch`, `crypto` and `navigator` are there for tests; a page needs only `appId` and `endpoint`.
+`now`, `fetch`, `crypto` and `navigator` are there for tests; a page needs only `appId` and `endpoint` (and `configKey` to obey the kill switch).
 
 ## Methods
 
@@ -65,7 +66,7 @@ The attestation endpoints answer any origin (CORS `*`) without credentials, so y
 | `headers()` | `{ "ar-attestation": token }`, or `{}` without a token. Spread it into a request's headers. |
 | `sign(request)` | The headers for one signed request: `ar-attestation`, `ar-signature`, `ar-content-sha256`. |
 | `fetch(input, init)` | Signs the request, then sends it with the global `fetch`. |
-| `signals()` | The signal ids the environment shows now. |
+| `signals()` | The signal ids the environment shows now (none while the kill switch says `off`). |
 
 ## Signed requests
 
@@ -170,6 +171,22 @@ For the files other than the first: a failed fetch, an answer with a status othe
 
 Browsers differ in what Resource Timing records. Chromium lists the modules a script imports; a browser that does not will report only the files named by `<script>` and `<link rel="modulepreload">` elements, so it may report fewer files.
 
+## Kill switch
+
+From Guard 0.2.0, which is in the repository; the release on npm is 0.1.0, which does not have it. Each challenge answer carries the App's Guard level, `on`, `integrity_off` or `off`, as a configuration signed by a key of its own. Copy that key once from your API and pin it in the page, as Shield pins its Policy key:
+
+```js
+const guard = createGuard({ appId: "app_…", endpoint: "https://api.example.com", configKey: "<public_key of GET /v1/guard-config-key>" });
+```
+
+- `off`: from the next handshake (at most about 5 minutes) Guard asks for no token, holds none, signs nothing, reports no signals and no integrity report. It sends one challenge every 5 minutes to learn when it is on again, and nothing else; `sign()` and `fetch()` send requests unsigned.
+- `integrity_off`: tokens and signing go on; tamper detection stops, and a report that waited is dropped.
+- `on` again: the next check attests at once; tamper detection may run again.
+
+Each configuration answers one request: with every challenge Guard sends a fresh random `config_nonce` (128 bits), the API signs it into the configuration, and Guard applies only a configuration that carries the value it sent. A challenge without one (Guard 0.1.0, or 0.2.0 without `configKey`) gets no configuration. Guard also ignores a configuration that is unsigned, signed by another key, for another App, older than the one it applied, or not issued with the challenge it came in (more than 5 s apart, or already past its `not_after`). Expiry is judged against the challenge's own time, not the page's clock, so a page whose clock is wrong still obeys; an applied level holds for the rest of its 10 minutes from receipt and then lapses to `on` unless a newer configuration came.
+
+Without `configKey`, without Web Crypto Ed25519 (older browsers), and on Guard 0.1.0, every configuration is ignored: the API then stops Guard by refusing it a token (403 `guard-disabled`) once its current one ends, and under `integrity_off` drops its integrity reports.
+
 ## What the Console shows
 
 The live feed's **Client** column shows, for each request, the verdict Shield verified: **Trusted**, **Suspect** or **Hostile** (with a risk score), or **No token**, **Invalid**, **Expired**. The **Signature** column shows whether the request was signed. Nothing is blocked on the attestation verdict yet.
@@ -183,5 +200,6 @@ The live feed's **Client** column shows, for each request, the verdict Shield ve
 - Tamper detection catches changes that do not adapt to it. Whoever changes your files can also remove the marker, remove Guard or report the registered hashes. It tells you about accidents and crude tampering: a CDN that rewrites scripts, a compromised deploy, an injected snippet.
 - Tamper detection finds a Build by the marker in its first file. A page where that file is on another origin, inlined, stripped of its marker or not loaded reports nothing for the Build. Files that are inlined into HTML, run in a worker or load after the check are not hashed.
 - The attestation endpoints rate-limit by caller address; behind a reverse proxy the API sees one address for everyone.
+- The kill switch's configuration is bound to the challenge request that asked for it, so a captured one cannot be replayed to another page or a later request. What is left: whoever sits between a page and the API can hold that request's answer, or the request itself, and deliver the API's answer later with its times rewritten. The page then obeys a level the API really had at some moment after the page asked, for at most 10 minutes from receipt. Dropping the answers stops Guard just as well. Nobody without the key can make Guard obey a level the API never gave.
 
 See also: [Getting started](getting-started.md), [Shield](shield.md).

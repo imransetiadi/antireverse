@@ -191,8 +191,8 @@ describe("attestation endpoints", () => {
       expectCors(res);
       expect(res.headers.get("cache-control")).toBe("no-store");
       const body = (await res.json()) as Record<string, unknown>;
-      // Slice 18i, step D: and the App's signed Guard configuration (guard-switch.test.ts), which Guard 0.1.0 ignores.
-      expect(Object.keys(body).sort()).toEqual(["config", "expires_at", "nonce"]);
+      // Slice 18i: the signed Guard configuration only for a request with a `config_nonce` (D-213, guard-switch.test.ts).
+      expect(Object.keys(body).sort()).toEqual(["expires_at", "nonce"]);
       expect(body.nonce).toMatch(/^[0-9a-f]{32}$/);
       expect(body.expires_at).toBe(new Date(T0 + 1_234 + ATTESTATION_LIMITS.nonceS * 1_000).toISOString());
     });

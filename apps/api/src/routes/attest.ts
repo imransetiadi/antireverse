@@ -101,17 +101,22 @@ export interface AttestDeps {
  * An integrity report (slice 21a) changes nothing here: once the token is signed it is handed to the recorder, which
  * is never awaited, and the answer is the same bytes it would be without the report.
  * Slice 18i, step D (the Guard kill switch, D-202): the challenge also answers the App's effective Guard level as a
- * configuration signed by `guardConfigSigner`; while the level is `off`, `POST /v1/attest` answers 403 `guard-disabled`
+ * configuration signed by `guardConfigSigner`, when the request carries a `config_nonce`, which the configuration
+ * names (step E, D-213); while the level is `off`, `POST /v1/attest` answers 403 `guard-disabled`
  * (after the App limiter), and under `integrity_off` an integrity report is not handed to the recorder.
  */
 export function attestRoutes(deps: AttestDeps): Hono<AppEnv> {
   const { db, attestation, clientAddress } = deps;
   const guardConfigSigner = deps.guardConfigSigner ?? createSigner();
-  /** The App's level as a configuration, signed over the domain-separated exact text (slice 18i, D-202). */
-  const signedConfig = (appId: string, level: GuardLevel, ms: number): SignedGuardConfig => {
+  /**
+   * The App's level as a configuration, signed over the domain-separated exact text (slice 18i, D-202), bound to the
+   * challenge request by its `config_nonce` (D-213).
+   */
+  const signedConfig = (appId: string, configNonce: string, level: GuardLevel, ms: number): SignedGuardConfig => {
     const config: GuardConfig = {
       format: 1,
       app_id: appId,
+      config_nonce: configNonce,
       level,
       issued_at: new Date(ms).toISOString(),
       not_after: new Date(ms + GUARD_CONFIG_LIFETIME_S * 1_000).toISOString(),
@@ -171,7 +176,7 @@ export function attestRoutes(deps: AttestDeps): Hono<AppEnv> {
   const guard = [cors, prefixLimit, limitBody(ATTEST_BODY_BYTES_MAX, "attestation-payload-too-large")] as const;
 
   routes.post("/v1/attest/challenge", ...guard, validateJson(ChallengeRequestSchema), async (c) => {
-    const { app_id: appId } = c.req.valid("json");
+    const { app_id: appId, config_nonce: configNonce } = c.req.valid("json");
     // One lookup: the App exists exactly when it has a level (slice 18i: its effective Guard level).
     const level = await levelOf(appId);
     if (level === null) return problem(c, "attestation-refused");
@@ -188,7 +193,8 @@ export function attestRoutes(deps: AttestDeps): Hono<AppEnv> {
       {
         nonce,
         expires_at: new Date(expiresAt).toISOString(),
-        config: signedConfig(appId, level, ms),
+        // Only a request that asked for one (Guard 0.2.0 with a key, D-213); Guard 0.1.0 would ignore it anyway.
+        ...(configNonce === undefined ? {} : { config: signedConfig(appId, configNonce, level, ms) }),
       } satisfies ChallengeResponse,
       200,
     );

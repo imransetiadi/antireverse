@@ -354,6 +354,7 @@ describe("the signed Guard configuration", () => {
   const config = {
     format: 1,
     app_id: APP,
+    config_nonce: "AAAAAAAAAAAAAAAAAAAAAA",
     level: "off",
     issued_at: "2026-12-09T10:00:00.000Z",
     not_after: "2026-12-09T10:10:00.000Z",
@@ -371,6 +372,23 @@ describe("the signed Guard configuration", () => {
     expect(GuardConfigSchema.safeParse({ ...config, level: "collectors_off" }).success).toBe(false);
     expect(GuardConfigSchema.safeParse({ ...config, format: 2 }).success).toBe(false);
     expect(GuardConfigSchema.safeParse({ ...config, app_id: "org_89abcdef0123456789abcdef" }).success).toBe(false);
+  });
+
+  // D-213: the configuration is bound to the challenge request that asked for it.
+  it("the challenge request may carry a config_nonce (128 bits, 22 base64url characters); the configuration names it", () => {
+    const nonce = "abcdefghijklmnopqrstu_";
+    expect(ATTESTATION_PATTERNS.configNonce.source).toBe("^[A-Za-z0-9_-]{22}$");
+    expect(ChallengeRequestSchema.parse({ app_id: APP, config_nonce: nonce })).toEqual({
+      app_id: APP,
+      config_nonce: nonce,
+    });
+    expect(ChallengeRequestSchema.parse({ app_id: APP })).toEqual({ app_id: APP });
+    for (const bad of ["short", `${nonce}A`, "abcdefghijklmnopqrstu=", 7, null]) {
+      expect(ChallengeRequestSchema.safeParse({ app_id: APP, config_nonce: bad }).success, String(bad)).toBe(false);
+    }
+    const { config_nonce: _unbound, ...unbound } = config;
+    expect(GuardConfigSchema.safeParse(unbound).success).toBe(false);
+    expect(GuardConfigSchema.safeParse({ ...config, config_nonce: "short" }).success).toBe(false);
   });
 
   it("the challenge may carry it signed; without it the answer is as before", () => {

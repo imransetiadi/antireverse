@@ -46,6 +46,7 @@ describe("createShield: a usable configuration", () => {
       lastPolicyError: null,
       actorHashing: false,
       inventory: "pending",
+      safeMode: null,
     });
     // Without a policyPublicKey Shield says once that it observes only; nothing else is logged.
     expect(warnings).toEqual([expect.stringMatching(/observes only/)]);

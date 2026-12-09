@@ -15,11 +15,13 @@ import {
   APP_ID,
   ATTEST_URL,
   CHALLENGE_URL,
+  CONFIG_KEY,
   cleanNavigator,
   ENDPOINT,
   fakeService,
   memoryStorage,
   response,
+  signedConfig,
   spyCrypto,
   throwingStorage,
 } from "./helpers.ts";
@@ -426,6 +428,102 @@ describe("when the collector runs and what it sends", () => {
     const sent = service.requests.filter((request) => request.url === ATTEST_URL)[1];
     expect((sent?.body as { integrity?: { files: unknown[] } } | undefined)?.integrity?.files).toHaveLength(32);
     expect(new TextEncoder().encode(sent?.init.body ?? "").byteLength).toBeLessThan(4096);
+    guard.stop();
+  });
+});
+
+// Slice 18i, step E: the signed configuration stops the collector (`integrity_off`, `off`) and `on` resumes it.
+describe("the signed Guard configuration", () => {
+  function configured() {
+    const state: { level: "on" | "integrity_off" | "off" } = { level: "integrity_off" };
+    const service = fakeService({ nowMs: () => Date.now(), config: (at, n) => signedConfig(state.level, at, n) });
+    return { state, ...setup({ configKey: CONFIG_KEY }, service) };
+  }
+
+  it("integrity_off: a token, and no collection; on again: the collection runs 30 s after the next token", async () => {
+    plant(BUILD, ["main.js"]);
+    script("/main.js");
+    const page = pageFetch({ [`${ORIGIN}/main.js`]: bytes("x") });
+    const { guard, service, state } = configured();
+    expect(await guard.attest()).not.toBeNull();
+    await advance(INTEGRITY.delayMs);
+    expect(page.fetch).not.toHaveBeenCalled();
+    expect(service.challenges()).toBe(1);
+    state.level = "on";
+    await advance(240_000 - INTEGRITY.delayMs);
+    expect(service.challenges()).toBe(2);
+    expect(page.fetch).not.toHaveBeenCalled();
+    await advance(INTEGRITY.delayMs);
+    expect(page.fetch).toHaveBeenCalledTimes(1);
+    expect(reports(service)).toHaveLength(1);
+    guard.stop();
+  });
+
+  it("integrity_off at the next handshake cancels a collection that waits and sends no report", async () => {
+    plant(BUILD, ["main.js"]);
+    script("/main.js");
+    const page = pageFetch({ [`${ORIGIN}/main.js`]: bytes("x") });
+    const { guard, service, state } = configured();
+    state.level = "on";
+    expect(await guard.attest()).not.toBeNull();
+    state.level = "integrity_off";
+    // A handshake of the page's own before the collector's 30 s are over.
+    await advance(INTEGRITY.delayMs - 1_000);
+    expect(await guard.attest()).not.toBeNull();
+    await advance(600_000);
+    expect(page.fetch).not.toHaveBeenCalled();
+    expect(reports(service)).toEqual([]);
+    guard.stop();
+  });
+
+  // Review F1: a report waiting when the level changes is dropped; its Build's claims must go with it, or tamper
+  // detection never runs again on the page once Guard is on.
+  it.each(["integrity_off", "off"] as const)(
+    "%s while a report waits, then on: the Build is collected again and reported exactly once",
+    async (level) => {
+      plant(BUILD, ["main.js"]);
+      script("/main.js");
+      const page = pageFetch({ [`${ORIGIN}/main.js`]: bytes("x") });
+      const { guard, service, state } = configured();
+      state.level = "on";
+      expect(await guard.attest()).not.toBeNull();
+      state.level = level;
+      // The collection holds its report; the early re-attest brings the new level, which drops it.
+      await advance(INTEGRITY.delayMs + 1_000);
+      expect(page.fetch).toHaveBeenCalledTimes(1);
+      expect(reports(service)).toEqual([]);
+      state.level = "on";
+      for (let minute = 0; minute < 60; minute += 1) await advance(60_000);
+      expect(reports(service)).toHaveLength(1);
+      guard.stop();
+    },
+  );
+
+  it("a Build another collection of the page holds is not given up: once it is free, a later token collects it", async () => {
+    plant(BUILD, ["main.js"]);
+    script("/main.js");
+    const page = pageFetch({ [`${ORIGIN}/main.js`]: bytes("x") });
+    registry[CLAIMS] = { [memoKey(BUILD)]: 1 };
+    const { guard, service } = setup();
+    expect(await guard.attest()).not.toBeNull();
+    await advance(INTEGRITY.delayMs);
+    expect(page.fetch).not.toHaveBeenCalled();
+    delete (registry[CLAIMS] as Record<string, unknown>)[memoKey(BUILD)];
+    for (let minute = 0; minute < 60; minute += 1) await advance(60_000);
+    expect(reports(service)).toHaveLength(1);
+    guard.stop();
+  });
+
+  it("off: no token and nothing collected", async () => {
+    plant(BUILD, ["main.js"]);
+    script("/main.js");
+    const page = pageFetch({ [`${ORIGIN}/main.js`]: bytes("x") });
+    const { guard, service, state } = configured();
+    state.level = "off";
+    expect(await guard.attest()).toBeNull();
+    await advance(INTEGRITY.delayMs);
+    expect(page.fetch).not.toHaveBeenCalled();
+    expect(attestBodies(service)).toEqual([]);
     guard.stop();
   });
 });

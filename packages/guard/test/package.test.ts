@@ -13,9 +13,14 @@ import {
   ATTESTATION_SIGNALS,
   CONTENT_HASH_HEADER,
   EMPTY_CONTENT_SHA256,
+  GUARD_CONFIG_DOMAIN,
+  GUARD_CONFIG_LIFETIME_S,
+  GUARD_LEVELS,
+  GuardConfigKeyResponseSchema,
   ID_PATTERNS,
   INTEGRITY_LIMITS,
   SIGNATURE_HEADER,
+  SignedGuardConfigSchema,
 } from "../../protocol/src/index.ts";
 import * as constants from "../src/constants.js";
 import * as guard from "../src/index.js";
@@ -154,6 +159,38 @@ describe("constants pinned to the protocol", () => {
     expect(Object.isFrozen(constants.INTEGRITY)).toBe(true);
     // A waiting report's claim outlasts the token: the next re-attest, which carries it, comes before it ends.
     expect(constants.INTEGRITY.pendingMs).toBeGreaterThanOrEqual(constants.GUARD_LIMITS.ttlS * 1000);
+  });
+
+  it("the signed configuration (slice 18i): domain, levels, lifetime, the nonce's lifetime, key and signature text", () => {
+    expect(constants.GUARD_CONFIG.domain).toBe(GUARD_CONFIG_DOMAIN);
+    expect([...constants.GUARD_CONFIG.levels]).toEqual([...GUARD_LEVELS]);
+    expect(constants.GUARD_CONFIG.lifetimeMs).toBe(GUARD_CONFIG_LIFETIME_S * 1000);
+    expect(constants.GUARD_CONFIG.nonceMs).toBe(ATTESTATION_LIMITS.nonceS * 1000);
+    expect(constants.GUARD_CONFIG).toMatchObject({ format: 1, payloadMax: 1_024, skewMs: 5_000, offCheckMs: 300_000 });
+    expect(Object.isFrozen(constants.GUARD_CONFIG)).toBe(true);
+    expect(Object.isFrozen(constants.GUARD_CONFIG.levels)).toBe(true);
+    // The key text Guard takes is the text `GET /v1/guard-config-key` answers, and the signature text the challenge's.
+    for (const text of [
+      "A".repeat(43),
+      "_-9".repeat(14).slice(0, 43),
+      "A".repeat(42),
+      "A".repeat(44),
+      `${"A".repeat(42)}=`,
+    ]) {
+      const answered = GuardConfigKeyResponseSchema.safeParse({
+        key_id: "0".repeat(16),
+        algorithm: "Ed25519",
+        public_key: text,
+      });
+      expect(constants.PATTERNS.configKey.test(text), text).toBe(answered.success);
+    }
+    for (const text of ["A".repeat(86), "A".repeat(85), "A".repeat(87)]) {
+      const carried = SignedGuardConfigSchema.safeParse({ payload: "{}", signature: text, key_id: "0".repeat(16) });
+      expect(constants.PATTERNS.configSignature.test(text), text).toBe(carried.success);
+    }
+    expect(constants.PATTERNS.configNonce.source).toBe(ATTESTATION_PATTERNS.configNonce.source);
+    // An off Guard checks often enough to renew its configuration before it lapses.
+    expect(constants.GUARD_CONFIG.offCheckMs).toBeLessThan(constants.GUARD_CONFIG.lifetimeMs);
   });
 
   it("device storage key", () => {

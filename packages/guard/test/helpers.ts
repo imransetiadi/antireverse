@@ -1,14 +1,17 @@
 // Test doubles for Guard: an Attestation service behind a fake fetch (validating with the protocol's schemas and
 // minting real tokens), a Map-backed storage, a spying WebCrypto wrapper and navigator objects.
-import { generateKeyPairSync, webcrypto } from "node:crypto";
+import { generateKeyPairSync, type KeyObject, sign, webcrypto } from "node:crypto";
 import { vi } from "vitest";
 import {
   type AttestationClaims,
   AttestRequestSchema,
   ChallengeRequestSchema,
+  type GuardLevel,
+  guardConfigMessage,
+  type SignedGuardConfig,
   verdictFor,
 } from "../../protocol/src/index.ts";
-import { attestationKid, deviceSubject, signAttestationToken } from "../../protocol/src/server.ts";
+import { attestationKid, deviceSubject, keyIdOf, signAttestationToken } from "../../protocol/src/server.ts";
 import type {
   GuardCrypto,
   GuardFetch,
@@ -28,6 +31,43 @@ const rawPublicKey = Buffer.from(publicKey.export({ format: "jwk" }).x ?? "", "b
 export const KEYS = [{ kid: attestationKid(rawPublicKey), public_key: rawPublicKey.toString("base64url") }];
 const KID = KEYS[0]?.kid ?? "";
 
+// Slice 18i, step E: the Guard configuration key (D-204) and configurations signed as the API signs them.
+const configPair = generateKeyPairSync("ed25519");
+const strangerPair = generateKeyPairSync("ed25519");
+const rawOf = (key: KeyObject) => Buffer.from(key.export({ format: "jwk" }).x ?? "", "base64url");
+/** The public half, as `GET /v1/guard-config-key` answers it: what a page passes as `configKey`. */
+export const CONFIG_KEY = rawOf(configPair.publicKey).toString("base64url");
+/** A key the API never used: configurations it signs are forged. */
+export const STRANGER_KEY = strangerPair.privateKey;
+
+/**
+ * A configuration as the API's challenge carries it, for the request that sent `configNonce` (D-213), signed over
+ * `GUARD_CONFIG_DOMAIN` and the exact payload text. `fields` overrides members of the payload; `by` signs (default:
+ * the configuration key).
+ */
+export function signedConfig(
+  level: GuardLevel,
+  atMs: number,
+  configNonce: string | undefined,
+  fields: Record<string, unknown> = {},
+  by: KeyObject = configPair.privateKey,
+): SignedGuardConfig {
+  const payload = JSON.stringify({
+    format: 1,
+    app_id: APP_ID,
+    config_nonce: configNonce,
+    level,
+    issued_at: new Date(atMs).toISOString(),
+    not_after: new Date(atMs + 600_000).toISOString(),
+    ...fields,
+  });
+  return {
+    payload,
+    signature: sign(null, Buffer.from(guardConfigMessage(payload), "utf8"), by).toString("base64url"),
+    key_id: keyIdOf(rawOf(configPair.publicKey)),
+  };
+}
+
 export interface RecordedRequest {
   url: string;
   init: GuardRequestInit;
@@ -42,7 +82,19 @@ export function response(status: number, body: unknown): GuardResponse {
  * A fake Attestation service. Each challenge issues a fresh nonce; each attest checks the body against the
  * protocol's schema and the nonce, then signs a real token whose lifetime is `ttlS` from `nowMs()`.
  */
-export function fakeService(opts: { nowMs?: () => number; ttlS?: number } = {}) {
+export function fakeService(
+  opts: {
+    nowMs?: () => number;
+    ttlS?: number;
+    /**
+     * The challenge's `config` member at the service's time for the request's `config_nonce` (slice 18i); undefined:
+     * none.
+     */
+    config?: (atMs: number, configNonce: string | undefined) => unknown;
+    /** The time the challenge answer claims (its `expires_at` less 60 s); default the service's time. */
+    challengeAt?: (atMs: number) => number;
+  } = {},
+) {
   const nowMs = opts.nowMs ?? (() => Date.now());
   const ttlS = opts.ttlS ?? 300;
   const requests: RecordedRequest[] = [];
@@ -57,7 +109,13 @@ export function fakeService(opts: { nowMs?: () => number; ttlS?: number } = {}) 
       counter += 1;
       const nonce = counter.toString(16).padStart(32, "0");
       nonces.add(nonce);
-      return response(200, { nonce, expires_at: new Date(nowMs() + 60_000).toISOString() });
+      const at = nowMs();
+      const config = opts.config?.(at, parsed.data.config_nonce);
+      return response(200, {
+        nonce,
+        expires_at: new Date((opts.challengeAt?.(at) ?? at) + 60_000).toISOString(),
+        ...(config === undefined ? {} : { config }),
+      });
     }
     if (url === ATTEST_URL) {
       const parsed = AttestRequestSchema.safeParse(body);
@@ -128,6 +186,15 @@ export function spyCrypto() {
       digest: (algorithm, data) => webcrypto.subtle.digest(algorithm, data as Uint8Array<ArrayBuffer>),
       sign: (algorithm, key, data) =>
         webcrypto.subtle.sign(algorithm, key as CryptoKey, data as Uint8Array<ArrayBuffer>),
+      importKey: (format, keyData, algorithm, extractable, usages) =>
+        webcrypto.subtle.importKey(format, keyData as Uint8Array<ArrayBuffer>, algorithm, extractable, usages),
+      verify: (algorithm, key, signature, data) =>
+        webcrypto.subtle.verify(
+          algorithm,
+          key as CryptoKey,
+          signature as Uint8Array<ArrayBuffer>,
+          data as Uint8Array<ArrayBuffer>,
+        ),
     },
   };
   return { crypto, pairs, getRandomValues, generateKey };

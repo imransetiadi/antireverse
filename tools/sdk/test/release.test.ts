@@ -63,15 +63,15 @@ beforeAll(async () => {
 });
 
 describe("versions (D-144)", () => {
-  it("the four packages are 0.1.0, Shield says so in what it sends, and the protocol stays private and is not released", () => {
-    expect(sdkVersion()).toBe("0.1.0");
+  it("the four packages are 0.2.0, Shield says so in what it sends, and the protocol stays private and is not released", () => {
+    expect(sdkVersion()).toBe("0.2.0");
     for (const pkg of SDK_PACKAGES) {
       const manifest = JSON.parse(readFileSync(join(REPO_ROOT, "packages", pkg.short, "package.json"), "utf8"));
-      expect(manifest.version, pkg.short).toBe("0.1.0");
+      expect(manifest.version, pkg.short).toBe("0.2.0");
       expect(manifest.private, pkg.short).toBe(true);
     }
     expect(readFileSync(join(REPO_ROOT, "packages/shield-node/src/types.ts"), "utf8")).toContain(
-      'export const SDK_VERSION = "0.1.0";',
+      'export const SDK_VERSION = "0.2.0";',
     );
     expect(RELEASED_PACKAGES.map((pkg) => pkg.name)).toEqual([
       "@antireverse/shield-node",
@@ -81,7 +81,7 @@ describe("versions (D-144)", () => {
     const lock = JSON.parse(readFileSync(join(REPO_ROOT, "package-lock.json"), "utf8")) as {
       packages: Record<string, { version?: string }>;
     };
-    for (const pkg of SDK_PACKAGES) expect(lock.packages[`packages/${pkg.short}`]?.version, pkg.short).toBe("0.1.0");
+    for (const pkg of SDK_PACKAGES) expect(lock.packages[`packages/${pkg.short}`]?.version, pkg.short).toBe("0.2.0");
   });
 });
 
@@ -326,7 +326,7 @@ describe("the release folder", () => {
       expect("private" in manifest, pkg.short).toBe(false);
       expect(manifest.publishConfig, pkg.short).toEqual({ access: "public" });
       expect(manifest.name).toBe(pkg.name);
-      expect(manifest.version).toBe("0.1.0");
+      expect(manifest.version).toBe("0.2.0");
       expect(manifest.description).toBe(pkg.description);
       expect(manifest.license).toBe("Apache-2.0");
       expect(manifest.repository).toEqual({
@@ -411,7 +411,7 @@ describe("the README for the npm page", () => {
       expect(readme, pkg.short).toContain(
         pkg.short === "harden" ? "npm install --save-dev @antireverse/harden" : `npm install ${pkg.name}`,
       );
-      expect(readme, pkg.short).toMatch(/\*\*Early release \(0\.1\.0\)\.\*\*/);
+      expect(readme, pkg.short).toMatch(/\*\*Early release \(0\.2\.0\)\.\*\*/);
       expect(readme, pkg.short).toMatch(/There is no hosted Airverse service/);
       expect(readme, pkg.short).toMatch(/you run them yourself, from the repository/);
       expect(readme, pkg.short).toMatch(/release gate is still blocked/);
@@ -520,7 +520,7 @@ describe("the signed release manifest", () => {
     const manifest = JSON.parse(readFileSync(join(layout.release, MANIFEST_FILE), "utf8")) as SdkManifest;
     expect(manifest.kind).toBe("release");
     expect(manifest.packages.map((p) => [p.name, p.version])).toEqual(
-      RELEASED_PACKAGES.map((pkg) => [pkg.name, "0.1.0"]),
+      RELEASED_PACKAGES.map((pkg) => [pkg.name, "0.2.0"]),
     );
     expect(manifest.source).toEqual({ commit, dirty: false });
     expect(manifest.repository).toBe(repository);
@@ -549,7 +549,7 @@ describe("the signed release manifest", () => {
       properties: Array<{ name: string; value: string }>;
     }>;
     expect(inside).toHaveLength(1);
-    expect(inside[0]).toMatchObject({ group: "@antireverse", name: "protocol", version: "0.1.0" });
+    expect(inside[0]).toMatchObject({ group: "@antireverse", name: "protocol", version: "0.2.0" });
     expect(inside[0]?.properties.find((p) => p.name === "airverse:vendored-files-sha256")?.value).toMatch(
       /^[0-9a-f]{64}$/,
     );
@@ -603,7 +603,7 @@ describe("the owner's checks, against a loopback registry", () => {
       const result = await releaseCheck(layout.release, options(registry.url));
       expect(result.ok).toBe(false);
       expect(result.problems).toEqual([
-        "@antireverse/shield-node@0.1.0 is already on the registry: that version can never be published again",
+        "@antireverse/shield-node@0.2.0 is already on the registry: that version can never be published again",
       ]);
       expect(result.commands).toEqual([]);
     } finally {
@@ -718,8 +718,8 @@ describe("the owner's checks, against a loopback registry", () => {
       expect(result.ok).toBe(false);
       expect(result.tarballs.map((t) => t.registry)).toEqual(["same", "unlisted", "absent"]);
       expect(result.problems.sort()).toEqual([
-        "@antireverse/guard: the name is on the registry but 0.1.0 is not listed. A first publish may be staged: approve it on npmjs.com (Staged Packages), then run this again",
-        "@antireverse/harden@0.1.0 is not on the registry",
+        "@antireverse/guard: the name is on the registry but 0.2.0 is not listed. A first publish may be staged: approve it on npmjs.com (Staged Packages), then run this again",
+        "@antireverse/harden@0.2.0 is not on the registry",
       ]);
       // Before publishing, a name that exists without the version is no obstacle.
       const before = await releaseCheck(
@@ -765,13 +765,13 @@ describe("the owner's checks, against a loopback registry", () => {
     // Guard is not there; Harden is there with other bytes under the same name and version.
     const other = join(base, "other-harden");
     mkdirSync(other, { recursive: true });
-    writeFileSync(join(other, "package.json"), JSON.stringify({ name: "@antireverse/harden", version: "0.1.0" }));
+    writeFileSync(join(other, "package.json"), JSON.stringify({ name: "@antireverse/harden", version: "0.2.0" }));
     const [different] = await npmPack([other], join(base, "other-out"), work);
     const items = served();
     const registry = await startRegistry([
       items[0] as (typeof items)[number],
       {
-        manifest: { name: "@antireverse/harden", version: "0.1.0" },
+        manifest: { name: "@antireverse/harden", version: "0.2.0" },
         tarball: different as (typeof items)[number]["tarball"],
       },
     ]);
@@ -779,8 +779,8 @@ describe("the owner's checks, against a loopback registry", () => {
       const result = await publishedCheck(layout.release, options(registry.url));
       expect(result.ok).toBe(false);
       expect(result.problems.sort()).toEqual([
-        "@antireverse/guard@0.1.0 is not on the registry",
-        "@antireverse/harden@0.1.0 on the registry has another integrity than the local tarball",
+        "@antireverse/guard@0.2.0 is not on the registry",
+        "@antireverse/harden@0.2.0 on the registry has another integrity than the local tarball",
       ]);
       expect(result.tarballs.map((t) => t.registry)).toEqual(["same", "absent", "different"]);
     } finally {
@@ -901,7 +901,7 @@ describe("the release record", () => {
     const other = join(base, "record-integrity");
     cpSync(dir, other, { recursive: true });
     const list = JSON.parse(readFileSync(join(other, INTEGRITY_FILE), "utf8"));
-    delete list.packages["@antireverse/guard@0.1.0"];
+    delete list.packages["@antireverse/guard@0.2.0"];
     list.packages["@antireverse/guard@9.9.9"] = "sha512-AAAA";
     writeFileSync(join(other, INTEGRITY_FILE), JSON.stringify(list));
     expect((await recordCheck(other)).problems.join(" ")).toMatch(
@@ -933,17 +933,17 @@ describe("the release record", () => {
       const missing = await recordCheck(dir, { online: { registry: partial.url, work } });
       expect(missing.ok).toBe(false);
       expect(missing.problems).toEqual([
-        "@antireverse/guard@0.1.0 is not on the registry",
-        "@antireverse/harden@0.1.0 is not on the registry",
+        "@antireverse/guard@0.2.0 is not on the registry",
+        "@antireverse/harden@0.2.0 is not on the registry",
       ]);
       // The integrity list is what is compared: a record that names other bytes does not match the registry.
       const wrong = join(base, "record-wrong");
       cpSync(dir, wrong, { recursive: true });
       const list = JSON.parse(readFileSync(join(wrong, INTEGRITY_FILE), "utf8"));
-      list.packages["@antireverse/guard@0.1.0"] = "sha512-AAAA";
+      list.packages["@antireverse/guard@0.2.0"] = "sha512-AAAA";
       writeFileSync(join(wrong, INTEGRITY_FILE), JSON.stringify(list));
       expect((await recordCheck(wrong, { online: { registry: same.url, work } })).problems).toEqual([
-        "@antireverse/guard@0.1.0: the registry's integrity is not the record's",
+        "@antireverse/guard@0.2.0: the registry's integrity is not the record's",
       ]);
     } finally {
       await same.close();

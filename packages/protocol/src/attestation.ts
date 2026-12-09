@@ -64,6 +64,8 @@ export const ATTESTATION_PATTERNS = {
   signal: /^(?=.{1,32}$)[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*$/,
   /** A P-256 coordinate of `cnf.jwk`: 32 bytes as 43 canonical base64url characters (last 2 bits zero). */
   coordinate: /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/,
+  /** Guard's value for one challenge's configuration (slice 18i, D-213): 128 random bits as 22 base64url characters. */
+  configNonce: /^[A-Za-z0-9_-]{22}$/,
 } as const;
 
 const RISK_OF: Readonly<Record<AttestationSignal, number>> = {
@@ -112,18 +114,27 @@ const CnfSchema = z.object({
 /** Seconds since the Unix epoch. */
 const SecondsSchema = z.int().min(0);
 
-/** Body of `POST /v1/attest/challenge`. */
-export const ChallengeRequestSchema = z.object({ app_id: AppIdSchema });
+/**
+ * Body of `POST /v1/attest/challenge`. `config_nonce` (Guard 0.2.0 with a configuration key; slice 18i, D-213): a fresh
+ * random value per challenge request, signed into the configuration the answer carries. A request without it (Guard
+ * 0.1.0, or 0.2.0 without a key) gets no configuration.
+ */
+export const ChallengeRequestSchema = z.object({
+  app_id: AppIdSchema,
+  config_nonce: z.string().regex(ATTESTATION_PATTERNS.configNonce).optional(),
+});
 export type ChallengeRequest = z.infer<typeof ChallengeRequestSchema>;
 
 // Slice 18i, step D (D-202 to D-204): the Guard kill switch. The challenge answers the App's effective Guard level as a
 // configuration signed by the Guard configuration key — a key of its own purpose, never the Policy or audit key — over
-// `GUARD_CONFIG_DOMAIN` followed by the exact text of `payload`. Guard 0.1.0 reads `nonce` only and ignores it; Guard
-// 0.2.0 verifies it with the key of `GET /v1/guard-config-key` and ignores one that is unsigned, wrongly signed, for
-// another App, expired or older than the one it applied (TC-GRD-008). `off`: the whole runtime (no signal, no integrity
-// report, no signing); `integrity_off`: the integrity collector only. While an App is `off` the API also refuses
-// `POST /v1/attest` with 403 `guard-disabled` (how a Guard that cannot read the configuration is stopped), and under
-// `integrity_off` drops the integrity report of an attestation.
+// `GUARD_CONFIG_DOMAIN` followed by the exact text of `payload`. Since step E (D-213) it is bound to the request: only a
+// challenge request with a `config_nonce` gets one, and the payload carries that value. Guard 0.2.0 verifies it with
+// the key of `GET /v1/guard-config-key` and ignores one that is unsigned, wrongly signed, for another App, not for the
+// `config_nonce` it sent, expired or older than the one it applied (TC-GRD-008). Guard 0.1.0 sends no `config_nonce`
+// and gets none. `off`: the whole runtime (no signal, no integrity report, no signing); `integrity_off`: the integrity
+// collector only. While an App is `off` the API also refuses `POST /v1/attest` with 403 `guard-disabled` (how a Guard
+// that cannot read the configuration is stopped), and under `integrity_off` drops the integrity report of an
+// attestation.
 
 /** The Guard levels, from on to the strictest. */
 export const GUARD_LEVELS = deepFreeze(["on", "integrity_off", "off"] as const);
@@ -144,6 +155,8 @@ export function guardConfigMessage(payload: string): string {
 export const GuardConfigSchema = z.object({
   format: z.literal(1),
   app_id: AppIdSchema,
+  /** The `config_nonce` of the challenge request it answers (D-213). */
+  config_nonce: z.string().regex(ATTESTATION_PATTERNS.configNonce),
   level: z.enum(GUARD_LEVELS),
   issued_at: isoDateTime(),
   not_after: isoDateTime(),
@@ -168,7 +181,8 @@ export type GuardConfigKeyResponse = z.infer<typeof GuardConfigKeyResponseSchema
 
 /**
  * 200 of `POST /v1/attest/challenge`: a single-use nonce, valid for `ATTESTATION_LIMITS.nonceS`, and (slice 18i) the
- * App's signed Guard configuration. A client that does not know `config` ignores it.
+ * App's signed Guard configuration, only when the request carried a `config_nonce` (D-213). A client that does not
+ * know `config` ignores it.
  */
 export const ChallengeResponseSchema = z.object({
   nonce: z.string().regex(ATTESTATION_PATTERNS.nonce),

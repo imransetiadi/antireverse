@@ -71,6 +71,23 @@ export const INTEGRITY = Object.freeze({
   pendingMs: 300_000,
 });
 
+/**
+ * The signed Guard configuration of the challenge (slice 18i, D-202 to D-204): protocol `GUARD_CONFIG_DOMAIN`,
+ * `GUARD_LEVELS`, `GUARD_CONFIG_LIFETIME_S` and `ATTESTATION_LIMITS.nonceS`. `skewMs`: how far the configuration's
+ * `issued_at` may lie from the time its challenge was issued (the API issues both at the same moment). `offCheckMs`:
+ * while `off`, one challenge this often, to learn when Guard is on again.
+ */
+export const GUARD_CONFIG = Object.freeze({
+  domain: "antireverse/guard-config/v1\n",
+  format: 1,
+  levels: /** @type {readonly ["on", "integrity_off", "off"]} */ (Object.freeze(["on", "integrity_off", "off"])),
+  lifetimeMs: 600_000,
+  nonceMs: 60_000,
+  payloadMax: 1_024,
+  skewMs: 5_000,
+  offCheckMs: 300_000,
+});
+
 /** localStorage key of the device id. */
 export const DEVICE_STORAGE_KEY = "ar.device";
 
@@ -87,6 +104,14 @@ export const PATTERNS = Object.freeze({
   build: /^bld_[0-9a-f]{24}$/,
   /** A key of the integrity memo: the App id (protocol `ID_PATTERNS.app`), "/" and the Build id. */
   memoKey: /^app_[0-9a-f]{24}\/bld_[0-9a-f]{24}$/,
+  /** The Guard configuration key: a raw Ed25519 public key as 43 base64url characters (`GET /v1/guard-config-key`). */
+  configKey: /^[A-Za-z0-9_-]{43}$/,
+  /** The value bound into a challenge's configuration (protocol `ATTESTATION_PATTERNS.configNonce`, D-213). */
+  configNonce: /^[A-Za-z0-9_-]{22}$/,
+  /** An Ed25519 signature as 86 base64url characters (protocol `SignedGuardConfigSchema.signature`). */
+  configSignature: /^[A-Za-z0-9_-]{86}$/,
+  /** A time as the API writes it (`Date.prototype.toISOString`). */
+  isoTime: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/,
   /** Token id: 128 bits as 32 hex characters (protocol `ATTESTATION_PATTERNS.jti`). */
   jti: /^[0-9a-f]{32}$/,
 });

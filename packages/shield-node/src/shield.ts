@@ -105,6 +105,7 @@ function disabledShield(reason: string, warn: (condition: string, message: strin
     lastPolicyError: null,
     actorHashing: false,
     inventory: "off",
+    safeMode: null,
   };
   return {
     decide: (input) => decide(BUILT_IN_POLICY, input),
@@ -392,6 +393,7 @@ function activeShield(
         lastPolicyError: poller?.lastError() ?? policyConfigError,
         actorHashing: actorKey !== null,
         inventory: inventory?.state() ?? "off",
+        safeMode: policy.safeMode === null ? null : { ...policy.safeMode },
       };
     },
   };

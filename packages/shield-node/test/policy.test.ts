@@ -93,6 +93,7 @@ describe("Shield with a policyPublicKey", () => {
       lastPolicyError: null,
       actorHashing: false,
       inventory: "pending",
+      safeMode: null,
     });
     expect(shield.decide(ADMIN_REQUEST)).toEqual({ action: "allow", mode: "monitor", ruleId: null, policyVersion: 0 });
     expect(warnings).toEqual([]);
@@ -348,6 +349,42 @@ describe("a bundle served during App safe mode", () => {
     await shield.close();
   });
 
+  it("stats().safeMode reports the member (Shield 0.2.0): app, global or both, and null once lifted", async () => {
+    const { shield, publish } = harness();
+    expect(shield.stats().safeMode).toBeNull();
+    await publish({ version: 3, rules: [rule(1)] });
+    expect(shield.stats().safeMode).toBeNull();
+    let at = NOW;
+    for (const scope of ["app", "global", "both"] as const) {
+      at += 1;
+      const member = { scope, since: new Date(NOW - 60_000).toISOString() };
+      await publish({
+        version: 3,
+        issued_at: new Date(at).toISOString(),
+        rules: safeRules,
+        safe_mode: member,
+      } as Parameters<typeof payload>[1]);
+      expect(shield.stats()).toMatchObject({ policyVersion: 3, lastPolicyError: null, safeMode: member });
+    }
+    await publish({ version: 3, issued_at: new Date(at + 1).toISOString(), rules: [rule(1)] });
+    expect(shield.stats().safeMode).toBeNull();
+    await shield.close();
+  });
+
+  it("a safe_mode member it cannot read is reported as null and refuses nothing: the decisions are the bundle's", async () => {
+    for (const member of ["app", { scope: "partly", since: new Date(NOW).toISOString() }, { scope: "app" }, null, []]) {
+      const { shield, publish } = harness();
+      await publish({ version: 3, rules: safeRules, safe_mode: member } as Parameters<typeof payload>[1]);
+      expect(shield.stats(), JSON.stringify(member)).toMatchObject({
+        policyVersion: 3,
+        lastPolicyError: null,
+        safeMode: null,
+      });
+      expect(shield.decide(ADMIN_REQUEST)).toMatchObject({ action: "block", mode: "monitor" });
+      await shield.close();
+    }
+  });
+
   it("decides the same with the member removed, as a Shield that strips it sees the bundle", async () => {
     const withMember = harness();
     const without = harness();
@@ -592,6 +629,7 @@ describe("Shield without a policyPublicKey", () => {
       lastPolicyError: null,
       actorHashing: false,
       inventory: "off",
+      safeMode: null,
     });
     expect(shield.decide(ADMIN_REQUEST)).toEqual({ action: "allow", mode: "monitor", ruleId: null, policyVersion: 0 });
     expect(warnings).toHaveLength(1); // the line about being disabled, nothing about the Policy
