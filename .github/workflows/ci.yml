@@ -45,5 +45,10 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci --no-audit --no-fund
+      # prove's sandbox test (campaign-child.test.ts, "second review L-3") expects ~/.npmrc to exist, as it does on a
+      # developer's Mac, and asserts the sandboxed child gets EPERM on it. The runner's home has none, so the child
+      # gets ENOENT and the test fails. An empty file gives the test the home it was written for.
+      - name: Give the runner's home an .npmrc
+        run: touch "$HOME/.npmrc"
       - name: Vitest (every project, timing twins last)
         run: node node_modules/vitest/vitest.mjs run
