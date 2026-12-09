@@ -7,6 +7,7 @@ import { ActorHashSchema, CONTAINMENT_LIMITS, ContainmentSchema } from "./contai
 import { IP_PREFIX_PATTERN, StoredEventSchema } from "./events.ts";
 import { AdvisoryIdSchema, EXAMPLE_FINDING } from "./exposure.ts";
 import { deepFreeze, isoDateTime, nameText, text } from "./shared.ts";
+import { SafeModeReminderAlertSchema } from "./switches.ts";
 
 // The detection contract: Detections (one managed rule's threshold crossed by one network prefix, or, for
 // `clone-origin`, one Clone Beacon report of a foreign origin), the
@@ -424,17 +425,27 @@ export type TestAlertChannelResponse = z.infer<typeof TestAlertChannelResponseSc
 
 /**
  * The JSON body a webhook channel receives, signed in `AR-Signature`. `incident.opened` carries the Incident
- * and its Console link; a `test` alert carries null for both.
+ * and its Console link; a `test` alert carries null for both. `safe_mode.reminder` (slice 18i, D-211): an App
+ * Environment has been in safe mode for a whole number of days; it carries the `reminder`, the Console link of the
+ * App's Policy, and no Incident. Only that kind has the `reminder` member.
  */
 export const WebhookAlertPayloadSchema = z
   .object({
-    type: z.enum(["incident.opened", "test"]),
+    type: z.enum(["incident.opened", "test", "safe_mode.reminder"]),
     incident: IncidentSchema.nullable(),
     console_url: z.url().nullable(),
+    reminder: SafeModeReminderAlertSchema.optional(),
   })
-  .refine((payload) => payload.type === "test" || (payload.incident !== null && payload.console_url !== null), {
-    message: "An incident.opened alert carries the Incident and its Console URL.",
-  });
+  .refine(
+    (payload) => payload.type !== "incident.opened" || (payload.incident !== null && payload.console_url !== null),
+    { message: "An incident.opened alert carries the Incident and its Console URL." },
+  )
+  .refine(
+    (payload) =>
+      (payload.type === "safe_mode.reminder") ===
+      (payload.reminder !== undefined && payload.incident === null && payload.console_url !== null),
+    { message: "A safe_mode.reminder alert carries the reminder and its Console URL, and no Incident." },
+  );
 export type WebhookAlertPayload = z.infer<typeof WebhookAlertPayloadSchema>;
 
 // Documented examples, reused by the tests of every workspace. They are synthetic and deeply frozen:

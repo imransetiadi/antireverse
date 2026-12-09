@@ -60,6 +60,8 @@ import {
   listSystemOrganizationIds,
   type SystemOrganizations,
 } from "./stores/system-organizations.ts";
+import { createOpsFanout, type OpsFanout } from "./switches/fanout.ts";
+import { createReminderDelivery, createSafeModeReminders, type SafeModeReminders } from "./switches/reminder.ts";
 import { createUsageSalts, type UsageSalts } from "./usage/salts.ts";
 
 export interface Listening {
@@ -228,6 +230,13 @@ export interface RunningApi extends Listening {
   /** The synthetic probes (slice 18g): started with the server, stopped first on close. Null when they are off. */
   probes: Prober | null;
   /**
+   * The fan-out of global switches to the Organizations' chains (slice 18i, step C): resumed at start (a fan-out the
+   * last process left pending), kicked after each global switch, flushed on close.
+   */
+  opsFanout: OpsFanout;
+  /** The daily safe-mode reminder (slice 18i, step C; D-200): started with the server, flushed on close. */
+  reminders: SafeModeReminders;
+  /**
    * Ends live streams, stops accepting connections, waits for requests in flight, stops the Detector and the Prove re-check and waits
    * for their and the Clone Beacon's writes, drains the alert queue (bounded), then closes the database.
    */
@@ -315,6 +324,8 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
   const beacon = createBeaconRecorder({ db, notifier, now: options.now, logger });
   const integrity = createIntegrityRecorder({ db, notifier, now: options.now, logger });
   const exposureIncidents = createIncidentQueue({ db, notifier, logger });
+  // Slice 18i, step C: the fan-out of global switches; started (resumed) once the server listens.
+  const opsFanout = createOpsFanout({ db, now: options.now, logger });
   // The Detector is made once the server listens; until then a publish tells nobody.
   let detector: Detector | undefined;
   const deps: AppDeps = {
@@ -332,6 +343,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     allowPrivateAlertUrls,
     slo,
     systemOrganizations,
+    opsFanout,
   };
   if (ops.token !== null) deps.opsToken = ops.token;
   if (email !== undefined) deps.email = email;
@@ -493,6 +505,12 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
   const retention = createRetentionJob({ ...options.retention, db, now: options.now, logger, usageSalts });
   const stopRetention = retention.start();
   const stopSlo = slo.start();
+  // Slice 18i, step C: a fan-out the last process left pending is completed now, in the background (D-205); and the
+  // daily reminder of safe modes that have held 24 hours (D-200).
+  opsFanout.kick();
+  const reminderDelivery = createReminderDelivery({ webhook: ops.webhook, logger, now: options.now, notifier });
+  const reminders = createSafeModeReminders({ db, remind: reminderDelivery.remind, now: options.now, logger });
+  const stopReminders = reminders.start();
   // Fails the Assessments a previous process left running, then takes the queued ones.
   await assessments.start();
   // Campaigns a previous process left running become interrupted and are never resumed; queued ones are taken again.
@@ -559,6 +577,9 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     stopRecheck();
     stopPurge();
     stopRetention();
+    stopReminders();
+    // The fan-out ends at its next target (review L3); what is left is completed at the next start.
+    opsFanout.stop();
     stopSlo();
     // Running Assessments are aborted and recorded as failed (interrupted) while the database is still open.
     await assessments.stop();
@@ -570,6 +591,9 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     await recheck.flush();
     await purge.flush();
     await retention.flush();
+    await reminders.flush();
+    await reminderDelivery.flush();
+    await opsFanout.flush();
     await started.flush();
     await beacon.flush();
     await integrity.flush();
@@ -596,6 +620,8 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     retention,
     slo,
     probes,
+    opsFanout,
+    reminders,
     close() {
       closing ??= stop();
       return closing;

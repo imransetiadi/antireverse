@@ -1,5 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { ALERT_EMAIL_LIMITS, EMAIL_ADDRESS_PATTERN, type Incident, type Severity } from "@antireverse/protocol";
+import {
+  ALERT_EMAIL_LIMITS,
+  EMAIL_ADDRESS_PATTERN,
+  type Incident,
+  type SafeModeReminderAlert,
+  type Severity,
+} from "@antireverse/protocol";
 
 // The mails Airverse sends (slice 06b): plain text, UTF-8, quoted-printable. Every header line is built here and only
 // here. Tenant text (an Incident title, an App name) reaches exactly one header, the Subject, and only after
@@ -240,6 +246,42 @@ export function alertMail(input: { incident: Incident; appName: string; consoleU
       `Environment: ${incident.environment}`,
       `Opened at: ${utc(incident.created_at)}`,
       `Open in the Console: ${base}/incidents/${incident.id}`,
+      "",
+      "You receive this mail because this address was confirmed for an alert channel of an Airverse Organization.",
+      "",
+    ].join("\n"),
+  };
+}
+
+/** Who can lift an App Environment's safe mode (D-210), in the reminder's words. */
+export const SAFE_MODE_LIFTED_BY: Readonly<Record<SafeModeReminderAlert["held_by"], string>> = {
+  admin_key: "an admin key of this Organization, or the Airverse operator",
+  operator: "only the Airverse operator",
+};
+
+/** The Console page of an App's Policy, where its safe mode is shown and lifted. */
+export const safeModeConsoleUrl = (consoleUrl: string, appId: string): string =>
+  `${consoleUrl.replace(/\/+$/, "")}/apps/${appId}/policy`;
+
+/** Slice 18i, D-211: the daily reminder of an App Environment's safe mode. Tenant text is cleaned to one line each. */
+export function safeModeReminderMail(input: {
+  reminder: SafeModeReminderAlert;
+  appName: string;
+  consoleUrl: string;
+}): MailText {
+  const { reminder } = input;
+  const app = [...cleanHeaderText(input.appName)].slice(0, SUBJECT_TITLE_MAX).join("").trimEnd();
+  return {
+    subject: `[Airverse] Safe mode still on: ${app} (${reminder.environment}), day ${reminder.days}`,
+    body: [
+      `App: ${cleanHeaderText(input.appName)}`,
+      `Environment: ${reminder.environment}`,
+      `In safe mode since: ${utc(reminder.since)}`,
+      `Days: ${reminder.days}`,
+      `Reason: ${cleanHeaderText(reminder.reason)}`,
+      `Lifted by: ${SAFE_MODE_LIFTED_BY[reminder.held_by]}`,
+      "While it holds, every Rule and Virtual patch only observes; Containments still block.",
+      `Open in the Console: ${safeModeConsoleUrl(input.consoleUrl, reminder.app_id)}`,
       "",
       "You receive this mail because this address was confirmed for an alert channel of an Airverse Organization.",
       "",

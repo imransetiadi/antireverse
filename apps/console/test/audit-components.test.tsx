@@ -117,6 +117,11 @@ describe("audit query", () => {
     expect(t(ACTION_LABEL["app.safe_mode.enable"])).toBe("App safe mode turned on");
     expect(t(ACTION_LABEL["app.safe_mode.disable"])).toBe("App safe mode turned off");
   });
+
+  it("names the global safe-mode actions (slice 18i, step C)", () => {
+    expect(t(ACTION_LABEL["platform.safe_mode.enable"])).toBe("Global safe mode turned on by the Airverse operator");
+    expect(t(ACTION_LABEL["platform.safe_mode.disable"])).toBe("Global safe mode turned off by the Airverse operator");
+  });
 });
 
 describe("AuditLog", () => {

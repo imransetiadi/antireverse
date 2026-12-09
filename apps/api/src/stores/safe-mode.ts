@@ -1,4 +1,4 @@
-import type { AppSafeMode, Environment, SwitchActor } from "@antireverse/protocol";
+import type { AppSafeMode, BundleSafeMode, Environment, GlobalSafeMode, SwitchActor } from "@antireverse/protocol";
 import type { Queryable } from "../db/db.ts";
 
 // App safe mode (slice 18i, step B; migration 0049). One row per interval of an App Environment in safe mode; the open
@@ -159,11 +159,73 @@ export async function disableSafeMode(
  * Environment (D-207), by the Event's mark time: the earlier of its `ts` and its receipt, so that a Shield clock ahead
  * cannot place an Event in an interval thrown after it arrived (review of step B). The live stream and the read-back
  * use this one condition. Uses the primary key (organization, App, Environment, since).
+ * Step C: or inside a period of global safe mode, as it applies to the Event's Organization (none for the probe's,
+ * D-201), by the same mark time (migration 0049's `platform_safe_mode_periods`).
  */
-export const RECORDED_IN_SAFE_MODE_SQL = `EXISTS (
+export const RECORDED_IN_SAFE_MODE_SQL = `(EXISTS (
   SELECT 1 FROM safe_modes s
   WHERE s.organization_id = e.organization_id AND s.app_id = e.app_id AND s.environment = e.environment
-    AND s.since <= LEAST(e.ts, e.received_at) AND (s.lifted_at IS NULL OR LEAST(e.ts, e.received_at) < s.lifted_at))`;
+    AND s.since <= LEAST(e.ts, e.received_at) AND (s.lifted_at IS NULL OR LEAST(e.ts, e.received_at) < s.lifted_at))
+  OR EXISTS (
+  SELECT 1 FROM platform_safe_mode_periods(e.organization_id) g
+  WHERE g.since <= LEAST(e.ts, e.received_at) AND (g.lifted_at IS NULL OR LEAST(e.ts, e.received_at) < g.lifted_at)))`;
+
+// --- Global safe mode (slice 18i, step C; migration 0049's definer functions, any transaction) --------------------
+
+function toGlobal(row: { since: Date; reason: string }): GlobalSafeMode {
+  return { since: row.since.toISOString(), reason: row.reason, actor: { kind: "operator" } };
+}
+
+/**
+ * Global safe mode as it applies to an Organization: null when it is off, or for an exempt Organization (the probe's,
+ * D-201). `organizationId` null: the state as it stands, for the operator.
+ */
+export async function globalSafeMode(q: Queryable, organizationId: string | null): Promise<GlobalSafeMode | null> {
+  const { rows } = await q.query<{ since: Date; reason: string }>(
+    "SELECT since, reason FROM platform_safe_mode_open($1)",
+    [organizationId],
+  );
+  const row = rows[0];
+  return row === undefined ? null : toGlobal(row);
+}
+
+/** Throws global safe mode at `at` (or just after what is stored), unless it is on: then nothing changes. */
+export async function enableGlobalSafeMode(
+  q: Queryable,
+  change: { at: Date; reason: string },
+): Promise<{ changed: boolean; state: GlobalSafeMode }> {
+  const { rows } = await q.query<{ changed: boolean; since: Date; reason: string }>(
+    "SELECT changed, since, reason FROM platform_safe_mode_enable($1, $2)",
+    [change.at, change.reason],
+  );
+  const row = rows[0];
+  if (row === undefined) throw new Error("Global safe mode: neither thrown nor found.");
+  return { changed: row.changed, state: toGlobal(row) };
+}
+
+/** Lifts global safe mode at `at` (or just after the last receipt during it); the period it closed, or null. */
+export async function disableGlobalSafeMode(
+  q: Queryable,
+  change: { at: Date; reason: string },
+): Promise<{ since: string; liftedAt: string } | null> {
+  const { rows } = await q.query<{ since: Date; lifted_at: Date }>(
+    "SELECT since, lifted_at FROM platform_safe_mode_disable($1, $2)",
+    [change.at, change.reason],
+  );
+  const row = rows[0];
+  return row === undefined ? null : { since: row.since.toISOString(), liftedAt: row.lifted_at.toISOString() };
+}
+
+/**
+ * The bundle's `safe_mode` member from the two switches (D-197): App OR global. `since` is when the earliest switch in
+ * force was thrown; `scope` names which are in force. Null when neither is.
+ */
+export function effectiveSafeMode(app: AppSafeMode | null, global: GlobalSafeMode | null): BundleSafeMode | null {
+  if (app === null && global === null) return null;
+  if (app === null) return { scope: "global", since: (global as GlobalSafeMode).since };
+  if (global === null) return { scope: "app", since: app.since };
+  return { scope: "both", since: Date.parse(app.since) <= Date.parse(global.since) ? app.since : global.since };
+}
 
 /**
  * The Organization of an App, or null when there is no such App: for the operator's switch, which names an App only.

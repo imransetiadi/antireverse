@@ -52,6 +52,7 @@ describe("alert channels", () => {
   const notifier: Notifier = {
     incidentOpened: () => {},
     confirmations: () => {},
+    safeModeReminder: () => {},
     drain: async () => {},
     async test(channelId, organizationId) {
       if (channelId === unknownToNotifier) return null;

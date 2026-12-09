@@ -115,7 +115,7 @@ Also checked: no member, role, session, step-up or second-approver concept exist
 
 - **Who:** operator only (D-199), `POST /v1/ops/safe-mode/{enable,disable}` `{ reason }`; on `/ops`.
 - **Scope and effect:** every App Environment of every Organization, as App safe mode. The effective state is App OR global; lifting one leaves the other. The probe Organization is **exempt** (D-201, for the owner): it keeps enforcing its marked block, so SLO-06 keeps being measured and global safe mode pages nobody.
-- **Store:** an owner-only singleton `platform_switches` (no tenant reads it directly; the bundle route and a tenant read route read it through a security-definer function).
+- **Store:** an owner-only history table `platform_safe_modes` — one row per period (since, reason, lifted at, lift reason), added open and only ever lifted, never deleted — not a singleton: closed periods mark the Events recorded inside them (D-207). No tenant reads it directly; the bundle route, the tenant read route and the Event reads go through security-definer functions that answer no period for the probe's Organization (D-201). Global Guard's store is step D's.
 - **Tenant visibility:** `GET /v1/switches` (admin key) answers the Organization's effective state: global safe mode, global Guard switch, and its App Environments in safe mode and Apps with Guard off. The Console banner says "Airverse operator" as who.
 - **Audit:** operator chain entry, plus one `platform.safe_mode.enable` / `.disable` entry in each affected Organization's chain (D-205), written through an outbox (`ops_fanout`) in batches after the switch commits — the switch takes effect first; the fan-out is retried at start until done, and `/ops` shows it pending.
 
@@ -180,9 +180,9 @@ Test first: each line below has a failing test, seen failing, before the code.
 - [x] `GET /v1/switches` shows it; Events recorded during it are marked.
 
 **Global safe mode (step C)**
-- [ ] Operator only; every App Environment of every Organization serves Monitor; the probe Organization (if the owner keeps D-201) does not.
-- [ ] App OR global: lifting one keeps the other.
-- [ ] Each affected Organization's chain gets one entry each way; a fan-out cut half-way completes after a restart without duplicates.
+- [x] Operator only; every App Environment of every Organization serves Monitor; the probe Organization (if the owner keeps D-201) does not.
+- [x] App OR global: lifting one keeps the other.
+- [x] Each affected Organization's chain gets one entry each way; a fan-out cut half-way completes after a restart without duplicates.
 
 **Guard kill switch (steps D, E)**
 - [ ] The challenge response carries the signed configuration; the API refuses `POST /v1/attest` from a 0.1.0 Guard of an `off` App with 503 and drops integrity reports under `integrity_off`.

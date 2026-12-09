@@ -53,7 +53,7 @@ Tests first:
 
 ### C — Global safe mode and the reminder (≈ 1 day)
 
-Files: migration (`platform_switches` singleton, `ops_fanout` outbox, security-definer read for the bundle route), `apps/api/src/switches/fanout.ts` (batched, idempotent, resumed at start), `ops.ts` (`POST /v1/ops/safe-mode/{enable,disable}`), probe exemption via `system_organizations` (if the owner keeps D-201), reminder job beside the retention sweep (alert channels; operator webhook for global).
+Files: migration (`platform_safe_modes` history table — one row per period, only ever lifted — not a singleton; `ops_fanout` outbox, security-definer read for the bundle route), `apps/api/src/switches/fanout.ts` (batched, idempotent, resumed at start), `ops.ts` (`POST /v1/ops/safe-mode/{enable,disable}`), probe exemption via `system_organizations` (if the owner keeps D-201), reminder job beside the retention sweep (alert channels; operator webhook for global).
 
 Tests first:
 1. Two Organizations: both App Environments served Monitor; the probe App not.

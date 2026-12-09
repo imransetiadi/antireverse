@@ -1295,6 +1295,8 @@ export const en = {
   "audit.action.campaign.operator_resume": "Campaign suspension lifted by the operator",
   "audit.action.app.safe_mode.enable": "App safe mode turned on",
   "audit.action.app.safe_mode.disable": "App safe mode turned off",
+  "audit.action.platform.safe_mode.enable": "Global safe mode turned on by the Airverse operator",
+  "audit.action.platform.safe_mode.disable": "Global safe mode turned off by the Airverse operator",
   "audit.target.organization": "Organization",
   "audit.target.app": "App",
   "audit.target.build": "Build",

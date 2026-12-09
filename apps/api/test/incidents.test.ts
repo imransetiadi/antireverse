@@ -19,8 +19,10 @@ import {
   expectProblem,
   json,
   makeTestApi,
+  put,
   shieldEvent,
   type TestApi,
+  withReason,
 } from "./helpers.ts";
 
 const T0 = Date.parse("2026-11-10T12:00:00.000Z");
@@ -226,6 +228,37 @@ describe("Incidents", () => {
     const times = detail.evidence.map((event) => event.ts);
     expect(times).toEqual([...times].sort().reverse());
     expect(times[0]).toBe(first.last_seen);
+  });
+
+  // Slice 18i, D-212 (the owner): an Incident's evidence marks the Events recorded during safe mode, by the same rule
+  // as the Events read (`RECORDED_IN_SAFE_MODE_SQL`).
+  it("marks the evidence recorded during safe mode, and only that", async () => {
+    const fresh = await createAppFor(api, adminA, { name: "Safe-mode evidence" });
+    const prefix = "192.0.9.0/24";
+    const half = Math.ceil(THRESHOLD / 2);
+    clock.ms += 1_000;
+    const before = Array.from({ length: half }, () => blocked(clock.ms, prefix));
+    await ingest(fresh.shield_key.key, before);
+    clock.ms += 1_000;
+    const thrown = await api.app.request(
+      `/v1/apps/${fresh.app.id}/environments/development/safe-mode`,
+      put({ on: true }, withReason(bearer(adminA))),
+    );
+    expect(thrown.status, await thrown.clone().text()).toBe(200);
+    clock.ms += 1_000;
+    const during = Array.from({ length: THRESHOLD - half }, () => blocked(clock.ms, prefix));
+    await ingest(fresh.shield_key.key, during);
+    const list = await api.app.request(`/v1/incidents?app_id=${fresh.app.id}`, { headers: bearer(adminA) });
+    const incident = ListIncidentsResponseSchema.parse(await list.json()).incidents[0];
+    expect(incident).toBeDefined();
+    const res = await api.app.request(`/v1/incidents/${incident?.id}`, { headers: bearer(adminA) });
+    const detail = IncidentDetailResponseSchema.parse(await res.json());
+    const marks = new Map(detail.evidence.map((event) => [event.event_id, event.safe_mode]));
+    for (const event of during) expect(marks.get(event.event_id)).toBe(true);
+    for (const event of before) {
+      expect(marks.has(event.event_id)).toBe(true);
+      expect(marks.get(event.event_id)).toBeUndefined();
+    }
   });
 
   it("answers 404 for an unknown or malformed Incident id", async () => {

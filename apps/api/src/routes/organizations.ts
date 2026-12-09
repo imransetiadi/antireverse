@@ -5,13 +5,14 @@ import {
 } from "@antireverse/protocol";
 import { generateKey, newId } from "@antireverse/protocol/server";
 import { Hono } from "hono";
-import { audit, quoted, requestIdOf } from "../audit.ts";
+import { audit, operatorActor, quoted, requestIdOf } from "../audit.ts";
 import { type AppEnv, requireKey } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
 import { insertKey } from "../stores/keys.ts";
 import { findOrganization, insertOrganization } from "../stores/organizations.ts";
+import { globalSafeMode } from "../stores/safe-mode.ts";
 import { validateJson } from "../validate.ts";
 
 export function organizationRoutes(deps: { db: Db; now?: (() => Date) | undefined }): Hono<AppEnv> {
@@ -40,6 +41,17 @@ export function organizationRoutes(deps: { db: Db; now?: (() => Date) | undefine
           at: now(),
         },
       );
+      // Review M2: created during global safe mode, the Organization is in it from its first moment, and its chain
+      // says so here — the throw's fan-out named only the Organizations of its time, the lift's names this one too.
+      const global = await globalSafeMode(q, id);
+      if (global !== null) {
+        await audit(q, operatorActor(id, requestIdOf(c), global.reason), {
+          action: "platform.safe_mode.enable",
+          target: { kind: "organization", id },
+          summary: `This Organization was created during global safe mode, in force since ${global.since}: every App Environment only observes; Containments still block.`,
+          at: now(),
+        });
+      }
       return created;
     });
     const { key, prefix, last4 } = adminKey;

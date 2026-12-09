@@ -4,6 +4,7 @@ import {
   ID_PATTERNS,
   type ListOpsAuditResponse,
   OpsAuditQuerySchema,
+  type OpsSafeModeState,
   ProveOperatorRequestSchema,
   type ProveOperatorState,
   spendMonth,
@@ -14,14 +15,15 @@ import { audit, operatorActor, requestIdOf } from "../audit.ts";
 import type { AppEnv } from "../auth/authenticate.ts";
 import { NO_MODEL_ENGINE } from "../campaign/model-engine.ts";
 import type { CampaignService } from "../campaign/runner.ts";
-import type { Db } from "../db/db.ts";
+import type { Db, Queryable } from "../db/db.ts";
 import type { Logger } from "../log.ts";
 import { listOpsAudit, opsAudit, verifyOpsAudit } from "../ops-audit.ts";
 import { problem } from "../problem.ts";
 import type { SloService } from "../slo/service.ts";
 import { operatorState, setKillSwitch, setSuspension } from "../stores/campaigns.ts";
-import { appOrganization } from "../stores/safe-mode.ts";
+import { appOrganization, disableGlobalSafeMode, enableGlobalSafeMode, globalSafeMode } from "../stores/safe-mode.ts";
 import { recentModelEvents, setModelSwitch, setModelTrip, spendOperatorState } from "../stores/spend.ts";
+import { addFanout, failedFanoutTargets, type OpsFanout, pendingFanouts } from "../switches/fanout.ts";
 import { validateJson, validateQuery } from "../validate.ts";
 import { safeModeScopeOf, switchAppSafeMode } from "./safe-mode.ts";
 
@@ -55,13 +57,22 @@ import { safeModeScopeOf, switchAppSafeMode } from "./safe-mode.ts";
 //   admin key's switch (routes/safe-mode.ts), for any Organization's App. One operator-chain entry per accepted
 //   request; one entry in the App's Organization's chain, the operator as actor, when the state changed. An unknown
 //   App or Environment: 404, nothing written. Answers `AppSafeModeResponseSchema`.
+//
+// Slice 18i, step C (D-199 to D-201, D-205): global safe mode, the operator's only.
+// - `POST /v1/ops/safe-mode/enable` and `…/disable`, `{ reason }`: every App Environment of every Organization in safe
+//   mode, the probe's Organization excepted (D-201); lifting leaves every App safe mode as it is. In one transaction:
+//   the switch, its operator-chain entry (every accepted request, also one that changes nothing) and, when the state
+//   changed, a fan-out naming every affected Organization. After the commit the fan-out writes one
+//   `platform.safe_mode.*` entry, the operator as actor, in each affected Organization's chain (`switches/fanout.ts`).
+// - `GET /v1/ops/safe-mode`: the state and the fan-outs still pending. Both answer `OpsSafeModeStateSchema`.
 
 const BEARER = /^Bearer (\S+)$/i;
 
 const digest = (text: string): Buffer => createHash("sha256").update(text, "utf8").digest();
 
-/** The operator-chain targets of the service-wide Campaign switches. */
+/** The operator-chain targets of the service-wide Campaign switches, and of global safe mode. */
 const CAMPAIGNS = { kind: "platform", id: "campaigns" } as const;
+const SAFE_MODE = { kind: "platform", id: "safe_mode" } as const;
 const CAMPAIGN_MODEL = { kind: "platform", id: "campaign_model" } as const;
 
 export function opsRoutes(deps: {
@@ -69,7 +80,14 @@ export function opsRoutes(deps: {
   token?: string | undefined;
   /** Slice 15a: the database and the Campaign runner of the operator's switches. Without them those routes are 404. */
   prove?:
-    | { db: Db; campaigns: CampaignService; now?: (() => Date) | undefined; logger?: Logger | undefined }
+    | {
+        db: Db;
+        campaigns: CampaignService;
+        now?: (() => Date) | undefined;
+        logger?: Logger | undefined;
+        /** Slice 18i, step C: told after a global switch committed, to write the Organizations' entries. */
+        fanout?: Pick<OpsFanout, "kick"> | undefined;
+      }
     | undefined;
 }): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
@@ -383,6 +401,62 @@ export function opsRoutes(deps: {
       );
     safeMode(true);
     safeMode(false);
+
+    const globalState = async (q: Queryable): Promise<OpsSafeModeState> => ({
+      safe_mode: await globalSafeMode(q, null),
+      fanout_pending: await pendingFanouts(q),
+      fanout_failures: await failedFanoutTargets(q),
+    });
+
+    routes.get("/v1/ops/safe-mode", proveGuard, async (c) => c.json(await db.tx("none", globalState)));
+
+    const globalSwitch = (on: boolean) =>
+      routes.post(`/v1/ops/safe-mode/${on ? "enable" : "disable"}`, proveGuard, body, async (c) => {
+        const { reason } = c.req.valid("json");
+        const requestId = requestIdOf(c);
+        const at = now();
+        const outcome = await db.tx("none", async (q) => {
+          let changed: boolean;
+          let summary: string;
+          if (on) {
+            const thrown = await enableGlobalSafeMode(q, { at, reason });
+            changed = thrown.changed;
+            summary = changed
+              ? `The operator put every App Environment of every Organization in safe mode, from ${thrown.state.since}: every Rule and Virtual patch only observes; Containments still block.`
+              : `The operator put every App Environment in safe mode (it was in global safe mode already, since ${thrown.state.since}).`;
+          } else {
+            const lifted = await disableGlobalSafeMode(q, { at, reason });
+            changed = lifted !== null;
+            summary =
+              lifted === null
+                ? "The operator lifted global safe mode (it was not in global safe mode)."
+                : `The operator lifted global safe mode, in force since ${lifted.since}: every App Environment not in its own safe mode serves its stored modes again.`;
+          }
+          await opsAudit(q, {
+            action: on ? "platform.safe_mode.enable" : "platform.safe_mode.disable",
+            target: SAFE_MODE,
+            reason,
+            summary,
+            requestId,
+            at,
+          });
+          if (changed) {
+            await addFanout(q, {
+              action: on ? "platform.safe_mode.enable" : "platform.safe_mode.disable",
+              at,
+              reason,
+              summary,
+              requestId,
+            });
+          }
+          return { changed, state: await globalState(q) };
+        });
+        prove.logger?.warn(`global safe mode ${on ? "thrown" : "lifted"} by the operator changed=${outcome.changed}`);
+        if (outcome.changed) prove.fanout?.kick();
+        return c.json(outcome.state);
+      });
+    globalSwitch(true);
+    globalSwitch(false);
   }
 
   routes.get("/v1/ops/slo", guard, async (c) => c.json(await (slo as SloService).report()));

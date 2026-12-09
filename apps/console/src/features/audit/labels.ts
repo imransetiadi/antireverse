@@ -44,6 +44,8 @@ export const ACTION_LABEL: Readonly<Record<AuditAction, MessageKey>> = {
   "campaign.operator_resume": "audit.action.campaign.operator_resume",
   "app.safe_mode.enable": "audit.action.app.safe_mode.enable",
   "app.safe_mode.disable": "audit.action.app.safe_mode.disable",
+  "platform.safe_mode.enable": "audit.action.platform.safe_mode.enable",
+  "platform.safe_mode.disable": "audit.action.platform.safe_mode.disable",
 };
 
 /** What an entry's target is, in readable words. */

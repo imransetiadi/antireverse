@@ -17,7 +17,8 @@
 -- `prove_switch_set` (0039) now answers whether the kill switch changed, under a row lock, so that a repeated kill or
 -- lift says so in its entry (step A review).
 --
--- Step B (D-197 to D-200, D-207): App safe mode, at the end of this file.
+-- Step B (D-197 to D-200, D-207): App safe mode; step C (D-199 to D-201, D-205): global safe mode and the fan-out of
+-- its entries to the Organizations' chains. Both at the end of this file.
 
 CREATE TABLE ops_audit_head (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
@@ -297,3 +298,337 @@ AS $$
 $$;
 REVOKE ALL ON FUNCTION ops_app_organization(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION ops_app_organization(text) TO ar_app;
+
+-- Step C: global safe mode (D-199 to D-201, D-205, D-207, D-209). The operator's only. One row per period of global
+-- safe mode: `since` when the operator threw it, with the reason; `lifted_at` when the operator lifted it, with the
+-- lift's reason. At most one period is open (not lifted): that is the state, which the bundle route reads on every
+-- request. Closed periods stay: they mark the Events recorded inside them (D-207). The operator's record, like the
+-- operator chain: owner-only, no tenant identifier, neither exported nor purged; the request role reaches it through
+-- the definer functions below only. The same protections as `safe_modes`, for every role, the owner included: a period
+-- is added open, after the start and the lift of every earlier one and after the receipt of every stored Event; only
+-- the lift changes it, once, never before the receipt of an Event stored during it; it is never deleted.
+-- The probe's Organization (`system_organizations`, D-201) is exempt: the functions that answer a period for an
+-- Organization answer none for it, so its bundle keeps enforcing its marked block and its Events are never marked.
+CREATE TABLE platform_safe_modes (
+  since timestamptz PRIMARY KEY,
+  reason text NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 500),
+  lifted_at timestamptz,
+  lifted_reason text CHECK (char_length(lifted_reason) BETWEEN 1 AND 500),
+  CHECK ((lifted_at IS NULL) = (lifted_reason IS NULL)),
+  CHECK (lifted_at IS NULL OR lifted_at >= since)
+);
+-- The open period: at most one.
+CREATE UNIQUE INDEX platform_safe_modes_open ON platform_safe_modes ((lifted_at IS NULL)) WHERE lifted_at IS NULL;
+REVOKE ALL ON platform_safe_modes FROM PUBLIC;
+
+-- The latest receipt of a stored Event of any Organization, at or after `p_from` (every one when null); null when
+-- there is none. Per App through `events_recent` (an Event is only ever stored for an App, through its Shield key),
+-- not one scan of every Event. The owner's, for the triggers and functions below; the request role cannot call it.
+CREATE FUNCTION events_latest_receipt(p_from timestamptz)
+RETURNS timestamptz
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
+AS $$
+  SELECT max(x.m) FROM public.apps a
+  CROSS JOIN LATERAL (
+    SELECT max(e.received_at) AS m FROM public.events e
+    WHERE e.organization_id = a.organization_id AND e.app_id = a.id AND (p_from IS NULL OR e.received_at >= p_from)
+  ) x
+$$;
+REVOKE ALL ON FUNCTION events_latest_receipt(timestamptz) FROM PUBLIC;
+
+CREATE FUNCTION platform_safe_modes_add_only_after() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+BEGIN
+  IF NEW.lifted_at IS NOT NULL OR NEW.lifted_reason IS NOT NULL THEN
+    RAISE EXCEPTION 'A global safe mode is added open.' USING ERRCODE = 'check_violation';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.platform_safe_modes p WHERE p.since >= NEW.since OR p.lifted_at > NEW.since) THEN
+    RAISE EXCEPTION 'A global safe mode starts after every earlier one.' USING ERRCODE = 'check_violation';
+  END IF;
+  IF public.events_latest_receipt(NEW.since) IS NOT NULL THEN
+    RAISE EXCEPTION 'A global safe mode starts after the receipt of every stored Event.'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION platform_safe_modes_add_only_after() FROM PUBLIC;
+CREATE TRIGGER platform_safe_modes_add_only_after BEFORE INSERT ON platform_safe_modes
+  FOR EACH ROW EXECUTE FUNCTION platform_safe_modes_add_only_after();
+
+CREATE FUNCTION platform_safe_modes_lift_only() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+BEGIN
+  IF TG_OP <> 'UPDATE' THEN
+    RAISE EXCEPTION 'A global safe mode is never deleted.' USING ERRCODE = 'check_violation';
+  END IF;
+  IF OLD.lifted_at IS NOT NULL THEN
+    RAISE EXCEPTION 'A lifted global safe mode cannot change.' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.since IS DISTINCT FROM OLD.since OR NEW.reason IS DISTINCT FROM OLD.reason THEN
+    RAISE EXCEPTION 'Only lifting may change a global safe mode.' USING ERRCODE = 'check_violation';
+  END IF;
+  -- A lift ends after the receipt of every Event stored during the period: lifting never unmarks a stored Event.
+  IF NEW.lifted_at IS NOT NULL AND public.events_latest_receipt(NEW.since) >= NEW.lifted_at THEN
+    RAISE EXCEPTION 'A global safe mode is lifted after the receipt of every Event stored during it.'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION platform_safe_modes_lift_only() FROM PUBLIC;
+CREATE TRIGGER platform_safe_modes_lift_only BEFORE UPDATE OR DELETE ON platform_safe_modes
+  FOR EACH ROW EXECUTE FUNCTION platform_safe_modes_lift_only();
+CREATE TRIGGER platform_safe_modes_no_truncate BEFORE TRUNCATE ON platform_safe_modes
+  FOR EACH STATEMENT EXECUTE FUNCTION platform_safe_modes_lift_only();
+
+-- Throws global safe mode at `p_at` unless it is on: then nothing changes (`changed` false). `since` is `p_at`, or later
+-- when the clock has not moved past what the table and the Events hold (1 ms after the latest period's start, its lift,
+-- 1 ms after the latest receipt of a stored Event) — what the insert trigger requires. The table is locked: of two
+-- concurrent throws one inserts and the other finds the open period. Without a tenant only (review L1): an
+-- Organization's transaction is refused.
+CREATE FUNCTION platform_safe_mode_enable(p_at timestamptz, p_reason text)
+RETURNS TABLE (changed boolean, since timestamptz, reason text)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  v_since timestamptz;
+  v_reason text;
+BEGIN
+  IF NULLIF(current_setting('app.tenant_id', true), '') IS NOT NULL THEN
+    RAISE EXCEPTION 'Global safe mode is the operator''s: not from an Organization''s transaction.'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  LOCK TABLE public.platform_safe_modes IN SHARE ROW EXCLUSIVE MODE;
+  SELECT p.since, p.reason INTO v_since, v_reason FROM public.platform_safe_modes p WHERE p.lifted_at IS NULL;
+  IF FOUND THEN
+    RETURN QUERY SELECT false, v_since, v_reason;
+    RETURN;
+  END IF;
+  v_since := GREATEST(
+    p_at,
+    (SELECT GREATEST(max(p.since) + interval '1 millisecond', max(p.lifted_at)) FROM public.platform_safe_modes p),
+    public.events_latest_receipt(NULL) + interval '1 millisecond');
+  INSERT INTO public.platform_safe_modes (since, reason) VALUES (v_since, p_reason);
+  RETURN QUERY SELECT true, v_since, p_reason;
+END
+$$;
+REVOKE ALL ON FUNCTION platform_safe_mode_enable(timestamptz, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_safe_mode_enable(timestamptz, text) TO ar_app;
+
+-- Lifts global safe mode at `p_at`, or 1 ms after the last receipt of an Event during the period when the clock is not
+-- past it (the update trigger). Answers the period it closed; no row when none was open. Without a tenant only.
+CREATE FUNCTION platform_safe_mode_disable(p_at timestamptz, p_reason text)
+RETURNS TABLE (since timestamptz, lifted_at timestamptz)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public
+AS $$
+BEGIN
+  IF NULLIF(current_setting('app.tenant_id', true), '') IS NOT NULL THEN
+    RAISE EXCEPTION 'Global safe mode is the operator''s: not from an Organization''s transaction.'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  LOCK TABLE public.platform_safe_modes IN SHARE ROW EXCLUSIVE MODE;
+  RETURN QUERY
+  UPDATE public.platform_safe_modes p
+  SET lifted_at = GREATEST(p_at, p.since, public.events_latest_receipt(p.since) + interval '1 millisecond'),
+    lifted_reason = p_reason
+  WHERE p.lifted_at IS NULL
+  RETURNING p.since, p.lifted_at;
+END
+$$;
+REVOKE ALL ON FUNCTION platform_safe_mode_disable(timestamptz, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_safe_mode_disable(timestamptz, text) TO ar_app;
+
+-- The open period of global safe mode as it applies to an Organization: none for an exempt (system) Organization.
+-- `p_org` null: the period as it stands, for the operator. Any transaction: it names no tenant data.
+-- The exemption is evaluated as `system_organizations` stands now (review L5), here and in the periods below: an
+-- Organization registered as a system one later is exempt from every period, past ones included (its Events read back
+-- unmarked), and one unregistered is no longer exempt from any. Only the probe's Organization is registered, at setup.
+CREATE FUNCTION platform_safe_mode_open(p_org text)
+RETURNS TABLE (since timestamptz, reason text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
+AS $$
+  SELECT p.since, p.reason FROM public.platform_safe_modes p
+  WHERE p.lifted_at IS NULL
+    AND (p_org IS NULL OR NOT EXISTS (SELECT 1 FROM public.system_organizations s WHERE s.org_id = p_org))
+$$;
+REVOKE ALL ON FUNCTION platform_safe_mode_open(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_safe_mode_open(text) TO ar_app;
+
+-- Every period of global safe mode as it applies to an Organization (none for an exempt one): what marks its Events.
+CREATE FUNCTION platform_safe_mode_periods(p_org text)
+RETURNS TABLE (since timestamptz, lifted_at timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
+AS $$
+  SELECT p.since, p.lifted_at FROM public.platform_safe_modes p
+  WHERE NOT EXISTS (SELECT 1 FROM public.system_organizations s WHERE s.org_id = p_org)
+$$;
+REVOKE ALL ON FUNCTION platform_safe_mode_periods(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_safe_mode_periods(text) TO ar_app;
+
+-- The fan-out (D-205): a global switch changes every Organization's protection, so each affected Organization's chain
+-- gets one entry, each way. The switch commits first, with its operator-chain entry and one `ops_fanout` row naming
+-- what to write; `ops_fanout_targets` holds the Organizations affected (every Organization at the switch, the system
+-- ones excepted), each marked done in the same transaction as its entry — so a fan-out cut anywhere is completed by
+-- the next run without writing an entry twice. Owner-only operator records, `org_id` not `organization_id` (as the
+-- operator chain: neither exported nor purged; no foreign key, a deleted Organization is skipped).
+CREATE TABLE ops_fanout (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  action text NOT NULL CHECK (action IN ('platform.safe_mode.enable', 'platform.safe_mode.disable')),
+  at timestamptz NOT NULL,
+  reason text NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 500),
+  summary text NOT NULL CHECK (char_length(summary) BETWEEN 1 AND 500),
+  request_id uuid NOT NULL,
+  completed_at timestamptz,
+  CHECK (completed_at IS NULL OR completed_at >= at)
+);
+REVOKE ALL ON ops_fanout FROM PUBLIC;
+
+CREATE TABLE ops_fanout_targets (
+  fanout_id bigint NOT NULL REFERENCES ops_fanout(id),
+  org_id text NOT NULL CHECK (org_id ~ '^org_[0-9a-f]{24}$'),
+  done_at timestamptz,
+  -- Runs in which this target's entry failed to be written (review L4): it was skipped, the others went on.
+  failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+  PRIMARY KEY (fanout_id, org_id)
+);
+REVOKE ALL ON ops_fanout_targets FROM PUBLIC;
+
+-- Adds a fan-out and its targets, in the switch's transaction; answers its id. Without a tenant only (review L1).
+CREATE FUNCTION ops_fanout_add(p_action text, p_at timestamptz, p_reason text, p_summary text, p_request_id uuid)
+RETURNS bigint
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  v_id bigint;
+BEGIN
+  IF NULLIF(current_setting('app.tenant_id', true), '') IS NOT NULL THEN
+    RAISE EXCEPTION 'The fan-out is the operator''s: not from an Organization''s transaction.'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  INSERT INTO public.ops_fanout (action, at, reason, summary, request_id)
+  VALUES (p_action, p_at, p_reason, p_summary, p_request_id) RETURNING id INTO v_id;
+  INSERT INTO public.ops_fanout_targets (fanout_id, org_id)
+  SELECT v_id, o.id FROM public.organizations o
+  WHERE NOT EXISTS (SELECT 1 FROM public.system_organizations s WHERE s.org_id = o.id);
+  RETURN v_id;
+END
+$$;
+REVOKE ALL ON FUNCTION ops_fanout_add(text, timestamptz, text, text, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ops_fanout_add(text, timestamptz, text, text, uuid) TO ar_app;
+
+-- The next targets not done, of the fan-outs not complete, in the order the switches were made (an Organization gets
+-- a throw's entry before the following lift's), after (`p_after_fanout`, `p_after_org`) when given — a run pages past
+-- the targets it skipped (review L4) — at most `p_limit` (1..1000). Without a tenant only.
+CREATE FUNCTION ops_fanout_next(p_limit integer, p_after_fanout bigint, p_after_org text)
+RETURNS TABLE (fanout_id bigint, org_id text, action text, at timestamptz, reason text, summary text, request_id uuid)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
+AS $$
+  SELECT f.id, t.org_id, f.action, f.at, f.reason, f.summary, f.request_id
+  FROM public.ops_fanout f JOIN public.ops_fanout_targets t ON t.fanout_id = f.id
+  WHERE f.completed_at IS NULL AND t.done_at IS NULL
+    AND (p_after_fanout IS NULL OR (f.id, t.org_id) > (p_after_fanout, p_after_org))
+    AND NULLIF(current_setting('app.tenant_id', true), '') IS NULL
+  ORDER BY f.id, t.org_id
+  LIMIT LEAST(GREATEST(p_limit, 0), 1000)
+$$;
+REVOKE ALL ON FUNCTION ops_fanout_next(integer, bigint, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ops_fanout_next(integer, bigint, text) TO ar_app;
+
+-- Marks one target done, in the transaction of that Organization (the one that writes its entry): true when this call
+-- marked it, false when it was done already or the Organization no longer exists (marked done, nothing to write). A
+-- transaction of another Organization, or of none, is refused. Tenant-bound by design, unlike every other function of
+-- the fan-out (review L1): the claim must commit with the entry it allows, in that Organization's own transaction.
+CREATE FUNCTION ops_fanout_claim(p_fanout bigint, p_org text, p_at timestamptz)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  v_claimed boolean;
+BEGIN
+  IF p_org IS DISTINCT FROM NULLIF(current_setting('app.tenant_id', true), '') THEN
+    RAISE EXCEPTION 'A fan-out target is claimed in its own Organization''s transaction.'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  UPDATE public.ops_fanout_targets t SET done_at = p_at
+  WHERE t.fanout_id = p_fanout AND t.org_id = p_org AND t.done_at IS NULL;
+  v_claimed := FOUND;
+  RETURN v_claimed AND EXISTS (SELECT 1 FROM public.organizations o WHERE o.id = p_org);
+END
+$$;
+REVOKE ALL ON FUNCTION ops_fanout_claim(bigint, text, timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ops_fanout_claim(bigint, text, timestamptz) TO ar_app;
+
+-- Completes every fan-out with no target left; answers how many. Without a tenant only (review L1).
+CREATE FUNCTION ops_fanout_complete(p_at timestamptz)
+RETURNS integer
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  v_done integer;
+BEGIN
+  IF NULLIF(current_setting('app.tenant_id', true), '') IS NOT NULL THEN
+    RAISE EXCEPTION 'The fan-out is the operator''s: not from an Organization''s transaction.'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  WITH done AS (
+    UPDATE public.ops_fanout f SET completed_at = GREATEST(p_at, f.at)
+    WHERE f.completed_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM public.ops_fanout_targets t WHERE t.fanout_id = f.id AND t.done_at IS NULL)
+    RETURNING 1)
+  SELECT count(*)::integer INTO v_done FROM done;
+  RETURN v_done;
+END
+$$;
+REVOKE ALL ON FUNCTION ops_fanout_complete(timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ops_fanout_complete(timestamptz) TO ar_app;
+
+-- How many fan-outs are not complete: what `/ops` shows as pending.
+CREATE FUNCTION ops_fanout_pending()
+RETURNS integer
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
+AS $$
+  SELECT count(*)::integer FROM public.ops_fanout f WHERE f.completed_at IS NULL
+$$;
+REVOKE ALL ON FUNCTION ops_fanout_pending() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ops_fanout_pending() TO ar_app;
+
+-- The day last reminded of, per open safe mode period (review L2): the reminder job (owner) compares the whole days a
+-- period has held with this, so a restart across a day's boundary still sends that day's reminder and never sends one
+-- twice. `period` names the period: `global/<since ms>` or `app/<organization>/<app>/<environment>/<since ms>`. A row
+-- of a period no longer open is removed by the next run. Owner-only, as the operator's records; no tenant text.
+CREATE TABLE safe_mode_reminders (
+  period text PRIMARY KEY CHECK (period ~ '^(global|app/org_[0-9a-f]{24}/app_[0-9a-f]{24}/(production|staging|development))/[0-9]+$'),
+  days integer NOT NULL CHECK (days >= 1)
+);
+REVOKE ALL ON safe_mode_reminders FROM PUBLIC;
+
+-- Records a failed attempt at one target (review L4); without a tenant only, as the fan-out's runs.
+CREATE FUNCTION ops_fanout_failed(p_fanout bigint, p_org text)
+RETURNS void
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public
+AS $$
+BEGIN
+  IF NULLIF(current_setting('app.tenant_id', true), '') IS NOT NULL THEN
+    RAISE EXCEPTION 'The fan-out is the operator''s: not from an Organization''s transaction.'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  UPDATE public.ops_fanout_targets t SET failures = t.failures + 1
+  WHERE t.fanout_id = p_fanout AND t.org_id = p_org AND t.done_at IS NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION ops_fanout_failed(bigint, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ops_fanout_failed(bigint, text) TO ar_app;
+
+-- Targets not done, of fan-outs not complete, that failed at least once: what `/ops` shows beside the pending ones.
+CREATE FUNCTION ops_fanout_failures()
+RETURNS integer
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
+AS $$
+  SELECT count(*)::integer FROM public.ops_fanout f JOIN public.ops_fanout_targets t ON t.fanout_id = f.id
+  WHERE f.completed_at IS NULL AND t.done_at IS NULL AND t.failures > 0
+$$;
+REVOKE ALL ON FUNCTION ops_fanout_failures() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ops_fanout_failures() TO ar_app;

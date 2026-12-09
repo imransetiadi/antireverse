@@ -60,6 +60,10 @@ export const AUDIT_ACTIONS = deepFreeze([
   // Slice 18i, step B: App safe mode, thrown and lifted by an admin key or the operator, a reason both ways (D-209).
   "app.safe_mode.enable",
   "app.safe_mode.disable",
+  // Slice 18i, step C: global safe mode, the operator's only; one entry each way in every affected Organization's
+  // chain, written by the fan-out after the switch commits (D-205).
+  "platform.safe_mode.enable",
+  "platform.safe_mode.disable",
 ] as const);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -369,8 +373,8 @@ export const EXAMPLE_SIGNED_AUDIT_HEAD: SignedAuditHead = deepFreeze({
 
 /**
  * Every action an operator-chain entry can name: a closed list. The `prove.*` actions are written from step A on, the
- * App safe-mode ones from step B; the global safe-mode and Guard actions are reserved for the later steps of slice
- * 18i, which write them.
+ * App safe-mode ones from step B, the global safe-mode ones from step C; the Guard actions are reserved for the later
+ * steps of slice 18i, which write them.
  */
 export const OPS_AUDIT_ACTIONS = deepFreeze([
   "prove.kill",
@@ -383,9 +387,10 @@ export const OPS_AUDIT_ACTIONS = deepFreeze([
   // Slice 18i, step B.
   "app.safe_mode.enable",
   "app.safe_mode.disable",
-  // Reserved (slice 18i, steps C–D).
+  // Slice 18i, step C.
   "platform.safe_mode.enable",
   "platform.safe_mode.disable",
+  // Reserved (slice 18i, step D).
   "guard.switch.update",
   "platform.guard.update",
 ] as const);

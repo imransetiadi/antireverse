@@ -79,6 +79,11 @@ const EXCLUDED: Readonly<Record<string, string>> = {
     "operator token: one operator-chain entry, and one operator entry in that Organization's chain (safe-mode-routes.test.ts)",
   "POST /v1/ops/safe-mode/apps/:appId/environments/:environment/disable":
     "operator token: one operator-chain entry, and one operator entry in that Organization's chain (safe-mode-routes.test.ts)",
+  // Slice 18i, step C: global safe mode, the operator's only (global-safe-mode.test.ts).
+  "POST /v1/ops/safe-mode/enable":
+    "operator token: one operator-chain entry in the switch's transaction, then one operator entry in each affected Organization's chain through the fan-out (global-safe-mode.test.ts)",
+  "POST /v1/ops/safe-mode/disable":
+    "operator token: one operator-chain entry in the switch's transaction, then one operator entry in each affected Organization's chain through the fan-out (global-safe-mode.test.ts)",
 };
 
 /** The Organization signup: public, and its entry is the new Organization's first (checked on its own below). */
@@ -132,6 +137,7 @@ describe("audit coverage", () => {
   const notifier: Notifier = {
     incidentOpened: () => {},
     confirmations: () => {},
+    safeModeReminder: () => {},
     drain: async () => {},
     async test(channelId) {
       return {

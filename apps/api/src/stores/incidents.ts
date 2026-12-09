@@ -16,6 +16,7 @@ import type { Queryable } from "../db/db.ts";
 import { type CoverageEntry, coverageEntries } from "../detect/coverage.ts";
 import { NEEDS_COVERAGE_SQL, ruleConditionSql } from "../detect/rules.ts";
 import type { PatchCatalog } from "../patches/catalog.ts";
+import { RECORDED_IN_SAFE_MODE_SQL } from "./safe-mode.ts";
 
 interface IncidentRow {
   id: string;
@@ -345,6 +346,7 @@ interface EvidenceRow {
   environment: Environment;
   received_at: Date;
   payload: ShieldEvent;
+  safe_mode: boolean;
 }
 
 /**
@@ -487,7 +489,8 @@ export async function hasActor(
 
 /**
  * The stored Events behind an Incident (`evidenceScope`), newest first (by `ts`, then id), at most `limit`.
- * As stored: the Event allowlist.
+ * As stored: the Event allowlist. An Event recorded during safe mode carries `safe_mode: true` (slice 18i, D-212): the
+ * same rule as `listEvents`.
  */
 export async function listEvidence(
   q: Queryable,
@@ -498,10 +501,13 @@ export async function listEvidence(
   const scope = await evidenceScope(q, incident, catalog);
   if (scope === null) return [];
   const { rows } = await q.query<EvidenceRow>(
-    `SELECT organization_id, app_id, environment, received_at, payload FROM events
-     WHERE ${scope.where}
-     ORDER BY ts DESC, event_id DESC
-     LIMIT ${nextParam(scope.params)}`,
+    `SELECT e.organization_id, e.app_id, e.environment, e.received_at, e.payload,
+       ${RECORDED_IN_SAFE_MODE_SQL} AS safe_mode
+     FROM (SELECT organization_id, app_id, environment, ts, received_at, event_id, payload FROM events
+       WHERE ${scope.where}
+       ORDER BY ts DESC, event_id DESC
+       LIMIT ${nextParam(scope.params)}) e
+     ORDER BY e.ts DESC, e.event_id DESC`,
     [...scope.params, limit],
   );
   return rows.map((row) => ({
@@ -510,5 +516,6 @@ export async function listEvidence(
     app_id: row.app_id,
     environment: row.environment,
     received_at: row.received_at.toISOString(),
+    ...(row.safe_mode ? { safe_mode: true as const } : {}),
   }));
 }

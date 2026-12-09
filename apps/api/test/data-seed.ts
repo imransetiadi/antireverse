@@ -87,6 +87,14 @@ export const GLOBAL_TABLES: Readonly<Record<string, string>> = {
   ops_audit_entries:
     "the operator chain (slice 18i): what the operator's switches did, both ways, with the reason; `org_id`, not exported or purged, no foreign key — the operator's record outlives a deleted Organization; append-only, unreadable by the request role",
   ops_audit_head: "the operator chain's head (slice 18i): one row, the last seq and hash",
+  platform_safe_modes:
+    "the periods of global safe mode (slice 18i): since, why, when and why lifted; the operator's switch over every Organization, no tenant identifier; added open and only ever lifted, never deleted, unreadable by the request role",
+  ops_fanout:
+    "the operator's outbox of global switches to fan out to the Organizations' chains (slice 18i): the action, when, the reason and the request id, and when it completed; no tenant identifier",
+  ops_fanout_targets:
+    "the Organizations a global switch's fan-out writes to (slice 18i), each marked done with its entry; `org_id`, not exported or purged, no foreign key — the operator's record of who was told, as the operator chain",
+  safe_mode_reminders:
+    "the day last reminded of per open safe mode period (slice 18i, review L2): a period's key and a day count; owner-only, removed once the period is lifted, unreadable by the request role",
   prove_spend_months:
     "the operator's ledger of model spending by calendar month (slice 15b): a month, two amounts and an alert level, no tenant identifier — it outlives a deleted Organization's own spend rows on purpose",
   prove_suspensions:

@@ -17,6 +17,7 @@ import {
   activeSafeMode,
   disableSafeMode,
   enableSafeMode,
+  globalSafeMode,
   listActiveSafeModes,
   type SafeModeActor,
   type SafeModeScope,
@@ -32,7 +33,9 @@ import { validateJson } from "../validate.ts";
 //   Rule and Virtual patch in Monitor (`servedModes`); the stored Policy is not touched. It holds until lifted (D-200).
 //   D-210 (the owner): a safe mode the operator holds (`held_by`) is lifted by the operator only — the admin key's lift
 //   is a 409 `conflict`, reason `safe-mode-held-by-operator`, and writes nothing; its throw answers the state as it is.
-// - `GET /v1/switches` (admin key): the switches in force for the Organization (`SwitchesResponseSchema`).
+// - `GET /v1/switches` (admin key): the switches in force for the Organization (`SwitchesResponseSchema`): global safe
+//   mode as it applies to it (slice 18i, step C; null for the probe's Organization, D-201) and its App Environments in
+//   their own safe mode.
 // The operator's switch is in routes/ops.ts; both go through `switchAppSafeMode`.
 
 /** The App Environment named by a path, or null when it cannot be one. */
@@ -154,8 +157,11 @@ export function safeModeRoutes(deps: { db: Db; now?: (() => Date) | undefined })
 
   routes.get("/v1/switches", admin, async (c) => {
     const { organizationId } = c.var.principal;
-    const appEnvironments = await db.tx({ organizationId }, (q) => listActiveSafeModes(q, organizationId));
-    return c.json({ safe_mode: { app_environments: appEnvironments } } satisfies SwitchesResponse);
+    const read = await db.tx({ organizationId }, async (q) => ({
+      global: await globalSafeMode(q, organizationId),
+      app_environments: await listActiveSafeModes(q, organizationId),
+    }));
+    return c.json({ safe_mode: read } satisfies SwitchesResponse);
   });
 
   return routes;

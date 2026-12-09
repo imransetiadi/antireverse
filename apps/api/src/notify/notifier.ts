@@ -2,7 +2,7 @@ import type { LookupAddress, LookupOptions } from "node:dns";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
-import type { AlertDelivery, Incident, WebhookAlertPayload } from "@antireverse/protocol";
+import type { AlertDelivery, Incident, SafeModeReminderAlert, WebhookAlertPayload } from "@antireverse/protocol";
 import { newId, signWebhookBody } from "@antireverse/protocol/server";
 import type { Db } from "../db/db.ts";
 import { consoleLogger, type Logger, redacting } from "../log.ts";
@@ -14,6 +14,8 @@ import {
   newMessageId,
   SEVERITY_WORDS,
   type Sender,
+  safeModeConsoleUrl,
+  safeModeReminderMail,
   testAlertMail,
 } from "../mail/message.ts";
 import type { MailEnvelope, Mailer, MailResult } from "../mail/smtp.ts";
@@ -128,6 +130,11 @@ export interface Notifier {
    * on its recipient. Never throws. The caller has already counted them against the daily limit per address.
    */
   confirmations(organizationId: string, mails: readonly ConfirmationMail[]): void;
+  /**
+   * Slice 18i, D-211: queues the reminder of an App Environment's safe mode to every active channel of its
+   * Organization, like an Incident's alert (attempts recorded, retries), without an Incident. Never throws.
+   */
+  safeModeReminder(reminder: SafeModeReminderAlert, organizationId: string): void;
   /** Waits (bounded) for the deliveries in flight, then stops: later alerts are dropped. */
   drain(): Promise<void>;
 }
@@ -259,7 +266,10 @@ function slackEscape(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-type Alert = { type: "incident.opened"; incident: Incident; appName: string } | { type: "test" };
+type Alert =
+  | { type: "incident.opened"; incident: Incident; appName: string }
+  | { type: "safe_mode.reminder"; reminder: SafeModeReminderAlert; appName: string }
+  | { type: "test" };
 
 /** What a further attempt of one alert to one channel still has to do: for email, the recipients not yet reached. */
 interface Progress {
@@ -332,18 +342,34 @@ export function createNotifier(deps: NotifierDeps): Notifier {
 
   const consoleUrlOf = (incident: Incident) => `${consoleBase}/incidents/${incident.id}`;
 
-  function bodyFor(target: UrlChannel, alert: Alert): string {
-    if (target.channel.kind === "slack") {
-      const text =
-        alert.type === "test"
-          ? "Test alert from Airverse: this channel is connected."
-          : `${SEVERITY_WORDS[alert.incident.severity]} — ${slackEscape(alert.incident.title)} on ${slackEscape(alert.appName)} (${alert.incident.environment}): ${consoleUrlOf(alert.incident)}`;
-      return JSON.stringify({ text });
+  function slackTextOf(alert: Alert): string {
+    if (alert.type === "test") return "Test alert from Airverse: this channel is connected.";
+    if (alert.type === "incident.opened") {
+      return `${SEVERITY_WORDS[alert.incident.severity]} — ${slackEscape(alert.incident.title)} on ${slackEscape(alert.appName)} (${alert.incident.environment}): ${consoleUrlOf(alert.incident)}`;
     }
+    const { reminder } = alert;
+    const days = reminder.days === 1 ? "1 day" : `${reminder.days} days`;
+    const since = `${reminder.since.slice(0, 19).replace("T", " ")} UTC`;
+    const liftedBy =
+      reminder.held_by === "operator"
+        ? "Only the Airverse operator can lift it."
+        : "An admin key of this Organization or the Airverse operator can lift it.";
+    return `Safe mode reminder — ${slackEscape(alert.appName)} (${reminder.environment}) has been in safe mode for ${days}, since ${since}: every Rule and Virtual patch only observes; Containments still block. ${liftedBy} Reason: ${slackEscape(reminder.reason.replace(/\s+/gu, " "))}. ${safeModeConsoleUrl(consoleBase, reminder.app_id)}`;
+  }
+
+  function bodyFor(target: UrlChannel, alert: Alert): string {
+    if (target.channel.kind === "slack") return JSON.stringify({ text: slackTextOf(alert) });
     const payload: WebhookAlertPayload =
       alert.type === "test"
         ? { type: "test", incident: null, console_url: null }
-        : { type: "incident.opened", incident: alert.incident, console_url: consoleUrlOf(alert.incident) };
+        : alert.type === "incident.opened"
+          ? { type: "incident.opened", incident: alert.incident, console_url: consoleUrlOf(alert.incident) }
+          : {
+              type: "safe_mode.reminder",
+              incident: null,
+              console_url: safeModeConsoleUrl(consoleBase, alert.reminder.app_id),
+              reminder: alert.reminder,
+            };
     return JSON.stringify(payload);
   }
 
@@ -412,7 +438,9 @@ export function createNotifier(deps: NotifierDeps): Notifier {
   const mailTextOf = (alert: Alert): MailText =>
     alert.type === "test"
       ? testAlertMail()
-      : alertMail({ incident: alert.incident, appName: alert.appName, consoleUrl: consoleBase });
+      : alert.type === "incident.opened"
+        ? alertMail({ incident: alert.incident, appName: alert.appName, consoleUrl: consoleBase })
+        : safeModeReminderMail({ reminder: alert.reminder, appName: alert.appName, consoleUrl: consoleBase });
 
   /**
    * One attempt, recorded. Null when the channel no longer exists (deleted or inactive), when an email channel has
@@ -466,14 +494,19 @@ export function createNotifier(deps: NotifierDeps): Notifier {
         organizationId,
         id: newId("dlv"),
         channel_id: channelId,
-        incident_id: alert.type === "test" ? null : alert.incident.id,
+        incident_id: alert.type === "incident.opened" ? alert.incident.id : null,
         attempt: number,
         outcome,
         status_code: status,
         at: now().toISOString(),
       }),
     );
-    const incident = alert.type === "test" ? "test" : alert.incident.id;
+    const incident =
+      alert.type === "incident.opened"
+        ? alert.incident.id
+        : alert.type === "test"
+          ? "test"
+          : `safe-mode-reminder app=${alert.reminder.app_id} environment=${alert.reminder.environment}`;
     logger.info(
       `alert channel=${channelId} incident=${incident} attempt=${number} outcome=${outcome} status=${status ?? "none"}`,
     );
@@ -505,7 +538,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       throw error;
     } finally {
       // SLO-09: the final outcome of an Incident alert on this channel.
-      if (alert.type !== "test") {
+      if (alert.type === "incident.opened") {
         if (ours) observeAlert(alert.incident, false, now());
         else if (last?.delivery.outcome === "delivered") observeAlert(alert.incident, true, new Date(last.delivery.at));
         else if (last?.cause === "ours") observeAlert(alert.incident, false, new Date(last.delivery.at));
@@ -587,6 +620,27 @@ export function createNotifier(deps: NotifierDeps): Notifier {
         if (!tried) observeAlert(incident, false, now());
         failed(error);
       });
+      track(organizationId, job);
+    },
+
+    safeModeReminder(reminder, organizationId) {
+      const label = `app=${reminder.app_id} environment=${reminder.environment} days=${reminder.days}`;
+      if (closed) {
+        logger.warn(`safe mode reminder dropped ${label} reason=stopped`);
+        return;
+      }
+      if (pending.size >= maxPending || (pendingByOrg.get(organizationId) ?? 0) >= maxPendingPerOrg) {
+        logger.warn(`safe mode reminder dropped ${label} organization=${organizationId} reason=queue-full`);
+        return;
+      }
+      const job = (async () => {
+        const { channelIds, appName } = await db.tx({ organizationId }, async (q) => ({
+          channelIds: await listActiveChannelIds(q),
+          appName: (await findApp(q, reminder.app_id))?.name ?? reminder.app_id,
+        }));
+        const alert: Alert = { type: "safe_mode.reminder", reminder, appName };
+        await Promise.all(channelIds.map((channelId) => deliver(organizationId, channelId, alert).catch(failed)));
+      })().catch(failed);
       track(organizationId, job);
     },
 

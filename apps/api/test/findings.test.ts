@@ -83,6 +83,7 @@ describe("Findings", () => {
       },
       test: (channelId, organizationId) => (holder.notifier as Notifier).test(channelId, organizationId),
       confirmations: () => {},
+      safeModeReminder: () => {},
       drain: () => (holder.notifier as Notifier).drain(),
     };
     api = await makeTestApi({ now, notifier });

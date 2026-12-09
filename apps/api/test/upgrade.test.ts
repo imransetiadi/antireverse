@@ -129,6 +129,7 @@ const FINAL_ROWS: ReadonlyMap<string, { why: string; where?: string }> = new Map
   ["ops_audit_entries", { why: "0049: the operator chain is append-only" }],
   ["ops_audit_head", { why: "0049: the operator chain's head moves only with an entry" }],
   ["safe_modes", { why: "0049: a lifted safe mode cannot change", where: "lifted_at IS NULL" }],
+  ["platform_safe_modes", { why: "0049: a lifted global safe mode cannot change, and the seeded one is lifted" }],
   ["prove_spend", { why: "0047: a spend row is settled once, and the seeded ones are final" }],
 ]);
 
@@ -349,6 +350,8 @@ async function expectServed(api: TestApi, a: EraTenant, b: EraTenant, prefix: st
       : [],
   );
   expect(SwitchesResponseSchema.parse(await get("/v1/switches", b.adminKey)).safe_mode.app_environments).toEqual([]);
+  // Step C: the period of global safe mode seeded at 0049 was lifted; no tenant is in global safe mode.
+  expect(switches.safe_mode.global).toBeNull();
   expect(operator.verify).toEqual({ valid: true, entries: seeded, last_seq: seeded, first_broken_seq: null });
   // The audit chain of each tenant verifies, with every entry written before the upgrade.
   for (const tenant of [a, b]) {

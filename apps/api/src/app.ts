@@ -53,6 +53,7 @@ import { createSigner, type Signer } from "./signer.ts";
 import { sloRequests } from "./slo/middleware.ts";
 import type { SloService } from "./slo/service.ts";
 import { integrityBuildOf } from "./stores/integrity.ts";
+import { createOpsFanout, type OpsFanout } from "./switches/fanout.ts";
 import type { UsageSalts } from "./usage/salts.ts";
 
 export interface AppDeps {
@@ -174,6 +175,11 @@ export interface AppDeps {
    * on only when `AR_PROVE_CAMPAIGNS=1`).
    */
   campaigns?: CampaignService;
+  /**
+   * Slice 18i, step C: the fan-out of global switches to the Organizations' chains, kicked after a switch commits.
+   * Default: a fan-out on `db` (`startApi` passes the one it resumes at start and flushes on close).
+   */
+  opsFanout?: Pick<OpsFanout, "kick">;
 }
 
 /** The socket's peer address; undefined outside a Node server (e.g. `app.request` in tests). */
@@ -260,7 +266,17 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     });
   app.route(
     "/",
-    opsRoutes({ slo: deps.slo, token: deps.opsToken, prove: { db: deps.db, campaigns, now: deps.now, logger } }),
+    opsRoutes({
+      slo: deps.slo,
+      token: deps.opsToken,
+      prove: {
+        db: deps.db,
+        campaigns,
+        now: deps.now,
+        logger,
+        fanout: deps.opsFanout ?? createOpsFanout({ db: deps.db, now: deps.now, logger }),
+      },
+    }),
   );
   app.route("/", organizationRoutes(deps));
   app.route("/", appRoutes(deps));

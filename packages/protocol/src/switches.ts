@@ -68,11 +68,25 @@ export const AppSafeModeResponseSchema = z.object({
 export type AppSafeModeResponse = z.infer<typeof AppSafeModeResponseSchema>;
 
 /**
- * `GET /v1/switches` (admin key): the switches in force for the Organization. Step B: its App Environments in safe
- * mode, oldest first. Later steps of slice 18i add global safe mode and the Guard switch.
+ * Global safe mode (slice 18i, step C; D-199 to D-201): every App Environment of every Organization in safe mode at
+ * once, the synthetic probe's Organization excepted (D-201). The operator's only (`POST /v1/ops/safe-mode/enable` and
+ * `…/disable`, `{ reason }`); it holds until the operator lifts it (D-200). An App Environment is in safe mode when
+ * its own App safe mode OR global safe mode holds; lifting one leaves the other (the bundle's `scope` says which).
+ */
+export const GlobalSafeModeSchema = z.object({
+  since: isoDateTime(),
+  reason: text(500).min(1),
+  actor: z.object({ kind: z.literal("operator") }),
+});
+export type GlobalSafeMode = z.infer<typeof GlobalSafeModeSchema>;
+
+/**
+ * `GET /v1/switches` (admin key): the switches in force for the Organization. `global`: global safe mode, or null
+ * (always null for the probe's Organization, which it exempts); `app_environments`: its App Environments in their own
+ * safe mode, oldest first. A later step of slice 18i adds the Guard switch.
  */
 export const SwitchesResponseSchema = z.object({
-  safe_mode: z.object({ app_environments: z.array(AppSafeModeSchema) }),
+  safe_mode: z.object({ global: GlobalSafeModeSchema.nullable(), app_environments: z.array(AppSafeModeSchema) }),
 });
 export type SwitchesResponse = z.infer<typeof SwitchesResponseSchema>;
 
@@ -83,5 +97,52 @@ export const EXAMPLE_APP_SAFE_MODE: AppSafeMode = deepFreeze({
   since: "2026-12-09T10:00:00.000Z",
   reason: "Rule rul_0123456789abcdef01234567 blocks real users at checkout; investigating.",
   actor: { kind: "admin_key", key_id: "key_0123456789abcdef01234567" },
+  held_by: "admin_key",
+});
+
+/**
+ * `GET /v1/ops/safe-mode` and the answer of the operator's global switch: global safe mode or null, and how many
+ * fan-outs of a global switch to the Organizations' chains are not complete yet (D-205: the switch takes effect at
+ * once; one entry in each affected Organization's chain follows, in batches, resumed at start until done).
+ */
+export const OpsSafeModeStateSchema = z.object({
+  safe_mode: GlobalSafeModeSchema.nullable(),
+  fanout_pending: z.int().min(0),
+  /**
+   * Targets of a pending fan-out whose entry failed to be written at least once (review L4): each is skipped, the
+   * others go on, and it is tried again at the next run.
+   */
+  fanout_failures: z.int().min(0),
+});
+export type OpsSafeModeState = z.infer<typeof OpsSafeModeStateSchema>;
+
+/** Global safe mode thrown by the operator. */
+export const EXAMPLE_GLOBAL_SAFE_MODE: GlobalSafeMode = deepFreeze({
+  since: "2026-12-09T11:00:00.000Z",
+  reason: "Platform release 7 blocks real users across tenants; rolling back.",
+  actor: { kind: "operator" },
+});
+
+/**
+ * D-211 (the owner): the reminder an Organization's alert channels receive once an App Environment's safe mode has held
+ * a whole number of days, then once a day while it holds (D-200). `held_by`: who can lift it (D-210).
+ */
+export const SafeModeReminderAlertSchema = z.object({
+  app_id: z.string().regex(ID_PATTERNS.app),
+  environment: z.enum(ENVIRONMENTS),
+  since: isoDateTime(),
+  days: z.int().min(1),
+  reason: text(500).min(1),
+  held_by: z.enum(SAFE_MODE_HOLDERS),
+});
+export type SafeModeReminderAlert = z.infer<typeof SafeModeReminderAlertSchema>;
+
+/** An App Environment in safe mode for two days, thrown and held by an admin key. */
+export const EXAMPLE_SAFE_MODE_REMINDER_ALERT: SafeModeReminderAlert = deepFreeze({
+  app_id: EXAMPLE_APP_SAFE_MODE.app_id,
+  environment: EXAMPLE_APP_SAFE_MODE.environment,
+  since: EXAMPLE_APP_SAFE_MODE.since,
+  days: 2,
+  reason: EXAMPLE_APP_SAFE_MODE.reason,
   held_by: "admin_key",
 });

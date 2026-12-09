@@ -209,6 +209,7 @@ describe("Virtual patches", () => {
     incidentOpened: (incident: Incident, organizationId: string) => opened.push({ incident, organizationId }),
     test: async () => null,
     confirmations: () => {},
+    safeModeReminder: () => {},
     drain: async () => {},
   };
 

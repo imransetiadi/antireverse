@@ -14,7 +14,7 @@ import { activeCanaries } from "../stores/canaries.ts";
 import { activeBlocks } from "../stores/containments.ts";
 import { databaseEpoch } from "../stores/epoch.ts";
 import { currentPolicy } from "../stores/policies.ts";
-import { activeSafeMode } from "../stores/safe-mode.ts";
+import { activeSafeMode, effectiveSafeMode, globalSafeMode } from "../stores/safe-mode.ts";
 
 /** True when an `If-None-Match` header names this entity tag (the comparison is weak, as the header asks). */
 function matches(header: string | undefined, etag: string): boolean {
@@ -62,8 +62,9 @@ export function bundleRoutes(deps: {
     // So are its active Virtual patches and their modes: a Finding opened, fixed, withdrawn or ignored, or a mode
     // changed, is a new bundle.
     // Slice 18i: and whether the App Environment is in safe mode — served, not stored: every Rule and patch in
-    // Monitor, the same version, issued again (D-197).
-    const { epoch, policy, canaries, blocks, allowlist, patches, safeMode } = await db.tx(
+    // Monitor, the same version, issued again (D-197). Its own App safe mode OR global safe mode (step C), which
+    // answers none for the probe's Organization (D-201).
+    const { epoch, policy, canaries, blocks, allowlist, patches, safeMode, global } = await db.tx(
       { organizationId },
       async (q) => ({
         epoch: await databaseEpoch(q),
@@ -73,6 +74,7 @@ export function bundleRoutes(deps: {
         allowlist: await allowlistCidrs(q),
         patches: await bundlePatches(q, deps.patches, { appId, environment }),
         safeMode: await activeSafeMode(q, { organizationId, appId, environment }),
+        global: await globalSafeMode(q, organizationId),
       }),
     );
     const subject = {
@@ -89,9 +91,7 @@ export function bundleRoutes(deps: {
       // Read on every request: a rotation that fell due changes the set, so the bundle is issued again.
       attestationKeys: deps.attestation.attestationKeys(),
     };
-    const { signed, etag } = issuer.issue(
-      servedModes(subject, safeMode === null ? null : { scope: "app", since: safeMode.since }),
-    );
+    const { signed, etag } = issuer.issue(servedModes(subject, effectiveSafeMode(safeMode, global)));
 
     if (matches(c.req.header("if-none-match"), etag)) return c.body(null, 304, { ETag: etag });
     return c.json(signed, 200, { ETag: etag });

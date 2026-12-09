@@ -831,6 +831,30 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
        SELECT $1, $2, $3, ${after("staging")}, 'seeded operator throw', 'operator', 'operator'`,
       [t.organizationId, t.appId, "staging", new Date(ctx.at.getTime() + 120_000)],
     );
+    // Global safe mode (step C): one period, thrown and lifted (so that every bundle the walk checks is served with its
+    // stored modes), through the functions the operator's switch calls — they start it after the receipt of every
+    // seeded Event, as the insert trigger requires. And its fan-out, complete: every Organization's target done.
+    await db.query("SELECT platform_safe_mode_enable($1, 'seeded global throw')", [
+      new Date(ctx.at.getTime() + 180_000),
+    ]);
+    await db.query(
+      `SELECT platform_safe_mode_disable(p.since + interval '1 minute', 'seeded global lift')
+       FROM platform_safe_modes p WHERE p.lifted_at IS NULL`,
+    );
+    await db.query(
+      "SELECT ops_fanout_add('platform.safe_mode.enable', $1, 'seeded global throw', 'Seeded fan-out.', $2)",
+      [new Date(ctx.at.getTime() + 180_000), randomUUID()],
+    );
+    await db.query("UPDATE ops_fanout_targets SET done_at = $1", [new Date(ctx.at.getTime() + 200_000)]);
+    await db.query("SELECT ops_fanout_complete($1)", [new Date(ctx.at.getTime() + 200_000)]);
+    // The reminder's day of the seeded operator throw on staging (still open): one day reminded of.
+    await db.query(
+      `INSERT INTO safe_mode_reminders (period, days)
+       SELECT 'app/' || organization_id || '/' || app_id || '/' || environment || '/'
+         || (extract(epoch FROM since) * 1000)::bigint, 1
+       FROM safe_modes WHERE lifted_at IS NULL AND organization_id = $1 AND environment = 'staging'`,
+      [t.organizationId],
+    );
   },
 };
 

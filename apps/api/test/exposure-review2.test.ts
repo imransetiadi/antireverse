@@ -39,6 +39,7 @@ describe("exposure, second review", () => {
     incidentOpened: (incident) => void opened.push(incident),
     test: async () => null,
     confirmations: () => {},
+    safeModeReminder: () => {},
     drain: async () => {},
   };
   let admin: string;
