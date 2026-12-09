@@ -18,7 +18,7 @@
 -- lift says so in its entry (step A review).
 --
 -- Step B (D-197 to D-200, D-207): App safe mode; step C (D-199 to D-201, D-205): global safe mode and the fan-out of
--- its entries to the Organizations' chains. Both at the end of this file.
+-- its entries to the Organizations' chains; step D (D-202 to D-205): the Guard kill switch. At the end of this file.
 
 CREATE TABLE ops_audit_head (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
@@ -476,7 +476,8 @@ GRANT EXECUTE ON FUNCTION platform_safe_mode_periods(text) TO ar_app;
 -- operator chain: neither exported nor purged; no foreign key, a deleted Organization is skipped).
 CREATE TABLE ops_fanout (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  action text NOT NULL CHECK (action IN ('platform.safe_mode.enable', 'platform.safe_mode.disable')),
+  action text NOT NULL CHECK (action IN ('platform.safe_mode.enable', 'platform.safe_mode.disable',
+    'platform.guard.update')),
   at timestamptz NOT NULL,
   reason text NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 500),
   summary text NOT NULL CHECK (char_length(summary) BETWEEN 1 AND 500),
@@ -632,3 +633,109 @@ AS $$
 $$;
 REVOKE ALL ON FUNCTION ops_fanout_failures() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION ops_fanout_failures() TO ar_app;
+
+-- Step D: the Guard kill switch (D-202 to D-205, D-209). Levels `on`, `integrity_off`, `off`.
+-- `guard_switches`: one row per App whose level was ever set — its level now, since when, why, who set it, and who holds
+-- it (`held_by`: a level the operator set is the operator's to change, as D-210 — the API refuses the admin key's
+-- change). A row at `on` stays (the last change); the history is the audit chains. A tenant table: row-level security,
+-- exported and purged with the Organization. The request role reads, adds and updates rows; never deletes.
+CREATE TABLE guard_switches (
+  organization_id text NOT NULL REFERENCES organizations(id),
+  app_id text NOT NULL REFERENCES apps(id),
+  level text NOT NULL CHECK (level IN ('on', 'integrity_off', 'off')),
+  since timestamptz NOT NULL,
+  reason text NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 500),
+  actor_kind text NOT NULL CHECK (actor_kind IN ('admin_key', 'operator')),
+  actor_key_id text CHECK (actor_key_id ~ '^key_[0-9a-f]{24}$'),
+  held_by text NOT NULL CHECK (held_by IN ('admin_key', 'operator')),
+  PRIMARY KEY (organization_id, app_id),
+  CHECK ((actor_kind = 'admin_key') = (actor_key_id IS NOT NULL)),
+  CHECK (held_by = actor_kind)
+);
+GRANT SELECT, INSERT, UPDATE ON guard_switches TO ar_app;
+ALTER TABLE guard_switches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE guard_switches FORCE ROW LEVEL SECURITY;
+CREATE POLICY guard_switches_tenant ON guard_switches
+  USING (organization_id = NULLIF(current_setting('app.tenant_id', true), ''))
+  WITH CHECK (organization_id = NULLIF(current_setting('app.tenant_id', true), ''));
+
+-- The global level: one row, the operator's. Owner-only, no tenant identifier; the request role reaches it through the
+-- definer functions below only. `since` and `reason` of the last change (none before the first).
+CREATE TABLE platform_guard_switch (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  level text NOT NULL CHECK (level IN ('on', 'integrity_off', 'off')),
+  since timestamptz,
+  reason text CHECK (char_length(reason) BETWEEN 1 AND 500),
+  CHECK ((since IS NULL) = (reason IS NULL)),
+  CHECK (level = 'on' OR since IS NOT NULL)
+);
+INSERT INTO platform_guard_switch (level) VALUES ('on');
+REVOKE ALL ON platform_guard_switch FROM PUBLIC;
+
+CREATE FUNCTION platform_guard_switch_keep() RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  RAISE EXCEPTION 'The global Guard switch is never deleted.' USING ERRCODE = 'check_violation';
+END
+$$;
+CREATE TRIGGER platform_guard_switch_keep BEFORE DELETE ON platform_guard_switch
+  FOR EACH ROW EXECUTE FUNCTION platform_guard_switch_keep();
+CREATE TRIGGER platform_guard_switch_no_truncate BEFORE TRUNCATE ON platform_guard_switch
+  FOR EACH STATEMENT EXECUTE FUNCTION platform_guard_switch_keep();
+
+-- Sets the global level at `p_at`; answers the level before, whether it changed, and the row after. Without a tenant
+-- only (as global safe mode). A request for the level in force changes nothing (`changed` false).
+CREATE FUNCTION platform_guard_set(p_level text, p_at timestamptz, p_reason text)
+RETURNS TABLE (changed boolean, previous text, level text, since timestamptz, reason text)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  v_previous text;
+BEGIN
+  IF NULLIF(current_setting('app.tenant_id', true), '') IS NOT NULL THEN
+    RAISE EXCEPTION 'The global Guard switch is the operator''s: not from an Organization''s transaction.'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  SELECT g.level INTO v_previous FROM public.platform_guard_switch g FOR UPDATE;
+  IF v_previous IS DISTINCT FROM p_level THEN
+    UPDATE public.platform_guard_switch g SET level = p_level, since = p_at, reason = p_reason;
+  END IF;
+  RETURN QUERY SELECT v_previous IS DISTINCT FROM p_level, v_previous, g.level, g.since, g.reason
+    FROM public.platform_guard_switch g;
+END
+$$;
+REVOKE ALL ON FUNCTION platform_guard_set(text, timestamptz, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_guard_set(text, timestamptz, text) TO ar_app;
+
+-- The global level as it applies to an Organization: `on` (no row) for an exempt (system) Organization, as global safe
+-- mode (D-201). `p_org` null: the level as it stands, for the operator. Any transaction.
+CREATE FUNCTION platform_guard_open(p_org text)
+RETURNS TABLE (level text, since timestamptz, reason text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
+AS $$
+  SELECT g.level, g.since, g.reason FROM public.platform_guard_switch g
+  WHERE g.level <> 'on'
+    AND (p_org IS NULL OR NOT EXISTS (SELECT 1 FROM public.system_organizations s WHERE s.org_id = p_org))
+$$;
+REVOKE ALL ON FUNCTION platform_guard_open(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform_guard_open(text) TO ar_app;
+
+-- The effective Guard level of an App for the public attestation endpoints, which run without a tenant: the stricter
+-- of its own level and the global one (the global one not for a system Organization's App); null when there is no such
+-- App. Answers that one word and nothing else about the App.
+CREATE FUNCTION attest_guard_level(p_app_id text)
+RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
+AS $$
+  SELECT CASE
+    WHEN 'off' IN (own.level, global.level) THEN 'off'
+    WHEN 'integrity_off' IN (own.level, global.level) THEN 'integrity_off'
+    ELSE 'on' END
+  FROM public.apps a
+  LEFT JOIN public.guard_switches own ON own.organization_id = a.organization_id AND own.app_id = a.id
+  LEFT JOIN LATERAL (SELECT o.level FROM public.platform_guard_open(a.organization_id) o) global ON true
+  WHERE a.id = p_app_id
+$$;
+REVOKE ALL ON FUNCTION attest_guard_level(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION attest_guard_level(text) TO ar_app;

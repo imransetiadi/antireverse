@@ -65,6 +65,7 @@ export const EXPORT_TABLES: readonly string[] = Object.freeze([
   "containments",
   "allowlist_entries",
   "safe_modes",
+  "guard_switches",
   "alert_channels",
   "alert_recipients",
   "alert_deliveries",

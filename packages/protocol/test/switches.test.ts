@@ -1,21 +1,29 @@
 import { describe, expect, it } from "vitest";
 import {
+  AppGuardSwitchResponseSchema,
+  AppGuardSwitchSchema,
   AppSafeModeResponseSchema,
   AppSafeModeSchema,
   AUDIT_ACTIONS,
   BundlePayloadSchema,
   BundleSafeModeSchema,
   CONFLICT_REASONS,
+  EXAMPLE_APP_GUARD_SWITCH,
   EXAMPLE_APP_SAFE_MODE,
+  EXAMPLE_GLOBAL_GUARD_SWITCH,
   EXAMPLE_GLOBAL_SAFE_MODE,
   EXAMPLE_SAFE_MODE_REMINDER_ALERT,
   EXAMPLE_STORED_EVENT,
+  GlobalGuardSwitchSchema,
   GlobalSafeModeSchema,
   OPS_AUDIT_ACTIONS,
+  OpsGuardStateSchema,
+  OpsGuardSwitchRequestSchema,
   OpsSafeModeStateSchema,
   SAFE_MODE_HOLDERS,
   SAFE_MODE_SCOPES,
   SafeModeReminderAlertSchema,
+  SetGuardSwitchRequestSchema,
   SetSafeModeRequestSchema,
   StoredEventSchema,
   SwitchesResponseSchema,
@@ -82,8 +90,12 @@ describe("App safe mode in the protocol", () => {
     expect(
       SwitchesResponseSchema.parse({
         safe_mode: { global: null, app_environments: [EXAMPLE_APP_SAFE_MODE, operator] },
+        guard: { global: null, apps: [] },
       }),
-    ).toEqual({ safe_mode: { global: null, app_environments: [EXAMPLE_APP_SAFE_MODE, operator] } });
+    ).toEqual({
+      safe_mode: { global: null, app_environments: [EXAMPLE_APP_SAFE_MODE, operator] },
+      guard: { global: null, apps: [] },
+    });
     expect(
       AppSafeModeResponseSchema.safeParse({ app_id: EXAMPLE_APP_SAFE_MODE.app_id, environment: "production" }).success,
     ).toBe(false);
@@ -134,9 +146,13 @@ describe("global safe mode in the protocol", () => {
   it("the tenant's switches read carries it, or null; it is required", () => {
     const read = SwitchesResponseSchema.parse({
       safe_mode: { global: EXAMPLE_GLOBAL_SAFE_MODE, app_environments: [] },
+      guard: { global: null, apps: [] },
     });
     expect(read.safe_mode.global).toEqual(EXAMPLE_GLOBAL_SAFE_MODE);
-    expect(SwitchesResponseSchema.safeParse({ safe_mode: { app_environments: [] } }).success).toBe(false);
+    expect(
+      SwitchesResponseSchema.safeParse({ safe_mode: { app_environments: [] }, guard: { global: null, apps: [] } })
+        .success,
+    ).toBe(false);
   });
 
   it("the operator's state: global safe mode or null, the fan-outs still pending and the targets that failed", () => {
@@ -177,5 +193,59 @@ describe("global safe mode in the protocol", () => {
     expect(AUDIT_ACTIONS).toContain("platform.safe_mode.disable");
     expect(OPS_AUDIT_ACTIONS).toContain("platform.safe_mode.enable");
     expect(OPS_AUDIT_ACTIONS).toContain("platform.safe_mode.disable");
+  });
+});
+
+// Slice 18i, step D (D-203, D-205, D-209): the Guard kill switch per App (admin key or operator) and global (operator);
+// the tenant's switches read shows both, and the operator's state the fan-outs still pending.
+describe("the Guard kill switch in the protocol", () => {
+  it("the admin switch takes a level and nothing else; the operator's a level and a reason", () => {
+    for (const level of ["on", "integrity_off", "off"] as const) {
+      expect(SetGuardSwitchRequestSchema.parse({ level })).toEqual({ level });
+      expect(OpsGuardSwitchRequestSchema.parse({ level, reason: "Bad Guard release" })).toEqual({
+        level,
+        reason: "Bad Guard release",
+      });
+    }
+    expect(SetGuardSwitchRequestSchema.safeParse({ level: "collectors_off" }).success).toBe(false);
+    expect(SetGuardSwitchRequestSchema.safeParse({}).success).toBe(false);
+    expect(OpsGuardSwitchRequestSchema.safeParse({ level: "off" }).success).toBe(false);
+    expect(OpsGuardSwitchRequestSchema.safeParse({ level: "off", reason: "" }).success).toBe(false);
+  });
+
+  it("an App's switch names its level (never on), who set it, when, why and who holds it", () => {
+    expect(AppGuardSwitchSchema.parse(EXAMPLE_APP_GUARD_SWITCH)).toEqual(EXAMPLE_APP_GUARD_SWITCH);
+    expect(AppGuardSwitchSchema.safeParse({ ...EXAMPLE_APP_GUARD_SWITCH, level: "on" }).success).toBe(false);
+    expect(AppGuardSwitchSchema.safeParse({ ...EXAMPLE_APP_GUARD_SWITCH, held_by: "someone" }).success).toBe(false);
+    const response = { app_id: EXAMPLE_APP_GUARD_SWITCH.app_id, guard_switch: EXAMPLE_APP_GUARD_SWITCH };
+    expect(AppGuardSwitchResponseSchema.parse(response)).toEqual(response);
+    expect(AppGuardSwitchResponseSchema.parse({ ...response, guard_switch: null }).guard_switch).toBeNull();
+    expect(CONFLICT_REASONS).toContain("guard-switch-held-by-operator");
+  });
+
+  it("the global switch is the operator's; the switches read carries both, required", () => {
+    expect(GlobalGuardSwitchSchema.parse(EXAMPLE_GLOBAL_GUARD_SWITCH)).toEqual(EXAMPLE_GLOBAL_GUARD_SWITCH);
+    expect(
+      GlobalGuardSwitchSchema.safeParse({
+        ...EXAMPLE_GLOBAL_GUARD_SWITCH,
+        actor: { kind: "admin_key", key_id: "key_0123456789abcdef01234567" },
+      }).success,
+    ).toBe(false);
+    const read = {
+      safe_mode: { global: null, app_environments: [] },
+      guard: { global: EXAMPLE_GLOBAL_GUARD_SWITCH, apps: [EXAMPLE_APP_GUARD_SWITCH] },
+    };
+    expect(SwitchesResponseSchema.parse(read)).toEqual(read);
+    expect(SwitchesResponseSchema.safeParse({ safe_mode: read.safe_mode }).success).toBe(false);
+    const state = { guard: EXAMPLE_GLOBAL_GUARD_SWITCH, fanout_pending: 0, fanout_failures: 0 };
+    expect(OpsGuardStateSchema.parse(state)).toEqual(state);
+    expect(OpsGuardStateSchema.parse({ ...state, guard: null }).guard).toBeNull();
+  });
+
+  it("both actions are in the Organizations' list and in the operator chain's", () => {
+    expect(AUDIT_ACTIONS).toContain("guard.switch.update");
+    expect(AUDIT_ACTIONS).toContain("platform.guard.update");
+    expect(OPS_AUDIT_ACTIONS).toContain("guard.switch.update");
+    expect(OPS_AUDIT_ACTIONS).toContain("platform.guard.update");
   });
 });

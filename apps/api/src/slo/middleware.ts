@@ -30,6 +30,8 @@ export const KEYLESS_ROUTES: readonly string[] = Object.freeze([
   "/v1/alert-recipients/confirm",
   "/v1/audit/public-key",
   "/v1/deletions/:deletionId/report",
+  // Slice 18i, step D: the public key of the Guard configuration.
+  "/v1/guard-config-key",
 ]);
 
 /**

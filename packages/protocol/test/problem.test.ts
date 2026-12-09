@@ -119,6 +119,7 @@ describe("conflict reasons", () => {
       "campaign-ended",
       // Slice 18i (D-210): an admin key cannot lift App safe mode the operator holds.
       "safe-mode-held-by-operator",
+      "guard-switch-held-by-operator",
     ]);
     expect(Object.isFrozen(CONFLICT_REASONS)).toBe(true);
   });

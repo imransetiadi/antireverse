@@ -84,6 +84,11 @@ const EXCLUDED: Readonly<Record<string, string>> = {
     "operator token: one operator-chain entry in the switch's transaction, then one operator entry in each affected Organization's chain through the fan-out (global-safe-mode.test.ts)",
   "POST /v1/ops/safe-mode/disable":
     "operator token: one operator-chain entry in the switch's transaction, then one operator entry in each affected Organization's chain through the fan-out (global-safe-mode.test.ts)",
+  // Slice 18i, step D: the operator's Guard switches (guard-switch.test.ts).
+  "POST /v1/ops/guard/apps/:appId":
+    "operator token: one operator-chain entry, and one operator entry in that App's Organization's chain when the level changed (guard-switch.test.ts)",
+  "POST /v1/ops/guard":
+    "operator token: one operator-chain entry in the switch's transaction, then one operator entry in each affected Organization's chain through the fan-out (guard-switch.test.ts)",
 };
 
 /** The Organization signup: public, and its entry is the new Organization's first (checked on its own below). */
@@ -590,6 +595,22 @@ describe("audit coverage", () => {
           `/v1/apps/${s.appId}/environments/production/safe-mode`,
           put({ on: false }, { ...bearer(admin), ...h }),
         ),
+    },
+    // Slice 18i, step D: the App's Guard level, set by the admin key; a reason both ways (D-209).
+    {
+      route: "PUT /v1/apps/:appId/guard-switch",
+      action: "guard.switch.update",
+      sensitive: true,
+      status: 200,
+      run: (h) =>
+        api.app.request(`/v1/apps/${s.appId}/guard-switch`, put({ level: "off" }, { ...bearer(admin), ...h })),
+    },
+    {
+      route: "PUT /v1/apps/:appId/guard-switch",
+      action: "guard.switch.update",
+      sensitive: true,
+      status: 200,
+      run: (h) => api.app.request(`/v1/apps/${s.appId}/guard-switch`, put({ level: "on" }, { ...bearer(admin), ...h })),
     },
     {
       route: "POST /v1/organization/deletion",

@@ -19,7 +19,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { backupDataDir, MANIFEST_FILE, restoreDataDir } from "../src/backup/backup.ts";
 import { runBackupCli } from "../src/backup/cli.ts";
-import { KEY_FILES } from "../src/key-files.ts";
+import { GUARD_CONFIG_KEY_FILE, KEY_FILES } from "../src/key-files.ts";
+import { createSigner } from "../src/signer.ts";
 
 // Slice 18h: the cold backup and restore of the data directory and the key files beside it. These tests use a
 // stand-in directory (a PG_VERSION file and a few others); the rollback rehearsal runs the same code on a real one.
@@ -403,6 +404,43 @@ describe("restoreDataDir", () => {
     const result = restoreDataDir({ from: to, dataDir, force: true, dropKeys: true });
     expect(result).toMatchObject({ keys: [], removedKeys: KEY_FILES.slice(0, 3) });
     expect(installation().keys).toEqual(Object.fromEntries(KEY_FILES.map((name) => [name, null])));
+  });
+});
+
+// Slice 18i, step D (D-204): the Guard configuration key is the sixth key file. A backup holds it, verifies it and puts
+// it back byte for byte; a backup from before it existed restores over a live one only with --drop-keys (then every
+// Guard 0.2.0 configured with the old public key ignores the configurations of the new one).
+describe("the Guard configuration key file", () => {
+  it("is copied, verified and restored with the others", () => {
+    expect(KEY_FILES).toContain(GUARD_CONFIG_KEY_FILE);
+    const key = createSigner({ file: join(root, GUARD_CONFIG_KEY_FILE) });
+    const before = installation();
+    const result = backupDataDir({ dataDir, to });
+    expect(result.keys).toContain(GUARD_CONFIG_KEY_FILE);
+    expect(readFileSync(join(to, "keys", GUARD_CONFIG_KEY_FILE), "utf8")).toBe(before.keys[GUARD_CONFIG_KEY_FILE]);
+    expect(statSync(join(to, "keys", GUARD_CONFIG_KEY_FILE)).mode & 0o777).toBe(0o600);
+    // A damaged copy is refused before anything is touched.
+    const copy = readFileSync(join(to, "keys", GUARD_CONFIG_KEY_FILE));
+    writeFileSync(join(to, "keys", GUARD_CONFIG_KEY_FILE), "{}");
+    expect(() => restoreDataDir({ from: to, dataDir, force: true })).toThrow(/backup/i);
+    writeFileSync(join(to, "keys", GUARD_CONFIG_KEY_FILE), copy);
+    // A new key after the backup; the restore puts the old one back, and it loads as the same key.
+    rmSync(join(root, GUARD_CONFIG_KEY_FILE));
+    expect(createSigner({ file: join(root, GUARD_CONFIG_KEY_FILE) }).publicKey).not.toBe(key.publicKey);
+    const restored = restoreDataDir({ from: to, dataDir, force: true });
+    expect(restored.keys).toContain(GUARD_CONFIG_KEY_FILE);
+    expect(installation()).toEqual(before);
+    expect(createSigner({ file: join(root, GUARD_CONFIG_KEY_FILE) }).publicKey).toBe(key.publicKey);
+  });
+
+  it("a backup from before the key existed restores over a live one only with --drop-keys", () => {
+    backupDataDir({ dataDir, to });
+    createSigner({ file: join(root, GUARD_CONFIG_KEY_FILE) });
+    expect(() => restoreDataDir({ from: to, dataDir, force: true })).toThrow(GUARD_CONFIG_KEY_FILE);
+    expect(existsSync(join(root, GUARD_CONFIG_KEY_FILE))).toBe(true);
+    const result = restoreDataDir({ from: to, dataDir, force: true, dropKeys: true });
+    expect(result.removedKeys).toEqual([GUARD_CONFIG_KEY_FILE]);
+    expect(existsSync(join(root, GUARD_CONFIG_KEY_FILE))).toBe(false);
   });
 });
 

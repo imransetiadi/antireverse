@@ -13,6 +13,7 @@ import { limitBody } from "../body.ts";
 import type { Db, Queryable } from "../db/db.ts";
 import { problem } from "../problem.ts";
 import { findApp } from "../stores/apps.ts";
+import { globalGuardSwitch, listAppGuardSwitches } from "../stores/guard-switch.ts";
 import {
   activeSafeMode,
   disableSafeMode,
@@ -35,7 +36,7 @@ import { validateJson } from "../validate.ts";
 //   is a 409 `conflict`, reason `safe-mode-held-by-operator`, and writes nothing; its throw answers the state as it is.
 // - `GET /v1/switches` (admin key): the switches in force for the Organization (`SwitchesResponseSchema`): global safe
 //   mode as it applies to it (slice 18i, step C; null for the probe's Organization, D-201) and its App Environments in
-//   their own safe mode.
+//   their own safe mode; and (step D) the global Guard switch as it applies to it and its Apps' own Guard switches.
 // The operator's switch is in routes/ops.ts; both go through `switchAppSafeMode`.
 
 /** The App Environment named by a path, or null when it cannot be one. */
@@ -158,10 +159,17 @@ export function safeModeRoutes(deps: { db: Db; now?: (() => Date) | undefined })
   routes.get("/v1/switches", admin, async (c) => {
     const { organizationId } = c.var.principal;
     const read = await db.tx({ organizationId }, async (q) => ({
-      global: await globalSafeMode(q, organizationId),
-      app_environments: await listActiveSafeModes(q, organizationId),
+      safe_mode: {
+        global: await globalSafeMode(q, organizationId),
+        app_environments: await listActiveSafeModes(q, organizationId),
+      },
+      // Slice 18i, step D: the Guard switches, global (null for the probe's Organization) and the Apps' own.
+      guard: {
+        global: await globalGuardSwitch(q, organizationId),
+        apps: await listAppGuardSwitches(q, organizationId),
+      },
     }));
-    return c.json({ safe_mode: read } satisfies SwitchesResponse);
+    return c.json(read satisfies SwitchesResponse);
   });
 
   return routes;

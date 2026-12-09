@@ -46,6 +46,8 @@ export const ACTION_LABEL: Readonly<Record<AuditAction, MessageKey>> = {
   "app.safe_mode.disable": "audit.action.app.safe_mode.disable",
   "platform.safe_mode.enable": "audit.action.platform.safe_mode.enable",
   "platform.safe_mode.disable": "audit.action.platform.safe_mode.disable",
+  "guard.switch.update": "audit.action.guard.switch.update",
+  "platform.guard.update": "audit.action.platform.guard.update",
 };
 
 /** What an entry's target is, in readable words. */

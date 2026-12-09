@@ -1297,6 +1297,8 @@ export const en = {
   "audit.action.app.safe_mode.disable": "App safe mode turned off",
   "audit.action.platform.safe_mode.enable": "Global safe mode turned on by the Airverse operator",
   "audit.action.platform.safe_mode.disable": "Global safe mode turned off by the Airverse operator",
+  "audit.action.guard.switch.update": "Guard level changed",
+  "audit.action.platform.guard.update": "Global Guard level changed by the Airverse operator",
   "audit.target.organization": "Organization",
   "audit.target.app": "App",
   "audit.target.build": "Build",

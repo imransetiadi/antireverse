@@ -64,6 +64,10 @@ export const AUDIT_ACTIONS = deepFreeze([
   // chain, written by the fan-out after the switch commits (D-205).
   "platform.safe_mode.enable",
   "platform.safe_mode.disable",
+  // Slice 18i, step D: the Guard kill switch. One App's level, set by an admin key or the operator, a reason both ways;
+  // the global level, the operator's, fanned out to every affected Organization's chain like global safe mode.
+  "guard.switch.update",
+  "platform.guard.update",
 ] as const);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

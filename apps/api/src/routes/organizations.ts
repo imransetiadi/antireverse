@@ -10,6 +10,7 @@ import { type AppEnv, requireKey } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
+import { globalGuardSwitch } from "../stores/guard-switch.ts";
 import { insertKey } from "../stores/keys.ts";
 import { findOrganization, insertOrganization } from "../stores/organizations.ts";
 import { globalSafeMode } from "../stores/safe-mode.ts";
@@ -49,6 +50,16 @@ export function organizationRoutes(deps: { db: Db; now?: (() => Date) | undefine
           action: "platform.safe_mode.enable",
           target: { kind: "organization", id },
           summary: `This Organization was created during global safe mode, in force since ${global.since}: every App Environment only observes; Containments still block.`,
+          at: now(),
+        });
+      }
+      // Slice 18i, step D: likewise the global Guard switch, when it is not on.
+      const guard = await globalGuardSwitch(q, id);
+      if (guard !== null) {
+        await audit(q, operatorActor(id, requestIdOf(c), guard.reason), {
+          action: "platform.guard.update",
+          target: { kind: "organization", id },
+          summary: `This Organization was created while the operator had set Guard from on to ${guard.level} for every App, since ${guard.since}.`,
           at: now(),
         });
       }

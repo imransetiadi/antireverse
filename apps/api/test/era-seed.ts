@@ -855,6 +855,19 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
        FROM safe_modes WHERE lifted_at IS NULL AND organization_id = $1 AND environment = 'staging'`,
       [t.organizationId],
     );
+    // The Guard kill switch (step D): the first tenant's App set back on by the operator (so that no bundle or
+    // attestation the walk checks changes), and the global level set and set back through the operator's function.
+    await db.query(
+      `INSERT INTO guard_switches (organization_id, app_id, level, since, reason, actor_kind, held_by)
+       VALUES ($1, $2, 'on', $3, 'seeded: Guard back on', 'operator', 'operator')`,
+      [t.organizationId, t.appId, new Date(ctx.at.getTime() + 240_000)],
+    );
+    await db.query("SELECT platform_guard_set('integrity_off', $1, 'seeded global Guard switch')", [
+      new Date(ctx.at.getTime() + 240_000),
+    ]);
+    await db.query("SELECT platform_guard_set('on', $1, 'seeded global Guard back on')", [
+      new Date(ctx.at.getTime() + 300_000),
+    ]);
   },
 };
 

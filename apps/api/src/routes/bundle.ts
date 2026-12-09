@@ -13,6 +13,7 @@ import { allowlistCidrs } from "../stores/allowlist.ts";
 import { activeCanaries } from "../stores/canaries.ts";
 import { activeBlocks } from "../stores/containments.ts";
 import { databaseEpoch } from "../stores/epoch.ts";
+import { appGuardSwitch, effectiveGuardLevel, globalGuardSwitch } from "../stores/guard-switch.ts";
 import { currentPolicy } from "../stores/policies.ts";
 import { activeSafeMode, effectiveSafeMode, globalSafeMode } from "../stores/safe-mode.ts";
 
@@ -64,7 +65,8 @@ export function bundleRoutes(deps: {
     // Slice 18i: and whether the App Environment is in safe mode — served, not stored: every Rule and patch in
     // Monitor, the same version, issued again (D-197). Its own App safe mode OR global safe mode (step C), which
     // answers none for the probe's Organization (D-201).
-    const { epoch, policy, canaries, blocks, allowlist, patches, safeMode, global } = await db.tx(
+    // Slice 18i, step D: and the App's effective Guard level — while `off`, its signature Rules only observe (D-202).
+    const { epoch, policy, canaries, blocks, allowlist, patches, safeMode, global, guard } = await db.tx(
       { organizationId },
       async (q) => ({
         epoch: await databaseEpoch(q),
@@ -75,6 +77,10 @@ export function bundleRoutes(deps: {
         patches: await bundlePatches(q, deps.patches, { appId, environment }),
         safeMode: await activeSafeMode(q, { organizationId, appId, environment }),
         global: await globalSafeMode(q, organizationId),
+        guard: effectiveGuardLevel(
+          await appGuardSwitch(q, organizationId, appId),
+          await globalGuardSwitch(q, organizationId),
+        ),
       }),
     );
     const subject = {
@@ -91,7 +97,7 @@ export function bundleRoutes(deps: {
       // Read on every request: a rotation that fell due changes the set, so the bundle is issued again.
       attestationKeys: deps.attestation.attestationKeys(),
     };
-    const { signed, etag } = issuer.issue(servedModes(subject, effectiveSafeMode(safeMode, global)));
+    const { signed, etag } = issuer.issue(servedModes(subject, effectiveSafeMode(safeMode, global), guard));
 
     if (matches(c.req.header("if-none-match"), etag)) return c.body(null, 304, { ETag: etag });
     return c.json(signed, 200, { ETag: etag });

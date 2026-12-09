@@ -34,6 +34,7 @@ import {
   ADDRESS_KEY_FILE,
   ATTESTATION_KEY_FILE,
   AUDIT_KEY_FILE,
+  GUARD_CONFIG_KEY_FILE,
   SIGNING_KEY_FILE,
   USAGE_SALTS_FILE,
 } from "./key-files.ts";
@@ -109,6 +110,12 @@ export interface StartApiOptions {
    * on the first start; without a data directory, a key in memory. A key of its own: never the Policy signing key.
    */
   auditSigner?: Signer;
+  /**
+   * Signs the Guard configuration of the attestation challenge (slice 18i, D-204). Default: the key of
+   * `guard-config-key.json` beside the data directory, created on the first start; without a data directory, a key in
+   * memory. A key of its own purpose.
+   */
+  guardConfigSigner?: Signer;
   logger?: Logger;
   heartbeatMs?: number;
   now?: () => Date;
@@ -244,7 +251,14 @@ export interface RunningApi extends Listening {
 }
 
 // The names of the secret files beside the data directory live in key-files.ts (the backup tool reads them too).
-export { ADDRESS_KEY_FILE, ATTESTATION_KEY_FILE, AUDIT_KEY_FILE, SIGNING_KEY_FILE, USAGE_SALTS_FILE };
+export {
+  ADDRESS_KEY_FILE,
+  ATTESTATION_KEY_FILE,
+  AUDIT_KEY_FILE,
+  GUARD_CONFIG_KEY_FILE,
+  SIGNING_KEY_FILE,
+  USAGE_SALTS_FILE,
+};
 
 /** Opens the database, builds the app and listens: the whole API in one call, for `main.ts` and for tests. */
 export async function startApi(options: StartApiOptions = {}): Promise<RunningApi> {
@@ -272,6 +286,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
   const db = await openDb(dataDir === undefined ? {} : { dataDir });
   let signer: Signer;
   let auditSigner: Signer;
+  let guardConfigSigner: Signer;
   let attestation: AttestationKeys;
   let addressHasher: AddressHasher;
   let usageSalts: UsageSalts;
@@ -282,6 +297,9 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     auditSigner =
       options.auditSigner ??
       createSigner(dataDir === undefined ? {} : { file: join(dirname(dataDir), AUDIT_KEY_FILE) });
+    guardConfigSigner =
+      options.guardConfigSigner ??
+      createSigner(dataDir === undefined ? {} : { file: join(dirname(dataDir), GUARD_CONFIG_KEY_FILE) });
     attestation =
       options.attestation ??
       createAttestationKeys({
@@ -334,6 +352,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     onPolicyPublished: (policy) => detector?.policyPublished(policy),
     signer,
     auditSigner,
+    guardConfigSigner,
     attestation,
     shutdown: shutdown.signal,
     notifier,

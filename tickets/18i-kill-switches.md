@@ -123,7 +123,7 @@ Also checked: no member, role, session, step-up or second-approver concept exist
 
 - **Levels and scope (D-203):** `off` (the whole runtime: no challenge beyond the configuration check, no signals, no integrity report, no signing) or `integrity_off`; per App (admin key: `PUT /v1/apps/:appId/guard-switch` `{ "level": "on" | "integrity_off" | "off" }`; operator: `POST /v1/ops/guard/apps/:appId` `{ level, reason }`) and global (operator: `POST /v1/ops/guard` `{ level, reason }`). Effective level: the stricter of App and global. Per App, not per Environment: Guard's challenge names the App only.
 - **Signed configuration (D-202, D-204):** a new Ed25519 key of its own purpose (`guard-config-key.json`, a sixth key file, added to `KEY_FILES`, backup, restore and the rehearsal), public half at `GET /v1/guard-config-key`. The challenge response gains `config`: `{ format: 1, app_id, level, issued_at, not_after (issued_at + 10 min) }` and its signature over the exact text, domain-separated. **Guard 0.2.0** takes a new option `configKey`; without it, or with a configuration that is unsigned, wrongly signed, for another App, expired or older than the one applied, it ignores it (TC-GRD-008). Applied at each handshake (≤ 5 min). An `off` Guard keeps one challenge every 5 min to learn when it is back on; nothing else.
-- **Pages on Guard 0.1.0:** while the App's level is `off` the API answers `POST /v1/attest` (not the challenge, so 0.2.0 still gets its configuration) with 503 `guard-disabled` (a 0.2.0 Guard that is `off` does not call it; one without `configKey` is treated like 0.1.0); 0.1.0 holds no token after its current one expires (≤ 5 min) and collects and signs nothing. `integrity_off` on 0.1.0: the API drops integrity reports for the App (the browser still hashes; said in the Console).
+- **Pages on Guard 0.1.0:** while the App's level is `off` the API answers `POST /v1/attest` (not the challenge, so 0.2.0 still gets its configuration) with 403 `guard-disabled` (403, not the 503 first designed: a 5xx counts against SLO-01 and makes the switch look like an outage — step D review M1) (a 0.2.0 Guard that is `off` does not call it; one without `configKey` is treated like 0.1.0); 0.1.0 holds no token after its current one expires (≤ 5 min) and collects and signs nothing. `integrity_off` on 0.1.0: the API drops integrity reports for the App (the browser still hashes; said in the Console).
 - **Effect on Shield:** while the App's Guard is `off`, its bundles serve every signature Rule in Monitor, so no request is blocked for lack of a token or signature. Nothing else changes.
 - **Effect on Harden, Assessments, Campaigns:** none (D-207).
 - **Audit:** `guard.switch.update` (target `app`, levels before and after) in the Organization's chain; operator throws and global changes in the operator chain and fanned out as 2.2.
@@ -185,18 +185,19 @@ Test first: each line below has a failing test, seen failing, before the code.
 - [x] Each affected Organization's chain gets one entry each way; a fan-out cut half-way completes after a restart without duplicates.
 
 **Guard kill switch (steps D, E)**
-- [ ] The challenge response carries the signed configuration; the API refuses `POST /v1/attest` from a 0.1.0 Guard of an `off` App with 503 and drops integrity reports under `integrity_off`.
-- [ ] Signature Rules of an `off` App are served as Monitor; a request without a token is not blocked.
+- [x] The challenge response carries the signed configuration; the API refuses `POST /v1/attest` from a 0.1.0 Guard of an `off` App with 403 and drops integrity reports under `integrity_off`.
+- [x] Signature Rules of an `off` App are served as Monitor; a request without a token is not blocked.
 - [ ] Guard 0.2.0 (fakes, Vitest): a signed `off` stops every collector and signing at the next handshake; an unsigned, forged, other-App, expired or older configuration is ignored (TC-GRD-008); `on` resumes.
 - [ ] A Guard 0.1.0 page (the published tarball, under fakes) holds no token after its current one expires.
-- [ ] The new key file is in `KEY_FILES`; backup, restore and the rollback rehearsal cover it.
-- [ ] Throw and lift audited as 2.3.
+- [x] The new key file is in `KEY_FILES`; backup, restore and the rollback rehearsal cover it.
+- [x] Throw and lift audited as 2.3.
+  - Step D, measured (`tests/e2e/guard-switch.http.test.ts`, a 0.1.0 Guard of an `off` App retrying 80 times from one address): 104 requests reached the API — 24 challenges answered, 24 attestations refused with 403 (503 before review M1), 56 challenges refused with 429 — and 58 answered within the minute, under the limiter's 60 per caller prefix. Since review M2 the requests of an `off` App do not count against its 600 per minute, so the per-prefix limit alone bounds each caller, and pages handshake at once when Guard is on again. The 0.1.0 client of that test is the workspace source, identical to the published 0.1.0 (`git diff bf1767a -- packages/guard/src` is empty), not the tarball: the box above stays open until the owner accepts that or step E loads the tarball.
 
 **Console and `/ops` (step F)**
 - [ ] Switch, confirmation, banner and dashed chips for App safe mode; Guard card; `/ops` cards for global safe mode, global Guard, operator chain. Component tests and one Playwright journey (not in the gate).
 
 **Drill, gate, documents (step G)**
-- [ ] `tests/e2e/kill-switch-drill.http.test.ts` gains: App safe mode on/off at a real Shield (one at the default poll, timed), global safe mode on/off across two Organizations, the Guard switch on/off with a fake page Guard over HTTP (0.2.0 obeys, an unsigned config is ignored, a 0.1.0-shaped client gets 503), and the Campaign-kill lift's operator-chain entry (replacing today's "lifting adds no entry" assertion).
+- [ ] `tests/e2e/kill-switch-drill.http.test.ts` gains: App safe mode on/off at a real Shield (one at the default poll, timed), global safe mode on/off across two Organizations, the Guard switch on/off with a fake page Guard over HTTP (0.2.0 obeys, an unsigned config is ignored, a 0.1.0-shaped client gets 403), and the Campaign-kill lift's operator-chain entry (replacing today's "lifting adds no entry" assertion).
 - [ ] `gate-kill-switch-drill`: text names the new switches; the note "App safe mode, global safe mode and the Guard kill switch do not exist in code yet" and the note "Lifting the Campaign kill switch writes no audit entry" are removed; catalog tests updated first.
 - [ ] `sec12-kill-switches` keeps `checks: []`; its gap becomes: "there is no staging environment to exercise them in, and nothing records an exercise per release; locally every switch is thrown and taken back by gate-kill-switch-drill (with gate-campaign-safety) and the data rollback is rehearsed by gate-rollback-local; step-up and two approvers (SC-IAM-03) do not exist".
 - [ ] OPERATION §8, §9 RB-01/RB-05/RB-12/RB-16, §15 get as-built notes; README (switches, commands); PRD row 18; this ticket's As built and Proof.
@@ -216,6 +217,9 @@ Test first: each line below has a failing test, seen failing, before the code.
 
 - Shield 0.1.0 applies safe mode but cannot say so; only the API's record shows it.
 - Guard 0.1.0 can be stopped only by refusing it a token; its integrity collector cannot be stopped in the browser.
-- A Guard 0.2.0 configured without `configKey` ignores the configuration and is stopped like 0.1.0, by the 503 on `POST /v1/attest`.
-- Guard 0.1.0 tries again on its next use after a 503; the attestation rate limiter bounds the load, which step D measures.
+- A Guard 0.2.0 configured without `configKey` ignores the configuration and is stopped like 0.1.0, by the 403 on `POST /v1/attest`.
+- Guard 0.1.0 tries again on its next use after a 403; the attestation rate limiter bounds the load, which step D measures.
 - Global safe mode's fan-out is not atomic with the switch; the switch is.
+- From the step D review, for step E (Guard 0.2.0) and step G (operator documents); no code in step D:
+  - L2 (step E): a captured `off` configuration stays valid for its 600 s and is not bound to a page: replayed to another page of the same App within that time, it turns that page's Guard off too. A client whose clock is more than 10 minutes off ignores every configuration. Step E should judge expiry relative to the moment the configuration was received (and the challenge it came with), not the client's wall clock alone.
+  - U1 (step G, operator documents): under `integrity_off` a Guard 0.1.0 page is answered as usual and believes its integrity report was delivered; it will not report again for 24 hours, and it still hashes the files. Lifting `integrity_off` therefore does not bring reports back from pages that already sent one.

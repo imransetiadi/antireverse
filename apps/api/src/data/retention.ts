@@ -74,6 +74,10 @@ export const RETENTION_CLASSES: Readonly<Record<string, RetentionClass>> = Objec
     reason:
       "configuration history (slice 18i): the App safe-mode intervals, with who and why; they mark the Events recorded inside them and are kept with the Organization",
   },
+  guard_switches: {
+    reason:
+      "configuration (slice 18i): one Guard level per App, with who set it and why; the history is the audit chain",
+  },
   allowlist_entries: { reason: "configuration: removed by the Organization" },
   alert_channels: { reason: "configuration: removed by the Organization" },
   alert_recipients: { reason: "configuration: removed with their channel" },

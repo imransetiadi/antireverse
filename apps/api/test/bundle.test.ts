@@ -1094,4 +1094,31 @@ describe("servedModes: App safe mode in the bundle (slice 18i)", () => {
     expect(read(lifted).rules.map((rule) => rule.mode)).toEqual(["enforce", "monitor"]);
     expect(read(lifted)).not.toHaveProperty("safe_mode");
   });
+
+  // Slice 18i, step D (D-202): while the App's Guard is off no request is blocked for lack of a token or a signature:
+  // the signature Rules only observe. Nothing else changes, and `integrity_off` changes nothing in the bundle.
+  it("Guard off serves the signature Rules as Monitor, and only them; integrity_off and on serve the subject", () => {
+    expect(servedModes(subject, null, "on")).toBe(subject);
+    expect(servedModes(subject, null, "integrity_off")).toBe(subject);
+    const served = servedModes(subject, null, "off");
+    expect(served.rules.map((rule) => [rule.id, rule.mode])).toEqual([
+      [id(1), "enforce"],
+      [id(2), "monitor"],
+      [id(3), "enforce"],
+      [id(4), "monitor"],
+    ]);
+    expect(served.patches).toBe(subject.patches);
+    expect(served.safeMode).toBeUndefined();
+    expect(subject.rules[1]?.mode).toBe("enforce");
+    // With safe mode too: everything observes, as safe mode alone.
+    expect(servedModes(subject, { scope: "app", since: SINCE }, "off").rules.every((r) => r.mode === "monitor")).toBe(
+      true,
+    );
+    const payload = BundlePayloadSchema.parse(
+      JSON.parse(createBundleIssuer({ signer: createSigner(), now: () => new Date(T0) }).issue(served).signed.bundle),
+    );
+    expect(payload.signature_rules?.map((rule) => rule.mode)).toEqual(["monitor"]);
+    expect(payload.rules.map((rule) => rule.mode)).toEqual(["enforce", "monitor"]);
+    expect(payload).not.toHaveProperty("safe_mode");
+  });
 });

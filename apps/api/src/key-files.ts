@@ -11,6 +11,11 @@ export const AUDIT_KEY_FILE = "audit-key.json";
 export const ADDRESS_KEY_FILE = "mail-hash-key.json";
 /** The file name of the month salts of the Guard device references (slice 17a, review M3), beside the others. */
 export const USAGE_SALTS_FILE = "usage-salts.json";
+/**
+ * The file name of the Guard configuration key (slice 18i, D-204): signs the configuration the attestation challenge
+ * carries. A key of its own purpose, beside the others; its public half is `GET /v1/guard-config-key`.
+ */
+export const GUARD_CONFIG_KEY_FILE = "guard-config-key.json";
 
 /** Every file `startApi` keeps beside the data directory. A file added there must be added here, or a backup loses it. */
 export const KEY_FILES: readonly string[] = [
@@ -19,4 +24,5 @@ export const KEY_FILES: readonly string[] = [
   AUDIT_KEY_FILE,
   ADDRESS_KEY_FILE,
   USAGE_SALTS_FILE,
+  GUARD_CONFIG_KEY_FILE,
 ];

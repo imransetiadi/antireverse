@@ -124,6 +124,8 @@ describe("route classes", () => {
       "POST /v1/alert-recipients/confirm",
       "GET /v1/audit/public-key",
       "GET /v1/deletions/:deletionId/report",
+      // Slice 18i, step D: the public key of the Guard configuration.
+      "GET /v1/guard-config-key",
     ];
     expect([...KEYLESS_ROUTES].sort()).toEqual(keyless.map((entry) => entry.split(" ")[1]).sort());
     // Routes that wait on a destination the tenant chose.
@@ -155,6 +157,10 @@ describe("route classes", () => {
       "GET /v1/ops/safe-mode",
       "POST /v1/ops/safe-mode/enable",
       "POST /v1/ops/safe-mode/disable",
+      // Slice 18i, step D: the operator's Guard switches.
+      "GET /v1/ops/guard",
+      "POST /v1/ops/guard",
+      "POST /v1/ops/guard/apps/:appId",
       "GET /v1/apps/:appId/events/stream",
       "POST /v1/inventory",
       "OPTIONS /v1/attest",

@@ -9,6 +9,7 @@ import {
   type BundleSafeMode,
   type Canary,
   type Environment,
+  type GuardLevel,
   POLICY_LIMITS,
   type PolicyRule,
   type SignedBundle,
@@ -60,10 +61,25 @@ export interface BundleSubject {
  * The subject as it is served (slice 18i, D-197, D-198): without safe mode, the subject itself; in safe mode, every
  * Rule (plain, signature, limit) and every Virtual patch in Monitor, and the `safe_mode` member. Containment blocks,
  * the allowlist, the Canaries and the attestation keys are served as they are — Containments keep enforcing. The
- * stored Policy is not touched: this builds new objects and changes none it is given.
+ * stored Policy is not touched: this builds new objects and changes none it is given. Slice 18i, step D: with the App's
+ * Guard `off` (`guardLevel`), the signature Rules are served in Monitor too (safe mode serves every Rule so already).
  */
-export function servedModes(subject: BundleSubject, safeMode: BundleSafeMode | null): BundleSubject {
-  if (safeMode === null) return subject;
+export function servedModes(
+  subject: BundleSubject,
+  safeMode: BundleSafeMode | null,
+  guardLevel: GuardLevel = "on",
+): BundleSubject {
+  if (safeMode === null) {
+    // Slice 18i, step D (D-202): while the App's Guard is off, no request may be blocked for lack of a token or a
+    // signature: the signature Rules only observe. `integrity_off` changes nothing in the bundle.
+    if (guardLevel !== "off") return subject;
+    return {
+      ...subject,
+      rules: subject.rules.map((rule) =>
+        rule.requires === "signature" && !isLimitRule(rule) ? { ...rule, mode: "monitor" } : rule,
+      ),
+    };
+  }
   return {
     ...subject,
     rules: subject.rules.map((rule) => ({ ...rule, mode: "monitor" })),

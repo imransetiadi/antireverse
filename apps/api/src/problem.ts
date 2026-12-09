@@ -185,6 +185,14 @@ const PROBLEMS = {
     title: "Too many requests",
     detail: "Too many attestation requests. Try again in a minute.",
   },
+  // Slice 18i, step D (D-202): the App's Guard is turned off; no attestation is issued until it is on again. 403, as
+  // the other switched-off features (`campaigns-disabled`, `campaigns-stopped`): a 5xx would count against SLO-01 and
+  // make the switch look like an outage (review M1). Guard 0.1.0 stops on any answer that is not `ok`.
+  "guard-disabled": {
+    status: 403,
+    title: "Guard is disabled",
+    detail: "Guard is turned off for this App. No attestation is issued until it is turned on again.",
+  },
 } as const satisfies Record<string, { status: number; title: string; detail?: string; type?: string }>;
 
 export type ProblemKind = keyof typeof PROBLEMS;
@@ -228,6 +236,8 @@ export const CONFLICT_DETAILS: Readonly<Record<ConflictReason, string>> = {
   "campaign-ended": "The Campaign has ended or is already being stopped. A stop is final.",
   "safe-mode-held-by-operator":
     "The Airverse operator holds this App Environment's safe mode. Only the operator can lift it; contact support.",
+  "guard-switch-held-by-operator":
+    "The Airverse operator set this App's Guard level. Only the operator can change it; contact support.",
 };
 
 /**

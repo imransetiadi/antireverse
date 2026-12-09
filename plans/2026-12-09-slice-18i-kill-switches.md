@@ -67,7 +67,7 @@ Tests first:
 Files: `apps/api/src/key-files.ts` (`GUARD_CONFIG_KEY_FILE`), `apps/api/src/server.ts` (load or create the key), migration (`guard_switches` tenant table; global level in `platform_switches`), `apps/api/src/routes/attest.ts` (config in challenge; 503 `guard-disabled` on attest; drop integrity under `integrity_off`), `GET /v1/guard-config-key`, admin and operator routes, `bundle.ts` (signature Rules to Monitor while `off`), `packages/protocol/src/attestation.ts` (`GuardConfig` schema, optional `config` in `ChallengeResponseSchema`), `apps/api/src/backup/*`.
 
 Tests first:
-1. `attestation.http.test.ts`: challenge carries a config that verifies with the published key; `off` → 503 on attest; `integrity_off` → report dropped, token still issued.
+1. `attestation.http.test.ts`: challenge carries a config that verifies with the published key; `off` → 403 on attest (503 until step D review M1); `integrity_off` → report dropped, token still issued.
 2. Bundle: signature Rules served Monitor while `off`; a request without a token passes a real Shield.
 3. `backup.test.ts` / `rollback-rehearsal.test.ts`: the sixth key file is copied, verified, restored (L-009 harness first).
 4. A client built from the published 0.1.0 tarball's code path (fakes): token gone after expiry, no further attestation succeeds; load of retries bounded by the limiter (measured, written into the ticket).

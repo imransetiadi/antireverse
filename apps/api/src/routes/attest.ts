@@ -6,6 +6,11 @@ import {
   type AttestResponse,
   ChallengeRequestSchema,
   type ChallengeResponse,
+  GUARD_CONFIG_LIFETIME_S,
+  type GuardConfig,
+  type GuardLevel,
+  guardConfigMessage,
+  type SignedGuardConfig,
   USAGE_COUNTED_VERDICTS,
   USAGE_DEVICE_DAILY_CAP,
   usageMonthOf,
@@ -23,6 +28,8 @@ import type { IntegrityRecorder } from "../detect/integrity.ts";
 import { consoleLogger, type Logger, redacting } from "../log.ts";
 import { addressPrefix } from "../prefix.ts";
 import { ATTEST_BODY_BYTES_MAX, problem } from "../problem.ts";
+import { createSigner, type Signer } from "../signer.ts";
+import { attestGuardLevel } from "../stores/guard-switch.ts";
 import { deviceRef, recordDevice } from "../stores/usage.ts";
 import { createUsageSalts, type UsageSalts } from "../usage/salts.ts";
 import { validateJson } from "../validate.ts";
@@ -77,6 +84,11 @@ export interface AttestDeps {
    * ignored.
    */
   integrity?: Pick<IntegrityRecorder, "report"> | undefined;
+  /**
+   * Signs the Guard configuration each challenge answers (slice 18i, D-204): a key of its own purpose. Default: a key
+   * in memory.
+   */
+  guardConfigSigner?: Signer | undefined;
 }
 
 /**
@@ -88,9 +100,31 @@ export interface AttestDeps {
  * logged; the caller's address is reduced to its prefix at once and used only for the limit.
  * An integrity report (slice 21a) changes nothing here: once the token is signed it is handed to the recorder, which
  * is never awaited, and the answer is the same bytes it would be without the report.
+ * Slice 18i, step D (the Guard kill switch, D-202): the challenge also answers the App's effective Guard level as a
+ * configuration signed by `guardConfigSigner`; while the level is `off`, `POST /v1/attest` answers 403 `guard-disabled`
+ * (after the App limiter), and under `integrity_off` an integrity report is not handed to the recorder.
  */
 export function attestRoutes(deps: AttestDeps): Hono<AppEnv> {
   const { db, attestation, clientAddress } = deps;
+  const guardConfigSigner = deps.guardConfigSigner ?? createSigner();
+  /** The App's level as a configuration, signed over the domain-separated exact text (slice 18i, D-202). */
+  const signedConfig = (appId: string, level: GuardLevel, ms: number): SignedGuardConfig => {
+    const config: GuardConfig = {
+      format: 1,
+      app_id: appId,
+      level,
+      issued_at: new Date(ms).toISOString(),
+      not_after: new Date(ms + GUARD_CONFIG_LIFETIME_S * 1_000).toISOString(),
+    };
+    // Serialised once: the signature covers exactly these bytes, and these are what is sent.
+    const payload = JSON.stringify(config);
+    return {
+      payload,
+      signature: guardConfigSigner.sign(Buffer.from(guardConfigMessage(payload), "utf8")),
+      key_id: guardConfigSigner.keyId,
+    };
+  };
+  const levelOf = (appId: string) => db.tx("none", (q) => attestGuardLevel(q, appId));
   const now = deps.now ?? (() => new Date());
   const limitKeysMax = deps.limitKeysMax ?? LIMIT_KEYS_MAX;
   const logger = redacting(deps.logger ?? consoleLogger);
@@ -138,16 +172,26 @@ export function attestRoutes(deps: AttestDeps): Hono<AppEnv> {
 
   routes.post("/v1/attest/challenge", ...guard, validateJson(ChallengeRequestSchema), async (c) => {
     const { app_id: appId } = c.req.valid("json");
-    const exists = await db.tx("none", async (q) => {
-      const { rows } = await q.query<{ exists: boolean }>("SELECT attest_app_exists($1::text) AS exists", [appId]);
-      return rows[0]?.exists === true;
-    });
-    if (!exists) return problem(c, "attestation-refused");
-    // Counted only for an App that exists: a made-up id never takes a place in the App limiter (review F1).
-    const limited = appLimit(c, appId);
-    if (limited !== null) return limited;
-    const { nonce, expiresAt } = nonces.issue(appId, now().getTime());
-    return c.json({ nonce, expires_at: new Date(expiresAt).toISOString() } satisfies ChallengeResponse, 200);
+    // One lookup: the App exists exactly when it has a level (slice 18i: its effective Guard level).
+    const level = await levelOf(appId);
+    if (level === null) return problem(c, "attestation-refused");
+    // Counted only for an App that exists: a made-up id never takes a place in the App limiter (review F1). Nor while
+    // its Guard is off (slice 18i review M2): its pages' retries would fill the App's minute, and once Guard is on
+    // again every page would get 429 while its signature Rules enforce. The prefix limiter still bounds each caller.
+    if (level !== "off") {
+      const limited = appLimit(c, appId);
+      if (limited !== null) return limited;
+    }
+    const ms = now().getTime();
+    const { nonce, expiresAt } = nonces.issue(appId, ms);
+    return c.json(
+      {
+        nonce,
+        expires_at: new Date(expiresAt).toISOString(),
+        config: signedConfig(appId, level, ms),
+      } satisfies ChallengeResponse,
+      200,
+    );
   });
 
   routes.post("/v1/attest", ...guard, validateJson(AttestRequestSchema), async (c) => {
@@ -161,6 +205,12 @@ export function attestRoutes(deps: AttestDeps): Hono<AppEnv> {
     // token carries it, and Shield verifies request signatures with it. Refused with the same fixed text.
     const jwk = request.cnf.jwk;
     if (jwk === undefined || !thumbprintIs(jwk, request.cnf.jkt)) return problem(c, "attestation-refused");
+    // Slice 18i, step D (D-202): Guard off for the App — a Guard that cannot read the challenge's configuration (0.1.0)
+    // gets no token, so it collects and signs nothing once its current token ends. Refused before the App limiter
+    // (review M2: the retries of an `off` App do not spend its minute); the prefix limiter bounds each caller. Under
+    // `integrity_off` the report is dropped below.
+    const level = await levelOf(appId);
+    if (level === "off" || level === null) return problem(c, level === null ? "attestation-refused" : "guard-disabled");
     const limited = appLimit(c, appId);
     if (limited !== null) return limited;
 
@@ -199,7 +249,7 @@ export function attestRoutes(deps: AttestDeps): Hono<AppEnv> {
     const token = attestation.sign(claims);
     // Slice 21a: the handshake passed (nonce, key binding, App limiter). The integrity report, if any, is handed to
     // the recorder, which judges it after this response: no awaited I/O, and nothing of it reaches the token.
-    if (request.integrity !== undefined && deps.integrity !== undefined) {
+    if (request.integrity !== undefined && deps.integrity !== undefined && level === "on") {
       deps.integrity.report({
         appId,
         report: request.integrity,

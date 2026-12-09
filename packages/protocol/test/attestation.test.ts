@@ -16,6 +16,13 @@ import {
   type EventAttestation,
   EventAttestationSchema,
   EXAMPLE_ATTESTATION_CLAIMS,
+  GUARD_CONFIG_DOMAIN,
+  GUARD_CONFIG_LIFETIME_S,
+  GUARD_LEVELS,
+  GuardConfigKeyResponseSchema,
+  GuardConfigSchema,
+  guardConfigMessage,
+  SignedGuardConfigSchema,
   VERDICTS,
   verdictFor,
 } from "../src/index.ts";
@@ -337,5 +344,51 @@ describe("cnf.jwk: the session public key (slice 04)", () => {
     expect(coordinate.test(JWK.y)).toBe(true);
     expect(coordinate.test(`${"A".repeat(42)}B`)).toBe(false);
     expect(coordinate.test("A".repeat(44))).toBe(false);
+  });
+});
+
+// Slice 18i, step D (D-202 to D-204): the Guard kill switch. The challenge answers a configuration — the App's
+// effective Guard level — signed with a key of its own purpose over the domain-separated exact text. Guard 0.1.0 reads
+// `nonce` only and ignores the member; Guard 0.2.0 (step E) verifies and applies it.
+describe("the signed Guard configuration", () => {
+  const config = {
+    format: 1,
+    app_id: APP,
+    level: "off",
+    issued_at: "2026-12-09T10:00:00.000Z",
+    not_after: "2026-12-09T10:10:00.000Z",
+  } as const;
+  const signed = {
+    payload: JSON.stringify(config),
+    signature: "A".repeat(86),
+    key_id: "0123456789abcdef",
+  };
+
+  it("levels: on, integrity_off and off; a configuration lives ten minutes", () => {
+    expect([...GUARD_LEVELS]).toEqual(["on", "integrity_off", "off"]);
+    expect(GUARD_CONFIG_LIFETIME_S).toBe(600);
+    expect(GuardConfigSchema.parse(config)).toEqual(config);
+    expect(GuardConfigSchema.safeParse({ ...config, level: "collectors_off" }).success).toBe(false);
+    expect(GuardConfigSchema.safeParse({ ...config, format: 2 }).success).toBe(false);
+    expect(GuardConfigSchema.safeParse({ ...config, app_id: "org_89abcdef0123456789abcdef" }).success).toBe(false);
+  });
+
+  it("the challenge may carry it signed; without it the answer is as before", () => {
+    const response = { nonce: NONCE, expires_at: "2026-11-10T08:16:30.000Z" };
+    expect(ChallengeResponseSchema.parse({ ...response, config: signed })).toEqual({ ...response, config: signed });
+    expect(ChallengeResponseSchema.parse(response)).not.toHaveProperty("config");
+    expect(SignedGuardConfigSchema.safeParse({ ...signed, signature: "short" }).success).toBe(false);
+    expect(SignedGuardConfigSchema.safeParse({ ...signed, key_id: "XYZ" }).success).toBe(false);
+  });
+
+  it("the signed message is the domain and the exact text: never a bundle's or another purpose's bytes", () => {
+    expect(GUARD_CONFIG_DOMAIN).toBe("antireverse/guard-config/v1\n");
+    expect(guardConfigMessage(signed.payload)).toBe(`antireverse/guard-config/v1\n${signed.payload}`);
+  });
+
+  it("the public key answer names its key id and algorithm", () => {
+    const key = { key_id: "0123456789abcdef", algorithm: "Ed25519", public_key: "B".repeat(43) };
+    expect(GuardConfigKeyResponseSchema.parse(key)).toEqual(key);
+    expect(GuardConfigKeyResponseSchema.safeParse({ ...key, algorithm: "RS256" }).success).toBe(false);
   });
 });

@@ -1,9 +1,12 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import {
+  type AppGuardSwitchResponse,
   type AppSafeModeResponse,
   ID_PATTERNS,
   type ListOpsAuditResponse,
   OpsAuditQuerySchema,
+  type OpsGuardState,
+  OpsGuardSwitchRequestSchema,
   type OpsSafeModeState,
   ProveOperatorRequestSchema,
   type ProveOperatorState,
@@ -21,10 +24,12 @@ import { listOpsAudit, opsAudit, verifyOpsAudit } from "../ops-audit.ts";
 import { problem } from "../problem.ts";
 import type { SloService } from "../slo/service.ts";
 import { operatorState, setKillSwitch, setSuspension } from "../stores/campaigns.ts";
+import { globalGuardSwitch, setAppGuardLevel, setGlobalGuardLevel } from "../stores/guard-switch.ts";
 import { appOrganization, disableGlobalSafeMode, enableGlobalSafeMode, globalSafeMode } from "../stores/safe-mode.ts";
 import { recentModelEvents, setModelSwitch, setModelTrip, spendOperatorState } from "../stores/spend.ts";
 import { addFanout, failedFanoutTargets, type OpsFanout, pendingFanouts } from "../switches/fanout.ts";
 import { validateJson, validateQuery } from "../validate.ts";
+import { guardSummary } from "./guard-switch.ts";
 import { safeModeScopeOf, switchAppSafeMode } from "./safe-mode.ts";
 
 // Slice 18d: the operator routes. `GET /v1/ops/slo` (JSON, `SloReportSchema`) and `GET /metrics` (Prometheus text) take
@@ -65,6 +70,16 @@ import { safeModeScopeOf, switchAppSafeMode } from "./safe-mode.ts";
 //   changed, a fan-out naming every affected Organization. After the commit the fan-out writes one
 //   `platform.safe_mode.*` entry, the operator as actor, in each affected Organization's chain (`switches/fanout.ts`).
 // - `GET /v1/ops/safe-mode`: the state and the fan-outs still pending. Both answer `OpsSafeModeStateSchema`.
+//
+// Slice 18i, step D (D-202, D-203, D-205, D-209): the Guard kill switch, `{ level, reason }`.
+// - `POST /v1/ops/guard/apps/:appId`: one App's own level, for any Organization's App. The operator holds a level it
+//   set (the admin key cannot change it, as D-210). One operator-chain entry per accepted request; one
+//   `guard.switch.update` entry in the App's Organization's chain, the operator as actor, when the level changed. An
+//   unknown App: 404, nothing written. Answers `AppGuardSwitchResponseSchema`.
+// - `POST /v1/ops/guard`: the global level, every Organization's Apps but the probe's (as D-201); an App's effective
+//   level is the stricter of its own and this. As global safe mode: the switch, its operator-chain entry and, on a
+//   change, a fan-out of one `platform.guard.update` entry to every affected Organization's chain.
+// - `GET /v1/ops/guard`: the global level and the fan-outs pending. Both answer `OpsGuardStateSchema`.
 
 const BEARER = /^Bearer (\S+)$/i;
 
@@ -73,6 +88,7 @@ const digest = (text: string): Buffer => createHash("sha256").update(text, "utf8
 /** The operator-chain targets of the service-wide Campaign switches, and of global safe mode. */
 const CAMPAIGNS = { kind: "platform", id: "campaigns" } as const;
 const SAFE_MODE = { kind: "platform", id: "safe_mode" } as const;
+const GUARD = { kind: "platform", id: "guard" } as const;
 const CAMPAIGN_MODEL = { kind: "platform", id: "campaign_model" } as const;
 
 export function opsRoutes(deps: {
@@ -457,6 +473,76 @@ export function opsRoutes(deps: {
       });
     globalSwitch(true);
     globalSwitch(false);
+
+    const guardBody = validateJson(OpsGuardSwitchRequestSchema);
+
+    routes.post("/v1/ops/guard/apps/:appId", proveGuard, guardBody, async (c) => {
+      const { level, reason } = c.req.valid("json");
+      const appId = c.req.param("appId");
+      if (!ID_PATTERNS.app.test(appId)) return problem(c, "not-found");
+      const organizationId = await db.tx("none", (q) => appOrganization(q, appId));
+      if (organizationId === null) return problem(c, "not-found");
+      const requestId = requestIdOf(c);
+      const at = now();
+      const outcome = await db.tx({ organizationId }, async (q) => {
+        const result = await setAppGuardLevel(
+          q,
+          { organizationId, appId },
+          { level, at, reason, actor: { kind: "operator" } },
+        );
+        const summary = result.tookOver
+          ? `The operator took over Guard ${level} of App ${appId}, in force since ${result.state?.since}: from now on only the operator can change it.`
+          : guardSummary("The operator", result.previous, level, result.changed);
+        if (result.changed) {
+          await audit(q, operatorActor(organizationId, requestId, reason), {
+            action: "guard.switch.update",
+            target: { kind: "app", id: appId },
+            appId,
+            summary,
+            at,
+          });
+        }
+        await opsAudit(q, {
+          action: "guard.switch.update",
+          target: { kind: "app", id: appId },
+          organizationId,
+          appId,
+          reason,
+          summary,
+          requestId,
+          at,
+        });
+        return result;
+      });
+      prove.logger?.warn(`app guard level set by the operator level=${level} changed=${outcome.changed}`);
+      return c.json({ app_id: appId, guard_switch: outcome.state } satisfies AppGuardSwitchResponse);
+    });
+
+    const guardState = async (q: Queryable): Promise<OpsGuardState> => ({
+      guard: await globalGuardSwitch(q, null),
+      fanout_pending: await pendingFanouts(q),
+      fanout_failures: await failedFanoutTargets(q),
+    });
+
+    routes.get("/v1/ops/guard", proveGuard, async (c) => c.json(await db.tx("none", guardState)));
+
+    routes.post("/v1/ops/guard", proveGuard, guardBody, async (c) => {
+      const { level, reason } = c.req.valid("json");
+      const requestId = requestIdOf(c);
+      const at = now();
+      const outcome = await db.tx("none", async (q) => {
+        const set = await setGlobalGuardLevel(q, { level, at, reason });
+        const summary = `${guardSummary("The operator", set.previous, level, set.changed).slice(0, -1)} for every App of every Organization.`;
+        await opsAudit(q, { action: "platform.guard.update", target: GUARD, reason, summary, requestId, at });
+        if (set.changed) {
+          await addFanout(q, { action: "platform.guard.update", at, reason, summary, requestId });
+        }
+        return { changed: set.changed, state: await guardState(q) };
+      });
+      prove.logger?.warn(`global guard level set by the operator level=${level} changed=${outcome.changed}`);
+      if (outcome.changed) prove.fanout?.kick();
+      return c.json(outcome.state);
+    });
   }
 
   routes.get("/v1/ops/slo", guard, async (c) => c.json(await (slo as SloService).report()));

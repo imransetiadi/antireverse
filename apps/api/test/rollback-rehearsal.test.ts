@@ -18,6 +18,7 @@ import {
   ADDRESS_KEY_FILE,
   ATTESTATION_KEY_FILE,
   AUDIT_KEY_FILE,
+  GUARD_CONFIG_KEY_FILE,
   KEY_FILES,
   SIGNING_KEY_FILE,
   USAGE_SALTS_FILE,
@@ -60,7 +61,7 @@ describe("rollback rehearsal: backup, upgrade, restore (slice 18h)", () => {
   let ctx: EraContext;
   let before: TableSnapshot;
   let keyFiles: Record<string, string>;
-  let publicKeys: { policy: string; audit: string; attestation: string[] };
+  let publicKeys: { policy: string; audit: string; guardConfig: string; attestation: string[] };
   let upgradedAppId: string;
   let opsEntriesBefore: number;
   const output: string[] = [];
@@ -136,6 +137,8 @@ describe("rollback rehearsal: backup, upgrade, restore (slice 18h)", () => {
     const beside = dirname(dataDir);
     const policy = createSigner({ file: join(beside, SIGNING_KEY_FILE) });
     const audit = createSigner({ file: join(beside, AUDIT_KEY_FILE) });
+    // Slice 18i (D-204): the Guard configuration key, the sixth file.
+    const guardConfig = createSigner({ file: join(beside, GUARD_CONFIG_KEY_FILE) });
     const attestation = createAttestationKeys({ file: join(beside, ATTESTATION_KEY_FILE), logger });
     createAddressHasher({ file: join(beside, ADDRESS_KEY_FILE) });
     // The salts file is written on the first use of a month.
@@ -143,6 +146,7 @@ describe("rollback rehearsal: backup, upgrade, restore (slice 18h)", () => {
     publicKeys = {
       policy: policy.publicKey,
       audit: audit.publicKey,
+      guardConfig: guardConfig.publicKey,
       attestation: attestation.attestationKeys().map((key) => key.kid),
     };
     keyFiles = readKeyFiles();
@@ -212,6 +216,9 @@ describe("rollback rehearsal: backup, upgrade, restore (slice 18h)", () => {
     writeFileSync(join(beside, SIGNING_KEY_FILE), readFileSync(other));
     rmSync(other);
     rmSync(join(beside, ATTESTATION_KEY_FILE));
+    // Slice 18i: the Guard configuration key is replaced too; the restore must put the old one back.
+    rmSync(join(beside, GUARD_CONFIG_KEY_FILE));
+    expect(createSigner({ file: join(beside, GUARD_CONFIG_KEY_FILE) }).publicKey).not.toBe(publicKeys.guardConfig);
   });
 
   it("restore refuses without --force and changes nothing; with it, the directory is the old version again", async () => {
@@ -255,6 +262,10 @@ describe("rollback rehearsal: backup, upgrade, restore (slice 18h)", () => {
 
     // The audit chains verify with the entries from before, under the audit key from before.
     expect(((await get(api, "/v1/audit/public-key")) as { public_key: string }).public_key).toBe(publicKeys.audit);
+    // The Guard configuration key from before (slice 18i): what every Guard 0.2.0 is configured with still verifies.
+    expect(((await get(api, "/v1/guard-config-key")) as { public_key: string }).public_key).toBe(
+      publicKeys.guardConfig,
+    );
     for (const tenant of [a, b]) {
       const { verify } = AuditVerifyResponseSchema.parse(await get(api, "/v1/audit/verify", tenant.adminKey));
       expect(verify).toEqual({
@@ -292,7 +303,7 @@ describe("rollback rehearsal: backup, upgrade, restore (slice 18h)", () => {
     };
     for (const text of Object.values(keyFiles)) collect(JSON.parse(text));
     // The public halves may be printed; everything else of a key file may not.
-    for (const known of [publicKeys.policy, publicKeys.audit]) secrets.delete(known);
+    for (const known of [publicKeys.policy, publicKeys.audit, publicKeys.guardConfig]) secrets.delete(known);
     expect(secrets.size).toBeGreaterThanOrEqual(KEY_FILES.length);
     const printed = [...output, ...logger.lines].join("\n");
     expect(output.length).toBeGreaterThan(6);

@@ -93,6 +93,8 @@ export const GLOBAL_TABLES: Readonly<Record<string, string>> = {
     "the operator's outbox of global switches to fan out to the Organizations' chains (slice 18i): the action, when, the reason and the request id, and when it completed; no tenant identifier",
   ops_fanout_targets:
     "the Organizations a global switch's fan-out writes to (slice 18i), each marked done with its entry; `org_id`, not exported or purged, no foreign key — the operator's record of who was told, as the operator chain",
+  platform_guard_switch:
+    "the global Guard kill switch (slice 18i): one row, its level, since when and why; the operator's switch over every Organization, no tenant identifier, never deleted, unreadable by the request role",
   safe_mode_reminders:
     "the day last reminded of per open safe mode period (slice 18i, review L2): a period's key and a day count; owner-only, removed once the period is lifted, unreadable by the request role",
   prove_spend_months:
@@ -309,6 +311,11 @@ export async function seedOrganization(api: TestApi, name: string, options: Seed
       ),
       200,
     );
+  }
+
+  // The Guard kill switch (slice 18i, step D), set off and back on: one row at `on`.
+  for (const level of ["off", "on"]) {
+    await ok(api.app.request(`/v1/apps/${appId}/guard-switch`, put({ level }, withReason(bearer(admin)))), 200);
   }
 
   // What a route seeds only with a full route inventory, logic file, beacon or verified target: written directly.

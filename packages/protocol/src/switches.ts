@@ -1,5 +1,6 @@
 // Isomorphic: this module is safe for browsers. It must not import a Node built-in.
 import { z } from "zod";
+import { GUARD_LEVELS } from "./attestation.ts";
 import { ENVIRONMENTS, ID_PATTERNS } from "./constants.ts";
 import { deepFreeze, isoDateTime, text } from "./shared.ts";
 
@@ -80,13 +81,87 @@ export const GlobalSafeModeSchema = z.object({
 });
 export type GlobalSafeMode = z.infer<typeof GlobalSafeModeSchema>;
 
+// Slice 18i, step D (D-202, D-203, D-209): the Guard kill switch. Per App — not per Environment: Guard's challenge names
+// the App only — by the admin key (`PUT /v1/apps/:appId/guard-switch` `{ level }`, a reason in `X-Airverse-Reason`) or
+// the operator (`POST /v1/ops/guard/apps/:appId` `{ level, reason }`); global by the operator only
+// (`POST /v1/ops/guard` `{ level, reason }`), the probe's Organization excepted (as global safe mode, D-201). The App's
+// effective level is the stricter of its own and the global one (`off` over `integrity_off` over `on`). A level the
+// operator set on an App is the operator's to change (as D-210): the admin key's change is a 409 `conflict`, reason
+// `guard-switch-held-by-operator`. A switch at `on` is reported as null.
+
+/** Body of `PUT /v1/apps/:appId/guard-switch` (admin key; a reason in the header). */
+export const SetGuardSwitchRequestSchema = z.object({ level: z.enum(GUARD_LEVELS) });
+export type SetGuardSwitchRequest = z.infer<typeof SetGuardSwitchRequestSchema>;
+
+/** Body of the operator's Guard switches, per App and global. */
+export const OpsGuardSwitchRequestSchema = z.object({ level: z.enum(GUARD_LEVELS), reason: text(500).min(1) });
+export type OpsGuardSwitchRequest = z.infer<typeof OpsGuardSwitchRequestSchema>;
+
+/** A level other than on. */
+const GuardSwitchedLevelSchema = z.enum(["integrity_off", "off"]);
+
+/** One App's own Guard switch, while not on: the level, since when, why, who set it and who holds it. */
+export const AppGuardSwitchSchema = z.object({
+  app_id: z.string().regex(ID_PATTERNS.app),
+  level: GuardSwitchedLevelSchema,
+  since: isoDateTime(),
+  reason: text(500).min(1),
+  actor: SwitchActorSchema,
+  held_by: z.enum(SAFE_MODE_HOLDERS),
+});
+export type AppGuardSwitch = z.infer<typeof AppGuardSwitchSchema>;
+
+/** 200 of the App's Guard switch, admin key or operator: its own switch after the request; null when on. */
+export const AppGuardSwitchResponseSchema = z.object({
+  app_id: z.string().regex(ID_PATTERNS.app),
+  guard_switch: AppGuardSwitchSchema.nullable(),
+});
+export type AppGuardSwitchResponse = z.infer<typeof AppGuardSwitchResponseSchema>;
+
+/** The global Guard switch, while not on: the operator's. */
+export const GlobalGuardSwitchSchema = z.object({
+  level: GuardSwitchedLevelSchema,
+  since: isoDateTime(),
+  reason: text(500).min(1),
+  actor: z.object({ kind: z.literal("operator") }),
+});
+export type GlobalGuardSwitch = z.infer<typeof GlobalGuardSwitchSchema>;
+
+/** `GET /v1/ops/guard` and the answer of the operator's global Guard switch; the fan-outs as `OpsSafeModeStateSchema`. */
+export const OpsGuardStateSchema = z.object({
+  guard: GlobalGuardSwitchSchema.nullable(),
+  fanout_pending: z.int().min(0),
+  fanout_failures: z.int().min(0),
+});
+export type OpsGuardState = z.infer<typeof OpsGuardStateSchema>;
+
+/** An App whose Guard an admin key turned off. */
+export const EXAMPLE_APP_GUARD_SWITCH: AppGuardSwitch = deepFreeze({
+  app_id: "app_0123456789abcdef01234567",
+  level: "off",
+  since: "2026-12-09T12:00:00.000Z",
+  reason: "Guard breaks the checkout page in one browser; investigating.",
+  actor: { kind: "admin_key", key_id: "key_0123456789abcdef01234567" },
+  held_by: "admin_key",
+});
+
+/** The global Guard switch thrown by the operator. */
+export const EXAMPLE_GLOBAL_GUARD_SWITCH: GlobalGuardSwitch = deepFreeze({
+  level: "integrity_off",
+  since: "2026-12-09T13:00:00.000Z",
+  reason: "Integrity collector release 0.1.0 hashes too slowly on low-end phones.",
+  actor: { kind: "operator" },
+});
+
 /**
- * `GET /v1/switches` (admin key): the switches in force for the Organization. `global`: global safe mode, or null
- * (always null for the probe's Organization, which it exempts); `app_environments`: its App Environments in their own
- * safe mode, oldest first. A later step of slice 18i adds the Guard switch.
+ * `GET /v1/switches` (admin key): the switches in force for the Organization. `safe_mode.global`: global safe mode, or
+ * null (always null for the probe's Organization, which it exempts); `safe_mode.app_environments`: its App Environments
+ * in their own safe mode, oldest first. `guard.global`: the global Guard switch, or null when on (always for the probe's
+ * Organization); `guard.apps`: its Apps whose own Guard switch is not on, oldest first.
  */
 export const SwitchesResponseSchema = z.object({
   safe_mode: z.object({ global: GlobalSafeModeSchema.nullable(), app_environments: z.array(AppSafeModeSchema) }),
+  guard: z.object({ global: GlobalGuardSwitchSchema.nullable(), apps: z.array(AppGuardSwitchSchema) }),
 });
 export type SwitchesResponse = z.infer<typeof SwitchesResponseSchema>;
 

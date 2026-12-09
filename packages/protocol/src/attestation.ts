@@ -116,10 +116,64 @@ const SecondsSchema = z.int().min(0);
 export const ChallengeRequestSchema = z.object({ app_id: AppIdSchema });
 export type ChallengeRequest = z.infer<typeof ChallengeRequestSchema>;
 
-/** 200 of `POST /v1/attest/challenge`: a single-use nonce, valid for `ATTESTATION_LIMITS.nonceS`. */
+// Slice 18i, step D (D-202 to D-204): the Guard kill switch. The challenge answers the App's effective Guard level as a
+// configuration signed by the Guard configuration key — a key of its own purpose, never the Policy or audit key — over
+// `GUARD_CONFIG_DOMAIN` followed by the exact text of `payload`. Guard 0.1.0 reads `nonce` only and ignores it; Guard
+// 0.2.0 verifies it with the key of `GET /v1/guard-config-key` and ignores one that is unsigned, wrongly signed, for
+// another App, expired or older than the one it applied (TC-GRD-008). `off`: the whole runtime (no signal, no integrity
+// report, no signing); `integrity_off`: the integrity collector only. While an App is `off` the API also refuses
+// `POST /v1/attest` with 403 `guard-disabled` (how a Guard that cannot read the configuration is stopped), and under
+// `integrity_off` drops the integrity report of an attestation.
+
+/** The Guard levels, from on to the strictest. */
+export const GUARD_LEVELS = deepFreeze(["on", "integrity_off", "off"] as const);
+export type GuardLevel = (typeof GUARD_LEVELS)[number];
+
+/** Seconds a configuration is valid from its issue: `not_after - issued_at`. */
+export const GUARD_CONFIG_LIFETIME_S = 600;
+
+/** What precedes the configuration's text in the signed message: the key signs nothing else. */
+export const GUARD_CONFIG_DOMAIN = "antireverse/guard-config/v1\n";
+
+/** The message the Guard configuration key signs for a configuration's exact text. */
+export function guardConfigMessage(payload: string): string {
+  return GUARD_CONFIG_DOMAIN + payload;
+}
+
+/** The configuration, as `payload` holds it (JSON). */
+export const GuardConfigSchema = z.object({
+  format: z.literal(1),
+  app_id: AppIdSchema,
+  level: z.enum(GUARD_LEVELS),
+  issued_at: isoDateTime(),
+  not_after: isoDateTime(),
+});
+export type GuardConfig = z.infer<typeof GuardConfigSchema>;
+
+/** A configuration and its Ed25519 signature (64 bytes, base64url) by the key `key_id` names. */
+export const SignedGuardConfigSchema = z.object({
+  payload: z.string().min(1).max(1_024),
+  signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
+  key_id: z.string().regex(/^[0-9a-f]{16}$/),
+});
+export type SignedGuardConfig = z.infer<typeof SignedGuardConfigSchema>;
+
+/** 200 of `GET /v1/guard-config-key`: public, the key that verifies configurations and signs nothing. */
+export const GuardConfigKeyResponseSchema = z.object({
+  key_id: z.string().regex(/^[0-9a-f]{16}$/),
+  algorithm: z.literal("Ed25519"),
+  public_key: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+});
+export type GuardConfigKeyResponse = z.infer<typeof GuardConfigKeyResponseSchema>;
+
+/**
+ * 200 of `POST /v1/attest/challenge`: a single-use nonce, valid for `ATTESTATION_LIMITS.nonceS`, and (slice 18i) the
+ * App's signed Guard configuration. A client that does not know `config` ignores it.
+ */
 export const ChallengeResponseSchema = z.object({
   nonce: z.string().regex(ATTESTATION_PATTERNS.nonce),
   expires_at: isoDateTime(),
+  config: SignedGuardConfigSchema.optional(),
 });
 export type ChallengeResponse = z.infer<typeof ChallengeResponseSchema>;
 

@@ -37,6 +37,7 @@ import { containmentRoutes } from "./routes/containments.ts";
 import { dataControlRoutes } from "./routes/data-controls.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { findingRoutes } from "./routes/findings.ts";
+import { guardSwitchRoutes } from "./routes/guard-switch.ts";
 import { healthRoutes } from "./routes/health.ts";
 import { incidentRoutes } from "./routes/incidents.ts";
 import { ingestRoutes } from "./routes/ingest.ts";
@@ -143,6 +144,11 @@ export interface AppDeps {
    * Default: a new key in memory (`startApi` passes the one of `audit-key.json`).
    */
   auditSigner?: Signer;
+  /**
+   * Signs the Guard configuration the attestation challenge carries (slice 18i, D-204). Default: a key in memory
+   * (`startApi` passes the one of `guard-config-key.json`). A key of its own: never the Policy or the audit key.
+   */
+  guardConfigSigner?: Signer;
   /**
    * Audit verifications and exports and Organization exports (slice 18b) per Organization per minute, together.
    * Default `AUDIT_READS_PER_MINUTE`. The audit key also signs the Organization export and the deletion reports.
@@ -251,6 +257,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   const clientAddress = deps.clientAddress ?? socketAddress;
   const exposureIncidents = deps.exposureIncidents ?? createIncidentQueue({ db: deps.db, notifier, logger });
   const patches = deps.patches ?? PATCH_CATALOG;
+  const guardConfigSigner = deps.guardConfigSigner ?? createSigner();
 
   app.route("/", healthRoutes());
   const network = proveNetwork(deps.prove);
@@ -298,6 +305,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", simulateRoutes(deps));
   app.route("/", bundleRoutes({ ...deps, attestation, patches }));
   app.route("/", safeModeRoutes({ db: deps.db, now: deps.now }));
+  app.route("/", guardSwitchRoutes({ db: deps.db, guardConfigSigner, now: deps.now }));
   app.route("/", patchRoutes({ db: deps.db, patches, now: deps.now }));
   app.route("/", incidentRoutes({ ...deps, patches }));
   app.route("/", containmentRoutes({ ...deps, patches }));
@@ -315,6 +323,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       usageSalts: deps.usageSalts,
       usageDeviceDailyCap: deps.usageDeviceDailyCap,
       integrity,
+      guardConfigSigner,
     }),
   );
   app.route(
