@@ -23,6 +23,7 @@ import { createShield, type Shield } from "@antireverse/shield-node";
 import { expect, type Page, test } from "@playwright/test";
 import express from "express";
 import { API_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 const webDir = fileURLToPath(new URL("../../apps/range/web", import.meta.url));
 const read = (rel: string) => readFileSync(`${webDir}/${rel}`, "utf8");
@@ -41,7 +42,7 @@ const BENIGN = "/search?q=__proto__";
 const VISIBLE_BUDGET_MS = 5_000;
 
 async function createOrganizationAndApp(page: Page): Promise<{ adminKey: string; appId: string; shieldKey: string }> {
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   const adminKey = (await page.getByTestId("admin-key").textContent()) ?? "";

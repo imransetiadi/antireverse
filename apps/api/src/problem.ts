@@ -54,6 +54,19 @@ const PROBLEMS = {
     title: "Too many requests",
     detail: `At most ${AUTH_LIMITS.codesPerAddressPerHour} sign-in codes per address per hour. Try again after the time in Retry-After.`,
   },
+  "too-many-sign-in-codes-for-address-today": {
+    status: 429,
+    type: "too-many-requests",
+    title: "Too many requests",
+    detail: "This address has had as many sign-in codes as it gets in a day. Try again after the time in Retry-After.",
+  },
+  "too-many-sign-in-codes-from-client-today": {
+    status: 429,
+    type: "too-many-requests",
+    title: "Too many requests",
+    detail:
+      "This network has asked for as many sign-in codes as one network gets in a day. Try again after the time in Retry-After.",
+  },
   "too-many-sign-in-codes-today": {
     status: 429,
     type: "too-many-requests",

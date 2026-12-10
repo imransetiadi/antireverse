@@ -19,6 +19,7 @@ import {
 } from "@antireverse/protocol";
 import { expect, test } from "@playwright/test";
 import { API_URL, ASSESS_HOLD_FILE, CONSOLE_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const webDir = join(root, "apps/range/web");
@@ -103,7 +104,7 @@ test("the Build page shows the Reverse resistance result, and Assess again only 
 
   try {
     // 1. Create the Organization and the App in the Console; capture the admin key and the App id.
-    await page.goto("/");
+    await signIn(page);
     await page.getByLabel("Organization name").fill("Acme");
     await page.getByRole("button", { name: "Create organization" }).click();
     const adminKey = (await page.getByTestId("admin-key").textContent()) ?? "";

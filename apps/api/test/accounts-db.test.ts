@@ -13,15 +13,26 @@ const hex = (value: string): string => createHash("sha256").update(value).digest
 const T0 = new Date("2026-12-10T08:00:00.000Z");
 const at = (seconds: number): Date => new Date(T0.getTime() + seconds * 1_000);
 
-type Issue = "issued" | "address-limit" | "daily-limit";
+type Issue = "issued" | "address-limit" | "address-daily-limit" | "client-limit" | "daily-limit";
 
-function issue(q: Queryable, email: string, code: string, now: Date, perDay = 1_000): Promise<Issue> {
+/** The caps of one issue: the service's day, the address's day, the client network's day (migration 0051). */
+interface Caps {
+  perDay?: number;
+  perAddressPerDay?: number;
+  perClientPerDay?: number;
+  client?: string;
+}
+
+function issue(q: Queryable, email: string, code: string, now: Date, caps: Caps = {}): Promise<Issue> {
   return q
-    .query<{ result: Issue }>("SELECT auth_code_issue($1, $2, $3, 600, 5, $4) AS result", [
+    .query<{ result: Issue }>("SELECT auth_code_issue($1, $2, $3, 600, 5, $4, $5, $6, $7) AS result", [
       email,
       hex(`${email}/${code}`),
       now,
-      perDay,
+      caps.perDay ?? 1_000,
+      caps.client ?? "203.0.113.0/24",
+      caps.perAddressPerDay ?? 1_000,
+      caps.perClientPerDay ?? 1_000,
     ])
     .then(({ rows }) => rows[0]?.result as Issue);
 }
@@ -106,10 +117,63 @@ describe("identity tables (migration 0050)", () => {
       const fresh = await openDb();
       try {
         await fresh.tx("none", async (q) => {
-          expect(await issue(q, "a@example.com", "000001", at(0), 2)).toBe("issued");
-          expect(await issue(q, "b@example.com", "000002", at(1), 2)).toBe("issued");
-          expect(await issue(q, "c@example.com", "000003", at(2), 2)).toBe("daily-limit");
-          expect(await issue(q, "c@example.com", "000004", at(86_401), 2)).toBe("issued");
+          expect(await issue(q, "a@example.com", "000001", at(0), { perDay: 2 })).toBe("issued");
+          expect(await issue(q, "b@example.com", "000002", at(1), { perDay: 2, client: "198.51.100.0/24" })).toBe(
+            "issued",
+          );
+          expect(await issue(q, "c@example.com", "000003", at(2), { perDay: 2 })).toBe("daily-limit");
+          expect(await issue(q, "c@example.com", "000004", at(86_401), { perDay: 2 })).toBe("issued");
+        });
+      } finally {
+        await fresh.close();
+      }
+    });
+
+    it("refuses an address past its daily cap, though its hourly cap has room again", async () => {
+      const email = "daily@example.com";
+      const caps = { perAddressPerDay: 3 };
+      await db.tx("none", async (q) => {
+        // One code an hour: the hourly cap never refuses, the daily one does after three.
+        for (let i = 0; i < 3; i++) expect(await issue(q, email, `30000${i}`, at(i * 3_600), caps)).toBe("issued");
+        expect(await issue(q, email, "300003", at(3 * 3_600), caps)).toBe("address-daily-limit");
+        // Another address is not limited by this one's day.
+        expect(await issue(q, "other-daily@example.com", "300004", at(3 * 3_600 + 1), caps)).toBe("issued");
+        // A rolling day: a day after the first code, one more is issued.
+        expect(await issue(q, email, "300005", at(86_401), caps)).toBe("issued");
+      });
+    });
+
+    it("refuses a client network past its daily cap across addresses, and no other network", async () => {
+      const fresh = await openDb();
+      try {
+        await fresh.tx("none", async (q) => {
+          const caps = { perClientPerDay: 2, client: "192.0.2.0/24" };
+          expect(await issue(q, "n1@example.com", "400001", at(0), caps)).toBe("issued");
+          expect(await issue(q, "n2@example.com", "400002", at(1), caps)).toBe("issued");
+          expect(await issue(q, "n3@example.com", "400003", at(2), caps)).toBe("client-limit");
+          // The same address from another network is issued: the cap is the network's, not the address's.
+          expect(await issue(q, "n3@example.com", "400004", at(3), { ...caps, client: "2001:db8:1::/48" })).toBe(
+            "issued",
+          );
+          expect(await issue(q, "n4@example.com", "400005", at(86_401), caps)).toBe("issued");
+        });
+      } finally {
+        await fresh.close();
+      }
+    });
+
+    it("refuses a client network without counting the codes it was refused", async () => {
+      const fresh = await openDb();
+      try {
+        await fresh.tx("none", async (q) => {
+          const caps = { perClientPerDay: 2, client: "192.0.2.0/24" };
+          expect(await issue(q, "r1@example.com", "500001", at(0), caps)).toBe("issued");
+          expect(await issue(q, "r2@example.com", "500002", at(10), caps)).toBe("issued");
+          for (let i = 0; i < 3; i++) {
+            expect(await issue(q, `r${i + 3}@example.com`, `50001${i}`, at(20 + i), caps)).toBe("client-limit");
+          }
+          // A day after the first code only the second counts: the three refused ones were never recorded.
+          expect(await issue(q, "r6@example.com", "500020", at(86_401), caps)).toBe("issued");
         });
       } finally {
         await fresh.close();

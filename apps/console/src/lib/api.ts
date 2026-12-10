@@ -26,6 +26,7 @@ import {
   CampaignReportResponseSchema,
   type CampaignResponse,
   CampaignResponseSchema,
+  CLIENT_ADDRESS_HEADER,
   type ClaimOrganizationResponse,
   ClaimOrganizationResponseSchema,
   type ConfirmAlertRecipientResponse,
@@ -317,6 +318,8 @@ interface CallOptions {
   body?: unknown;
   /** The reason of the change, as typed (trimmed). Sent encoded with `encodeAuditReason`. */
   reason?: string | undefined;
+  /** The visitor's address, sent in `CLIENT_ADDRESS_HEADER` (a sign-in code request only). */
+  clientAddress?: string | undefined;
 }
 
 async function send(path: string, options: CallOptions & { accept: string; signal?: AbortSignal }): Promise<Response> {
@@ -330,6 +333,7 @@ async function send(path: string, options: CallOptions & { accept: string; signa
   }
   if (options.body !== undefined) headers["content-type"] = "application/json";
   if (options.reason !== undefined) headers[AUDIT_REASON_HEADER] = encodeAuditReason(options.reason);
+  if (options.clientAddress !== undefined) headers[CLIENT_ADDRESS_HEADER.toLowerCase()] = options.clientAddress;
   const init: RequestInit = { method: options.method ?? "GET", headers, cache: "no-store" };
   if (options.body !== undefined) init.body = JSON.stringify(options.body);
   if (options.signal !== undefined) init.signal = options.signal;
@@ -405,9 +409,16 @@ export function createOrganization(input: CreateOrganizationRequestInput): Promi
 
 // --- Slice 24a: user accounts ------------------------------------------------------------------------------------
 
-/** `POST /v1/auth/email/start` — mails a sign-in code. 202 for every well-formed address; 429 and 503 refuse. */
-export function startEmailSignIn(email: string): Promise<void> {
-  return callNoContent("/v1/auth/email/start", { method: "POST", body: { email } });
+/**
+ * `POST /v1/auth/email/start` — mails a sign-in code. 202 for every well-formed address; 429 and 503 refuse. The
+ * visitor's address, when known, goes in `CLIENT_ADDRESS_HEADER`: the API counts its network against a daily cap.
+ */
+export function startEmailSignIn(email: string, visitorAddress?: string): Promise<void> {
+  return callNoContent("/v1/auth/email/start", {
+    method: "POST",
+    body: { email },
+    ...(visitorAddress === undefined ? {} : { clientAddress: visitorAddress }),
+  });
 }
 
 /** `POST /v1/auth/email/verify` — the code for a session; the token comes back once. A refused code: 401. */

@@ -6,6 +6,7 @@ import { createShield } from "@antireverse/shield-node";
 import { expect, test } from "@playwright/test";
 import express from "express";
 import { API_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 /** PB-13: an Event is visible within five seconds. */
 const VISIBLE_BUDGET_MS = 5_000;
@@ -15,19 +16,23 @@ test("a request to a server running Shield appears in the Console live feed", as
   page.on("framenavigated", (frame) => visitedUrls.push(frame.url()));
 
   // 1. Create the Organization; the admin key is shown once.
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toHaveText("Acme is ready");
   await expect(page.getByTestId("admin-key")).toHaveText(/^aro_[A-Za-z0-9_-]{43}$/);
   const adminKey = (await page.getByTestId("admin-key").textContent()) ?? "";
 
+  // Slice 24a: the Console's cookie holds the session token (ar_session), never the admin key, and scripts read
+  // neither.
   const cookies = await context.cookies();
-  const session = cookies.find((cookie) => cookie.name === "ar_admin");
+  const session = cookies.find((cookie) => cookie.name === "ar_session");
   expect(session, "the session cookie exists").toBeDefined();
   expect(session?.httpOnly).toBe(true);
   expect(session?.sameSite).toBe("Lax");
+  expect(cookies.some((cookie) => cookie.value.includes("aro_"))).toBe(false);
   expect(await page.evaluate<string>("document.cookie")).not.toContain("aro_");
+  expect(await page.evaluate<string>("document.cookie")).not.toContain("ars_");
 
   // 2. Create the App; the Shield key is shown once, with the monitor-mode sentence.
   await page.getByRole("link", { name: "Continue" }).click();

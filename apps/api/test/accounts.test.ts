@@ -1,6 +1,7 @@
 import {
   ADMIN_KEY_PATTERN,
   AUTH_LIMITS,
+  CLIENT_ADDRESS_HEADER,
   ClaimOrganizationResponseSchema,
   CreateOrganizationResponseSchema,
   ListAuditResponseSchema,
@@ -88,7 +89,12 @@ describe("user accounts (slice 24a)", () => {
   }
 
   beforeAll(async () => {
-    api = await makeTestApi({ now: () => new Date(clock), signIn: { sink, codesPerDay: 40 } });
+    // The client network's cap is lifted here: requests made with app.request have no address, so all of them count
+    // as one client. Its own tests below set it.
+    api = await makeTestApi({
+      now: () => new Date(clock),
+      signIn: { sink, codesPerDay: 40, codesPerClientPerDay: 1_000 },
+    });
   });
 
   afterAll(async () => {
@@ -166,6 +172,95 @@ describe("user accounts (slice 24a)", () => {
       } finally {
         await capped.close();
       }
+    });
+
+    it("refuses an address past its daily cap with its own detail, though its hourly cap has room", async () => {
+      let now = clock;
+      const capped = await makeTestApi({
+        now: () => new Date(now),
+        signIn: { sink: recordingSink(), codesPerAddressPerDay: 2 },
+      });
+      try {
+        const email = "daily-route@example.com";
+        for (let i = 0; i < 2; i++) {
+          expect((await capped.app.request("/v1/auth/email/start", json({ email }))).status).toBe(202);
+          now += 2 * 3_600_000;
+        }
+        const refused = await capped.app.request("/v1/auth/email/start", json({ email }));
+        const body = await expectProblem(refused, 429);
+        expect(refused.headers.get("retry-after")).toBe("86400");
+        expect(body.type).toMatch(/too-many-requests$/);
+        expect(body.detail).toBe(
+          "This address has had as many sign-in codes as it gets in a day. Try again after the time in Retry-After.",
+        );
+        expect((await capped.app.request("/v1/auth/email/start", json({ email: "else@example.com" }))).status).toBe(
+          202,
+        );
+      } finally {
+        await capped.close();
+      }
+    });
+
+    describe("the client network's daily cap", () => {
+      let peer: string | undefined;
+      let capped: TestApi;
+      const CLIENT_DETAIL =
+        "This network has asked for as many sign-in codes as one network gets in a day. Try again after the time in Retry-After.";
+
+      async function start(email: string, forwarded?: string): Promise<Response> {
+        const headers: Record<string, string> = forwarded === undefined ? {} : { [CLIENT_ADDRESS_HEADER]: forwarded };
+        return capped.app.request("/v1/auth/email/start", json({ email }, headers));
+      }
+
+      beforeAll(async () => {
+        capped = await makeTestApi({
+          now: () => new Date(clock),
+          clientAddress: () => peer,
+          signIn: { sink: recordingSink(), codesPerClientPerDay: 2 },
+        });
+      });
+
+      afterAll(async () => {
+        await capped.close();
+      });
+
+      it("counts the caller's network across addresses, with its own detail", async () => {
+        peer = "198.51.100.7";
+        expect((await start("c1@example.com")).status).toBe(202);
+        expect((await start("c2@example.com")).status).toBe(202);
+        // Another address in the same /24 is the same network.
+        peer = "198.51.100.200";
+        const refused = await start("c3@example.com");
+        const body = await expectProblem(refused, 429);
+        expect(refused.headers.get("retry-after")).toBe("86400");
+        expect(body.detail).toBe(CLIENT_DETAIL);
+        // Another network is not limited by this one.
+        peer = "2001:db8:aa::1";
+        expect((await start("c3@example.com")).status).toBe(202);
+      });
+
+      it("takes the visitor's address that a caller on loopback forwards, such as the Console", async () => {
+        peer = "127.0.0.1";
+        expect((await start("f1@example.com", "203.0.113.5")).status).toBe(202);
+        expect((await start("f2@example.com", "203.0.113.6")).status).toBe(202);
+        await expectProblem(await start("f3@example.com", "203.0.113.9"), 429);
+        // Another visitor behind the same Console is another network.
+        expect((await start("f3@example.com", "192.0.2.44")).status).toBe(202);
+      });
+
+      it("ignores the forwarded address from a caller that is not on loopback", async () => {
+        peer = "192.0.2.10";
+        // 192.0.2.0/24 has one code from the test before; one more fills it, whatever the header says.
+        expect((await start("g1@example.com", "203.0.200.1")).status).toBe(202);
+        await expectProblem(await start("g2@example.com", "203.0.201.1"), 429);
+      });
+
+      it("counts a loopback caller's own address when its forwarded value is not an address", async () => {
+        peer = "::1";
+        expect((await start("h1@example.com", "not an address")).status).toBe(202);
+        expect((await start("h2@example.com", "")).status).toBe(202);
+        await expectProblem(await start("h3@example.com", "203.0.113.0/24"), 429);
+      });
     });
 
     it("ends a session after twelve idle hours", async () => {

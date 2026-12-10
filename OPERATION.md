@@ -215,6 +215,7 @@ Verify: no further traffic at the target, the model switch's state and history o
 - Break-glass accounts are sealed, alarmed and tested quarterly.
 - Changes outside the pipeline are prohibited; emergencies use the same pipeline with an expedited review and a retrospective.
 - Customer-visible switches — safe mode, kill switches — require step-up authentication and can require two approvers (SC-IAM-03).
+- Sign-in codes are capped per address (5 an hour, `AR_AUTH_CODES_PER_ADDRESS_PER_DAY` a day), per client network (`AR_AUTH_CODES_PER_CLIENT_PER_DAY` a day) and for the whole service (`AR_AUTH_CODES_PER_DAY`). The client network of a sign-in through the Console is the last entry of the `X-Forwarded-For` header the Console receives. Put the Console behind a proxy that writes that header itself (overwriting or appending to what the visitor sent); a Console reached directly takes what the visitor sends, and the per-network cap then holds only against visitors who do not forge it. The API trusts the forwarded address only from a loopback peer, so a proxy in front of the API itself must drop `X-Airverse-Client-Address`.
 
 ## 13. Security operations
 

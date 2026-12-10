@@ -6,6 +6,7 @@ import { buildManifest, checkEquivalence, harden } from "@antireverse/harden";
 import { newId } from "@antireverse/protocol/server";
 import { expect, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 const webDir = fileURLToPath(new URL("../../apps/range/web", import.meta.url));
 const read = (rel: string) => readFileSync(`${webDir}/${rel}`, "utf8");
@@ -13,7 +14,7 @@ const SOURCES = { "src/index.ts": read("src/index.ts"), "src/pricing.ts": read("
 
 test("a hardened Build registered through the API shows on the App in the Console", async ({ page }) => {
   // 1. Create the Organization and App in the Console; capture the admin key and App id.
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   const adminKey = (await page.getByTestId("admin-key").textContent()) ?? "";

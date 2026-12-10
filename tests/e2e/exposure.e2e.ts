@@ -10,6 +10,7 @@ import { type Component, FindingResponseSchema } from "@antireverse/protocol";
 import { componentsDigest, newId } from "@antireverse/protocol/server";
 import { expect, type Page, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 const webDir = fileURLToPath(new URL("../../apps/range/web", import.meta.url));
 const read = (rel: string) => readFileSync(`${webDir}/${rel}`, "utf8");
@@ -27,7 +28,7 @@ const REASON = "Not reachable: only used by the offline export job";
 const DAY_MS = 86_400_000;
 
 async function createOrganizationAndApp(page: Page): Promise<{ adminKey: string; appId: string }> {
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   const adminKey = (await page.getByTestId("admin-key").textContent()) ?? "";

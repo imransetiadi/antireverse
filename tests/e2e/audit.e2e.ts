@@ -10,13 +10,14 @@ import {
 } from "@antireverse/protocol";
 import { expect, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 const REASON = "Credential stuffing on /login since 08:40 — 100 % of it from one network";
 
 test("a Rule promoted with a reason appears in the audit log with its actor, its reason and a verified chain", async ({
   page,
 }) => {
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();
