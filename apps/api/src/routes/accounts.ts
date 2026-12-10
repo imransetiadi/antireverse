@@ -1,5 +1,6 @@
 import {
   AUTH_LIMITS,
+  CLIENT_ADDRESS_HEADER,
   ClaimOrganizationRequestSchema,
   type ClaimOrganizationResponse,
   CreateMyOrganizationRequestSchema,
@@ -8,6 +9,7 @@ import {
   EmailVerifyRequestSchema,
   type MembersResponse,
   type MeResponse,
+  parseAddress,
   SESSION_TOKEN_PATTERN,
   type SessionResponse,
 } from "@antireverse/protocol";
@@ -32,9 +34,11 @@ import {
 import type { SignInDeps } from "../auth/sign-in.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
+import { addressPrefix } from "../prefix.ts";
 import { problem } from "../problem.ts";
 import { findOrganization } from "../stores/organizations.ts";
 import { validateJson } from "../validate.ts";
+import type { ClientAddress } from "./beacon.ts";
 import { createNewOrganization } from "./organizations.ts";
 
 // Slice 24a: sign-in by a one-time code mailed to the address, sessions, and what a signed-in user does before acting
@@ -44,16 +48,46 @@ import { createNewOrganization } from "./organizations.ts";
 type SessionEnv = AppEnv & { Variables: { session: SessionUser } };
 
 const HOUR_S = 3_600;
+const DAY_S = 24 * HOUR_S;
+
+/** 127.0.0.0/8 or ::1 (an IPv4-mapped address is its IPv4 address). */
+function isLoopback(address: string | undefined): boolean {
+  const parsed = parseAddress(address);
+  if (parsed === null) return false;
+  const words = parsed.words;
+  if (parsed.version === 4) return (words[0] as number) >> 8 === 127;
+  return words.slice(0, 7).every((word) => word === 0) && words[7] === 1;
+}
+
+/**
+ * The client network a sign-in code is asked from, as the prefix the code row keeps (never the full address). A peer
+ * on loopback is the Console (the API listens on localhost only, D-018), which forwards its visitor's address in
+ * `X-Airverse-Client-Address`; from any other peer, or when that value is not one address, the peer's own counts.
+ */
+function signInClient(c: Context, clientAddress: ClientAddress): string {
+  const peer = clientAddress(c);
+  let address = peer;
+  if (isLoopback(peer)) {
+    const forwarded = c.req.header(CLIENT_ADDRESS_HEADER)?.trim();
+    if (forwarded !== undefined && parseAddress(forwarded) !== null) address = forwarded;
+  }
+  return addressPrefix(address) ?? "unknown";
+}
 
 export function accountRoutes(deps: {
   db: Db;
   now?: (() => Date) | undefined;
   signIn?: SignInDeps | undefined;
+  /** The socket's peer address of a request. Default: none known (every request counts as the client "unknown"). */
+  clientAddress?: ClientAddress | undefined;
 }): Hono<AppEnv> {
   const { db } = deps;
   const now = deps.now ?? (() => new Date());
   const sink = deps.signIn?.sink;
   const codesPerDay = deps.signIn?.codesPerDay ?? AUTH_LIMITS.codesPerDayDefault;
+  const codesPerAddressPerDay = deps.signIn?.codesPerAddressPerDay ?? AUTH_LIMITS.codesPerAddressPerDayDefault;
+  const codesPerClientPerDay = deps.signIn?.codesPerClientPerDay ?? AUTH_LIMITS.codesPerClientPerDayDefault;
+  const clientAddress: ClientAddress = deps.clientAddress ?? (() => undefined);
   const routes = new Hono<AppEnv>();
 
   /** Requires a live session token in `Authorization: Bearer ars_…`; one 401 for every failure. */
@@ -71,14 +105,25 @@ export function accountRoutes(deps: {
     if (sink === undefined) return problem(c, "sign-in-unavailable");
     const { email } = c.req.valid("json");
     const code = generateEmailCode();
-    const outcome = await issueCode(db, { email, code, at: now(), codesPerDay });
+    const outcome = await issueCode(db, {
+      email,
+      code,
+      at: now(),
+      client: signInClient(c, clientAddress),
+      codesPerDay,
+      codesPerAddressPerDay,
+      codesPerClientPerDay,
+    });
+    // The caps are rolling: the address's in an hour and in a day, the client network's and the service's in a day.
+    // None of them says whether the address has an account.
+    if (outcome === "address-limit") {
+      c.header("Retry-After", String(HOUR_S));
+      return problem(c, "too-many-sign-in-codes");
+    }
     if (outcome !== "issued") {
-      // The caps are rolling: the address's in an hour, the service's in a day.
-      if (outcome === "address-limit") {
-        c.header("Retry-After", String(HOUR_S));
-        return problem(c, "too-many-sign-in-codes");
-      }
-      c.header("Retry-After", String(24 * HOUR_S));
+      c.header("Retry-After", String(DAY_S));
+      if (outcome === "address-daily-limit") return problem(c, "too-many-sign-in-codes-for-address-today");
+      if (outcome === "client-limit") return problem(c, "too-many-sign-in-codes-from-client-today");
       return problem(c, "too-many-sign-in-codes-today");
     }
     sink.send(email, code);

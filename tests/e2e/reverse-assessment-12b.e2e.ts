@@ -18,6 +18,7 @@ import {
 import { expect, test } from "@playwright/test";
 import { buildSync } from "esbuild";
 import { API_URL, ASSESS_HOLD_FILE, CONSOLE_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const webDir = join(root, "apps/range/web");
@@ -76,7 +77,7 @@ test("the Build page shows the RRS meter, the scope and the W3/W4 rows; without 
 
   try {
     // 1. Organization and App in the Console.
-    await page.goto("/");
+    await signIn(page);
     await page.getByLabel("Organization name").fill("Acme");
     await page.getByRole("button", { name: "Create organization" }).click();
     const adminKey = (await page.getByTestId("admin-key").textContent()) ?? "";

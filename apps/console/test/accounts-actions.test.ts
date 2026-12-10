@@ -20,6 +20,7 @@ vi.mock("@/lib/session.ts", () => ({
   writeChosenOrganization: vi.fn(),
   clearSession: vi.fn(),
 }));
+vi.mock("@/lib/visitor.ts", () => ({ visitorAddress: vi.fn() }));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((url: string) => {
     throw new Error(`REDIRECT ${url}`);
@@ -36,6 +37,7 @@ import {
 } from "@/app/actions.ts";
 import * as api from "@/lib/api.ts";
 import * as session from "@/lib/session.ts";
+import * as visitor from "@/lib/visitor.ts";
 
 const token = generateSessionToken();
 const userId = newId("usr");
@@ -61,8 +63,10 @@ beforeEach(() => {
 describe("signInAction — the address", () => {
   it("asks the API for a code for the address, trimmed and lower case, and moves to the code step", async () => {
     vi.mocked(api.startEmailSignIn).mockResolvedValueOnce();
+    vi.mocked(visitor.visitorAddress).mockResolvedValueOnce("203.0.113.5");
     const state = await signInAction(null, form({ email: "  Ana@Example.com " }));
-    expect(api.startEmailSignIn).toHaveBeenCalledWith("ana@example.com");
+    // The visitor's address goes with it: the API counts its network against the daily cap of one network.
+    expect(api.startEmailSignIn).toHaveBeenCalledWith("ana@example.com", "203.0.113.5");
     expect(state).toEqual({ step: "code", email: "ana@example.com" });
     expect(session.writeSession).not.toHaveBeenCalled();
   });

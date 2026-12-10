@@ -4,7 +4,7 @@
 # macOS sandbox-exec (D-173, D-175), a few tests expect a case-insensitive file system, and one listens on "::".
 # On Linux those tests fail, and an unwrapped engine child can signal its launcher.
 # Vitest is started with node, not through npm, for the same reason operators start the API with node (D-175).
-# The Playwright browser journeys (`npm run e2e`) are not run here.
+# The Playwright browser journeys (`npm run e2e`) run in their own job on Linux, with Chromium only.
 name: CI
 
 on:
@@ -56,3 +56,29 @@ jobs:
         run: touch "$HOME/.npmrc"
       - name: Vitest (every project, timing twins last)
         run: node node_modules/vitest/vitest.mjs run
+
+  e2e:
+    name: Browser journeys (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # Full history, as the test job: the journeys start the API from this checkout.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Playwright journeys
+        run: npm run e2e
+      - name: Keep the traces of failed journeys
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces
+          path: tests/e2e/test-results
+          retention-days: 7

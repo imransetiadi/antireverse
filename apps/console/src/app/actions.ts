@@ -130,6 +130,7 @@ import {
 import { ROUTES } from "@/lib/routes.ts";
 import { clearSession, readSession, readSessionToken, writeChosenOrganization, writeSession } from "@/lib/session.ts";
 import { type MessageKey, t } from "@/lib/t.ts";
+import { visitorAddress } from "@/lib/visitor.ts";
 
 // Server Actions of the Console. Each one is a public POST endpoint: it validates its input and checks
 // the session itself. A result that contains a key goes back to the page through the action state and is
@@ -317,7 +318,7 @@ export async function signInAction(_previous: SignInState, formData: FormData): 
       return { step: "email", email, message: t("signin.email.invalid") };
     }
     try {
-      await startEmailSignIn(email);
+      await startEmailSignIn(email, await visitorAddress());
     } catch (error) {
       if (error instanceof RateLimitedError) return { step: "email", email, message: t("signin.limited") };
       if (error instanceof ApiError && error.status === 503) {

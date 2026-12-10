@@ -6,15 +6,30 @@ import { devCodeSink, readSignInSettings, SIGN_IN_VARIABLES, signInCodeMail } fr
 
 describe("sign-in settings (slice 24a)", () => {
   it("names its variables", () => {
-    expect([...SIGN_IN_VARIABLES]).toEqual(["AR_AUTH_DEV_CODES", "AR_AUTH_CODES_PER_DAY"]);
+    expect([...SIGN_IN_VARIABLES]).toEqual([
+      "AR_AUTH_DEV_CODES",
+      "AR_AUTH_CODES_PER_DAY",
+      "AR_AUTH_CODES_PER_ADDRESS_PER_DAY",
+      "AR_AUTH_CODES_PER_CLIENT_PER_DAY",
+    ]);
   });
 
   it("is off and uncapped beyond the default when nothing is set", () => {
-    expect(readSignInSettings({})).toEqual({ devCodes: false, codesPerDay: undefined });
-    expect(readSignInSettings({ AR_AUTH_DEV_CODES: "", AR_AUTH_CODES_PER_DAY: "" })).toEqual({
+    const unset = {
       devCodes: false,
       codesPerDay: undefined,
-    });
+      codesPerAddressPerDay: undefined,
+      codesPerClientPerDay: undefined,
+    };
+    expect(readSignInSettings({})).toEqual(unset);
+    expect(
+      readSignInSettings({
+        AR_AUTH_DEV_CODES: "",
+        AR_AUTH_CODES_PER_DAY: "",
+        AR_AUTH_CODES_PER_ADDRESS_PER_DAY: "",
+        AR_AUTH_CODES_PER_CLIENT_PER_DAY: "",
+      }),
+    ).toEqual(unset);
   });
 
   it("turns development codes on with 1, and stops on anything else", () => {
@@ -31,6 +46,20 @@ describe("sign-in settings (slice 24a)", () => {
     expect(readSignInSettings({ AR_AUTH_CODES_PER_DAY: "250" }).codesPerDay).toBe(250);
     for (const bad of ["0", "-1", "1.5", "lots", "1e3"]) {
       expect(() => readSignInSettings({ AR_AUTH_CODES_PER_DAY: bad })).toThrow(/AR_AUTH_CODES_PER_DAY/);
+    }
+  });
+
+  it("reads the address's and the client network's daily caps as positive whole numbers", () => {
+    const settings = readSignInSettings({
+      AR_AUTH_CODES_PER_ADDRESS_PER_DAY: "12",
+      AR_AUTH_CODES_PER_CLIENT_PER_DAY: "40",
+    });
+    expect(settings.codesPerAddressPerDay).toBe(12);
+    expect(settings.codesPerClientPerDay).toBe(40);
+    for (const name of ["AR_AUTH_CODES_PER_ADDRESS_PER_DAY", "AR_AUTH_CODES_PER_CLIENT_PER_DAY"]) {
+      for (const bad of ["0", "-1", "1.5", "lots", "1e3"]) {
+        expect(() => readSignInSettings({ [name]: bad })).toThrow(new RegExp(name));
+      }
     }
   });
 

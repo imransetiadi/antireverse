@@ -9,12 +9,13 @@ import { verifyWebhookSignature } from "@antireverse/protocol/server";
 import { SDK_NAME, SDK_VERSION } from "@antireverse/shield-node";
 import { expect, type Page, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 /** PB-14: a Detection is recorded within 10 s of the Event that completes it. */
 const DETECTION_BUDGET_MS = 10_000;
 
 async function createOrganizationAndApp(page: Page): Promise<{ shieldKey: string }> {
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();

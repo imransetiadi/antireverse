@@ -36,6 +36,7 @@ import {
 } from "@antireverse/protocol";
 import { expect, type Page, test } from "@playwright/test";
 import { API_URL, FAKE_DNS_FILE, OPS_TOKEN } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 const HOST = "staging.campaign-e2e.io";
 const SLOW_HOST = "slow-staging.campaign-e2e.io";
@@ -99,7 +100,7 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   expect(FAKE_DNS_FILE).toBeTruthy();
 
   // 1. A new Organization; its admin key.
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill("Acme Campaigns");
   await page.getByRole("button", { name: "Create organization" }).click();
   const adminKey = (await page.getByTestId("admin-key").textContent()) ?? "";
@@ -188,7 +189,7 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   await expect(page.getByTestId("campaign-checks")).toHaveText("No check ran.");
   await expect(page.getByTestId("campaign-requests-empty")).toBeVisible();
   await expect(page.getByTestId("campaign-notice-text").first()).toHaveText(CAMPAIGN_STAND_IN_NOTICE);
-  await expect(page.getByTestId("campaign-staging")).toContainText("Declared a staging or test system by key_");
+  await expect(page.getByTestId("campaign-staging")).toContainText("Declared a staging or test system by usr_");
   const refusedCampaign = CampaignResponseSchema.parse(
     (await api(adminKey, `/v1/campaigns/${refusedId}`)).body,
   ).campaign;

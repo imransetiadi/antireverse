@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import { ExportLineSchema, ListAuditResponseSchema, ProblemSchema } from "@antireverse/protocol";
 import { expect, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 const IP_HASH = "iph_0123456789abcdef0123456789abcdef";
 // A name with every character a pattern could misread (review 18b): the typed confirmation must still accept it.
@@ -24,7 +25,7 @@ async function lines(path: string) {
 test("data controls: export, erase a subject with a reason, request and cancel the Organization's deletion", async ({
   page,
 }) => {
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill(NAME);
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();

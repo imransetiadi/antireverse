@@ -19,6 +19,7 @@ import { ListIncidentsResponseSchema } from "@antireverse/protocol";
 import { deriveBeaconToken } from "@antireverse/protocol/server";
 import { expect, type Request, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 /** The ticket's budget is 60 s; the recorder answers in about a second here. */
 const INCIDENT_BUDGET_MS = 15_000;
@@ -102,7 +103,7 @@ test("a protected bundle on its allowed origin sends nothing; a clone reports it
   test.setTimeout(120_000);
 
   // 1. Organization and App in the Console; capture the admin key and the App id.
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   const adminKey = (await page.getByTestId("admin-key").textContent()) ?? "";

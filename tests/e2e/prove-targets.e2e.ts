@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { CurrentRulesOfEngagementResponseSchema } from "@antireverse/protocol";
 import { expect, test } from "@playwright/test";
 import { API_URL, FAKE_DNS_FILE } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 const HOST = "www.acme-shop.io";
 
@@ -35,7 +36,7 @@ test("a host is added and verified, Rules of Engagement are signed, and a test i
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
 
   // 1. Create the Organization; capture the admin key.
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   const adminKey = (await page.getByTestId("admin-key").textContent()) ?? "";
