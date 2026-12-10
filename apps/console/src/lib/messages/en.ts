@@ -68,7 +68,7 @@ export const en = {
   "signin.code.submit": "Sign in",
   "signin.code.submitting": "Signing in…",
   "signin.code.again": "Use another address or get a new code",
-  "signin.limited": "Too many codes were asked for. Wait an hour, then try again.",
+  "signin.limited": "Too many codes were asked for. Wait a while, up to a day, then try again.",
   "signin.unavailable": "This Airverse server cannot send codes to sign in yet. Its operator needs to set up email.",
   "signin.invalid": "That key was not accepted.",
   "signin.expired": "Your session ended. Sign in again.",

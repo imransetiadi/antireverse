@@ -154,8 +154,9 @@ export async function authorizeMember(
   organizationHeader: string | undefined,
   options: RequireKeyOptions,
   at: Date,
+  touch = true,
 ): Promise<PrincipalOf<"admin"> | MemberRefusal> {
-  const session = await findSession(db, hashKey(token), at);
+  const session = await findSession(db, hashKey(token), at, touch);
   if (session === null) return "unauthorized";
   const organizationId = organizationHeader?.trim() ?? "";
   if (!ID_PATTERNS.org.test(organizationId)) return "organization-required";
@@ -189,7 +190,8 @@ export async function stillAuthorized(
   at: Date = new Date(),
 ): Promise<boolean> {
   if (SESSION_TOKEN_PATTERN.test(credential)) {
-    const outcome = await authorizeMember(db, credential, organizationId, {}, at);
+    // A re-check is not use: the session still ends twelve hours after the member's last request.
+    const outcome = await authorizeMember(db, credential, organizationId, {}, at, false);
     return typeof outcome !== "string";
   }
   return keyStillValid(db, hashKey(credential));

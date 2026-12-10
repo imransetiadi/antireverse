@@ -177,12 +177,12 @@ describe("identity tables (migration 0050)", () => {
           ])
           .then(({ rows }) => rows[0]?.expires_at),
       );
-    const lookUp = (token: string, now: Date) =>
+    const lookUp = (token: string, now: Date, touch = true) =>
       db.tx("none", (q) =>
         q
           .query<{ session_id: string; user_id: string; email: string }>(
-            "SELECT * FROM auth_session_lookup($1, $2, 43200)",
-            [hex(token), now],
+            "SELECT * FROM auth_session_lookup($1, $2, 43200, $3)",
+            [hex(token), now, touch],
           )
           .then(({ rows }) => rows[0]),
       );
@@ -200,6 +200,12 @@ describe("identity tables (migration 0050)", () => {
       for (let hour = 11; hour < 11 * 14; hour += 11) {
         expect(await lookUp("token-busy", at(hour * 3_600)), `hour ${hour}`).toBeDefined();
       }
+    });
+
+    it("finds a session without counting it as use when asked not to touch it", async () => {
+      await create("token-watch", at(0));
+      expect(await lookUp("token-watch", at(11 * 3_600), false)).toBeDefined();
+      expect(await lookUp("token-watch", at(12 * 3_600), false)).toBeUndefined();
     });
 
     it("ends every session seven days after it began, in use or not", async () => {

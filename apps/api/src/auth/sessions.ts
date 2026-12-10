@@ -86,12 +86,15 @@ export interface SessionUser {
   email: string;
 }
 
-/** The live session with this token hash (not revoked, not idle 12 hours, not past its 7 days), or null. */
-export async function findSession(db: Db, tokenHash: string, at: Date): Promise<SessionUser | null> {
+/**
+ * The live session with this token hash (not revoked, not idle 12 hours, not past its 7 days), or null. A request
+ * counts as use (`touch`, the default); a live stream's re-check does not, so an open tab cannot keep a session alive.
+ */
+export async function findSession(db: Db, tokenHash: string, at: Date, touch = true): Promise<SessionUser | null> {
   return db.tx("none", async (q) => {
     const { rows } = await q.query<{ session_id: string; user_id: string; email: string }>(
-      "SELECT * FROM auth_session_lookup($1, $2, $3)",
-      [tokenHash, at, AUTH_LIMITS.sessionIdleSeconds],
+      "SELECT * FROM auth_session_lookup($1, $2, $3, $4)",
+      [tokenHash, at, AUTH_LIMITS.sessionIdleSeconds, touch],
     );
     const row = rows[0];
     return row === undefined ? null : { sessionId: row.session_id, userId: row.user_id, email: row.email };

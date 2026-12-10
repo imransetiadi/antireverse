@@ -82,7 +82,7 @@ describe("signInAction — the address", () => {
     expect(await signInAction(null, form({ email: "ana@example.com" }))).toEqual({
       step: "email",
       email: "ana@example.com",
-      message: "Too many codes were asked for. Wait an hour, then try again.",
+      message: "Too many codes were asked for. Wait a while, up to a day, then try again.",
     });
     vi.mocked(api.startEmailSignIn).mockRejectedValueOnce(new api.ApiError("unavailable", 503));
     expect(await signInAction(null, form({ email: "ana@example.com" }))).toEqual({

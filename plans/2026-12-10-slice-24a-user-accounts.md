@@ -31,7 +31,7 @@ Ticket: [tickets/24a-user-accounts.md](../tickets/24a-user-accounts.md). Work on
 
 ### B — Protocol
 
-Id prefixes `usr`, `ses`; session token pattern `ars_…`; request and response schemas for the auth and `/v1/me` routes; audit actor `user`; new audit actions (`user.sign_in`, `organization.claim`; as built, no `member.add`: a member is added only by creating or claiming, both audited); problem types `sign-in-unavailable`, `rate-limited`, conflict reason `organization-claimed`.
+Id prefixes `usr`, `ses`; session token pattern `ars_…`; request and response schemas for the auth and `/v1/me` routes; audit actor `user`; new audit actions (`user.sign_in`, `organization.claim`; as built, no `member.add`: a member is added only by creating or claiming, both audited); problem types `sign-in-unavailable`, `too-many-requests` (as built, the existing type), conflict reason `organization-claimed`.
 
 ### C — API: sign-in and sessions
 
@@ -64,3 +64,17 @@ D-214 to D-221, in MEMORY.md. Jev (CLAUDE.md rule 1) is not reachable from this 
 - Tests written after their code, not seen failing first: the API's session tests for the live stream and the Shield routes, the Console's session-cookie tests (`apps/console/test/session.test.ts`), and the updates of existing tests to the new cookies and actors.
 - Not updated: the Playwright browser journeys (`tests/e2e/*.e2e.ts`), which create an Organization on `/` with no sign-in. They are not run in CI and no browser was available in this session; they need a sign-in step (with `AR_AUTH_DEV_CODES=1`) before they run again.
 - Jev was not reachable from this session (CLAUDE.md rule 1); the decisions went to the owner through the design document.
+
+## Independent review (2026-12-10)
+
+A separate reviewer reproduced each finding with a test. Fixed test-first:
+
+- **Medium:** a live stream's heartbeat re-check counted as use, so an open tab kept a session alive up to its 7 days. The re-check no longer touches the session (`auth_session_lookup(…, p_touch)`); the session ends 12 hours after the last request and the stream closes.
+- **Low:** the log redactor did not hide session tokens (`ars_`); it does now.
+- **Low:** the service's daily cap answered with the per-address detail; it has its own detail and `Retry-After` of a day. The ticket now states the built answers (400 `organization-required` without a well-formed header; type `too-many-requests`).
+
+Open, for the owner:
+
+- **Medium, design (D-215):** anyone can spend the service-wide daily cap of sign-in codes (for example 200 addresses × 5) and lock every person out of Console sign-in for a day; admin keys keep working. Options: a cap per client address at the API, a proof of work or challenge on `start` past a threshold, or accept it while the API stays on localhost.
+- **Low, defence in depth:** the definer functions `auth_session_create`, `auth_user` and `auth_user_memberships` take a user id with no proof, so SQL running as `ar_app` could mint a session or read memberships across tenants. SQL as `ar_app` could already set the tenant itself, so nothing new is exposed through the API; narrowing them (one function that consumes a code and creates the session; lookups by token hash) is a follow-up.
+- Not reproduced: a claim checks a pending deletion in one transaction and adds the membership in the next (a tiny window under the shared lock); a failure between consuming a code and creating the session spends the code.

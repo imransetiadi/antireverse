@@ -54,6 +54,13 @@ const PROBLEMS = {
     title: "Too many requests",
     detail: `At most ${AUTH_LIMITS.codesPerAddressPerHour} sign-in codes per address per hour. Try again after the time in Retry-After.`,
   },
+  "too-many-sign-in-codes-today": {
+    status: 429,
+    type: "too-many-requests",
+    title: "Too many requests",
+    detail:
+      "This service has sent as many sign-in codes as it sends in a day. Try again after the time in Retry-After.",
+  },
   "organization-required": {
     status: 400,
     title: "Organization required",

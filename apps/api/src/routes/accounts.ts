@@ -74,8 +74,12 @@ export function accountRoutes(deps: {
     const outcome = await issueCode(db, { email, code, at: now(), codesPerDay });
     if (outcome !== "issued") {
       // The caps are rolling: the address's in an hour, the service's in a day.
-      c.header("Retry-After", String(outcome === "address-limit" ? HOUR_S : 24 * HOUR_S));
-      return problem(c, "too-many-sign-in-codes");
+      if (outcome === "address-limit") {
+        c.header("Retry-After", String(HOUR_S));
+        return problem(c, "too-many-sign-in-codes");
+      }
+      c.header("Retry-After", String(24 * HOUR_S));
+      return problem(c, "too-many-sign-in-codes-today");
     }
     sink.send(email, code);
     return c.body(null, 202);

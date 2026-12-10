@@ -18,7 +18,7 @@ CREATE TABLE users (
 REVOKE ALL ON users FROM PUBLIC;
 
 -- One-time sign-in codes, by address, whether or not a user has that address yet (the first right code makes the user).
--- Only the code's hash is stored: SHA-256 over a domain tag, the address and the code, so a code matches its own
+-- Only the code's hash is stored: SHA-256 over the address and the code (`address/code`), so a code matches its own
 -- address only. A code is good for its TTL, for a few wrong guesses, and once; a new code for the address spends the
 -- one before. Rows older than a day are removed when the next code is issued: the caps count the last day at most.
 CREATE TABLE email_codes (
@@ -155,7 +155,7 @@ GRANT EXECUTE ON FUNCTION auth_session_create(text, text, text, timestamptz, int
 -- The live session with this token hash, its user and the user's address; nothing when there is none (unknown,
 -- revoked, past its absolute expiry, or unused for `p_idle_seconds`). A use marks the session used, at most once a
 -- minute, so that a busy session does not write on every request.
-CREATE FUNCTION auth_session_lookup(p_token_hash text, p_now timestamptz, p_idle_seconds integer)
+CREATE FUNCTION auth_session_lookup(p_token_hash text, p_now timestamptz, p_idle_seconds integer, p_touch boolean)
 RETURNS TABLE (session_id text, user_id text, email text)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public
 AS $$
@@ -168,14 +168,15 @@ BEGIN
   IF NOT FOUND THEN
     RETURN;
   END IF;
-  IF v_session.last_used_at < p_now - interval '1 minute' THEN
+  -- Only a request is use: a live stream's re-check passes p_touch false, so it cannot keep an idle session alive.
+  IF p_touch AND v_session.last_used_at < p_now - interval '1 minute' THEN
     UPDATE public.sessions SET last_used_at = p_now WHERE id = v_session.id;
   END IF;
   RETURN QUERY SELECT v_session.id, v_session.user_id, u.email FROM public.users u WHERE u.id = v_session.user_id;
 END
 $$;
-REVOKE ALL ON FUNCTION auth_session_lookup(text, timestamptz, integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION auth_session_lookup(text, timestamptz, integer) TO ar_app;
+REVOKE ALL ON FUNCTION auth_session_lookup(text, timestamptz, integer, boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION auth_session_lookup(text, timestamptz, integer, boolean) TO ar_app;
 
 -- Ends the session with this token hash; true when a live session was ended.
 CREATE FUNCTION auth_session_revoke(p_token_hash text, p_now timestamptz)

@@ -147,6 +147,27 @@ describe("user accounts (slice 24a)", () => {
       expect(sink.mailed.filter((mail) => mail.address === email)).toHaveLength(AUTH_LIMITS.codesPerAddressPerHour);
     });
 
+    it("says when the service's daily cap refused a code, apart from the address's hourly cap", async () => {
+      const capped = await makeTestApi({
+        now: () => new Date(clock),
+        signIn: { sink: recordingSink(), codesPerDay: 2 },
+      });
+      try {
+        for (const email of ["one@example.com", "two@example.com"]) {
+          expect((await capped.app.request("/v1/auth/email/start", json({ email }))).status).toBe(202);
+        }
+        const refused = await capped.app.request("/v1/auth/email/start", json({ email: "three@example.com" }));
+        const body = await expectProblem(refused, 429);
+        expect(refused.headers.get("retry-after")).toBe("86400");
+        expect(body.type).toMatch(/too-many-requests$/);
+        expect(body.detail).toBe(
+          "This service has sent as many sign-in codes as it sends in a day. Try again after the time in Retry-After.",
+        );
+      } finally {
+        await capped.close();
+      }
+    });
+
     it("ends a session after twelve idle hours", async () => {
       const { token } = await signIn("idle@example.com");
       expect((await api.app.request("/v1/me", { headers: bearer(token) })).status).toBe(200);
@@ -392,6 +413,48 @@ describe("user accounts (slice 24a)", () => {
         expect(closed).toBe("closed: The stream ended.");
         expect(streaming.bus.count(organization.id)).toBe(0);
       } finally {
+        await streaming.close();
+      }
+    });
+
+    it("does not keep the session alive: its heartbeats are not use, so it ends twelve idle hours after the last request", async () => {
+      const streaming = await makeTestApi({ now: () => new Date(clock), heartbeatMs: 20, signIn: { sink } });
+      try {
+        const email = "idle-stream@example.com";
+        await streaming.app.request("/v1/auth/email/start", json({ email }));
+        const verified = await streaming.app.request(
+          "/v1/auth/email/verify",
+          json({ email, code: sink.codeFor(email) }),
+        );
+        const { token } = SessionResponseSchema.parse(await verified.json()).session;
+        const created = await streaming.app.request("/v1/me/organizations", json({ name: "Idle Co" }, bearer(token)));
+        const { organization, admin_key } = CreateOrganizationResponseSchema.parse(await created.json());
+        const { app } = await createAppFor(streaming, admin_key.key, { name: "Live" });
+        const res = await streaming.app.request(`/v1/apps/${app.id}/events/stream`, {
+          headers: member(token, organization.id),
+        });
+        expect(res.status).toBe(200);
+        const sse = sseReader(res.body as ReadableStream<Uint8Array>);
+        expect(await within(sse.next(), 2_000, "connected")).toBe(": connected");
+
+        // Eleven hours with only heartbeats, twice: 22 hours since the last request.
+        let closed = "still open";
+        for (const _ of [1, 2]) {
+          clock += 11 * 3_600_000;
+          for (let i = 0; i < 3 && closed === "still open"; i++) {
+            const frame = await within(sse.next(), 2_000, "a frame").catch(
+              (error: Error) => `closed: ${error.message}`,
+            );
+            if (frame.startsWith("closed")) closed = frame;
+          }
+        }
+        expect(closed).toBe("closed: The stream ended.");
+        await expectProblem(
+          await streaming.app.request("/v1/organization", { headers: member(token, organization.id) }),
+          401,
+        );
+      } finally {
+        clock = T0;
         await streaming.close();
       }
     });
