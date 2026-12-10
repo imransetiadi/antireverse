@@ -13,7 +13,7 @@ Ticket: [tickets/24a1-sign-in-limits-and-journeys.md](../tickets/24a1-sign-in-li
 
 ## Steps (test first)
 
-1. **Database** — `accounts-db.test.ts`: the address's daily cap, the client network's cap across addresses, refused requests not recorded (seen failing on the old signature). Migration 0051: `email_codes.client`, its index, the nine-argument `auth_code_issue` (order: address hour, address day, client day, service day). The six-argument function stays.
+1. **Database** — `accounts-db.test.ts`: the address's daily cap, the client network's cap across addresses, refused requests not recorded (seen failing on the old signature). Migration 0051: `email_codes.client`, its index, the nine-argument `auth_code_issue` (order: address day, address hour, client day, service day; the address day first so that a refusal names the longer wait, found in review). The six-argument function stays.
 2. **Settings** — `sign-in-settings.test.ts`: two new variables, same rule as `AR_AUTH_CODES_PER_DAY` (seen failing). `readCap` shared by the three caps; `SignInDeps` and `startApi` carry them.
 3. **Route** — `accounts.test.ts`: the address's daily refusal and its detail; the network's refusal and its detail; the forwarded address taken from a loopback peer only; a malformed forwarded value falls back to the peer (seen failing). `signInClient` in `routes/accounts.ts`; two new problem types.
 4. **Console** — `visitor.test.ts`, `accounts-api.test.ts`, `accounts-actions.test.ts` (seen failing): `visitorAddressFrom` (last `X-Forwarded-For` entry, one address or nothing), `startEmailSignIn(email, visitorAddress)` sends `X-Airverse-Client-Address`.

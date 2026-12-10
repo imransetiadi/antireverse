@@ -10,8 +10,9 @@ CREATE INDEX email_codes_by_client ON email_codes (client, created_at);
 -- then contract later: OPERATION §5); its codes record no client and count toward no client network's cap.
 
 -- Issues a code for an address asked from a client network: 'issued', or which cap refused it, checked in this order:
--- 'address-limit' (`p_per_address` codes to this address in the last hour), 'address-daily-limit'
--- (`p_per_address_per_day` to this address in the last day), 'client-limit' (`p_per_client_per_day` asked from this
+-- 'address-daily-limit' (`p_per_address_per_day` to this address in the last day), 'address-limit' (`p_per_address`
+-- codes to this address in the last hour; after the daily one, so that a refusal names the longer wait when both
+-- are full), 'client-limit' (`p_per_client_per_day` asked from this
 -- network in the last day, whatever the address) and 'daily-limit' (`p_per_day` in the last day across every
 -- address). A refused request records nothing. Issuing spends the address's earlier unused codes and removes rows
 -- older than a day.
@@ -24,12 +25,12 @@ AS $$
 BEGIN
   DELETE FROM public.email_codes WHERE created_at < p_now - interval '1 day';
   IF (SELECT count(*) FROM public.email_codes
-      WHERE email = p_email AND created_at > p_now - interval '1 hour') >= p_per_address THEN
-    RETURN 'address-limit';
-  END IF;
-  IF (SELECT count(*) FROM public.email_codes
       WHERE email = p_email AND created_at > p_now - interval '1 day') >= p_per_address_per_day THEN
     RETURN 'address-daily-limit';
+  END IF;
+  IF (SELECT count(*) FROM public.email_codes
+      WHERE email = p_email AND created_at > p_now - interval '1 hour') >= p_per_address THEN
+    RETURN 'address-limit';
   END IF;
   IF (SELECT count(*) FROM public.email_codes
       WHERE client = p_client AND created_at > p_now - interval '1 day') >= p_per_client_per_day THEN

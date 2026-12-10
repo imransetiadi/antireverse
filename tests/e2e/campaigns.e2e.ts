@@ -189,7 +189,7 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   await expect(page.getByTestId("campaign-checks")).toHaveText("No check ran.");
   await expect(page.getByTestId("campaign-requests-empty")).toBeVisible();
   await expect(page.getByTestId("campaign-notice-text").first()).toHaveText(CAMPAIGN_STAND_IN_NOTICE);
-  await expect(page.getByTestId("campaign-staging")).toContainText("Declared a staging or test system by key_");
+  await expect(page.getByTestId("campaign-staging")).toContainText("Declared a staging or test system by usr_");
   const refusedCampaign = CampaignResponseSchema.parse(
     (await api(adminKey, `/v1/campaigns/${refusedId}`)).body,
   ).campaign;

@@ -143,6 +143,17 @@ describe("identity tables (migration 0050)", () => {
       });
     });
 
+    it("names the address's daily cap when both of its caps are full, so the wait it gives is the longer one", async () => {
+      const email = "both-full@example.com";
+      const caps = { perAddressPerDay: 10 };
+      await db.tx("none", async (q) => {
+        // Five codes, an hour later five more: the day is full, and so is the last hour.
+        for (let i = 0; i < 5; i++) expect(await issue(q, email, `31000${i}`, at(i), caps)).toBe("issued");
+        for (let i = 0; i < 5; i++) expect(await issue(q, email, `31100${i}`, at(3_600 + i), caps)).toBe("issued");
+        expect(await issue(q, email, "312000", at(3_610), caps)).toBe("address-daily-limit");
+      });
+    });
+
     it("refuses a client network past its daily cap across addresses, and no other network", async () => {
       const fresh = await openDb();
       try {

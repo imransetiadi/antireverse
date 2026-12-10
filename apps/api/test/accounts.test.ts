@@ -439,6 +439,24 @@ describe("user accounts (slice 24a)", () => {
       expect(res.status).toBe(200);
     });
 
+    it("publishes a Policy as a user, and rolls it back", async () => {
+      const { app } = await createAppFor(api, await adminKeyOf(orgId), { name: "Ruled" });
+      const path = `/v1/apps/${app.id}/policies/development`;
+      const rule = {
+        name: "Login protection",
+        path: "/login",
+        methods: ["POST"],
+        limit: { requests: 10, window_s: 300, key: "ip", count: "failures" },
+      };
+      const published = await api.app.request(path, put({ rules: [rule] }, withReason(member(owner.token, orgId))));
+      expect(published.status).toBe(201);
+      const rolledBack = await api.app.request(
+        `${path}/rollback`,
+        json({ version: 1 }, withReason(member(owner.token, orgId))),
+      );
+      expect(rolledBack.status).toBe(201);
+    });
+
     it("lists the Organization's members", async () => {
       const res = await api.app.request("/v1/members", { headers: member(owner.token, orgId) });
       expect(res.status).toBe(200);

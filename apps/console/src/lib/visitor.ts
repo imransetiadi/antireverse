@@ -9,11 +9,15 @@ import { headers } from "next/headers";
 // request carried no such header. A Console reached directly, without a proxy that writes the header, takes what the
 // visitor sent: see OPERATION.md.
 
-/** The last entry of an X-Forwarded-For value, when it is one IPv4 or IPv6 address; undefined otherwise. */
+/**
+ * The last entry of an X-Forwarded-For value, when it is one IPv4 or IPv6 address; undefined otherwise. A port
+ * (`203.0.113.5:4711`, `[2001:db8::1]:443`) and the brackets of an IPv6 address, which some proxies write, are dropped.
+ */
 export function visitorAddressFrom(forwardedFor: string | null): string | undefined {
   if (forwardedFor === null) return undefined;
   const last = forwardedFor.split(",").at(-1)?.trim() ?? "";
-  return parseAddress(last) === null ? undefined : last;
+  const address = /^\[([^\]]+)\](?::[0-9]{1,5})?$/.exec(last)?.[1] ?? /^([0-9.]+):[0-9]{1,5}$/.exec(last)?.[1] ?? last;
+  return parseAddress(address) === null ? undefined : address;
 }
 
 /** The visitor's address of the request being handled, or undefined when it is not known. */

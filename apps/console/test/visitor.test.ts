@@ -12,10 +12,18 @@ describe("visitorAddressFrom", () => {
     expect(visitorAddressFrom(" 2001:db8::1 ")).toBe("2001:db8::1");
   });
 
+  it("drops a port and the brackets of an IPv6 address, which some proxies write", () => {
+    expect(visitorAddressFrom("203.0.113.5:4711")).toBe("203.0.113.5");
+    expect(visitorAddressFrom("198.51.100.1, [2001:db8::1]")).toBe("2001:db8::1");
+    expect(visitorAddressFrom("[2001:db8::1]:443")).toBe("2001:db8::1");
+  });
+
   it("is undefined without a header, or when the last entry is not one address", () => {
     expect(visitorAddressFrom(null)).toBeUndefined();
     expect(visitorAddressFrom("")).toBeUndefined();
     expect(visitorAddressFrom("198.51.100.7, unknown")).toBeUndefined();
     expect(visitorAddressFrom("198.51.100.0/24")).toBeUndefined();
+    expect(visitorAddressFrom("[2001:db8::1")).toBeUndefined();
+    expect(visitorAddressFrom("203.0.113.5:http")).toBeUndefined();
   });
 });

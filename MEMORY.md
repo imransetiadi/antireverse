@@ -502,6 +502,7 @@ Which practice to apply when. The practices come from the references in PRD §19
 
 - Done: per-address and per-network daily caps on sign-in codes (migration 0051, D-222); the Console forwards the visitor's address; every Playwright journey signs in by mailed code (D-223); CI job `e2e`. See `tickets/24a1-sign-in-limits-and-journeys.md`.
 - Not done: the journeys were not run in the cloud session (Chromium downloads are blocked there); CI is their first run. Jev not reachable.
+- Found by the first CI run of the journeys: a signed-in user's Policy publish or rollback failed with 500 since slice 24a (the store read the publisher from `api_keys`, where a user has no row). Fixed: a user's id is stored in `policy_versions.published_by`. Independent review: the address's daily cap is now checked before its hourly one (Retry-After names the longer wait); the Console drops a port and IPv6 brackets from `X-Forwarded-For`; OPERATION §12 says the Console must reach the API over loopback.
 
 ## 11. Pending
 
