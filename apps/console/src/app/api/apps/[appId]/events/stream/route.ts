@@ -1,10 +1,10 @@
 import { ID_PATTERNS } from "@antireverse/protocol";
 import type { NextRequest } from "next/server";
 import { openEventStream } from "@/lib/api.ts";
-import { SESSION_COOKIE } from "@/lib/session.ts";
+import { credentialIn } from "@/lib/session.ts";
 
 // The stream proxy: the browser's EventSource talks to the Console, and the Console — which holds the
-// admin key in an httpOnly cookie — talks to the API. No segment config is exported from this file.
+// session in httpOnly cookies — talks to the API. No segment config is exported from this file.
 
 function problem(status: number, title: string): Response {
   return new Response(JSON.stringify({ type: "about:blank", title, status }), {
@@ -29,7 +29,7 @@ export async function GET(
   const { appId } = await context.params;
   if (!ID_PATTERNS.app.test(appId)) return problem(404, "Not Found");
 
-  const key = request.cookies.get(SESSION_COOKIE)?.value;
+  const key = credentialIn(request.cookies);
   if (!key) return problem(401, "Unauthorized");
 
   let upstream: Response;

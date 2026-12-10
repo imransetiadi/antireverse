@@ -1,7 +1,7 @@
 // @vitest-environment node
 // Slice 16: the API client of the set-up endpoint, the proxy the Set up page polls, and the pure set-up state.
 import type { AppSetup } from "@antireverse/protocol";
-import { generateKey, newId } from "@antireverse/protocol/server";
+import { generateSessionToken, newId } from "@antireverse/protocol/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as route from "@/app/api/apps/[appId]/setup/route.ts";
@@ -10,7 +10,11 @@ import { currentStep, doneCount, mergeSetup } from "@/features/setup/setup-state
 import { ApiError, getAppSetup, NotFoundError } from "@/lib/api.ts";
 import { ROUTES } from "@/lib/routes.ts";
 
-const key = generateKey("admin").key;
+const token = generateSessionToken();
+const organizationId = newId("org");
+/** Slice 24a: the member credential the API client gets, and the two cookies that hold it. */
+const key = `${token}:${organizationId}`;
+const SESSION = `ar_session=${token}; ar_org=${organizationId}`;
 const appId = newId("app");
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -39,7 +43,7 @@ describe("getAppSetup", () => {
     expect(await getAppSetup(key, appId, "staging")).toEqual({ setup: SETUP });
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(String(url)).toBe(`http://api.test:9999/v1/apps/${appId}/setup?environment=staging`);
-    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${key}`);
+    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${token}`);
 
     await getAppSetup(key, appId);
     expect(String(fetchMock.mock.calls[1]?.[0])).toBe(`http://api.test:9999/v1/apps/${appId}/setup`);
@@ -65,32 +69,32 @@ describe("GET /api/apps/[appId]/setup", () => {
   });
 
   it("answers 404 for a value that is not an App identifier and 401 without a session, without calling the API", async () => {
-    expect((await get("..%2Fv1%2Forganization", "", `ar_admin=${key}`)).status).toBe(404);
+    expect((await get("..%2Fv1%2Forganization", "", SESSION)).status).toBe(404);
     expect((await get(appId)).status).toBe(401);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("answers 400 for an Environment that does not exist, without calling the API", async () => {
-    expect((await get(appId, "?environment=moon", `ar_admin=${key}`)).status).toBe(400);
+    expect((await get(appId, "?environment=moon", SESSION)).status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("returns the API's answer with the session's key and never caches it", async () => {
     fetchMock.mockResolvedValue(json(200, { setup: SETUP }));
-    const response = await get(appId, "?environment=staging", `ar_admin=${key}`);
+    const response = await get(appId, "?environment=staging", SESSION);
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toEqual({ setup: SETUP });
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(String(url)).toBe(`http://api.test:9999/v1/apps/${appId}/setup?environment=staging`);
-    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${key}`);
+    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${token}`);
   });
 
   it("passes the API's 401 through and answers 502 when the API cannot be reached", async () => {
     fetchMock.mockResolvedValueOnce(json(401, { type: "about:blank", title: "Unauthorized", status: 401 }));
-    expect((await get(appId, "", `ar_admin=${key}`)).status).toBe(401);
+    expect((await get(appId, "", SESSION)).status).toBe(401);
     fetchMock.mockRejectedValueOnce(new TypeError(`connect ECONNREFUSED with ${key}`));
-    const failed = await get(appId, "", `ar_admin=${key}`);
+    const failed = await get(appId, "", SESSION);
     expect(failed.status).toBe(502);
     expect(await failed.text()).not.toContain(key);
   });

@@ -1,14 +1,18 @@
 // @vitest-environment node
 // Slice 15a: the report of a Campaign goes through the Console, which checks the session and hands the API's report on
-// as a JSON download. The admin key never reaches the browser, and a refusal is never offered as a file.
+// as a JSON download. The session never reaches the browser, and a refusal is never offered as a file.
 import { CAMPAIGN_STAND_IN_NOTICE, CampaignReportSchema } from "@antireverse/protocol";
-import { generateKey } from "@antireverse/protocol/server";
+import { generateSessionToken, newId } from "@antireverse/protocol/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as route from "@/app/api/campaigns/[campaignId]/report/route.ts";
 import { campaignId, completed, highFinding, reportOf } from "./helpers/campaigns.ts";
 
-const key = generateKey("admin").key;
+const token = generateSessionToken();
+const organizationId = newId("org");
+/** Slice 24a: the member credential the API client gets, and the two cookies that hold it. */
+const key = `${token}:${organizationId}`;
+const SESSION = `ar_session=${token}; ar_org=${organizationId}`;
 const fetchMock = vi.fn<typeof fetch>();
 const get = (cookie?: string, headers: Record<string, string> = {}, id: string = campaignId) =>
   route.GET(
@@ -43,7 +47,7 @@ describe("GET /api/campaigns/:campaignId/report", () => {
       { "sec-fetch-site": "cross-site" },
       { origin: "https://evil.example" },
     ]) {
-      expect((await get(`ar_admin=${key}`, headers)).status).toBe(403);
+      expect((await get(SESSION, headers)).status).toBe(403);
     }
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -52,7 +56,7 @@ describe("GET /api/campaigns/:campaignId/report", () => {
     let response = await get();
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toBe("/");
-    response = await get(`ar_admin=${key}`, {}, "cmp_nope");
+    response = await get(SESSION, {}, "cmp_nope");
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toBe("/prove/campaigns");
     expect(fetchMock).not.toHaveBeenCalled();
@@ -63,7 +67,7 @@ describe("GET /api/campaigns/:campaignId/report", () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ report }), { status: 200, headers: { "content-type": "application/json" } }),
     );
-    const response = await get(`ar_admin=${key}`, { "sec-fetch-site": "same-origin" });
+    const response = await get(SESSION, { "sec-fetch-site": "same-origin" });
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
     expect(response.headers.get("content-disposition")).toBe(
@@ -76,7 +80,7 @@ describe("GET /api/campaigns/:campaignId/report", () => {
     expect((body.report as { notice: string }).notice).toBe(CAMPAIGN_STAND_IN_NOTICE);
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(String(url)).toBe(`http://api.test:9999/v1/campaigns/${campaignId}/report`);
-    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${key}`);
+    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${token}`);
   });
 
   it("never offers a refusal as a file: sign-in, Data controls, the list, or the Campaign with a notice", async () => {
@@ -93,13 +97,13 @@ describe("GET /api/campaigns/:campaignId/report", () => {
     ];
     for (const [upstream, location] of cases) {
       fetchMock.mockResolvedValueOnce(upstream);
-      const response = await get(`ar_admin=${key}`);
+      const response = await get(SESSION);
       expect(response.status).toBe(303);
       expect(response.headers.get("location")).toBe(location);
       expect(response.headers.get("content-disposition")).toBeNull();
     }
     fetchMock.mockRejectedValueOnce(new Error(`connect ECONNREFUSED with ${key}`));
-    const response = await get(`ar_admin=${key}`);
+    const response = await get(SESSION);
     expect(response.headers.get("location")).toBe(`/prove/campaigns/${campaignId}?notice=report-failed`);
     expect(await response.text()).not.toContain(key);
   });

@@ -81,7 +81,7 @@ export function patchRoutes(deps: { db: Db; patches: PatchCatalog; now?: (() => 
     limitBody(),
     validateJson(SetPatchModeRequestSchema),
     async (c) => {
-      const { organizationId, keyId } = c.var.principal;
+      const { organizationId, actorId } = c.var.principal;
       const appId = c.req.param("appId");
       const patchId = c.req.param("patchId");
       const { environment, mode, confirm } = c.req.valid("json");
@@ -99,7 +99,7 @@ export function patchRoutes(deps: { db: Db; patches: PatchCatalog; now?: (() => 
       const item = await db.tx({ organizationId }, async (q) => {
         // Another Organization's App is invisible to this transaction: "not found" like any other.
         if ((await findApp(q, appId)) === null) return null;
-        await setPatchMode(q, { organizationId, appId, environment, patchId, mode, by: keyId, at });
+        await setPatchMode(q, { organizationId, appId, environment, patchId, mode, by: actorId, at });
         await audit(q, actor, {
           action: mode === "enforce" ? "patch.promote" : "patch.demote",
           appId,

@@ -86,7 +86,7 @@ export function findingRoutes(deps: { db: Db; now?: (() => Date) | undefined }):
     limitBody(),
     validateJson(IgnoreFindingRequestSchema),
     async (c) => {
-      const { organizationId, keyId } = c.var.principal;
+      const { organizationId, actorId } = c.var.principal;
       const id = c.req.param("findingId");
       const { reason, until } = c.req.valid("json");
       const actor = auditActor(c);
@@ -106,7 +106,7 @@ export function findingRoutes(deps: { db: Db; now?: (() => Date) | undefined }):
         const finding = await findFinding(q, id, true);
         if (finding === null) return null;
         if (finding.status === "fixed" || finding.status === "withdrawn") return "closed" as const;
-        await ignoreFinding(q, id, { reason, until: new Date(expiry), by: keyId }, at);
+        await ignoreFinding(q, id, { reason, until: new Date(expiry), by: actorId }, at);
         await audit(q, actor, {
           action: "finding.ignore",
           appId: finding.app_id,

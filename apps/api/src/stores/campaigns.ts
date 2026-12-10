@@ -268,12 +268,12 @@ export async function endCampaign(
 export async function requestStop(
   q: Queryable,
   id: string,
-  input: { keyId: string; reason: string; at: Date },
+  input: { actorId: string; reason: string; at: Date },
 ): Promise<boolean> {
   const { rows } = await q.query(
     `UPDATE campaigns SET stop_requested_at = $2::timestamptz, stop_requested_by = $3, stop_reason = $4
      WHERE id = $1 AND status IN ('queued', 'running') AND stop_requested_at IS NULL RETURNING id`,
-    [id, input.at.toISOString(), input.keyId, input.reason],
+    [id, input.at.toISOString(), input.actorId, input.reason],
   );
   return rows.length === 1;
 }

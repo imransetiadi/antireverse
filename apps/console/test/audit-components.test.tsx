@@ -204,6 +204,29 @@ describe("AuditLog", () => {
     expect(details.textContent).not.toContain("undefined");
   });
 
+  it("names a member by their user id, with Member before it for a screen reader (slice 24a)", () => {
+    const { reason: _r, app_id: _a, ...base } = EXAMPLE_AUDIT_ENTRY;
+    const signIn = {
+      ...base,
+      id: "aud_dddddddddddddddddddddddd",
+      seq: 5,
+      actor: { kind: "user", user_id: "usr_0123456789abcdef01234567" },
+      action: "user.sign_in",
+      target: { kind: "organization", id: base.target.id },
+      summary: "The user usr_0123456789abcdef01234567 signed in.",
+    } as AuditEntry;
+    const claim = { ...signIn, id: "aud_eeeeeeeeeeeeeeeeeeeeeeee", seq: 6, action: "organization.claim" } as AuditEntry;
+    render(<AuditLog entries={[claim, signIn]} nextCursor={null} query={{}} apps={apps} filtered={false} />);
+    const rows = screen.getAllByTestId("audit-row");
+    const cell = within(rows[1] as HTMLElement).getByTestId("audit-actor");
+    expect(cell.textContent).toBe("usr_0123456789abcdef01234567");
+    expect(cell.getAttribute("data-actor-kind")).toBe("user");
+    expect(cell.className).toMatch(MONO);
+    expect((cell.parentElement as HTMLElement).textContent).toBe("Member usr_0123456789abcdef01234567");
+    expect(within(rows[1] as HTMLElement).getByTestId("audit-action").textContent).toBe("Member signed in");
+    expect(within(rows[0] as HTMLElement).getByTestId("audit-action").textContent).toBe("Organization claimed");
+  });
+
   it("names an App that is no longer listed by its id", () => {
     render(<AuditLog entries={[EXAMPLE_AUDIT_ENTRY]} nextCursor={null} query={{}} apps={[]} filtered={false} />);
     expect(screen.getByTestId("audit-app").textContent).toBe(appId);

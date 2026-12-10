@@ -26,6 +26,8 @@ import {
   CampaignReportResponseSchema,
   type CampaignResponse,
   CampaignResponseSchema,
+  type ClaimOrganizationResponse,
+  ClaimOrganizationResponseSchema,
   type ConfirmAlertRecipientResponse,
   ConfirmAlertRecipientResponseSchema,
   type ConflictReason,
@@ -98,6 +100,11 @@ import {
   ListRulesOfEngagementResponseSchema,
   type ListTargetsResponse,
   ListTargetsResponseSchema,
+  type MembersResponse,
+  MembersResponseSchema,
+  type MeResponse,
+  MeResponseSchema,
+  ORGANIZATION_HEADER,
   type OrganizationResponse,
   OrganizationResponseSchema,
   type PolicyResponse,
@@ -116,6 +123,8 @@ import {
   type RollbackPolicyRequest,
   type RulesOfEngagementResponse,
   RulesOfEngagementResponseSchema,
+  type SessionResponse,
+  SessionResponseSchema,
   type SetPatchModeRequest,
   type SigningKeyResponse,
   SigningKeyResponseSchema,
@@ -141,6 +150,7 @@ import {
   VerifyTargetResponseSchema,
 } from "@antireverse/protocol";
 import { z } from "zod";
+import { parseMemberCredential } from "./credential.ts";
 
 // The Console's only way to the Airverse API. Server-only: the admin key never reaches the browser.
 // Every response is validated against the protocol schemas. Error messages are built from the method, the
@@ -311,7 +321,13 @@ interface CallOptions {
 
 async function send(path: string, options: CallOptions & { accept: string; signal?: AbortSignal }): Promise<Response> {
   const headers: Record<string, string> = { accept: options.accept };
-  if (options.key !== undefined) headers.authorization = `Bearer ${options.key}`;
+  if (options.key !== undefined) {
+    // Slice 24a: a member credential is the session token and the Organization it acts in; anything else is sent as
+    // it is (an admin key, or a bare token on the routes of a person).
+    const member = parseMemberCredential(options.key);
+    headers.authorization = `Bearer ${member === null ? options.key : member.token}`;
+    if (member !== null) headers[ORGANIZATION_HEADER.toLowerCase()] = member.organizationId;
+  }
   if (options.body !== undefined) headers["content-type"] = "application/json";
   if (options.reason !== undefined) headers[AUDIT_REASON_HEADER] = encodeAuditReason(options.reason);
   const init: RequestInit = { method: options.method ?? "GET", headers, cache: "no-store" };
@@ -385,6 +401,47 @@ async function callNoContent(path: string, options: CallOptions): Promise<void> 
 /** `POST /v1/organizations` — needs no key; the response carries the first admin key, once. */
 export function createOrganization(input: CreateOrganizationRequestInput): Promise<CreateOrganizationResponse> {
   return call("/v1/organizations", CreateOrganizationResponseSchema, { method: "POST", body: input });
+}
+
+// --- Slice 24a: user accounts ------------------------------------------------------------------------------------
+
+/** `POST /v1/auth/email/start` — mails a sign-in code. 202 for every well-formed address; 429 and 503 refuse. */
+export function startEmailSignIn(email: string): Promise<void> {
+  return callNoContent("/v1/auth/email/start", { method: "POST", body: { email } });
+}
+
+/** `POST /v1/auth/email/verify` — the code for a session; the token comes back once. A refused code: 401. */
+export function verifyEmailSignIn(email: string, code: string): Promise<SessionResponse> {
+  return call("/v1/auth/email/verify", SessionResponseSchema, { method: "POST", body: { email, code } });
+}
+
+/** `POST /v1/auth/sign-out` — revokes the session. */
+export function signOutSession(token: string): Promise<void> {
+  return callNoContent("/v1/auth/sign-out", { method: "POST", key: token });
+}
+
+/** `GET /v1/me` — the signed-in user and the Organizations they are a member of. */
+export function getMe(token: string): Promise<MeResponse> {
+  return call("/v1/me", MeResponseSchema, { key: token });
+}
+
+/** `POST /v1/me/organizations` — a new Organization with the caller as its Owner; its first admin key, once. */
+export function createMyOrganization(token: string, input: { name: string }): Promise<CreateOrganizationResponse> {
+  return call("/v1/me/organizations", CreateOrganizationResponseSchema, { method: "POST", key: token, body: input });
+}
+
+/** `POST /v1/me/organizations/claim` — the caller becomes Owner of an Organization made before user accounts. */
+export function claimOrganization(token: string, adminKey: string): Promise<ClaimOrganizationResponse> {
+  return call("/v1/me/organizations/claim", ClaimOrganizationResponseSchema, {
+    method: "POST",
+    key: token,
+    body: { admin_key: adminKey },
+  });
+}
+
+/** `GET /v1/members` — the members of the Organization, oldest first. */
+export function listMembers(key: string): Promise<MembersResponse> {
+  return call("/v1/members", MembersResponseSchema, { key });
 }
 
 /** `GET /v1/organization` — the Organization the admin key belongs to. */

@@ -157,13 +157,18 @@ export async function findContainment(q: Queryable, id: string, at: Date, lock =
   return rows[0] === undefined ? null : toContainment(rows[0], at);
 }
 
-/** Lifts a block that is active at `at`, recording the admin key and the time; null when it is not active. */
-export async function liftContainment(q: Queryable, id: string, keyId: string, at: Date): Promise<Containment | null> {
+/** Lifts a block that is active at `at`, recording who lifted it (a key id or a user id) and the time; null when it is not active. */
+export async function liftContainment(
+  q: Queryable,
+  id: string,
+  liftedBy: string,
+  at: Date,
+): Promise<Containment | null> {
   const { rows } = await q.query<ContainmentRow>(
     `UPDATE containments SET lifted_at = $2::timestamptz, lifted_by = $3
      WHERE id = $1 AND ${statusSql("active", "$2")}
      RETURNING ${COLUMNS}`,
-    [id, at.toISOString(), keyId],
+    [id, at.toISOString(), liftedBy],
   );
   return rows[0] === undefined ? null : toContainment(rows[0], at);
 }

@@ -42,7 +42,7 @@ export function allowlistRoutes(deps: { db: Db; now?: () => Date }): Hono<AppEnv
   // The CIDR must be canonical (400 otherwise, nothing is rewritten); the same CIDR twice, or one past the
   // limit, is a 409.
   routes.post("/v1/allowlist", admin, limitBody(), validateJson(CreateAllowlistEntryRequestSchema), async (c) => {
-    const { organizationId, keyId } = c.var.principal;
+    const { organizationId, actorId } = c.var.principal;
     const { cidr, note } = c.req.valid("json");
     const actor = auditActor(c);
     // A failed statement aborts the transaction, so a concurrent duplicate is caught outside it.
@@ -60,7 +60,7 @@ export function allowlistRoutes(deps: { db: Db; now?: () => Date }): Hono<AppEnv
           cidr,
           note,
           createdAt: at,
-          createdBy: keyId,
+          createdBy: actorId,
         });
         await audit(q, actor, {
           action: "allowlist_entry.create",

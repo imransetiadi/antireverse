@@ -1,12 +1,16 @@
 // @vitest-environment node
 // The list proxy the live feed reads when its stream opens (review finding F5).
 import { EXAMPLE_STORED_EVENT } from "@antireverse/protocol";
-import { generateKey, newId } from "@antireverse/protocol/server";
+import { generateSessionToken, newId } from "@antireverse/protocol/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as route from "@/app/api/apps/[appId]/events/route.ts";
 
-const key = generateKey("admin").key;
+const token = generateSessionToken();
+const organizationId = newId("org");
+/** Slice 24a: the member credential the API client gets, and the two cookies that hold it. */
+const key = `${token}:${organizationId}`;
+const SESSION = `ar_session=${token}; ar_org=${organizationId}`;
 const appId = newId("app");
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -31,7 +35,7 @@ describe("GET /api/apps/[appId]/events", () => {
   });
 
   it("answers 404 for a value that is not an App identifier, without calling the API", async () => {
-    const response = await get("..%2F..%2Fv1%2Forganization", `ar_admin=${key}`);
+    const response = await get("..%2F..%2Fv1%2Forganization", SESSION);
     expect(response.status).toBe(404);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -49,14 +53,14 @@ describe("GET /api/apps/[appId]/events", () => {
         headers: { "content-type": "application/json" },
       }),
     );
-    const response = await get(appId, `ar_admin=${key}`);
+    const response = await get(appId, SESSION);
 
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toEqual({ events: [EXAMPLE_STORED_EVENT] });
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(String(url)).toBe(`http://api.test:9999/v1/apps/${appId}/events`);
-    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${key}`);
+    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${token}`);
   });
 
   it.each([401, 404])("passes the API's %i through", async (status) => {
@@ -66,14 +70,14 @@ describe("GET /api/apps/[appId]/events", () => {
         headers: { "content-type": "application/problem+json" },
       }),
     );
-    const response = await get(appId, `ar_admin=${key}`);
+    const response = await get(appId, SESSION);
     expect(response.status).toBe(status);
     expect(response.headers.get("content-type")).toBe("application/problem+json");
   });
 
   it("answers 502 when the API cannot be reached, without quoting the error", async () => {
-    fetchMock.mockRejectedValue(new TypeError(`fetch failed for Bearer ${key}`));
-    const response = await get(appId, `ar_admin=${key}`);
+    fetchMock.mockRejectedValue(new TypeError(`fetch failed for Bearer ${token}`));
+    const response = await get(appId, SESSION);
     expect(response.status).toBe(502);
     expect(await response.text()).not.toContain(key);
   });

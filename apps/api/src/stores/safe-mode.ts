@@ -11,22 +11,38 @@ export interface SafeModeScope {
   environment: Environment;
 }
 
-/** Who throws or lifts: an admin key (named by its id), or the operator. */
-export type SafeModeActor = { kind: "admin_key"; keyId: string } | { kind: "operator" };
+/** Who throws or lifts: an admin key (named by its id), a signed-in member (slice 24a, by user id), or the operator. */
+export type SafeModeActor =
+  | { kind: "admin_key"; keyId: string }
+  | { kind: "user"; userId: string }
+  | { kind: "operator" };
+
+/** The id stored with the actor's kind: the key id of an admin key, the user id of a member, nothing for the operator. */
+export function switchActorId(actor: SafeModeActor): string | null {
+  if (actor.kind === "admin_key") return actor.keyId;
+  if (actor.kind === "user") return actor.userId;
+  return null;
+}
+
+/** The stored actor columns as the protocol's actor. */
+export function toSwitchActor(kind: "admin_key" | "user" | "operator", id: string | null): SwitchActor {
+  if (kind === "admin_key") return { kind: "admin_key", key_id: id as string };
+  if (kind === "user") return { kind: "user", user_id: id as string };
+  return { kind: "operator" };
+}
 
 interface Row {
   app_id: string;
   environment: Environment;
   since: Date;
   reason: string;
-  actor_kind: "admin_key" | "operator";
+  actor_kind: "admin_key" | "user" | "operator";
   actor_key_id: string | null;
-  held_by: "admin_key" | "operator";
+  held_by: "admin_key" | "user" | "operator";
 }
 
 function toSafeMode(row: Row): AppSafeMode {
-  const actor: SwitchActor =
-    row.actor_kind === "admin_key" ? { kind: "admin_key", key_id: row.actor_key_id as string } : { kind: "operator" };
+  const actor = toSwitchActor(row.actor_kind, row.actor_key_id);
   return {
     app_id: row.app_id,
     environment: row.environment,
@@ -95,14 +111,14 @@ export async function enableSafeMode(
       change.at,
       change.reason,
       change.actor.kind,
-      change.actor.kind === "admin_key" ? change.actor.keyId : null,
+      switchActorId(change.actor),
     ],
   );
   const row = rows[0];
   if (row === undefined) throw new Error("App safe mode: neither inserted nor found.");
   if (row.inserted === true) return { changed: true, takenOver: false, state: toSafeMode(row) };
   const existing = toSafeMode(row);
-  if (change.actor.kind === "operator" && existing.held_by === "admin_key") {
+  if (change.actor.kind === "operator" && existing.held_by !== "operator") {
     const { rows: taken } = await q.query<Row>(
       `UPDATE safe_modes SET held_by = 'operator'
        WHERE organization_id = $1 AND app_id = $2 AND environment = $3 AND lifted_at IS NULL
@@ -127,7 +143,7 @@ export async function disableSafeMode(
   scope: SafeModeScope,
   change: { at: Date; reason: string; actor: SafeModeActor },
 ): Promise<AppSafeMode | null | "held"> {
-  if (change.actor.kind === "admin_key") {
+  if (change.actor.kind !== "operator") {
     const open = await activeSafeMode(q, scope, true);
     if (open?.held_by === "operator") return "held";
   }
@@ -147,7 +163,7 @@ export async function disableSafeMode(
       change.at,
       change.reason,
       change.actor.kind,
-      change.actor.kind === "admin_key" ? change.actor.keyId : null,
+      switchActorId(change.actor),
     ],
   );
   const row = rows[0];

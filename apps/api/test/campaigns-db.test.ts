@@ -101,7 +101,7 @@ describe("migration 0039: Campaigns in the database", () => {
     expect(await api.db.tx("none", (q) => findCampaign(q, campaign.id))).toBeNull();
     // Another Organization cannot write into it either.
     expect(await scope(orgB, (q) => claimCampaign(q, campaign.id, AT, "203.0.113.10"))).toBe(false);
-    expect(await scope(orgB, (q) => requestStop(q, campaign.id, { keyId: KEY, reason: "x", at: AT }))).toBe(false);
+    expect(await scope(orgB, (q) => requestStop(q, campaign.id, { actorId: KEY, reason: "x", at: AT }))).toBe(false);
     expect(
       await sqlState(
         scope(orgB, (q) =>
@@ -168,7 +168,7 @@ describe("migration 0039: Campaigns in the database", () => {
     expect(await complete()).toBe(false);
     expect(await end(orgA, campaign.id)).toBe(false);
     expect(await scope(orgA, (q) => claimCampaign(q, campaign.id, AT, "203.0.113.10"))).toBe(false);
-    expect(await scope(orgA, (q) => requestStop(q, campaign.id, { keyId: KEY, reason: "x", at: AT }))).toBe(false);
+    expect(await scope(orgA, (q) => requestStop(q, campaign.id, { actorId: KEY, reason: "x", at: AT }))).toBe(false);
     for (const sql of [
       "UPDATE campaigns SET status = 'queued', end_reason = NULL, finished_at = NULL WHERE id = $1",
       "UPDATE campaigns SET status = 'running', end_reason = NULL, finished_at = NULL WHERE id = $1",
@@ -193,9 +193,9 @@ describe("migration 0039: Campaigns in the database", () => {
 
   it("review: a stop request is set once and never cleared or rewritten, on a queued or running Campaign too", async () => {
     const campaign = await create(orgA);
-    expect(await scope(orgA, (q) => requestStop(q, campaign.id, { keyId: KEY, reason: "Wrong target", at: AT }))).toBe(
-      true,
-    );
+    expect(
+      await scope(orgA, (q) => requestStop(q, campaign.id, { actorId: KEY, reason: "Wrong target", at: AT })),
+    ).toBe(true);
     for (const sql of [
       "UPDATE campaigns SET stop_requested_at = NULL, stop_requested_by = NULL, stop_reason = NULL WHERE id = $1",
       "UPDATE campaigns SET stop_reason = 'never mind' WHERE id = $1",
@@ -398,9 +398,9 @@ describe("migration 0039: Campaigns in the database", () => {
     ]);
     expect(await api.db.tx("none", (q) => setSuspension(q, orgA, false, AT, "Cleared"))).toBe(true);
 
-    expect(await scope(orgA, (q) => requestStop(q, campaign.id, { keyId: KEY, reason: "Wrong target", at: AT }))).toBe(
-      true,
-    );
+    expect(
+      await scope(orgA, (q) => requestStop(q, campaign.id, { actorId: KEY, reason: "Wrong target", at: AT })),
+    ).toBe(true);
     expect(await control()).toEqual({ ...clear, stopRequested: true });
     expect(await scope(orgA, (q) => findCampaign(q, campaign.id))).toMatchObject({
       stop: { requested_at: AT.toISOString(), requested_by: KEY, reason: "Wrong target" },

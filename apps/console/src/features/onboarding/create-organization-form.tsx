@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useActionState } from "react";
 import { createOrganizationAction } from "@/app/actions.ts";
 import { Button, ButtonLink } from "@/components/button.tsx";
@@ -51,9 +50,6 @@ export function CreateOrganizationForm() {
           {pending ? t("onboarding.submitting") : t("onboarding.submit")}
         </Button>
       </div>
-      <p>
-        <Link href={ROUTES.signIn}>{t("onboarding.signin")}</Link>
-      </p>
     </form>
   );
 }

@@ -68,6 +68,10 @@ export const AUDIT_ACTIONS = deepFreeze([
   // the global level, the operator's, fanned out to every affected Organization's chain like global safe mode.
   "guard.switch.update",
   "platform.guard.update",
+  // Slice 24a: a user claims an Organization made before user accounts, with its admin key, and becomes its Owner.
+  "organization.claim",
+  // Slice 24a: a member signed in; one entry in each Organization they are a member of (SC-LOG-02).
+  "user.sign_in",
 ] as const);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -201,14 +205,23 @@ const HashSchema = z.string().regex(/^[0-9a-f]{64}$/);
 export const AuditReasonSchema = nameText(AUDIT_LIMITS.reasonMax);
 
 /** Who can act in an entry. */
-export const AUDIT_ACTOR_KINDS = ["admin_key", "system", "operator"] as const;
+export const AUDIT_ACTOR_KINDS = ["admin_key", "user", "system", "operator"] as const;
 export type AuditActorKind = (typeof AUDIT_ACTOR_KINDS)[number];
 
 const AuditActorSchema = z
-  .object({ kind: z.enum(AUDIT_ACTOR_KINDS), key_id: z.string().regex(ID_PATTERNS.key).optional() })
+  .object({
+    kind: z.enum(AUDIT_ACTOR_KINDS),
+    key_id: z.string().regex(ID_PATTERNS.key).optional(),
+    user_id: z.string().regex(ID_PATTERNS.usr).optional(),
+  })
+  .strict()
   .refine((actor) => (actor.kind === "admin_key") === (actor.key_id !== undefined), {
-    message: "An admin key's entry names the key; the system's and the operator's name none.",
+    message: "An admin key's entry names the key; no other actor names one.",
     path: ["key_id"],
+  })
+  .refine((actor) => (actor.kind === "user") === (actor.user_id !== undefined), {
+    message: "A user's entry names the user; no other actor names one.",
+    path: ["user_id"],
   });
 
 /** One audit entry. Optional members are absent, never null: the hash covers exactly the members present. */
@@ -218,9 +231,9 @@ export const AuditEntrySchema = z.object({
   seq: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
   at: isoDateTime(),
   /**
-   * Who acted. `admin_key`: an admin key, named by `key_id` (there are no user accounts yet). `system`: the API itself
-   * (a Campaign it started, ended or refused; slice 15a). `operator`: the service's operator, through the operator
-   * routes. Only an admin key has a `key_id`; the others have none.
+   * Who acted. `admin_key`: an admin key, named by `key_id`. `user`: a signed-in member of the Organization, named by
+   * `user_id` (slice 24a). `system`: the API itself (a Campaign it started, ended or refused; slice 15a). `operator`:
+   * the service's operator, through the operator routes. Only an admin key has a `key_id`, only a user a `user_id`.
    */
   actor: AuditActorSchema,
   action: z.enum(AUDIT_ACTIONS),

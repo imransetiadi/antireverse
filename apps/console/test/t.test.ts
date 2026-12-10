@@ -5,13 +5,14 @@ import { type MessageKey, t } from "@/lib/t.ts";
 
 // The copy table of contract C6, verbatim.
 const COPY: Array<[string, string]> = [
-  ["onboarding.title", "Create your organization"],
+  // Slice 24a: people sign in by email; the admin key is for machines.
+  ["onboarding.title", "Choose an organization"],
   ["onboarding.name", "Organization name"],
   ["onboarding.submit", "Create organization"],
   ["key.admin.title", "Admin key — shown once"],
-  ["key.admin.help", "Save this key now. You sign in with it until user accounts arrive."],
-  ["signin.title", "Sign in with an admin key"],
-  ["signin.submit", "Sign in"],
+  ["key.admin.help", "Save this key now. It is for machines such as CI and scripts; people sign in with their email."],
+  ["signin.title", "Sign in"],
+  ["signin.code.submit", "Sign in"],
   ["signin.invalid", "That key was not accepted."],
   ["apps.title", "Apps"],
   ["apps.empty", "No Apps yet. Create one to get a Shield key."],

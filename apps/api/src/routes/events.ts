@@ -1,9 +1,8 @@
 import { ID_PATTERNS, LIMITS, type ListEventsResponse } from "@antireverse/protocol";
-import { hashKey } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import { type AppEnv, keyStillValid, presentedKey, requireKey } from "../auth/authenticate.ts";
+import { type AppEnv, presentedKey, requireKey, stillAuthorized } from "../auth/authenticate.ts";
 import type { EventBus } from "../bus.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
@@ -71,7 +70,9 @@ export function eventRoutes(deps: {
     // Nothing is awaited between this check and the subscription below, so the limit cannot be overrun.
     if (bus.count(organizationId) >= LIMITS.streamsPerOrganization) return problem(c, "too-many-streams");
 
-    const keyHash = hashKey(presentedKey(c) ?? "");
+    // The credential is checked again at every heartbeat: an admin key, or (slice 24a) a member's session.
+    const credential = presentedKey(c) ?? "";
+    const clock = c.var.now ?? (() => new Date());
     // Tells a buffering reverse proxy (nginx) to pass each message on as it is written.
     c.header("X-Accel-Buffering", "no");
     return streamSSE(c, async (stream) => {
@@ -103,12 +104,13 @@ export function eventRoutes(deps: {
         send(data.length, () => stream.writeSSE({ id: event.event_id, event: "security-event", data }));
       });
       // Slice 18b: the key is checked again at every heartbeat. Once it is revoked or gone, or its Organization's
-      // deletion is pending, the stream ends and leaves the bus.
+      // deletion is pending, the stream ends and leaves the bus. Slice 24a: likewise a session that ended, or whose
+      // user is no longer a member.
       let checking = false;
       const heartbeat = setInterval(() => {
         if (checking) return;
         checking = true;
-        keyStillValid(db, keyHash)
+        stillAuthorized(db, credential, organizationId, clock())
           .then((valid) => {
             if (valid) send(16, () => stream.write(": heartbeat\n\n"));
             else end();

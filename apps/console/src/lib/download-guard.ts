@@ -1,7 +1,6 @@
 import "server-only";
-import { ADMIN_KEY_PATTERN } from "@antireverse/protocol";
 import type { NextRequest } from "next/server";
-import { SESSION_COOKIE } from "./session.ts";
+import { credentialIn } from "./session.ts";
 
 // The checks every download route handler makes before anything else (slices 18a and 18b). A download is started by a
 // link or a form, so its request carries the session cookie on a top-level navigation from another site too
@@ -36,10 +35,12 @@ export function crossSiteRefusal(request: NextRequest): Response | null {
   return null;
 }
 
-/** The admin key of the session cookie, or undefined when there is none or the value is not shaped like one. */
+/**
+ * The member credential of the session cookies (slice 24a: the session token with the chosen Organization), or
+ * undefined when either is missing or not shaped like one.
+ */
 export function sessionKeyOf(request: NextRequest): string | undefined {
-  const value = request.cookies.get(SESSION_COOKIE)?.value;
-  return value !== undefined && ADMIN_KEY_PATTERN.test(value) ? value : undefined;
+  return credentialIn(request.cookies);
 }
 
 /**

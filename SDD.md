@@ -461,6 +461,8 @@ Rules for every call through the LLM gateway:
 - Authorization is one function — role, resource scope and plan entitlements — called by every endpoint.
 - Enterprise: dedicated clusters or a private data plane, and customer-managed keys.
 
+> **As built (slice 24a, 2026-12-10).** Every admin route takes either an Organization admin key or a member's session with `X-Airverse-Organization`; both go through one gate, which checks the membership before the transaction is scoped to that Organization. Identity (`users`, `email_codes`, `sessions`) is global and has no grant for the request role; `memberships` is a tenant table. Routes: `/v1/auth/email/start`, `/v1/auth/email/verify`, `/v1/auth/sign-out`, `/v1/me`, `/v1/me/organizations`, `/v1/me/organizations/claim`, `GET /v1/members` (read only). Roles beyond Owner and plan entitlements are not built.
+
 ## 15. Public API and integrations
 
 | Resource | Purpose |

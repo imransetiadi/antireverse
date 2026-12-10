@@ -137,6 +137,8 @@ Prove contains a reverse-engineering toolbelt and an autonomous pentest engine. 
 | SC-IAM-05 | Sessions are short-lived and rotated; unusual sign-in location or device triggers re-authentication. |
 | SC-IAM-06 | Staff reach production only through just-in-time, time-boxed, approved and recorded sessions with hardware-backed authentication. No standing access to tenant data. Break-glass is documented and alarmed. |
 
+> **As built (slice 24a, 2026-12-10).** People sign in to the Console with a six-digit code mailed to their address: stored only as a hash, valid 10 minutes, 5 attempts, single use, at most 5 an address an hour and a service-wide daily cap; the start route answers the same for every address. A session is an opaque `ars_` token stored as SHA-256, ending after 12 hours unused or 7 days after sign-in, revoked on sign-out; the identity tables are reached only through narrow `SECURITY DEFINER` functions, and memberships sit under row-level security. A member acts in one Organization at a time (`X-Airverse-Organization`), audited as `user`; sign-ins write `user.sign_in` in each of the member's Organizations. SC-IAM-05 is met in part (short, revocable sessions; no rotation within a session and no location or device check). SC-IAM-01 and SC-IAM-03 are not met: one role (Owner), no passkeys, MFA or step-up (planned 24b and 24c). SC-IAM-04 is unchanged except that the admin key is now meant for machines: it still works on every admin route and does not expire.
+
 ### Tenant isolation
 
 | ID | Control |

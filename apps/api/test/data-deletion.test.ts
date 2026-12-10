@@ -37,6 +37,14 @@ const STILL_ALLOWED = new Set([
   "GET /v1/organization/export",
 ]);
 
+/** Slice 24a: the routes of a signed-in person, not of a key; a key is no session there, deletion or not. */
+const SESSION_ROUTES = new Set([
+  "POST /v1/auth/sign-out",
+  "GET /v1/me",
+  "POST /v1/me/organizations",
+  "POST /v1/me/organizations/claim",
+]);
+
 describe("organization deletion", () => {
   let api: Awaited<ReturnType<typeof makeDataApi>>;
   const clock = { ms: T0 };
@@ -137,6 +145,10 @@ describe("organization deletion", () => {
       if (anonymous.status !== 401) continue;
       for (const key of [a.admin, a.shield]) {
         const res = await api.app.request(path, { method: route.method, headers: bearer(key) });
+        if (SESSION_ROUTES.has(name)) {
+          expect((await expectProblem(res, 401)).type, name).toBe("https://antireverse.dev/problems/unauthorized");
+          continue;
+        }
         if (STILL_ALLOWED.has(name)) {
           // The admin key passes the gate; a Shield key is the wrong kind of key there.
           if (key === a.admin) expect(res.status, `${name} is still allowed`).not.toBe(403);

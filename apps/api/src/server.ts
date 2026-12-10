@@ -9,6 +9,7 @@ import type { Assessor } from "./assess/assessor.ts";
 import { proveAssessor } from "./assess/prove-assessor.ts";
 import { type AssessmentRunner, type AssessmentRunnerOptions, createAssessmentRunner } from "./assess/runner.ts";
 import { type AttestationKeys, createAttestationKeys } from "./attestation/keys.ts";
+import { devCodeSink, readSignInSettings, type SignInDeps, smtpCodeSink } from "./auth/sign-in.ts";
 import { createEventBus, type EventBus } from "./bus.ts";
 import { type ModelEngine, type ModelEngineTesting, startModelEngine } from "./campaign/model-engine.ts";
 import {
@@ -138,6 +139,12 @@ export interface StartApiOptions {
   smtp?: SmtpSettings | null;
   /** Tests: a mailer and sender used instead of an SMTP client built from `smtp`. */
   email?: EmailDeps;
+  /**
+   * Slice 24a: where sign-in codes go and the daily cap. Default: the SMTP account's mailer when there is one, else
+   * the development sink when `AR_AUTH_DEV_CODES=1` (refused in production), else none (sign-in answers 503); the
+   * cap of `AR_AUTH_CODES_PER_DAY`.
+   */
+  signIn?: SignInDeps;
   /** The Virtual patch catalog (slice 20). Default: `PATCH_CATALOG`; tests pass a fixture catalog. */
   patches?: PatchCatalog;
   /**
@@ -271,6 +278,8 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
   const smtp = options.smtp === undefined ? readSmtpSettings(process.env) : options.smtp;
   // Likewise the operator settings: a short AR_OPS_TOKEN fails the start (slice 18d).
   const ops = options.ops ?? readOpsSettings(process.env);
+  // Slice 24a: the sign-in settings (development codes refused in production).
+  const signInSettings = readSignInSettings(process.env);
   // And the probes' switch (slice 18g): a value that is neither on nor off fails the start.
   const probesEnabled = options.probes?.enabled ?? readProbeSettings(process.env).enabled;
   const email: EmailDeps | undefined =
@@ -366,6 +375,21 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
   };
   if (ops.token !== null) deps.opsToken = ops.token;
   if (email !== undefined) deps.email = email;
+  deps.signIn = options.signIn ?? {
+    sink:
+      email !== undefined
+        ? smtpCodeSink(email, logger, options.now)
+        : signInSettings.devCodes
+          ? devCodeSink()
+          : undefined,
+    codesPerDay: signInSettings.codesPerDay,
+  };
+  if (options.signIn === undefined) {
+    if (email !== undefined) logger.info("sign-in codes by email: on");
+    else if (signInSettings.devCodes)
+      logger.warn("sign-in codes printed on standard error (AR_AUTH_DEV_CODES=1): development only");
+    else logger.info("sign-in by email: off (no SMTP settings); admin keys still work");
+  }
   deps.addressHasher = addressHasher;
   deps.usageSalts = usageSalts;
   const network = proveNetwork(options.prove);

@@ -1,6 +1,7 @@
 import {
   ALERT_EMAIL_LIMITS,
   ASSESSMENT_LIMITS,
+  AUTH_LIMITS,
   type AuditReasonErrorCode,
   BUILD_LIMITS,
   CAMPAIGN_LIMITS,
@@ -9,6 +10,7 @@ import {
   type ConflictReason,
   EXPOSURE_LIMITS,
   LIMITS,
+  ORGANIZATION_HEADER,
   type Problem,
   type ProblemError,
   SIMULATION_LIMITS,
@@ -33,6 +35,43 @@ const PROBLEMS = {
   },
   forbidden: { status: 403, title: "Forbidden", detail: "This kind of key cannot be used for this request." },
   "not-found": { status: 404, title: "Not found", detail: "The resource does not exist." },
+  // Slice 24a: sign-in. One answer for every failed verification (unknown address, no code, wrong, expired, used,
+  // spent), so that it says nothing about whether an account exists.
+  "sign-in-failed": {
+    status: 401,
+    type: "sign-in-failed",
+    title: "Sign-in failed",
+    detail: "The code is wrong or no longer valid. Ask for a new code and try again.",
+  },
+  "sign-in-unavailable": {
+    status: 503,
+    title: "Sign-in unavailable",
+    detail: "This service cannot send sign-in codes: it has no mail settings. Use an admin key, or ask the operator.",
+  },
+  "too-many-sign-in-codes": {
+    status: 429,
+    type: "too-many-requests",
+    title: "Too many requests",
+    detail: `At most ${AUTH_LIMITS.codesPerAddressPerHour} sign-in codes per address per hour. Try again after the time in Retry-After.`,
+  },
+  "too-many-sign-in-codes-today": {
+    status: 429,
+    type: "too-many-requests",
+    title: "Too many requests",
+    detail:
+      "This service has sent as many sign-in codes as it sends in a day. Try again after the time in Retry-After.",
+  },
+  "organization-required": {
+    status: 400,
+    title: "Organization required",
+    detail: `A signed-in member names the Organization it acts in: send its id as ${ORGANIZATION_HEADER}: <org_id>.`,
+  },
+  "claim-refused": {
+    status: 403,
+    title: "Forbidden",
+    detail: "This is not a valid admin key of an Organization.",
+  },
+
   "method-not-allowed": { status: 405, title: "Method not allowed", detail: "This resource answers GET only." },
   // A write against a resource that moved on: a Policy published meanwhile, or a Build id already registered.
   // Names nothing specific, only that the resource changed.
@@ -238,6 +277,7 @@ export const CONFLICT_DETAILS: Readonly<Record<ConflictReason, string>> = {
     "The Airverse operator holds this App Environment's safe mode. Only the operator can lift it; contact support.",
   "guard-switch-held-by-operator":
     "The Airverse operator set this App's Guard level. Only the operator can change it; contact support.",
+  "organization-claimed": "This Organization already has an owner. Ask its owner to add you instead.",
 };
 
 /**

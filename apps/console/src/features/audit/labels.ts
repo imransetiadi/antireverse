@@ -48,6 +48,8 @@ export const ACTION_LABEL: Readonly<Record<AuditAction, MessageKey>> = {
   "platform.safe_mode.disable": "audit.action.platform.safe_mode.disable",
   "guard.switch.update": "audit.action.guard.switch.update",
   "platform.guard.update": "audit.action.platform.guard.update",
+  "organization.claim": "audit.action.organization.claim",
+  "user.sign_in": "audit.action.user.sign_in",
 };
 
 /** What an entry's target is, in readable words. */
@@ -72,11 +74,12 @@ export const TARGET_LABEL: Readonly<Record<AuditTargetKind, MessageKey>> = {
 };
 
 /**
- * Who acted, in words (slice 15a). An admin key is named by its id beside the word; the system (a Campaign the API
- * started, ended or refused) and the operator have no key.
+ * Who acted, in words (slice 15a). An admin key is named by its id beside the word, and a member (slice 24a) by their
+ * user id; the system (a Campaign the API started, ended or refused) and the operator have neither.
  */
 export const ACTOR_LABEL: Readonly<Record<AuditActorKind, MessageKey>> = {
   admin_key: "audit.actor.key",
   system: "audit.actor.system",
   operator: "audit.actor.operator",
+  user: "audit.actor.user",
 };

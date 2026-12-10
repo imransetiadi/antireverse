@@ -69,7 +69,7 @@ export function containmentRoutes(deps: {
     limitBody(),
     validateJson(CreateContainmentRequestSchema),
     async (c) => {
-      const { organizationId, keyId } = c.var.principal;
+      const { organizationId, actorId } = c.var.principal;
       const incidentId = c.req.param("incidentId");
       const request = c.req.valid("json");
       if (!ID_PATTERNS.inc.test(incidentId)) return problem(c, "not-found");
@@ -129,7 +129,7 @@ export function containmentRoutes(deps: {
           target,
           createdAt: at,
           expiresAt: new Date(at.getTime() + request.ttl_s * 1_000),
-          createdBy: keyId,
+          createdBy: actorId,
         });
         await audit(q, actor, {
           action: "containment.create",
@@ -165,7 +165,7 @@ export function containmentRoutes(deps: {
 
   // Ends an active block now. An expired or already lifted block is a conflict; blocks are never deleted.
   routes.post("/v1/containments/:containmentId/lift", admin, limitBody(), async (c) => {
-    const { organizationId, keyId } = c.var.principal;
+    const { organizationId, actorId } = c.var.principal;
     const containmentId = c.req.param("containmentId");
     if (!ID_PATTERNS.cnt.test(containmentId)) return problem(c, "not-found");
     const actor = auditActor(c);
@@ -174,7 +174,7 @@ export function containmentRoutes(deps: {
       const found = await findContainment(q, containmentId, at, true);
       if (found === null) return "not-found";
       if (found.status !== "active") return "ended";
-      const lifted = await liftContainment(q, containmentId, keyId, at);
+      const lifted = await liftContainment(q, containmentId, actorId, at);
       if (lifted === null) return "ended";
       await audit(q, actor, {
         action: "containment.lift",

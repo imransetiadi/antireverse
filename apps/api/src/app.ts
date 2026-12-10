@@ -8,6 +8,7 @@ import { type AssessmentQueue, createAssessmentRunner } from "./assess/runner.ts
 import { type AttestationKeys, createAttestationKeys } from "./attestation/keys.ts";
 import { auditRequest } from "./audit.ts";
 import type { AppEnv, Principal } from "./auth/authenticate.ts";
+import type { SignInDeps } from "./auth/sign-in.ts";
 import type { EventBus } from "./bus.ts";
 import { type CampaignService, createCampaignRunner } from "./campaign/runner.ts";
 import type { Db } from "./db/db.ts";
@@ -23,6 +24,7 @@ import { PATCH_CATALOG, type PatchCatalog } from "./patches/catalog.ts";
 import { problem } from "./problem.ts";
 import { createAuthorize } from "./prove/authorize.ts";
 import { type ProveDeps, proveNetwork } from "./prove/deps.ts";
+import { accountRoutes } from "./routes/accounts.ts";
 import { alertChannelRoutes } from "./routes/alert-channels.ts";
 import { allowlistRoutes } from "./routes/allowlist.ts";
 import { appRoutes } from "./routes/apps.ts";
@@ -186,6 +188,11 @@ export interface AppDeps {
    * Default: a fan-out on `db` (`startApi` passes the one it resumes at start and flushes on close).
    */
   opsFanout?: Pick<OpsFanout, "kick">;
+  /**
+   * Slice 24a: sign-in by emailed code — where codes go and the daily cap. Default: no sink, and sign-in answers 503
+   * (`startApi` passes the SMTP account's, or the development sink behind `AR_AUTH_DEV_CODES=1`).
+   */
+  signIn?: SignInDeps;
 }
 
 /** The socket's peer address; undefined outside a Node server (e.g. `app.request` in tests). */
@@ -223,6 +230,14 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       `request method=${method} route=${routeTemplate(c)} status=${c.res.status} ms=${elapsed}${organization}`,
     );
   });
+  // Slice 24a: the clock that judges session expiry, the app's own.
+  if (deps.now !== undefined) {
+    const clock = deps.now;
+    app.use("*", async (c, next) => {
+      c.set("now", clock);
+      await next();
+    });
+  }
   app.use("*", async (c, next) => {
     // Responses carry keys and tenant data: no cache may keep them. The live stream sets its own value.
     c.header("Cache-Control", "no-store");
@@ -286,6 +301,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     }),
   );
   app.route("/", organizationRoutes(deps));
+  app.route("/", accountRoutes(deps));
   app.route("/", appRoutes(deps));
   app.route(
     "/",

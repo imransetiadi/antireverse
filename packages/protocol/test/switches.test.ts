@@ -102,7 +102,7 @@ describe("App safe mode in the protocol", () => {
   });
 
   it("names who holds it (D-210): the admin key or the operator; a holder is required", () => {
-    expect([...SAFE_MODE_HOLDERS]).toEqual(["admin_key", "operator"]);
+    expect([...SAFE_MODE_HOLDERS]).toEqual(["admin_key", "user", "operator"]);
     expect(EXAMPLE_APP_SAFE_MODE.held_by).toBe("admin_key");
     const { held_by: _held, ...withoutHolder } = EXAMPLE_APP_SAFE_MODE;
     expect(AppSafeModeSchema.safeParse(withoutHolder).success).toBe(false);

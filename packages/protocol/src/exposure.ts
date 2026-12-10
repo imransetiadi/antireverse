@@ -1,6 +1,6 @@
 // Isomorphic: this module is safe for browsers. It must not import a Node built-in.
 import { z } from "zod";
-import { ENVIRONMENTS, ID_PATTERNS } from "./constants.ts";
+import { CHANGED_BY_PATTERN, ENVIRONMENTS, ID_PATTERNS } from "./constants.ts";
 import { deepFreeze, isoDateTime, text, trimmedText } from "./shared.ts";
 
 // The Exposure contract (slice 19, D-059): the components an App ships (Harden, from the lockfile) and runs
@@ -435,7 +435,7 @@ const FixedVersionsSchema = z.array(SemverSchema).max(EXPOSURE_LIMITS.eventsMax)
 const FindingIgnoreSchema = z.object({
   reason: text(EXPOSURE_LIMITS.ignoreReasonMax).min(1),
   until: isoDateTime(),
-  by: z.string().regex(ID_PATTERNS.key),
+  by: z.string().regex(CHANGED_BY_PATTERN),
 });
 
 /**

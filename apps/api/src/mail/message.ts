@@ -255,7 +255,8 @@ export function alertMail(input: { incident: Incident; appName: string; consoleU
 
 /** Who can lift an App Environment's safe mode (D-210), in the reminder's words. */
 export const SAFE_MODE_LIFTED_BY: Readonly<Record<SafeModeReminderAlert["held_by"], string>> = {
-  admin_key: "an admin key of this Organization, or the Airverse operator",
+  admin_key: "a member or an admin key of this Organization, or the Airverse operator",
+  user: "a member or an admin key of this Organization, or the Airverse operator",
   operator: "only the Airverse operator",
 };
 

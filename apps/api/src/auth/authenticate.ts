@@ -1,4 +1,4 @@
-import type { Environment } from "@antireverse/protocol";
+import { type Environment, ID_PATTERNS, ORGANIZATION_HEADER, SESSION_TOKEN_PATTERN } from "@antireverse/protocol";
 import { hashKey, type KeyKind, parseKey } from "@antireverse/protocol/server";
 import type { Context, MiddlewareHandler } from "hono";
 import { createMiddleware } from "hono/factory";
@@ -6,11 +6,35 @@ import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
 import { pendingDeletion } from "../stores/deletions.ts";
 import { findActiveKey } from "../stores/keys.ts";
+import { findSession, isMember, type SessionUser } from "./sessions.ts";
 
-/** Who a request acts as. Every member comes from the stored key, never from the request. */
+/**
+ * Who acts on a tenant's administrative routes: one of its admin keys, or (slice 24a) a signed-in member of it. The
+ * id is the key's or the user's: what the audit log, a Containment's or a Campaign's author column stores.
+ */
+export type TenantActor = { kind: "admin_key"; keyId: string } | { kind: "user"; userId: string };
+
+/** Who a request acts as. Every member comes from the stored key or session, never from the request alone. */
 export type Principal =
-  | { kind: "admin"; keyId: string; organizationId: string }
+  | {
+      kind: "admin";
+      organizationId: string;
+      /** The admin key or the member that acts. */
+      actor: TenantActor;
+      /** The actor's id: the key id, or the user id (slice 24a). */
+      actorId: string;
+    }
   | { kind: "shield"; keyId: string; organizationId: string; appId: string; environment: Environment };
+
+/** The actor as an audit summary names it: "The admin key key_…" or "The user usr_…". */
+export function actorLabel(actor: TenantActor): string {
+  return actor.kind === "admin_key" ? `The admin key ${actor.keyId}` : `The user ${actor.userId}`;
+}
+
+/** The administrative principal of an admin key. */
+export function adminKeyPrincipal(keyId: string, organizationId: string): PrincipalOf<"admin"> {
+  return { kind: "admin", organizationId, actor: { kind: "admin_key", keyId }, actorId: keyId };
+}
 
 export type PrincipalOf<K extends KeyKind> = Extract<Principal, { kind: K }>;
 
@@ -23,6 +47,8 @@ export type AppEnv = {
     principal: Principal;
     requestId: string;
     reason?: string | undefined;
+    /** Slice 24a: the app's clock (`AppDeps.now`), set for every request; session expiry is judged by it. */
+    now?: (() => Date) | undefined;
     /**
      * Slice 18d: told by `limitBody` once the whole request body has been read, so that the SLIs time the server
      * from there (a slow client's upload is not server time). Set by the SLO middleware only.
@@ -86,6 +112,13 @@ export function requireKey<K extends KeyKind>(
 ): MiddlewareHandler<{ Variables: { principal: PrincipalOf<K> } }> {
   return createMiddleware<{ Variables: { principal: PrincipalOf<K> } }>(async (c, next) => {
     const presented = presentedKey(c);
+    // Slice 24a: an admin route also takes a member's session token, with the Organization it acts in.
+    if (kind === "admin" && presented !== undefined && SESSION_TOKEN_PATTERN.test(presented)) {
+      const outcome = await authorizeMember(db, presented, c.req.header(ORGANIZATION_HEADER), options, now(c));
+      if (typeof outcome === "string") return problem(c, outcome);
+      c.set("principal", outcome as PrincipalOf<K>);
+      return next();
+    }
     // A key that is not well formed cannot exist: answer without asking the database.
     if (presented === undefined || parseKey(presented) === null) return problem(c, "unauthorized");
 
@@ -98,4 +131,68 @@ export function requireKey<K extends KeyKind>(
     c.set("principal", key as PrincipalOf<K>);
     return next();
   });
+}
+
+// --- Slice 24a: members ------------------------------------------------------------------------------------------
+
+/** The clock of the request: what the app was given (`c.var.now`), else the system clock. */
+function now(c: Context): Date {
+  const clock = (c.var as { now?: (() => Date) | undefined }).now;
+  return clock === undefined ? new Date() : clock();
+}
+
+type MemberRefusal = "unauthorized" | "organization-required" | "forbidden" | "organization-deletion-pending";
+
+/**
+ * The principal of a member acting in the Organization named by `organizationHeader`, or why not: no live session
+ * (401, one answer for unknown, ended and revoked tokens), no well-formed Organization id (400), not a member of it
+ * (403, the same for an Organization that does not exist), or its deletion is pending (403, unless the route allows it).
+ */
+export async function authorizeMember(
+  db: Db,
+  token: string,
+  organizationHeader: string | undefined,
+  options: RequireKeyOptions,
+  at: Date,
+  touch = true,
+): Promise<PrincipalOf<"admin"> | MemberRefusal> {
+  const session = await findSession(db, hashKey(token), at, touch);
+  if (session === null) return "unauthorized";
+  const organizationId = organizationHeader?.trim() ?? "";
+  if (!ID_PATTERNS.org.test(organizationId)) return "organization-required";
+  const standing = await memberStanding(db, session, organizationId);
+  if (standing === null) return "forbidden";
+  if (standing.pending && options.duringDeletion !== true) return "organization-deletion-pending";
+  return { kind: "admin", organizationId, actor: { kind: "user", userId: session.userId }, actorId: session.userId };
+}
+
+/** Whether the user is a member of the Organization, and whether its deletion is pending; null when not a member. */
+async function memberStanding(
+  db: Db,
+  session: SessionUser,
+  organizationId: string,
+): Promise<{ pending: boolean } | null> {
+  return db.tx({ organizationId }, async (q) => {
+    if (!(await isMember(q, organizationId, session.userId))) return null;
+    return { pending: (await pendingDeletion(q)) !== null };
+  });
+}
+
+/**
+ * True while the credential of a long-lived response (a live stream) would still pass `requireKey(db, "admin")` for
+ * its Organization: the admin key is not revoked, or the session has not ended and its user is still a member; and the
+ * Organization's deletion is not pending.
+ */
+export async function stillAuthorized(
+  db: Db,
+  credential: string,
+  organizationId: string,
+  at: Date = new Date(),
+): Promise<boolean> {
+  if (SESSION_TOKEN_PATTERN.test(credential)) {
+    // A re-check is not use: the session still ends twelve hours after the member's last request.
+    const outcome = await authorizeMember(db, credential, organizationId, {}, at, false);
+    return typeof outcome !== "string";
+  }
+  return keyStillValid(db, hashKey(credential));
 }

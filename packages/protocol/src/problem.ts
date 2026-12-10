@@ -53,6 +53,8 @@ export const CONFLICT_REASONS = deepFreeze([
   "safe-mode-held-by-operator",
   // Slice 18i, step D: an admin key's change of an App's Guard level the operator set; only the operator changes it.
   "guard-switch-held-by-operator",
+  // Slice 24a: a claim of an Organization that already has a member; its Owner adds people (slice 24c).
+  "organization-claimed",
 ] as const);
 export type ConflictReason = (typeof CONFLICT_REASONS)[number];
 
