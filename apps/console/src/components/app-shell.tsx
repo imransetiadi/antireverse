@@ -11,6 +11,7 @@ import { Button } from "./button.tsx";
 /** The top-level screen a page belongs to; its navigation entry is marked as current. */
 export type ShellSection =
   | "apps"
+  | "members"
   | "incidents"
   | "findings"
   | "targets"
@@ -85,7 +86,10 @@ export function AppShell({ organization, deletion, width = "wide", current, chil
               {organization ? (
                 <>
                   <span className="sr-only">{t("session.organization")} </span>
-                  <span data-testid="organization-name">{organization.name}</span>
+                  <span data-testid="organization-name">{organization.name}</span>{" "}
+                  <Link href={ROUTES.chooseOrganization} className="body-5" data-testid="switch-organization">
+                    {t("session.switch")}
+                  </Link>
                 </>
               ) : null}
             </span>
@@ -102,6 +106,7 @@ export function AppShell({ organization, deletion, width = "wide", current, chil
             <nav aria-label={t("nav.settings")} className="flex flex-wrap items-center gap-3">
               <NavLink section="alerts" current={current} href={ROUTES.alerts()} label={t("nav.alerts")} />
               <NavLink section="allowlist" current={current} href={ROUTES.allowlist()} label={t("nav.allowlist")} />
+              <NavLink section="members" current={current} href={ROUTES.members} label={t("nav.members")} />
               <NavLink section="audit" current={current} href={ROUTES.audit()} label={t("nav.audit")} />
               <NavLink section="usage" current={current} href={ROUTES.usage()} label={t("nav.usage")} />
               <NavLink section="data" current={current} href={ROUTES.dataControls()} label={t("nav.data")} />

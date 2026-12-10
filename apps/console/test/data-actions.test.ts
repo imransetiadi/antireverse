@@ -10,6 +10,7 @@ vi.mock("next/headers", () => ({ headers: async () => requestHeaders.current }))
 vi.mock("@/lib/api.ts", async (original) => ({
   ...(await original<typeof import("@/lib/api.ts")>()),
   getOrganization: vi.fn(),
+  claimOrganization: vi.fn(),
   getDeletionStatus: vi.fn(),
   requestDeletion: vi.fn(),
   cancelDeletion: vi.fn(),
@@ -26,7 +27,9 @@ vi.mock("@/lib/api.ts", async (original) => ({
 vi.mock("@/lib/session.ts", () => ({
   SESSION_COOKIE: "ar_admin",
   readSession: vi.fn(),
+  readSessionToken: vi.fn(),
   writeSession: vi.fn(),
+  writeChosenOrganization: vi.fn(),
   clearSession: vi.fn(),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -39,23 +42,27 @@ vi.mock("next/navigation", () => ({
 import { EXAMPLE_POLICY } from "@antireverse/protocol";
 import {
   cancelDeletionAction,
+  claimOrganizationAction,
   createAppAction,
   eraseSubjectAction,
   loadMoreAuditAction,
   requestDeletionAction,
   resendConfirmationAction,
-  signInAction,
   simulatePolicyAction,
   testAlertChannelAction,
   verifyAuditChainAction,
   verifyTargetAction,
 } from "@/app/actions.ts";
 import * as api from "@/lib/api.ts";
-import { currentOrganization, requireSession, requireSessionDuringDeletion } from "@/lib/guard.ts";
+import { requireSession, requireSessionDuringDeletion } from "@/lib/guard.ts";
 import * as session from "@/lib/session.ts";
 
 const admin = generateKey("admin");
-const organization = { id: newId("org"), name: "Acme", created_at: "2026-11-10T08:00:00.000Z" };
+const organizationId = newId("org");
+const token = `ars_${"a".repeat(43)}`;
+// The member credential: the session token with the chosen Organization (slice 24a).
+const credential = `${token}:${organizationId}`;
+const organization = { id: organizationId, name: "Acme", created_at: "2026-11-10T08:00:00.000Z" };
 const REASON = "Contract ended — customer asked for deletion";
 const PENDING_MESSAGE =
   "This Organization is scheduled for deletion, so nothing was saved. Cancel the deletion in Settings → Data controls to make changes again.";
@@ -71,7 +78,8 @@ function form(fields: Record<string, string>): FormData {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(session.readSession).mockResolvedValue(admin.key);
+  vi.mocked(session.readSession).mockResolvedValue(credential);
+  vi.mocked(session.readSessionToken).mockResolvedValue(token);
 });
 
 describe("session guard while a deletion is pending", () => {
@@ -82,32 +90,31 @@ describe("session guard while a deletion is pending", () => {
 
   it("requireSessionDuringDeletion gives the Organization and no deletion when none is pending, with one call", async () => {
     vi.mocked(api.getOrganization).mockResolvedValueOnce({ organization });
-    expect(await requireSessionDuringDeletion()).toEqual({ key: admin.key, organization, deletion: null });
+    expect(await requireSessionDuringDeletion()).toEqual({ key: credential, organization, deletion: null });
     expect(api.getDeletionStatus).not.toHaveBeenCalled();
   });
 
   it("requireSessionDuringDeletion gives the pending deletion and no Organization while pending", async () => {
     vi.mocked(api.getOrganization).mockRejectedValueOnce(pendingError());
     vi.mocked(api.getDeletionStatus).mockResolvedValueOnce({ deletion: PENDING });
-    expect(await requireSessionDuringDeletion()).toEqual({ key: admin.key, organization: null, deletion: PENDING });
+    expect(await requireSessionDuringDeletion()).toEqual({ key: credential, organization: null, deletion: PENDING });
   });
 
-  it("requireSessionDuringDeletion goes home without a session and to sign-in for a key no longer accepted", async () => {
+  it("requireSessionDuringDeletion goes to sign-in without a session and for a session no longer accepted", async () => {
     vi.mocked(session.readSession).mockResolvedValueOnce(undefined);
-    await expect(requireSessionDuringDeletion()).rejects.toThrow("REDIRECT /");
+    vi.mocked(session.readSessionToken).mockResolvedValueOnce(undefined);
+    await expect(requireSessionDuringDeletion()).rejects.toThrow("REDIRECT /sign-in");
     vi.mocked(api.getOrganization).mockRejectedValueOnce(new api.UnauthorizedError("401"));
     await expect(requireSessionDuringDeletion()).rejects.toThrow("REDIRECT /sign-in?reason=expired");
   });
 
-  it("currentOrganization (the `/` page) sends a session pending deletion to Data controls, not to the error screen", async () => {
-    vi.mocked(api.getOrganization).mockRejectedValueOnce(pendingError());
-    await expect(currentOrganization()).rejects.toThrow("REDIRECT /settings/data?blocked=1");
-  });
-
-  it("sign-in with the key of an Organization pending deletion opens Data controls", async () => {
-    vi.mocked(api.getOrganization).mockRejectedValueOnce(pendingError());
-    await expect(signInAction(null, form({ key: admin.key }))).rejects.toThrow("REDIRECT /settings/data?blocked=1");
-    expect(session.writeSession).toHaveBeenCalledWith(admin.key);
+  it("claiming an Organization pending deletion says why it was refused, and opens nothing", async () => {
+    vi.mocked(api.claimOrganization).mockRejectedValueOnce(pendingError());
+    expect(await claimOrganizationAction(null, form({ admin_key: admin.key }))).toEqual({
+      ok: false,
+      errors: [{ path: "admin_key", message: PENDING_MESSAGE }],
+    });
+    expect(session.writeChosenOrganization).not.toHaveBeenCalled();
   });
 
   it("an action refused for the pending deletion says so instead of a generic failure", async () => {
@@ -149,7 +156,7 @@ describe("requestDeletionAction", () => {
   it("sends the name and the reason, then opens Data controls with the deletion requested", async () => {
     vi.mocked(api.requestDeletion).mockResolvedValueOnce({ deletion: PENDING });
     await expect(requestDeletionAction(null, form(valid))).rejects.toThrow("REDIRECT /settings/data?done=requested");
-    expect(api.requestDeletion).toHaveBeenCalledWith(admin.key, { confirm_name: "Acme" }, { reason: REASON });
+    expect(api.requestDeletion).toHaveBeenCalledWith(credential, { confirm_name: "Acme" }, { reason: REASON });
   });
 
   it("explains a name the API refused and a reason it refused, keeping the reason", async () => {
@@ -194,7 +201,7 @@ describe("cancelDeletionAction", () => {
     await expect(cancelDeletionAction(null, form({ reason: REASON }))).rejects.toThrow(
       "REDIRECT /settings/data?done=cancelled",
     );
-    expect(api.cancelDeletion).toHaveBeenCalledWith(admin.key, { reason: REASON });
+    expect(api.cancelDeletion).toHaveBeenCalledWith(credential, { reason: REASON });
   });
 
   it("a deletion no longer pending (404) opens Data controls; a failure keeps the reason", async () => {
@@ -229,7 +236,7 @@ describe("eraseSubjectAction", () => {
     vi.mocked(api.eraseSubject).mockResolvedValueOnce({ report: ERASE_REPORT });
     const state = await eraseSubjectAction(null, form({ ip_hash: IP_HASH, confirm: IP_HASH, reason: REASON }));
     expect(state).toEqual({ ok: true, report: ERASE_REPORT });
-    expect(api.eraseSubject).toHaveBeenCalledWith(admin.key, IP_HASH, { reason: REASON });
+    expect(api.eraseSubject).toHaveBeenCalledWith(credential, IP_HASH, { reason: REASON });
   });
 
   it("explains a refused reason and a pending deletion, keeping the reason", async () => {

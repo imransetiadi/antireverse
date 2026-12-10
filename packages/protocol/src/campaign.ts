@@ -1,6 +1,6 @@
 // Isomorphic: this module is safe for browsers. It must not import a Node built-in.
 import { z } from "zod";
-import { ID_PATTERNS } from "./constants.ts";
+import { CHANGED_BY_PATTERN, ID_PATTERNS } from "./constants.ts";
 import { AUTHORIZE_REASONS, exclusionMatchPath, type INTENSITIES, normaliseHost, normaliseTestPath } from "./prove.ts";
 import { deepFreeze, isoDateTime, text } from "./shared.ts";
 
@@ -635,7 +635,7 @@ export const CampaignSchema = z.object({
   /** The creator's declaration that the target is a staging system. Not verified technically. */
   staging_declared: z.literal(true),
   /** The id of the admin key that created the Campaign. */
-  created_by: z.string().regex(ID_PATTERNS.key),
+  created_by: z.string().regex(CHANGED_BY_PATTERN),
   requests_sent: count(),
   requests_refused: count(),
   response_bytes: count(),
@@ -650,7 +650,11 @@ export const CampaignSchema = z.object({
   findings_dropped: count(),
   /** The owner's stop request, if any: when, by which admin key, and why. */
   stop: z
-    .object({ requested_at: isoDateTime(), requested_by: z.string().regex(ID_PATTERNS.key), reason: text(500).min(1) })
+    .object({
+      requested_at: isoDateTime(),
+      requested_by: z.string().regex(CHANGED_BY_PATTERN),
+      reason: text(500).min(1),
+    })
     .nullable(),
   created_at: isoDateTime(),
   started_at: isoDateTime().nullable(),

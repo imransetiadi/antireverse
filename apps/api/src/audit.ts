@@ -32,9 +32,13 @@ interface ActorBase {
   requestId: string;
   reason?: string | undefined;
 }
-/** An admin key as the actor: what `auditActor` reads from a request. */
+/** An admin key as the actor: what `auditActor` reads from a request authenticated by an admin key. */
 export type AdminAuditActor = ActorBase & { keyId: string; kind?: undefined };
-export type AuditActor = AdminAuditActor | (ActorBase & { kind: "system" | "operator"; keyId?: undefined });
+/** A signed-in member as the actor (slice 24a): what `auditActor` reads from a request authenticated by a session. */
+export type UserAuditActor = ActorBase & { kind: "user"; userId: string; keyId?: undefined };
+/** Who may act on a tenant's administrative routes: an admin key or a signed-in member. */
+export type TenantAuditActor = AdminAuditActor | UserAuditActor;
+export type AuditActor = TenantAuditActor | (ActorBase & { kind: "system" | "operator"; keyId?: undefined });
 
 /** The API itself as the actor of an entry in `organizationId`'s chain, with a request id of its own. */
 export function systemActor(organizationId: string): AuditActor {
@@ -70,6 +74,13 @@ export function quoted(name: string, max = 80): string {
   return JSON.stringify(name.length > max ? `${name.slice(0, max - 1)}…` : name);
 }
 
+/** The actor as the entry states it (and the hash covers it). */
+function entryActor(actor: AuditActor): AuditEntry["actor"] {
+  if (actor.kind === undefined) return { kind: "admin_key", key_id: actor.keyId };
+  if (actor.kind === "user") return { kind: "user", user_id: actor.userId };
+  return { kind: actor.kind };
+}
+
 interface HeadRow {
   seq: string | number;
   hash: string;
@@ -89,7 +100,7 @@ export async function audit(q: Queryable, actor: AuditActor, change: AuditChange
     organization_id: actor.organizationId,
     seq: Number(head.seq) + 1,
     at: change.at.toISOString(),
-    actor: actor.kind === undefined ? { kind: "admin_key", key_id: actor.keyId } : { kind: actor.kind },
+    actor: entryActor(actor),
     action: change.action,
     ...(change.appId === undefined ? {} : { app_id: change.appId }),
     target: change.target,
@@ -109,7 +120,7 @@ export async function audit(q: Queryable, actor: AuditActor, change: AuditChange
       entry.seq,
       change.at,
       entry.actor.kind,
-      entry.actor.key_id ?? null,
+      entry.actor.key_id ?? entry.actor.user_id ?? null,
       entry.action,
       entry.app_id ?? null,
       entry.target.kind,
@@ -220,15 +231,22 @@ export function requestIdOf(c: Context): string {
 type AuditVariables = Partial<AppEnv["Variables"]>;
 
 /** The actor of an admin request: its key, its request id and its reason, if any. */
-export function auditActor(c: Context): AdminAuditActor {
+export function auditActor(c: Context): TenantAuditActor {
   const { principal, reason } = c.var as AuditVariables;
-  if (principal?.kind !== "admin") throw new Error("Only an admin key's changes are audited.");
-  return {
+  if (principal?.kind !== "admin") throw new Error("Only an admin key's or a member's changes are audited.");
+  const base = {
     organizationId: principal.organizationId,
-    keyId: principal.keyId,
     requestId: requestIdOf(c),
     ...(reason === undefined ? {} : { reason }),
   };
+  return principal.actor.kind === "admin_key"
+    ? { ...base, keyId: principal.actor.keyId }
+    : { ...base, kind: "user", userId: principal.actor.userId };
+}
+
+/** The id of the actor: the admin key's id, or the member's user id (slice 24a). */
+export function auditActorId(actor: TenantAuditActor): string {
+  return actor.kind === "user" ? actor.userId : actor.keyId;
 }
 
 /** The 400 of a sensitive change sent without a reason; null when the request has one. */

@@ -117,7 +117,7 @@ export function safeModeRoutes(deps: { db: Db; now?: (() => Date) | undefined })
     limitBody(),
     validateJson(SetSafeModeRequestSchema),
     async (c) => {
-      const { organizationId, keyId } = c.var.principal;
+      const { organizationId, actor: who } = c.var.principal;
       const scope = safeModeScopeOf(organizationId, c.req.param("appId"), c.req.param("environment"));
       if (scope === null) return problem(c, "not-found");
       const missing = reasonMissing(c);
@@ -132,7 +132,7 @@ export function safeModeRoutes(deps: { db: Db; now?: (() => Date) | undefined })
           on,
           at,
           reason: actor.reason as string,
-          actor: { kind: "admin_key", keyId },
+          actor: who,
         });
         if (result.changed) {
           await audit(q, actor, {

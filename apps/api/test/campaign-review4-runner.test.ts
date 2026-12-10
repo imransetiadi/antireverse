@@ -319,7 +319,7 @@ describe("review4 15a: the runner", () => {
           who === "owner"
             ? api.db
                 .tx({ organizationId: s.organizationId }, (q) =>
-                  requestStop(q, s.campaignId, { keyId: KEY, reason: "stop", at: now() }),
+                  requestStop(q, s.campaignId, { actorId: KEY, reason: "stop", at: now() }),
                 )
                 .then(() => started.abort(s.campaignId, "owner_stop"))
             : started.operatorStop({ reason: "operator_kill", requestId: randomUUID(), operatorReason: "review4" });

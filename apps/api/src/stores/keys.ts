@@ -40,7 +40,14 @@ export async function findActiveKey(q: Queryable, keyHash: string): Promise<Prin
   const { rows } = await q.query<LookupRow>("SELECT * FROM auth_lookup_key($1)", [keyHash]);
   const row = rows[0];
   if (row === undefined) return null;
-  if (row.kind === "admin") return { kind: "admin", keyId: row.key_id, organizationId: row.organization_id };
+  if (row.kind === "admin") {
+    return {
+      kind: "admin",
+      organizationId: row.organization_id,
+      actor: { kind: "admin_key", keyId: row.key_id },
+      actorId: row.key_id,
+    };
+  }
   if (row.app_id === null || row.environment === null) return null;
   return {
     kind: "shield",

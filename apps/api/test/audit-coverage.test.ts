@@ -89,6 +89,15 @@ const EXCLUDED: Readonly<Record<string, string>> = {
     "operator token: one operator-chain entry, and one operator entry in that App's Organization's chain when the level changed (guard-switch.test.ts)",
   "POST /v1/ops/guard":
     "operator token: one operator-chain entry in the switch's transaction, then one operator entry in each affected Organization's chain through the fan-out (guard-switch.test.ts)",
+  // Slice 24a: the routes of a person, not of a key (accounts.test.ts checks the entries each one writes).
+  "POST /v1/auth/email/start": "public: asks for a sign-in code; no Organization is acted on",
+  "POST /v1/auth/email/verify":
+    "public: a sign-in, written as user.sign_in into each Organization the user is a member of (accounts.test.ts)",
+  "POST /v1/auth/sign-out": "session: ends the caller's own session; no Organization is acted on",
+  "POST /v1/me/organizations":
+    "session: creates an Organization; its first entry is organization.create by the user (accounts.test.ts)",
+  "POST /v1/me/organizations/claim":
+    "session: one organization.claim entry by the user in the claimed Organization (accounts.test.ts)",
 };
 
 /** The Organization signup: public, and its entry is the new Organization's first (checked on its own below). */

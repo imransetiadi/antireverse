@@ -33,19 +33,21 @@ export type BundleSafeMode = z.infer<typeof BundleSafeModeSchema>;
 export const SetSafeModeRequestSchema = z.object({ on: z.boolean() });
 export type SetSafeModeRequest = z.infer<typeof SetSafeModeRequestSchema>;
 
-/** Who threw a switch: one of the Organization's admin keys, or the Airverse operator. */
+/** Who threw a switch: one of the Organization's admin keys, one of its signed-in members (slice 24a), or the operator. */
 export const SwitchActorSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("admin_key"), key_id: z.string().regex(ID_PATTERNS.key) }),
+  z.object({ kind: z.literal("user"), user_id: z.string().regex(ID_PATTERNS.usr) }),
   z.object({ kind: z.literal("operator") }),
 ]);
 export type SwitchActor = z.infer<typeof SwitchActorSchema>;
 
 /**
  * Who holds an App Environment's safe mode (D-210): one the operator holds is lifted by the operator only (an admin
- * key's lift is a 409 `conflict`, reason `safe-mode-held-by-operator`); one an admin key holds, by either. The thrower
- * holds it; an operator throw over an admin-held safe mode makes the operator the holder of the same period.
+ * key's or a member's lift is a 409 `conflict`, reason `safe-mode-held-by-operator`); one an admin key or a member
+ * (`user`, slice 24a) holds, by any admin key, member or the operator. The thrower holds it; an operator throw over a
+ * safe mode the Organization holds makes the operator the holder of the same period.
  */
-export const SAFE_MODE_HOLDERS = deepFreeze(["admin_key", "operator"] as const);
+export const SAFE_MODE_HOLDERS = deepFreeze(["admin_key", "user", "operator"] as const);
 export type SafeModeHolder = (typeof SAFE_MODE_HOLDERS)[number];
 
 /** One App Environment in safe mode: since when, why, who threw it, and who holds it now (D-210). */

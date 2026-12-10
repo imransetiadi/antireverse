@@ -214,7 +214,7 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
     limitBody(),
     validateJson(SignRulesOfEngagementRequestSchema),
     async (c) => {
-      const { organizationId, keyId } = c.var.principal;
+      const { organizationId, actorId } = c.var.principal;
       const body = c.req.valid("json");
       const content: RulesOfEngagementContent = {
         scope: body.scope,
@@ -245,7 +245,7 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
           organizationId,
           id: newId("roe"),
           content,
-          signedBy: keyId,
+          signedBy: actorId,
           signedAt,
           contentSha256,
         });

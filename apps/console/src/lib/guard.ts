@@ -2,30 +2,52 @@ import "server-only";
 import type { Organization, OrganizationDeletion } from "@antireverse/protocol";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { DeletionPendingError, getDeletionStatus, getOrganization, UnauthorizedError } from "./api.ts";
+import { ApiError, DeletionPendingError, getDeletionStatus, getOrganization, UnauthorizedError } from "./api.ts";
 import { ROUTES } from "./routes.ts";
-import { readSession } from "./session.ts";
+import { readSession, readSessionToken } from "./session.ts";
 
 export interface Session {
-  /** The admin key. Server-only: never pass it to a Client Component. */
+  /**
+   * The credential of the admin routes: the member's session token with the Organization they chose (slice 24a).
+   * Server-only: never pass it to a Client Component.
+   */
   key: string;
   organization: Organization;
 }
 
 /**
+ * The credential of the request, or a redirect: without a session to sign-in, with a session but no Organization
+ * chosen to `/`, where the member chooses, creates or claims one (slice 24a).
+ */
+async function requireCredential(): Promise<string> {
+  const key = await readSession();
+  if (key) return key;
+  redirect((await readSessionToken()) ? ROUTES.home : ROUTES.signIn);
+}
+
+/**
+ * A member who no longer belongs to the chosen Organization (403 `forbidden`, slice 24a) chooses again on `/`; the
+ * API never says whether the Organization exists.
+ */
+function leftOrganization(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403 && !(error instanceof DeletionPendingError);
+}
+
+/**
  * The session guard of every signed-in page. Call it first in an async Server Component with no Suspense
  * boundary and no loading.tsx above it, so that the redirect is a real 307.
- * No session → `/`. A key the API no longer accepts → sign-in. An Organization pending deletion (slice 18b) → Data
+ * No session → sign-in; no Organization chosen, or one the member left → `/`. A session the API no longer accepts →
+ * sign-in. An Organization pending deletion (slice 18b) → Data
  * controls, which says why the other pages are unavailable. Any other failure reaches the error screen.
  */
 export async function requireSession(): Promise<Session> {
-  const key = await readSession();
-  if (!key) redirect(ROUTES.home);
+  const key = await requireCredential();
   try {
     const { organization } = await getOrganization(key);
     return { key, organization };
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    if (leftOrganization(error)) redirect(ROUTES.chooseOrganization);
     if (error instanceof DeletionPendingError) redirect(ROUTES.dataControls({ blocked: true }));
     throw error;
   }
@@ -39,11 +61,10 @@ export type DeletionSession =
 /**
  * The session guard of the one page that stays open while a deletion is pending. Without a pending deletion it costs
  * the same single call as `requireSession`; with one, the API refuses to name the Organization and the deletion is
- * read instead. No session → `/`; a key the API no longer accepts → sign-in.
+ * read instead. No session → sign-in, no Organization chosen → `/`; a session the API no longer accepts → sign-in.
  */
 export async function requireSessionDuringDeletion(): Promise<DeletionSession> {
-  const key = await readSession();
-  if (!key) redirect(ROUTES.home);
+  const key = await requireCredential();
   try {
     try {
       const { organization } = await getOrganization(key);
@@ -60,22 +81,7 @@ export async function requireSessionDuringDeletion(): Promise<DeletionSession> {
     return { key, organization: null, deletion };
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
-    throw error;
-  }
-}
-
-/**
- * The Organization of the session, or null without a session or with a key the API no longer accepts. An
- * Organization pending deletion (slice 18b) → Data controls, as `requireSession` does.
- */
-export async function currentOrganization(): Promise<Organization | null> {
-  const key = await readSession();
-  if (!key) return null;
-  try {
-    return (await getOrganization(key)).organization;
-  } catch (error) {
-    if (error instanceof UnauthorizedError) return null;
-    if (error instanceof DeletionPendingError) redirect(ROUTES.dataControls({ blocked: true }));
+    if (leftOrganization(error)) redirect(ROUTES.chooseOrganization);
     throw error;
   }
 }

@@ -1,0 +1,154 @@
+// @vitest-environment node
+import { generateKey, generateSessionToken, newId } from "@antireverse/protocol/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ApiError,
+  ConflictError,
+  claimOrganization,
+  createMyOrganization,
+  getMe,
+  getOrganization,
+  listMembers,
+  RateLimitedError,
+  signOutSession,
+  startEmailSignIn,
+  UnauthorizedError,
+  verifyEmailSignIn,
+} from "@/lib/api.ts";
+import { memberCredential } from "@/lib/session.ts";
+
+// Slice 24a: the API client's calls for user accounts, and the member credential on every admin route.
+
+const token = generateSessionToken();
+const organizationId = newId("org");
+const userId = newId("usr");
+const organization = { id: organizationId, name: "Acme", created_at: "2026-12-10T08:00:00.000Z" };
+const fetchMock = vi.fn<typeof fetch>();
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+function problem(status: number, extra: Record<string, unknown> = {}, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify({ type: "about:blank", title: "Problem", status, ...extra }), {
+    status,
+    headers: { "content-type": "application/problem+json", ...headers },
+  });
+}
+function lastCall(): { url: string; init: RequestInit; headers: Headers } {
+  const call = fetchMock.mock.calls.at(-1);
+  if (!call) throw new Error("fetch was not called");
+  const init = (call[1] ?? {}) as RequestInit;
+  return { url: String(call[0]), init, headers: new Headers(init.headers) };
+}
+async function caught(promise: Promise<unknown>): Promise<Error> {
+  try {
+    await promise;
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error("expected a rejection");
+}
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
+  vi.stubEnv("AR_API_URL", "http://api.test:9999");
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe("api client — user accounts (slice 24a)", () => {
+  it("asks for a sign-in code with the address only, and no credential", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 202 }));
+    await startEmailSignIn("ana@example.com");
+    const { url, init, headers } = lastCall();
+    expect(url).toBe("http://api.test:9999/v1/auth/email/start");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ email: "ana@example.com" });
+    expect(headers.has("authorization")).toBe(false);
+  });
+
+  it("names the refusals of a code request: too many codes, and sign-in not set up", async () => {
+    fetchMock.mockResolvedValueOnce(problem(429, {}, { "retry-after": "3600" }));
+    const limited = await caught(startEmailSignIn("ana@example.com"));
+    expect(limited).toBeInstanceOf(RateLimitedError);
+    expect((limited as RateLimitedError).retryAfter).toBe(3600);
+    fetchMock.mockResolvedValueOnce(problem(503));
+    const unavailable = await caught(startEmailSignIn("ana@example.com"));
+    expect(unavailable).toBeInstanceOf(ApiError);
+    expect((unavailable as ApiError).status).toBe(503);
+  });
+
+  it("trades the code for a session, and a refused code is Unauthorized", async () => {
+    const answer = {
+      session: { token, expires_at: "2026-12-17T08:00:00.000Z" },
+      user: { id: userId, email: "ana@example.com" },
+    };
+    fetchMock.mockResolvedValueOnce(json(200, answer));
+    expect(await verifyEmailSignIn("ana@example.com", "123456")).toEqual(answer);
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({ email: "ana@example.com", code: "123456" });
+    fetchMock.mockResolvedValueOnce(problem(401));
+    expect(await caught(verifyEmailSignIn("ana@example.com", "000000"))).toBeInstanceOf(UnauthorizedError);
+  });
+
+  it("sends the bare token, without an Organization, on the routes of a person", async () => {
+    fetchMock.mockResolvedValueOnce(
+      json(200, {
+        user: { id: userId, email: "ana@example.com", created_at: "2026-12-10T08:00:00.000Z" },
+        organizations: [{ id: organizationId, name: "Acme", role: "owner" }],
+      }),
+    );
+    expect((await getMe(token)).organizations).toEqual([{ id: organizationId, name: "Acme", role: "owner" }]);
+    expect(lastCall().url).toBe("http://api.test:9999/v1/me");
+    expect(lastCall().headers.get("authorization")).toBe(`Bearer ${token}`);
+    expect(lastCall().headers.has("x-airverse-organization")).toBe(false);
+
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await signOutSession(token);
+    expect(lastCall().url).toBe("http://api.test:9999/v1/auth/sign-out");
+    expect(lastCall().init.method).toBe("POST");
+  });
+
+  it("creates an Organization for the member, whose first admin key comes back once", async () => {
+    const admin = generateKey("admin");
+    fetchMock.mockResolvedValueOnce(
+      json(201, { organization, admin_key: { key: admin.key, prefix: admin.prefix, last4: admin.last4 } }),
+    );
+    const created = await createMyOrganization(token, { name: "Acme" });
+    expect(created.admin_key.key).toBe(admin.key);
+    expect(lastCall().url).toBe("http://api.test:9999/v1/me/organizations");
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({ name: "Acme" });
+  });
+
+  it("claims an Organization with its admin key in the body, and names a claimed one by its reason", async () => {
+    const admin = generateKey("admin");
+    fetchMock.mockResolvedValueOnce(json(200, { organization: { id: organizationId, name: "Acme", role: "owner" } }));
+    expect((await claimOrganization(token, admin.key)).organization.id).toBe(organizationId);
+    expect(lastCall().url).toBe("http://api.test:9999/v1/me/organizations/claim");
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({ admin_key: admin.key });
+    expect(lastCall().headers.get("authorization")).toBe(`Bearer ${token}`);
+    fetchMock.mockResolvedValueOnce(problem(409, { reason: "organization-claimed" }));
+    const claimed = await caught(claimOrganization(token, admin.key));
+    expect(claimed).toBeInstanceOf(ConflictError);
+    expect((claimed as ConflictError).reason).toBe("organization-claimed");
+  });
+
+  it("sends a member credential as the token and the Organization header on an admin route", async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { organization }));
+    await getOrganization(memberCredential(token, organizationId));
+    const { headers } = lastCall();
+    expect(headers.get("authorization")).toBe(`Bearer ${token}`);
+    expect(headers.get("x-airverse-organization")).toBe(organizationId);
+  });
+
+  it("lists the members of the Organization", async () => {
+    const members = [
+      { user_id: userId, email: "ana@example.com", role: "owner", created_at: "2026-12-10T08:00:00.000Z" },
+    ];
+    fetchMock.mockResolvedValueOnce(json(200, { members }));
+    expect(await listMembers(memberCredential(token, organizationId))).toEqual({ members });
+    expect(lastCall().url).toBe("http://api.test:9999/v1/members");
+  });
+});

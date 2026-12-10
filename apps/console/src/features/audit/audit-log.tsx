@@ -48,16 +48,18 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
 }
 
 /**
- * Who acted (slice 15a). An admin key: its id, with "Admin key" before it for a screen reader. The system and the
- * operator have no key: the word alone, in the body face, so that it never reads as an id.
+ * Who acted (slice 15a). An admin key: its id, with "Admin key" before it for a screen reader; a member (slice 24a):
+ * their user id, with "Member" before it. The system and the operator have no id: the word alone, in the body face,
+ * so that it never reads as an id.
  */
 function Actor({ actor, testId }: { actor: AuditEntry["actor"]; testId?: string }) {
-  if (actor.kind === "admin_key" && actor.key_id !== undefined) {
+  const id = actor.kind === "admin_key" ? actor.key_id : actor.kind === "user" ? actor.user_id : undefined;
+  if (id !== undefined) {
     return (
       <>
-        <span className="sr-only">{t(ACTOR_LABEL.admin_key)} </span>
+        <span className="sr-only">{t(ACTOR_LABEL[actor.kind])} </span>
         <span data-testid={testId} data-actor-kind={actor.kind} className={MONO}>
-          {actor.key_id}
+          {id}
         </span>
       </>
     );

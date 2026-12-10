@@ -125,7 +125,7 @@ describe("the shell", () => {
       within(settings)
         .getAllByRole("link")
         .map((item) => item.textContent),
-    ).toEqual(["Alerts", "Never block", "Audit log", "Usage", "Data controls"]);
+    ).toEqual(["Alerts", "Never block", "Members", "Audit log", "Usage", "Data controls"]);
   });
 });
 

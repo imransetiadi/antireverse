@@ -12,7 +12,7 @@ import {
   RollbackPolicyRequestSchema,
 } from "@antireverse/protocol";
 import { Hono } from "hono";
-import { type AdminAuditActor, audit, auditActor } from "../audit.ts";
+import { audit, auditActor, auditActorId, type TenantAuditActor } from "../audit.ts";
 import { type AppEnv, requireKey } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db, Queryable } from "../db/db.ts";
@@ -102,7 +102,7 @@ export function policyRoutes(deps: {
    */
   async function publish(
     target: PolicyTarget | null,
-    actor: AdminAuditActor,
+    actor: TenantAuditActor,
     kind: PublishKind,
     expectedVersion: number | undefined,
     allowBroad: boolean,
@@ -134,7 +134,7 @@ export function policyRoutes(deps: {
           const policy = await insertPolicyVersion(q, target, {
             rules,
             publishedAt: at,
-            publishedByKeyId: actor.keyId,
+            publishedByKeyId: auditActorId(actor),
           });
           const enforced = rules.filter((rule) => rule.mode === "enforce").length;
           const counts = `${rules.length} Rules, ${enforced} enforced`;

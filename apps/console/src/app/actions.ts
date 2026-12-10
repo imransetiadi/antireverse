@@ -29,6 +29,7 @@ import {
   confirmationPhrase,
   DECISION_MODES,
   type DecisionMode,
+  EMAIL_CODE_PATTERN,
   ENVIRONMENTS,
   type Environment,
   EVENT_RETENTION_DAYS,
@@ -58,6 +59,7 @@ import {
   ROE_LIMITS,
   type RuleLimit,
   RulesOfEngagementContentSchema,
+  SignInEmailSchema,
   type SimulationResult,
   type SubjectEraseReport,
   TIER_IDS,
@@ -81,20 +83,21 @@ import {
   ConflictError,
   cancelDeletion,
   checkAuthorization,
+  claimOrganization,
   createAlertChannel,
   createAllowlistEntry,
   createApp,
   createAssessment,
   createCampaign,
   createContainment,
-  createOrganization,
+  createMyOrganization,
   createTarget,
   DeletionPendingError,
   deleteAlertChannel,
   deleteAllowlistEntry,
   deleteTarget,
   eraseSubject,
-  getOrganization,
+  getMe,
   getPolicy,
   getPolicyVersion,
   ignoreFinding,
@@ -110,8 +113,10 @@ import {
   resendConfirmation,
   rollbackPolicy,
   setPatchMode,
+  signOutSession,
   signRulesOfEngagement,
   simulatePolicy,
+  startEmailSignIn,
   stopCampaign,
   testAlertChannel,
   UnauthorizedError,
@@ -119,10 +124,11 @@ import {
   updateRetention,
   ValidationError,
   verifyAudit,
+  verifyEmailSignIn,
   verifyTarget,
 } from "@/lib/api.ts";
 import { ROUTES } from "@/lib/routes.ts";
-import { clearSession, readSession, writeSession } from "@/lib/session.ts";
+import { clearSession, readSession, readSessionToken, writeChosenOrganization, writeSession } from "@/lib/session.ts";
 import { type MessageKey, t } from "@/lib/t.ts";
 
 // Server Actions of the Console. Each one is a public POST endpoint: it validates its input and checks
@@ -140,7 +146,17 @@ export type CreateOrganizationState =
   | { ok: false; errors: FieldError[]; values: { name: string } }
   | { ok: true; organization: Organization; adminKey: string };
 
-export type SignInState = null | { ok: false; message: string };
+/**
+ * Slice 24a: the sign-in form's two steps. The address is kept between them (it is the person's own, typed by them);
+ * the code and the session token never are.
+ */
+export type SignInState =
+  | null
+  | { step: "email"; email: string; message: string }
+  | { step: "code"; email: string; message?: string };
+
+/** Slice 24a: claiming an Organization made before user accounts. The admin key is never given back. */
+export type ClaimOrganizationState = null | { ok: false; errors: FieldError[] };
 
 export type CreateAppState =
   | null
@@ -258,45 +274,145 @@ function reasonRefusal(error: unknown): FieldError[] | null {
 /** The reason as the API client's option: nothing at all without one. */
 const withReason = (reason: string | undefined): { reason?: string } => (reason === undefined ? {} : { reason });
 
-/** Creates an Organization, signs its first admin key in, and returns that key to be shown once. */
+/** The session token of the request; without one, the person signs in first. */
+async function requireToken(): Promise<string> {
+  const token = await readSessionToken();
+  if (!token) redirect(ROUTES.signIn);
+  return token;
+}
+
+/**
+ * Creates an Organization with the signed-in person as its Owner, opens it, and returns its first admin key to be
+ * shown once: a key for machines (CI, scripts), not a sign-in.
+ */
 export async function createOrganizationAction(
   _previous: CreateOrganizationState,
   formData: FormData,
 ): Promise<CreateOrganizationState> {
+  const token = await requireToken();
   const name = text(formData, "name");
   const invalid = nameError(name);
   if (invalid) return { ok: false, errors: [invalid], values: { name } };
 
-  let created: Awaited<ReturnType<typeof createOrganization>>;
+  let created: Awaited<ReturnType<typeof createMyOrganization>>;
   try {
-    created = await createOrganization({ name });
+    created = await createMyOrganization(token, { name });
   } catch (error) {
+    if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
     return { ok: false, errors: apiErrors(error, ["name"]), values: { name } };
   }
-  await writeSession(created.admin_key.key);
+  await writeChosenOrganization(created.organization.id);
   return { ok: true, organization: created.organization, adminKey: created.admin_key.key };
 }
 
-/** Signs in with a pasted admin key. The key is stored only when the API accepts it. */
+/**
+ * Signs in by email (slice 24a), in two steps on one form: the address asks the API to mail a code; the address and
+ * the code trade it for a session. With one Organization the member goes to its Apps; with none or several, to `/`.
+ */
 export async function signInAction(_previous: SignInState, formData: FormData): Promise<SignInState> {
-  const key = text(formData, "key");
-  // A value that is not shaped like an admin key is never sent anywhere.
-  if (!ADMIN_KEY_PATTERN.test(key)) return { ok: false, message: t("signin.invalid") };
+  const email = text(formData, "email").toLowerCase();
+  if (!formData.has("code")) {
+    // A value that is not one address is never sent anywhere.
+    if (!SignInEmailSchema.safeParse(email).success) {
+      return { step: "email", email, message: t("signin.email.invalid") };
+    }
+    try {
+      await startEmailSignIn(email);
+    } catch (error) {
+      if (error instanceof RateLimitedError) return { step: "email", email, message: t("signin.limited") };
+      if (error instanceof ApiError && error.status === 503) {
+        return { step: "email", email, message: t("signin.unavailable") };
+      }
+      if (error instanceof ApiError) return { step: "email", email, message: t("error.api.signin") };
+      throw error;
+    }
+    return { step: "code", email };
+  }
+
+  const code = text(formData, "code");
+  if (!SignInEmailSchema.safeParse(email).success) {
+    return { step: "email", email, message: t("signin.email.invalid") };
+  }
+  if (!EMAIL_CODE_PATTERN.test(code)) return { step: "code", email, message: t("signin.code.invalid") };
+  let token: string;
   try {
-    await getOrganization(key);
+    token = (await verifyEmailSignIn(email, code)).session.token;
   } catch (error) {
-    // Slice 18b: a valid key of an Organization pending deletion signs in to the one page still open to it.
-    if (error instanceof DeletionPendingError) {
-      await writeSession(key);
-      redirect(ROUTES.dataControls({ blocked: true }));
-    }
-    if (error instanceof ApiError) {
-      const refused = error instanceof UnauthorizedError || error.status === 403;
-      return { ok: false, message: refused ? t("signin.invalid") : t("error.api.signin") };
-    }
+    if (error instanceof UnauthorizedError) return { step: "code", email, message: t("signin.code.invalid") };
+    if (error instanceof ApiError) return { step: "code", email, message: t("error.api.signin") };
     throw error;
   }
-  await writeSession(key);
+  await writeSession(token);
+  const only = await soleOrganization(token);
+  if (only !== null) {
+    await writeChosenOrganization(only);
+    redirect(ROUTES.apps);
+  }
+  redirect(ROUTES.home);
+}
+
+/** The id of the member's one Organization, or null with none, several, or when the API cannot say. */
+async function soleOrganization(token: string): Promise<string | null> {
+  try {
+    const { organizations } = await getMe(token);
+    return organizations.length === 1 ? (organizations[0]?.id ?? null) : null;
+  } catch (error) {
+    if (error instanceof ApiError) return null;
+    throw error;
+  }
+}
+
+/** Opens an Organization the member belongs to (the picker on `/`). Anything else goes back to `/`. */
+export async function chooseOrganizationAction(formData: FormData): Promise<never> {
+  const token = await requireToken();
+  const organizationId = text(formData, "organization");
+  if (ID_PATTERNS.org.test(organizationId)) {
+    let member = false;
+    try {
+      member = (await getMe(token)).organizations.some((organization) => organization.id === organizationId);
+    } catch (error) {
+      if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+      if (!(error instanceof ApiError)) throw error;
+    }
+    if (member) {
+      await writeChosenOrganization(organizationId);
+      redirect(ROUTES.apps);
+    }
+  }
+  redirect(ROUTES.home);
+}
+
+/**
+ * Claims an Organization made before user accounts with its admin key: the signed-in person becomes its Owner, and
+ * it opens. The key is sent once and never given back.
+ */
+export async function claimOrganizationAction(
+  _previous: ClaimOrganizationState,
+  formData: FormData,
+): Promise<ClaimOrganizationState> {
+  const token = await requireToken();
+  const refused = (message: string): ClaimOrganizationState => ({
+    ok: false,
+    errors: [{ path: "admin_key", message }],
+  });
+  const key = text(formData, "admin_key");
+  if (!ADMIN_KEY_PATTERN.test(key)) return refused(t("signin.invalid"));
+  let organizationId: string;
+  try {
+    organizationId = (await claimOrganization(token, key)).organization.id;
+  } catch (error) {
+    if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    if (error instanceof ConflictError && error.reason === "organization-claimed") {
+      return refused(t("claim.claimed"));
+    }
+    const pending = deletionPending(error);
+    if (pending !== null) return refused(pending);
+    if (error instanceof ApiError && (error.status === 403 || error.status === 400))
+      return refused(t("signin.invalid"));
+    if (error instanceof ApiError) return { ok: false, errors: apiErrors(error, []) };
+    throw error;
+  }
+  await writeChosenOrganization(organizationId);
   redirect(ROUTES.apps);
 }
 
@@ -2279,8 +2395,17 @@ async function updateRetentionChange(
   }
 }
 
-/** Ends the session. */
+/** Ends the session: revoked at the API when it answers, and both cookies cleared either way. */
 export async function signOutAction(): Promise<void> {
+  const token = await readSessionToken();
+  if (token) {
+    try {
+      await signOutSession(token);
+    } catch (error) {
+      // The cookies go regardless; a session the API did not hear about ends on its own within 12 hours.
+      if (!(error instanceof ApiError)) throw error;
+    }
+  }
   await clearSession();
-  redirect(ROUTES.home);
+  redirect(ROUTES.signIn);
 }

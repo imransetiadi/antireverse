@@ -1,7 +1,7 @@
 import { ID_PATTERNS } from "@antireverse/protocol";
 import type { NextRequest } from "next/server";
 import { fetchEventList } from "@/lib/api.ts";
-import { SESSION_COOKIE } from "@/lib/session.ts";
+import { credentialIn } from "@/lib/session.ts";
 
 // The list proxy: the live feed reads it whenever its stream opens, so that an Event ingested before the
 // subscription, or while the feed was reconnecting, still appears. No segment config is exported.
@@ -18,7 +18,7 @@ export async function GET(request: NextRequest, context: RouteContext<"/api/apps
   const { appId } = await context.params;
   if (!ID_PATTERNS.app.test(appId)) return problem(404, "Not Found");
 
-  const key = request.cookies.get(SESSION_COOKIE)?.value;
+  const key = credentialIn(request.cookies);
   if (!key) return problem(401, "Unauthorized");
 
   let upstream: Response;

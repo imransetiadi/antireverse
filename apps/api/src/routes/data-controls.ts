@@ -18,7 +18,7 @@ import {
 import { auditSubjectRef, newId } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import type { WindowLimiter } from "../attestation/limiter.ts";
-import { audit, auditActor, reasonMissing } from "../audit.ts";
+import { audit, auditActor, auditActorId, reasonMissing } from "../audit.ts";
 import { type AppEnv, requireKey } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { CampaignService } from "../campaign/runner.ts";
@@ -144,7 +144,7 @@ export function dataControlRoutes(deps: {
           if (organization.name !== confirm_name) return "mismatch" as const;
           const deletion = await insertDeletion(q, {
             id: newId("del"),
-            requestedBy: actor.keyId,
+            requestedBy: auditActorId(actor),
             reason: actor.reason ?? "",
             at,
             purgeAfter,

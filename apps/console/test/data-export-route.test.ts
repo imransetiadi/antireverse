@@ -1,14 +1,18 @@
 // @vitest-environment node
 // Slice 18b: the Organization export and the subject export go through the Console, which checks the session and
-// streams the API's NDJSON through as a download. The admin key never reaches the browser; a refusal is never a file.
-import { generateKey } from "@antireverse/protocol/server";
+// streams the API's NDJSON through as a download. The session never reaches the browser; a refusal is never a file.
+import { generateSessionToken, newId } from "@antireverse/protocol/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as exportRoute from "@/app/api/data/export/route.ts";
 import * as subjectRoute from "@/app/api/data/subject-export/route.ts";
 import { IP_HASH, PENDING_PROBLEM } from "./helpers/deletion.ts";
 
-const key = generateKey("admin").key;
+const token = generateSessionToken();
+const organizationId = newId("org");
+/** Slice 24a: the member credential the API client gets, and the two cookies that hold it. */
+const key = `${token}:${organizationId}`;
+const SESSION = `ar_session=${token}; ar_org=${organizationId}`;
 const fetchMock = vi.fn<typeof fetch>();
 const getExport = (cookie?: string, headers: Record<string, string> = {}) =>
   exportRoute.GET(
@@ -49,10 +53,10 @@ afterEach(() => {
 
 describe("cross-site requests (review 18b, L3)", () => {
   const cases = [
-    ["GET /api/data/export", (headers: Record<string, string>) => getExport(`ar_admin=${key}`, headers)],
+    ["GET /api/data/export", (headers: Record<string, string>) => getExport(SESSION, headers)],
     [
       "POST /api/data/subject-export",
-      (headers: Record<string, string>) => postSubject({ subject: IP_HASH }, `ar_admin=${key}`, headers),
+      (headers: Record<string, string>) => postSubject({ subject: IP_HASH }, SESSION, headers),
     ],
   ] as const;
   for (const [name, send] of cases) {
@@ -117,7 +121,7 @@ describe("GET /api/data/export", () => {
         },
       }),
     );
-    const response = await getExport(`ar_admin=${key}`);
+    const response = await getExport(SESSION);
     expect(response.status).toBe(200);
     expect(response.body).toBe(body);
     expect(response.headers.get("content-type")).toBe("application/x-ndjson");
@@ -127,31 +131,31 @@ describe("GET /api/data/export", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(String(url)).toBe("http://api.test:9999/v1/organization/export");
-    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${key}`);
+    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${token}`);
   });
 
   it("names the file itself when the API's name is not one it expects", async () => {
     fetchMock.mockResolvedValue(
       new Response("", { status: 200, headers: { "content-disposition": 'attachment; filename="../x.sh"' } }),
     );
-    const response = await getExport(`ar_admin=${key}`);
+    const response = await getExport(SESSION);
     expect(response.headers.get("content-disposition")).toBe('attachment; filename="airverse-export.ndjson"');
   });
 
   it("goes back to Data controls with a notice on a refusal, never as a download", async () => {
     fetchMock.mockResolvedValue(refusal(429, { "retry-after": "30" }));
-    let response = await getExport(`ar_admin=${key}`);
+    let response = await getExport(SESSION);
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toBe("/settings/data?export=limited&retry=30");
     expect(response.headers.get("content-disposition")).toBeNull();
     fetchMock.mockResolvedValue(refusal(401));
-    response = await getExport(`ar_admin=${key}`);
+    response = await getExport(SESSION);
     expect(response.headers.get("location")).toBe("/sign-in?reason=expired");
     fetchMock.mockResolvedValue(refusal(500));
-    response = await getExport(`ar_admin=${key}`);
+    response = await getExport(SESSION);
     expect(response.headers.get("location")).toBe("/settings/data?export=failed");
     fetchMock.mockRejectedValue(new Error(`connect ECONNREFUSED with ${key}`));
-    response = await getExport(`ar_admin=${key}`);
+    response = await getExport(SESSION);
     expect(response.headers.get("location")).toBe("/settings/data?export=failed");
     expect(await response.text()).not.toContain(key);
   });
@@ -184,7 +188,10 @@ describe("POST /api/data/subject-export", () => {
         body,
         // Node needs `duplex: "half"` to send a stream body.
         duplex: "half",
-        headers: { "content-type": "application/x-www-form-urlencoded", cookie: "ar_admin=not-a-key" },
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: "ar_session=not-a-token; ar_org=org_x",
+        },
       }),
     );
     expect(response.status).toBe(303);
@@ -198,7 +205,7 @@ describe("POST /api/data/subject-export", () => {
       new NextRequest("http://127.0.0.1:3000/api/data/subject-export", {
         method: "POST",
         body: `subject=${"a".repeat(5000)}`,
-        headers: { "content-type": "application/x-www-form-urlencoded", cookie: `ar_admin=${key}` },
+        headers: { "content-type": "application/x-www-form-urlencoded", cookie: SESSION },
       }),
     );
     expect(response.status).toBe(413);
@@ -216,7 +223,7 @@ describe("POST /api/data/subject-export", () => {
         body,
         // Node needs `duplex: "half"` to send a stream body.
         duplex: "half",
-        headers: { "content-type": "application/x-www-form-urlencoded", cookie: `ar_admin=${key}` },
+        headers: { "content-type": "application/x-www-form-urlencoded", cookie: SESSION },
       }),
     );
     expect(response.status).toBe(413);
@@ -226,7 +233,7 @@ describe("POST /api/data/subject-export", () => {
 
   it("never sends a value that is not an actor hash", async () => {
     for (const subject of ["", "203.0.113.7", "iph_XYZ", `${IP_HASH}0`]) {
-      const response = await postSubject({ subject }, `ar_admin=${key}`);
+      const response = await postSubject({ subject }, SESSION);
       expect(response.status).toBe(303);
       expect(response.headers.get("location")).toBe("/settings/data?subject_export=invalid#subject");
     }
@@ -241,7 +248,7 @@ describe("POST /api/data/subject-export", () => {
       },
     });
     fetchMock.mockResolvedValue(new Response(body, { status: 200 }));
-    const response = await postSubject({ subject: ` ${IP_HASH} ` }, `ar_admin=${key}`);
+    const response = await postSubject({ subject: ` ${IP_HASH} ` }, SESSION);
     expect(response.status).toBe(200);
     expect(response.body).toBe(body);
     expect(response.headers.get("content-type")).toBe("application/x-ndjson");
@@ -254,15 +261,15 @@ describe("POST /api/data/subject-export", () => {
 
   it("goes back with a notice on a refusal; a pending deletion shows Data controls' own notice", async () => {
     fetchMock.mockResolvedValue(refusal(500));
-    let response = await postSubject({ subject: IP_HASH }, `ar_admin=${key}`);
+    let response = await postSubject({ subject: IP_HASH }, SESSION);
     expect(response.status).toBe(303);
     // Never the actor hash in an address (review 18b, L2): the form keeps what was typed.
     expect(response.headers.get("location")).toBe("/settings/data?subject_export=failed#subject");
     fetchMock.mockResolvedValue(refusal(403, {}, PENDING_PROBLEM));
-    response = await postSubject({ subject: IP_HASH }, `ar_admin=${key}`);
+    response = await postSubject({ subject: IP_HASH }, SESSION);
     expect(response.headers.get("location")).toBe("/settings/data?blocked=1");
     fetchMock.mockResolvedValue(refusal(401));
-    response = await postSubject({ subject: IP_HASH }, `ar_admin=${key}`);
+    response = await postSubject({ subject: IP_HASH }, SESSION);
     expect(response.headers.get("location")).toBe("/sign-in?reason=expired");
   });
 });

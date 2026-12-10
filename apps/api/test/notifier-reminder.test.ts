@@ -145,7 +145,7 @@ describe("the safe-mode reminder on the alert channels (D-211)", () => {
     expect(data).toContain("Subject: [Airverse] Safe mode still on: Shop <!here> & co (production), day 1");
     expect(data).toContain("In safe mode since: 2026-12-09 10:00:00 UTC");
     expect(data).toContain("Reason: Rule blocks real users at checkout");
-    expect(data).toContain("Lifted by: an admin key of this Organization, or the Airverse operator");
+    expect(data).toContain("Lifted by: a member or an admin key of this Organization, or the Airverse operator");
     expect(data).toContain(`Open in the Console: ${CONSOLE}/apps/${appId}/policy`);
   });
 

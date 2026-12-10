@@ -10,7 +10,7 @@
 Airverse is a SaaS platform for web applications and APIs. Small components run in your build, your pages and your server; a control plane (the API and the Console) correlates what they see, alerts you, and measures how much the protection is worth.
 
 > [!WARNING]
-> **Pre-release.** This repository is a local walking skeleton, not a deployable service: there are no user accounts, storage is a development database, and nothing is hosted: the three SDK packages are on npm at 0.1.0 (since 2026-11-28), but the API and Console they talk to run only from this repository. Read [What is deliberately missing](#what-is-deliberately-missing) before relying on anything here.
+> **Pre-release.** This repository is a local walking skeleton, not a deployable service: people sign in by email code (slice 24a) but have only the Owner role, storage is a development database, and nothing is hosted: the three SDK packages are on npm at 0.1.0 (since 2026-11-28), but the API and Console they talk to run only from this repository. Read [What is deliberately missing](#what-is-deliberately-missing) before relying on anything here.
 
 > [!NOTE]
 > Airverse was formerly named Anti Reverse. Package names (`@antireverse/*`), the `antireverse` command, `AR_*` settings and wire names (`ar-*` headers) keep the old name so deployed clients keep working.
@@ -98,20 +98,21 @@ npm install
 ```
 
 ```bash
-npm run dev
+AR_AUTH_DEV_CODES=1 npm run dev
 ```
 
-`npm run dev` starts the API on `http://127.0.0.1:8787` and the Console on `http://127.0.0.1:3000`. Then:
+`npm run dev` starts the API on `http://127.0.0.1:8787` and the Console on `http://127.0.0.1:3000`. `AR_AUTH_DEV_CODES=1` prints each sign-in code in the API's terminal instead of mailing it; with the `AR_SMTP_*` settings (see [Detection and alerts](#detection-and-alerts)) codes are mailed and the variable is not needed. Then:
 
-1. Open the Console, create an Organization, and save the admin key it shows once.
-2. Create an App and copy the Shield key it shows once.
-3. In a second terminal, start the reference target with that key:
+1. Open the Console, enter your email address, and sign in with the six digits printed in the API's terminal.
+2. Create an Organization. You become its Owner. Save the admin key it shows once: it is for machines such as CI and scripts, not for signing in.
+3. Create an App and copy the Shield key it shows once.
+4. In a second terminal, start the reference target with that key:
 
 ```bash
 AR_SHIELD_KEY="<the Shield key>" AR_POLICY_PUBLIC_KEY="<the policy public key>" npm run dev:range
 ```
 
-4. Open the App's live feed in the Console and request the reference target:
+5. Open the App's live feed in the Console and request the reference target:
 
 ```bash
 curl http://127.0.0.1:4010/api/products/7
@@ -152,7 +153,7 @@ The product is used in this order. Each step links to the section that explains 
 
 Two kinds of people use it:
 
-- **A customer** signs in to the Console with the Organization's admin key and does steps 2 to 10.
+- **A customer** signs in to the Console with a code mailed to their address, as a member of the Organization, and does steps 2 to 10. Machines (CI, scripts) use the Organization's admin key.
 - **An operator** runs the API, sets its variables ([Configuration](#configuration)), and uses `/ops` in the Console with the operator token.
 
 ## What works today
@@ -380,7 +381,7 @@ Add `--min-rrs <0–100>` to `harden --register --assess <tier>` to wait for the
 
 Before Airverse may test a host, prove you own it under **Prove → Targets**: add the host, then publish the shown TXT record at `_airverse-challenge.<host>` or serve the token at `https://<host>/.well-known/airverse-verification.txt`, and press Verify. Ownership is re-checked daily. Under **Rules of Engagement**, sign what may be tested (hosts, excluded paths, intensity, UTC window, contacts) by typing the shown phrase; signed versions cannot be changed. **Check a test** shows whether a given test would be allowed.
 
-- **Honest limits:** without user accounts, "signed" means signed with the Organization's admin key; DNS and the file prove control of the name at check time only.
+- **Honest limits:** "signed" means signed in a member's session or with the Organization's admin key, with no second factor; DNS and the file prove control of the name at check time only.
 
 ## Pentest Campaigns
 
@@ -477,7 +478,7 @@ Each takes a JSON body `{ "reason": "…" }`. A kill or a suspension may be sent
 - **The stand-in is not a penetration test.** It runs six fixed checks written against the reference target's seeded weaknesses. Its results say nothing about your real exposure.
 - **There is no VM or egress proxy yet.** The request gate is code inside the API, and requests leave from the API host's own address.
 - **A GET can change state on a careless application.** Exclude such paths in the Rules.
-- **"Staging" and "signed by an Owner" are declarations made with an admin key.** Nothing verifies them.
+- **"Staging" and "signed by an Owner" are declarations made by a member or with an admin key.** Nothing verifies them.
 - **Text is put into one form before anything reads it.** Zero-width characters are deleted, control characters become a space or a line break, and the text is NFKC-normalised (a fullwidth digit is a digit, a ligature its letters). The engine's checks, the redaction patterns and the stored evidence all read that form, so evidence may differ from the raw response in exactly these ways.
 - **Evidence is redacted by patterns, over a window of at most 200 characters.** Keys, tokens, passwords, emails, card numbers and cookies are removed where they are recognised. The patterns miss many shapes of secret; what protects you is that so little is kept. A secret that stands within those 200 characters of a match, in a shape the patterns do not know, is stored. Treat evidence as sensitive.
 - **A refused request shows no text.** If the engine asks for something that is not one of its declared probes, the request log shows the reason, the method as GET, HEAD or "Another method", and roughly how much was asked for (nothing, at most 256 characters, at most 1,024, or more — never the exact count). What was asked for is not stored: it is text the engine chose, possibly out of a response.
@@ -487,7 +488,7 @@ Each takes a JSON body `{ "reason": "…" }`. A kill or a suspension may be sent
 
 ## Audit log
 
-Every administrative change writes an entry in the same transaction: who (the admin key), when, what, and why. Sensitive actions — promoting to enforce, containment, signing Rules of Engagement, deleting a target — require a reason, sent as the percent-encoded `X-Airverse-Reason` header (the Console asks for it). Entries are append-only and hash-chained per Organization; **Settings → Audit log** shows them, checks the chain, and exports NDJSON that starts with a head signed by the audit key (`GET /v1/audit/public-key`), so an auditor can verify the export and detect truncation. The key lives in `audit-key.json` beside the data directory: back it up with the database.
+Every administrative change writes an entry in the same transaction: who (the member, or the admin key for a machine), when, what, and why. Sensitive actions — promoting to enforce, containment, signing Rules of Engagement, deleting a target — require a reason, sent as the percent-encoded `X-Airverse-Reason` header (the Console asks for it). Entries are append-only and hash-chained per Organization; **Settings → Audit log** shows them, checks the chain, and exports NDJSON that starts with a head signed by the audit key (`GET /v1/audit/public-key`), so an auditor can verify the export and detect truncation. The key lives in `audit-key.json` beside the data directory: back it up with the database.
 
 ## Usage
 
@@ -708,7 +709,9 @@ npm run sdk:record-check -- releases/0.1.0 --online        # the same, then asks
 | `AR_ALLOW_PRIVATE_ALERT_URLS=1` | API | off — alert channels must be public `https` |
 | `AR_ACTOR_KEY` | any server using Shield | none — without it no Actor identities are sent and only network blocks are possible |
 | `AR_CONSOLE_URL` | API (links in alerts) | `http://127.0.0.1:3000` |
-| `AR_SMTP_*` | API (email alerts) | none — email alerts are off; see [Detection and alerts](#detection-and-alerts) |
+| `AR_SMTP_*` | API (email alerts and sign-in codes) | none — email alerts are off and sign-in answers 503 `sign-in-unavailable` unless `AR_AUTH_DEV_CODES=1`; see [Detection and alerts](#detection-and-alerts) |
+| `AR_AUTH_DEV_CODES=1` | API (sign-in) | off. Prints each sign-in code on the API's standard error instead of mailing it, for local development. The API refuses to start with it when `NODE_ENV=production` |
+| `AR_AUTH_CODES_PER_DAY` | API (sign-in) | `1000`. Sign-in codes sent in a rolling day across every address; each address is also limited to 5 an hour |
 | `AR_OPS_TOKEN` | API (operator routes, `/ops`) | none — operator routes answer 404 |
 | `AR_OPS_WEBHOOK_URL`, `AR_OPS_WEBHOOK_SECRET` | API (SLO burn alerts) | none — alerts are logged only |
 | `AR_PROVE_CAMPAIGNS=1` | API | off — Campaigns cannot be created |
@@ -746,7 +749,7 @@ npm run sdk:record-check -- releases/0.1.0 --online        # the same, then asks
 
 This is a local walking skeleton, not a deployable service.
 
-- **No user accounts.** The Console signs in with the Organization's admin key, kept in an httpOnly cookie. Anyone who can reach the API can create an Organization. Keep it on localhost.
+- **Accounts are a first step (slice 24a).** People sign in with a six-digit code mailed to their address (or printed with `AR_AUTH_DEV_CODES=1`); the Console keeps an opaque session token in an httpOnly cookie (12 hours idle, 7 days at most, revoked on sign-out). There is one role, Owner: no invitations, no Admin or Viewer, no passkeys or second factor yet, and the admin key still works on every admin route for machines. An Organization made before 24a is claimed once, in the Console, with its admin key. The public `POST /v1/organizations` still lets anyone who can reach the API create an Organization. Keep it on localhost.
 - **Development storage.** The API uses PostgreSQL embedded in its process (PGlite) with real row-level security. Exactly one process may open the data directory, and it is not durable against power loss. Production will use a PostgreSQL server with the same SQL.
 - **Policies are simple.** Rules match a path pattern and methods, and block, throttle, or require a signed request. No conditions, rollout or push channel yet; simulation is an estimate from recorded traffic (see [Policy simulation](#policy-simulation)). Shield polls for the signed Policy every 5 seconds.
 - **Signing key.** The API signs Policies with an Ed25519 key in `signing-key.json` beside the data directory. Back it up with the database (`npm run data:backup` copies both, see [Backup and restore](#backup-and-restore)): losing it means re-configuring every Shield's `AR_POLICY_PUBLIC_KEY`.

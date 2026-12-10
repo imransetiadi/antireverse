@@ -144,7 +144,7 @@ export function campaignRoutes(deps: {
         intensity: body.intensity,
         engine,
         ...(modelEngine.selected ? { modelProcessing: true } : {}),
-        createdBy: c.var.principal.keyId,
+        createdBy: c.var.principal.actorId,
         createdAt: at,
       });
       await audit(q, actor, {
@@ -290,7 +290,7 @@ export function campaignRoutes(deps: {
   // The owner's kill switch for one Campaign. The stop is written first (the gate reads it before every request), then
   // the run in this process is aborted: its request in flight is cut and its engine terminated. A stop is final.
   routes.post("/v1/campaigns/:id/stop", admin, async (c) => {
-    const { organizationId, keyId } = c.var.principal;
+    const { organizationId, actorId } = c.var.principal;
     const id = c.req.param("id");
     if (!ID_PATTERNS.cmp.test(id)) return problem(c, "not-found");
     const known = await db.tx({ organizationId }, (q) => findCampaign(q, id));
@@ -306,7 +306,7 @@ export function campaignRoutes(deps: {
       if (campaign.status !== "queued" && campaign.status !== "running") return "ended" as const;
       // The durable request and its entry, once. A second stop of a Campaign that is still going writes neither
       // again; it cuts the run again, below.
-      if (await requestStop(q, id, { keyId, reason: actor.reason ?? "", at })) {
+      if (await requestStop(q, id, { actorId, reason: actor.reason ?? "", at })) {
         await audit(q, actor, {
           action: "campaign.stop",
           target: { kind: "campaign", id },

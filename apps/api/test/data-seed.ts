@@ -105,6 +105,12 @@ export const GLOBAL_TABLES: Readonly<Record<string, string>> = {
     "the Organizations the API itself owns, by kind (slice 18g: the synthetic probe's Organization and App); the operator's registry, not that Organization's data, and no key",
   slo_alerts: "the burn rules firing now (slice 18d): SLO, rule and the episode's start, no tenant identifier",
   slo_flushes: "the ids of SLI batches written in the last day (slice 18d), so a retried batch is not counted twice",
+  users:
+    "the people who sign in (slice 24a): an id, the address they sign in with and when they first did; a person outlives any one Organization, so the purge removes the Organization's memberships and leaves the user; unreadable by the request role",
+  email_codes:
+    "the one-time sign-in codes (slice 24a): an address, the code's hash, its expiry and guesses; removed a day after issue, unreadable by the request role",
+  sessions:
+    "the signed-in sessions (slice 24a): a user id, the token's hash and the session's times; removed a day after they end, unreadable by the request role",
   slo_minutes:
     "the operator's per-minute SLI buckets (slice 18d): SLO, counts and a latency histogram, no tenant identifier; swept after 35 days",
 };
@@ -403,6 +409,19 @@ export async function seedOrganization(api: TestApi, name: string, options: Seed
        VALUES ($1, $2, $3, $4, NULL)`,
       [organizationId, appId, environment, now()],
     );
+    // A member (slice 24a): the Organization's Owner, a user of its own (users are not tenant data: the purge leaves
+    // the user and removes the membership).
+    const ownerId = newId("usr");
+    await q.query("INSERT INTO users (id, email, created_at) VALUES ($1, $2, $3)", [
+      ownerId,
+      `owner-${organizationId}@example.com`,
+      now(),
+    ]);
+    await q.query("INSERT INTO memberships (organization_id, user_id, role, created_at) VALUES ($1, $2, 'owner', $3)", [
+      organizationId,
+      ownerId,
+      now(),
+    ]);
   });
 
   return {

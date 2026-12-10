@@ -30,6 +30,14 @@ interface EntryRow {
 const COLUMNS = `id, organization_id, seq, at, actor_kind, actor_key_id, action, app_id, target_kind, target_id, reason,
   summary, request_id::text AS request_id, prev_hash, hash`;
 
+/** The stored actor columns as the protocol's actor: `actor_key_id` holds the key id of an admin key, the user id of a user. */
+function toActor(row: EntryRow): AuditEntry["actor"] {
+  if (row.actor_key_id === null) return { kind: row.actor_kind };
+  return row.actor_kind === "user"
+    ? { kind: "user", user_id: row.actor_key_id }
+    : { kind: row.actor_kind, key_id: row.actor_key_id };
+}
+
 /** A stored row as the protocol's entry. Optional members that are null are left out (the hash covers no null). */
 function toEntry(row: EntryRow): AuditEntry {
   return {
@@ -37,7 +45,7 @@ function toEntry(row: EntryRow): AuditEntry {
     organization_id: row.organization_id,
     seq: Number(row.seq),
     at: row.at.toISOString(),
-    actor: row.actor_key_id === null ? { kind: row.actor_kind } : { kind: row.actor_kind, key_id: row.actor_key_id },
+    actor: toActor(row),
     action: row.action as AuditAction,
     ...(row.app_id === null ? {} : { app_id: row.app_id }),
     target: { kind: row.target_kind as AuditTargetKind, id: row.target_id },

@@ -60,6 +60,7 @@ export const RETENTION_CLASSES: Readonly<Record<string, RetentionClass>> = Objec
   },
   organization_deletions: { reason: "the owner's deletion requests and tombstones: they outlive the Organization" },
   api_keys: { reason: "configuration: the Organization's keys, revoked ones as the audit's actors" },
+  memberships: { reason: "configuration (slice 24a): who may act in the Organization, and with which role" },
   apps: { reason: "configuration: the Organization's Apps" },
   builds: { reason: "a Build has no end of life yet; old Builds still serve clone beacons and Canary lookups" },
   build_beacons: { reason: "with its Build (Builds are not pruned)" },

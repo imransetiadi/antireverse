@@ -7,7 +7,7 @@ import {
 } from "@antireverse/protocol";
 import { Hono } from "hono";
 import { audit, auditActor, reasonMissing } from "../audit.ts";
-import { type AppEnv, requireKey } from "../auth/authenticate.ts";
+import { type AppEnv, actorLabel, requireKey } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
@@ -56,7 +56,7 @@ export function guardSwitchRoutes(deps: {
     limitBody(),
     validateJson(SetGuardSwitchRequestSchema),
     async (c) => {
-      const { organizationId, keyId } = c.var.principal;
+      const { organizationId, actor: who } = c.var.principal;
       const appId = c.req.param("appId");
       if (!ID_PATTERNS.app.test(appId)) return problem(c, "not-found");
       const missing = reasonMissing(c);
@@ -70,14 +70,14 @@ export function guardSwitchRoutes(deps: {
         const result = await setAppGuardLevel(
           q,
           { organizationId, appId },
-          { level, at, reason: actor.reason as string, actor: { kind: "admin_key", keyId } },
+          { level, at, reason: actor.reason as string, actor: who },
         );
         if (result.changed) {
           await audit(q, actor, {
             action: "guard.switch.update",
             target: { kind: "app", id: appId },
             appId,
-            summary: guardSummary(`The admin key ${keyId}`, result.previous, level, true),
+            summary: guardSummary(actorLabel(who), result.previous, level, true),
             at,
           });
         }

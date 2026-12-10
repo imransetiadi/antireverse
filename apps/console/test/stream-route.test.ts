@@ -1,10 +1,14 @@
 // @vitest-environment node
-import { generateKey, newId } from "@antireverse/protocol/server";
+import { generateSessionToken, newId } from "@antireverse/protocol/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as route from "@/app/api/apps/[appId]/events/stream/route.ts";
 
-const key = generateKey("admin").key;
+const token = generateSessionToken();
+const organizationId = newId("org");
+/** Slice 24a: the member credential the API client gets, and the two cookies that hold it. */
+const key = `${token}:${organizationId}`;
+const SESSION = `ar_session=${token}; ar_org=${organizationId}`;
 const appId = newId("app");
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -17,7 +21,7 @@ function request(id: string, options: { cookie?: string; signal?: AbortSignal } 
 const context = (id: string) => ({ params: Promise.resolve({ appId: id }) });
 const get = (id: string, options?: { cookie?: string; signal?: AbortSignal }) =>
   route.GET(request(id, options), context(id));
-const session = { cookie: `ar_admin=${key}` };
+const session = { cookie: SESSION };
 
 function sse(...chunks: string[]): Response {
   const encoder = new TextEncoder();
@@ -70,7 +74,7 @@ describe("GET /api/apps/[appId]/events/stream", () => {
   });
 
   it("answers 401 without a session, without calling the API", async () => {
-    for (const options of [{}, { cookie: "other=1" }, { cookie: "ar_admin=" }]) {
+    for (const options of [{}, { cookie: "other=1" }, { cookie: "ar_session=" }]) {
       const response = await get(appId, options);
       expect(response.status).toBe(401);
       expect(response.headers.get("content-type")).toContain("application/problem+json");
@@ -85,7 +89,7 @@ describe("GET /api/apps/[appId]/events/stream", () => {
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(String(url)).toBe(`http://api.test:9999/v1/apps/${appId}/events/stream`);
     const headers = new Headers(init?.headers);
-    expect(headers.get("authorization")).toBe(`Bearer ${key}`);
+    expect(headers.get("authorization")).toBe(`Bearer ${token}`);
     expect(headers.get("accept")).toBe("text/event-stream");
     expect(init?.cache).toBe("no-store");
   });
@@ -140,7 +144,7 @@ describe("GET /api/apps/[appId]/events/stream", () => {
   });
 
   it("answers 502 without the key when the API cannot be reached", async () => {
-    fetchMock.mockRejectedValueOnce(new TypeError(`fetch failed for Bearer ${key}`));
+    fetchMock.mockRejectedValueOnce(new TypeError(`fetch failed for Bearer ${token}`));
     const response = await get(appId, session);
     expect(response.status).toBe(502);
     expect(response.headers.get("content-type")).toContain("application/problem+json");

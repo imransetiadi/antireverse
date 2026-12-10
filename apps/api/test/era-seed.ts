@@ -134,7 +134,7 @@ async function appendAudit(
   ctx: EraContext,
   t: EraTenant,
   change: { action: AuditEntry["action"]; summary: string; reason?: string },
-  options: { moveHead: boolean; system?: boolean },
+  options: { moveHead: boolean; system?: boolean; userId?: string },
 ): Promise<void> {
   const seq = t.auditHead.seq + 1;
   const unhashed = {
@@ -142,7 +142,11 @@ async function appendAudit(
     organization_id: t.organizationId,
     seq,
     at: new Date(ctx.at.getTime() + seq * 1_000).toISOString(),
-    actor: options.system ? { kind: "system" } : { kind: "admin_key", key_id: t.adminKeyId },
+    actor: options.system
+      ? { kind: "system" }
+      : options.userId !== undefined
+        ? { kind: "user", user_id: options.userId }
+        : { kind: "admin_key", key_id: t.adminKeyId },
     action: change.action,
     app_id: t.appId,
     target: { kind: "app", id: t.appId },
@@ -161,8 +165,8 @@ async function appendAudit(
       t.organizationId,
       seq,
       unhashed.at,
-      options.system ? "system" : "admin_key",
-      options.system ? null : t.adminKeyId,
+      options.system ? "system" : options.userId !== undefined ? "user" : "admin_key",
+      options.system ? null : (options.userId ?? t.adminKeyId),
       change.action,
       t.appId,
       change.reason ?? null,
@@ -868,6 +872,46 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
     await db.query("SELECT platform_guard_set('on', $1, 'seeded global Guard back on')", [
       new Date(ctx.at.getTime() + 300_000),
     ]);
+  },
+  // User accounts (slice 24a): each tenant's Owner, a code and a session, and a member as an actor — an audit entry
+  // of the first tenant and the second tenant's Guard switch, set to on (so that no bundle the walk checks changes).
+  "0050_user_accounts.sql": async (db, ctx) => {
+    const owners: string[] = [];
+    for (const [i, t] of [ctx.a, ctx.b].entries()) {
+      const userId = newId("usr");
+      owners.push(userId);
+      await db.query("INSERT INTO users (id, email, created_at) VALUES ($1, $2, $3)", [
+        userId,
+        `owner-${i}@example.com`,
+        new Date(ctx.at.getTime() + 400_000),
+      ]);
+      await db.query(
+        "INSERT INTO memberships (organization_id, user_id, role, created_at) VALUES ($1, $2, 'owner', $3)",
+        [t.organizationId, userId, new Date(ctx.at.getTime() + 400_000)],
+      );
+    }
+    await db.query("SELECT auth_code_issue('owner-0@example.com', $1, $2, 600, 5, 1000)", [
+      "0".repeat(64),
+      new Date(ctx.at.getTime() + 410_000),
+    ]);
+    await db.query("SELECT auth_session_create($1, $2, $3, $4, 604800)", [
+      newId("ses"),
+      owners[0],
+      "1".repeat(64),
+      new Date(ctx.at.getTime() + 420_000),
+    ]);
+    await appendAudit(
+      db,
+      ctx,
+      ctx.a,
+      { action: "alert_channel.test", summary: "Seeded: an entry of a member (slice 24a)." },
+      { moveHead: false, userId: owners[0] as string },
+    );
+    await db.query(
+      `INSERT INTO guard_switches (organization_id, app_id, level, since, reason, actor_kind, actor_key_id, held_by)
+       VALUES ($1, $2, 'on', $3, 'seeded: Guard on by a member', 'user', $4, 'user')`,
+      [ctx.b.organizationId, ctx.b.appId, new Date(ctx.at.getTime() + 430_000), owners[1]],
+    );
   },
 };
 

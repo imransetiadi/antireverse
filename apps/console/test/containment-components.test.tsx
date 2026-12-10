@@ -654,6 +654,8 @@ describe("navigation", () => {
     ).toEqual([
       ["Alerts", "/settings/alerts"],
       ["Never block", "/settings/allowlist"],
+      // Slice 24a.
+      ["Members", "/settings/members"],
       // Slice 18a.
       ["Audit log", "/settings/audit"],
       // Slice 17a.

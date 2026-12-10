@@ -450,7 +450,7 @@ describe("review3 15a: the runner", () => {
       async afterTx(count) {
         if (count === 1) {
           await api.db.tx({ organizationId: s.organizationId }, (q) =>
-            requestStop(q, s.campaignId, { keyId: KEY, reason: "wrong target", at: now() }),
+            requestStop(q, s.campaignId, { actorId: KEY, reason: "wrong target", at: now() }),
           );
         }
       },
@@ -626,7 +626,7 @@ describe("review3 15a: the runner", () => {
     await waitFor(() => held.length === 1);
     failing = true;
     await api.db.tx({ organizationId: s.organizationId }, (q) =>
-      requestStop(q, s.campaignId, { keyId: KEY, reason: "stop", at: now() }),
+      requestStop(q, s.campaignId, { actorId: KEY, reason: "stop", at: now() }),
     );
     await started.abort(s.campaignId, "owner_stop");
     failing = false;

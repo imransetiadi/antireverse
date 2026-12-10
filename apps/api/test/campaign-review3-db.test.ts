@@ -258,7 +258,7 @@ describe("migration 0040: the third review's rules in the database", () => {
     expect(await claim(campaign.id)).toBe(false);
     await api.db.tx("none", (q) => setSuspension(q, orgA, false, AT, "drill over"));
 
-    expect(await scope(orgA, (q) => requestStop(q, campaign.id, { keyId: KEY, reason: "stop", at: AT }))).toBe(true);
+    expect(await scope(orgA, (q) => requestStop(q, campaign.id, { actorId: KEY, reason: "stop", at: AT }))).toBe(true);
     expect((await scope(orgA, (q) => startControl(q, campaign.id))).stopRequested).toBe(true);
     expect(await claim(campaign.id)).toBe(false);
     expect((await scope(orgA, (q) => findCampaign(q, campaign.id)))?.status).toBe("queued");

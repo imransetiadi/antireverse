@@ -63,6 +63,10 @@ export const ID_PATTERNS = {
   cmp: /^cmp_[0-9a-f]{24}$/,
   /** An entry of the operator chain (slice 18i). */
   opa: /^opa_[0-9a-f]{24}$/,
+  /** A user account (slice 24a). */
+  usr: /^usr_[0-9a-f]{24}$/,
+  /** A signed-in session of a user (slice 24a). */
+  ses: /^ses_[0-9a-f]{24}$/,
 } as const;
 export type IdPrefix = keyof typeof ID_PATTERNS;
 
@@ -81,6 +85,15 @@ export const SHIELD_KEY_ENVIRONMENT_TAGS = {
 
 /** Admin key: `aro_` followed by 32 random bytes as 43 base64url characters. */
 export const ADMIN_KEY_PATTERN = /^aro_[A-Za-z0-9_-]{43}$/;
+
+/**
+ * Who made a change, as a stored record names them (slice 24a): one of the Organization's admin keys (`key_…`) or one
+ * of its signed-in members (`usr_…`).
+ */
+export const CHANGED_BY_PATTERN = /^(key|usr)_[0-9a-f]{24}$/;
+
+/** Session token of a signed-in user (slice 24a): `ars_` followed by 32 random bytes as 43 base64url characters. */
+export const SESSION_TOKEN_PATTERN = /^ars_[A-Za-z0-9_-]{43}$/;
 
 /** Shield key: `ark_<prod|stg|dev>_` followed by 32 random bytes as 43 base64url characters. */
 export const SHIELD_KEY_PATTERN = /^ark_(prod|stg|dev)_[A-Za-z0-9_-]{43}$/;

@@ -1,6 +1,6 @@
 // Isomorphic: this module is safe for browsers. It must not import a Node built-in.
 import { z } from "zod";
-import { ACTOR_HASH_PATTERN, ENVIRONMENTS, ID_PATTERNS } from "./constants.ts";
+import { ACTOR_HASH_PATTERN, CHANGED_BY_PATTERN, ENVIRONMENTS, ID_PATTERNS } from "./constants.ts";
 import { IP_PREFIX_PATTERN } from "./events.ts";
 import { deepFreeze, text } from "./shared.ts";
 
@@ -50,7 +50,8 @@ export const ActorHashSchema = z.string().regex(ACTOR_HASH_PATTERN);
 
 const IpPrefixSchema = z.string().regex(IP_PREFIX_PATTERN);
 /** The id of the admin key that acted. */
-const KeyIdSchema = z.string().regex(ID_PATTERNS.key);
+/** An admin key or a member (slice 24a): who created or lifted it. */
+const KeyIdSchema = z.string().regex(CHANGED_BY_PATTERN);
 
 /** What a Containment blocks: one Actor, or every client of one Event network prefix. */
 export const ContainmentTargetSchema = z.discriminatedUnion("kind", [

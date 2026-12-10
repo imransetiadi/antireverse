@@ -1,13 +1,14 @@
 import type { AppGuardSwitch, GlobalGuardSwitch, GuardLevel, SwitchActor } from "@antireverse/protocol";
 import type { Queryable } from "../db/db.ts";
+import { type SafeModeActor, switchActorId, toSwitchActor } from "./safe-mode.ts";
 
 // The Guard kill switch (slice 18i, step D; D-202, D-203; migration 0049). `guard_switches`: one row per App whose level
 // was ever set, its level now (a row at `on` stays); tenant transactions, row-level security. The global level is the
 // operator's, reached through 0049's definer functions in any transaction. The App's effective level is the stricter of
 // its own and the global one (the global one never for a system Organization, as D-201).
 
-/** Who sets an App's level: an admin key (by its id), or the operator. */
-export type GuardActor = { kind: "admin_key"; keyId: string } | { kind: "operator" };
+/** Who sets an App's level: an admin key (by its id), a signed-in member (slice 24a, by user id), or the operator. */
+export type GuardActor = SafeModeActor;
 
 const STRICTNESS: Readonly<Record<GuardLevel, number>> = { on: 0, integrity_off: 1, off: 2 };
 
@@ -21,9 +22,9 @@ interface Row {
   level: GuardLevel;
   since: Date;
   reason: string;
-  actor_kind: "admin_key" | "operator";
+  actor_kind: "admin_key" | "user" | "operator";
   actor_key_id: string | null;
-  held_by: "admin_key" | "operator";
+  held_by: "admin_key" | "user" | "operator";
 }
 
 const COLUMNS = "app_id, level, since, reason, actor_kind, actor_key_id, held_by";
@@ -31,8 +32,7 @@ const COLUMNS = "app_id, level, since, reason, actor_kind, actor_key_id, held_by
 /** The App's own switch while not on; null at `on`. */
 function toSwitch(row: Row): AppGuardSwitch | null {
   if (row.level === "on") return null;
-  const actor: SwitchActor =
-    row.actor_kind === "admin_key" ? { kind: "admin_key", key_id: row.actor_key_id as string } : { kind: "operator" };
+  const actor: SwitchActor = toSwitchActor(row.actor_kind, row.actor_key_id);
   return {
     app_id: row.app_id,
     level: row.level,
@@ -100,7 +100,7 @@ export async function setAppGuardLevel(
   const current = await ownRow(q, scope.organizationId, scope.appId, true);
   const previous: GuardLevel = current?.level ?? "on";
   const state = current === null ? null : toSwitch(current);
-  if (change.actor.kind === "admin_key" && current !== null && previous !== "on" && current.held_by === "operator") {
+  if (change.actor.kind !== "operator" && current !== null && previous !== "on" && current.held_by === "operator") {
     return { previous, changed: false, held: true, state };
   }
   if (previous === change.level) {
@@ -117,7 +117,7 @@ export async function setAppGuardLevel(
     if (row === undefined) throw new Error("Guard switch: the row to take over is gone.");
     return { previous, changed: true, held: false, tookOver: true, state: toSwitch(row) };
   }
-  const keyId = change.actor.kind === "admin_key" ? change.actor.keyId : null;
+  const keyId = switchActorId(change.actor);
   const { rows } = await q.query<Row>(
     `INSERT INTO guard_switches (organization_id, app_id, level, since, reason, actor_kind, actor_key_id, held_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $6)

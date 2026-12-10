@@ -1,6 +1,6 @@
 // Isomorphic: this module is safe for browsers. It must not import a Node built-in.
 import { z } from "zod";
-import { ID_PATTERNS } from "./constants.ts";
+import { CHANGED_BY_PATTERN, ID_PATTERNS } from "./constants.ts";
 import { deepFreeze, isoDateTime, text } from "./shared.ts";
 
 // The Prove contract (slice 14, D-069): Verified Targets, signed Rules of Engagement and the authorization
@@ -345,7 +345,8 @@ export type Weekday = (typeof WEEKDAYS)[number];
 const TIME_OF_DAY = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
 const END_OF_DAY = "24:00";
 const SHA256_HEX = /^[0-9a-f]{64}$/;
-const KeyIdSchema = z.string().regex(ID_PATTERNS.key);
+/** An admin key or a member (slice 24a): who signed. */
+const KeyIdSchema = z.string().regex(CHANGED_BY_PATTERN);
 const distinct = (values: readonly unknown[]): boolean => new Set(values).size === values.length;
 
 /**

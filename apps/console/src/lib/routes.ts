@@ -155,10 +155,15 @@ function opsProve(options: { done: OpsProveDone; stopped?: number }): string {
 
 // The Console's addresses. None of them ever carries a key, a signing secret or a channel URL.
 export const ROUTES = {
+  /** Slice 24a: the Organizations of the signed-in person — open one, create one or claim one. */
   home: "/",
+  /** `/` even when an Organization is open: to switch to another. */
+  chooseOrganization: "/?switch=1",
   signIn: "/sign-in",
-  /** Sign-in after the API stopped accepting the saved key. */
+  /** Sign-in after the API stopped accepting the session. */
   signInExpired: "/sign-in?reason=expired",
+  /** Settings → Members (slice 24a, SCR-13 in part): who belongs to the Organization. */
+  members: "/settings/members",
   apps: "/apps",
   newApp: "/apps/new",
   live: (appId: string): string => `/apps/${appId}/live`,
