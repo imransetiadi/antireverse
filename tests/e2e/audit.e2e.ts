@@ -1,5 +1,5 @@
 // Ticket 18a in a real browser: promote a Rule with a reason in the Console, then find the change in Settings → Audit
-// log with the actor's key id, the reason and a verified chain; the entry's details show its place in the chain; the
+// log with the actor's user id, the reason and a verified chain; the entry's details show its place in the chain; the
 // export downloads the NDJSON with the signed head first.
 import { readFile } from "node:fs/promises";
 import {
@@ -49,7 +49,7 @@ test("a Rule promoted with a reason appears in the audit log with its actor, its
   await expect(row).toHaveAttribute("data-mode", "enforce");
   await expect(page.getByTestId("policy-version")).toHaveText("Version 2");
 
-  // The actor is the admin key of this session: its id, as the API records it.
+  // The actor is the signed-in user of this session: their user id, as the API records it.
   const listed = ListAuditResponseSchema.parse(
     await (
       await fetch(`${API_URL}/v1/audit?action=policy.rule.promote`, {
@@ -59,7 +59,8 @@ test("a Rule promoted with a reason appears in the audit log with its actor, its
   );
   const promoted = listed.entries[0] as AuditEntry;
   expect(promoted.reason).toBe(REASON);
-  const keyId = promoted.actor.key_id ?? "";
+  expect(promoted.actor.kind).toBe("user");
+  const userId = promoted.actor.user_id ?? "";
 
   // 2. Settings → Audit log: the entry, newest first, in words, with the actor, the reason and the chain verified.
   await page.getByTestId("nav-audit").click();
@@ -82,12 +83,12 @@ test("a Rule promoted with a reason appears in the audit log with its actor, its
   await expect(first).toHaveAttribute("data-action", "policy.rule.promote");
   await expect(first.getByTestId("audit-action")).toHaveText("Rule promoted to enforce");
   await expect(first.getByTestId("audit-app")).toHaveText("shop-web");
-  await expect(first.getByTestId("audit-actor")).toHaveText(keyId);
+  await expect(first.getByTestId("audit-actor")).toHaveText(userId);
   await expect(first.getByTestId("audit-reason")).toHaveText(REASON);
   await expect(first.getByTestId("audit-summary")).toContainText(promoted.summary);
-  // The Rule's creation and the App and Organization before it, each by the same key.
+  // The Rule's creation and the App and Organization before it, each by the same user.
   await expect(page.locator('[data-testid="audit-row"][data-action="organization.create"]')).toHaveCount(1);
-  for (const actor of await page.getByTestId("audit-actor").allTextContents()) expect(actor).toBe(keyId);
+  for (const actor of await page.getByTestId("audit-actor").allTextContents()) expect(actor).toBe(userId);
 
   // 3. The entry's details: its sequence and hash.
   await first.getByRole("button", { name: "Show details" }).click();
