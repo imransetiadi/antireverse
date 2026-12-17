@@ -31,7 +31,7 @@ vi.mock("@/lib/api.ts", () => {
   // Slice 18i, step F: an API without the kill switches (404).
   const off = () =>
     vi.fn(async () => {
-      throw new NotFoundError("404");
+      throw new NotFoundError("404", 404);
     });
   return {
     getSloReport: vi.fn(),

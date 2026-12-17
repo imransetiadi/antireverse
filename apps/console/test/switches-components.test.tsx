@@ -122,6 +122,15 @@ describe("SwitchesBanner", () => {
     expect(item.textContent).toContain("signature Rules only observe");
   });
 
+  it("without an App, counts the Apps whose own Guard is not on (review L5)", () => {
+    render(
+      <SwitchesBanner switches={{ ...none, guard: { global: null, apps: [EXAMPLE_APP_GUARD_SWITCH] } }} now={NOW} />,
+    );
+    const item = screen.getByTestId("switches-banner-item");
+    expect(item.dataset.kind).toBe("guard");
+    expect(item.textContent).toContain("Guard is not on for 1 App");
+  });
+
   it("without an App, sums up the Organization", () => {
     const two = {
       ...none,
@@ -183,6 +192,22 @@ describe("SafeModeSwitch", () => {
     expect(typed.required).toBe(true);
     const reason = within(confirm).getByLabelText(/Reason/) as HTMLInputElement;
     expect(reason.required).toBe(true);
+  });
+
+  it("never says Rules still block when a count could not be read (review M2)", () => {
+    render(
+      <SafeModeSwitch
+        appId={APP}
+        appName="Shop"
+        environment="production"
+        state={appSafeMode(none, APP, "production")}
+        counts={{ rules: 2, patches: null, containments: null }}
+      />,
+    );
+    const text = screen.getByTestId("safe-mode-confirm").textContent ?? "";
+    expect(text).toContain("2 enforced Rules and the enforced virtual patches will only observe");
+    expect(text).toContain("Containment blocks still block");
+    expect(text).not.toMatch(/Rules[^;]*still block/);
   });
 
   it("offers the lift with a reason while the Organization holds it", () => {

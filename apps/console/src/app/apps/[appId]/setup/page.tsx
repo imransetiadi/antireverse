@@ -80,7 +80,13 @@ export default async function SetupPage({ params, searchParams }: SetupPageProps
             {t("guard.title")}
           </h2>
           <p className="max-w-3xl text-fg-muted">{t("guard.lead")}</p>
-          <GuardCard appId={app.id} own={appGuard(switches.state, app.id).own} global={switches.state.guard.global} />
+          {/* Keyed by the levels: after a change the card starts afresh, with no refusal of an earlier attempt. */}
+          <GuardCard
+            key={`${appGuard(switches.state, app.id).own?.level ?? "on"}:${switches.state.guard.global?.level ?? "on"}`}
+            appId={app.id}
+            own={appGuard(switches.state, app.id).own}
+            global={switches.state.guard.global}
+          />
         </section>
       ) : null}
     </AppShell>

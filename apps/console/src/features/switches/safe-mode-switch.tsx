@@ -57,11 +57,11 @@ function effectText(counts: SafeModeCounts): string {
     rules: plural(counts.rules, "safeMode.effect.rule", "safeMode.effect.rules"),
     patches:
       counts.patches === null
-        ? t("safeMode.effect.unknown")
+        ? t("safeMode.effect.unknown.patches")
         : plural(counts.patches, "safeMode.effect.patch", "safeMode.effect.patches"),
     containments:
       counts.containments === null
-        ? t("safeMode.effect.unknown")
+        ? t("safeMode.effect.unknown.containments")
         : plural(counts.containments, "safeMode.effect.containment", "safeMode.effect.containments"),
   });
 }

@@ -61,6 +61,8 @@ function Typed({ id, state }: { id: string; state: OpsSwitchState }) {
         aria-required="true"
         pattern={ALL_APPS}
         autoComplete="off"
+        autoCapitalize="none"
+        autoCorrect="off"
         spellCheck={false}
       />
     </div>

@@ -85,6 +85,15 @@ export function SwitchesBanner({
       links:
         appId === undefined ? [] : [{ href: `${ROUTES.setup(appId)}#guard`, label: t("switches.banner.link.guard") }],
     });
+  } else if (appId === undefined && switches.guard.global === null && switches.guard.apps.length > 0) {
+    // The Organization summed up: its Apps whose own Guard switch is not on.
+    const count = switches.guard.apps.length;
+    items.push({
+      key: "guard",
+      kind: "guard",
+      text: count === 1 ? t("switches.banner.guard.apps.one") : t("switches.banner.guard.apps", { count }),
+      links: [],
+    });
   } else if (appId === undefined && switches.guard.global) {
     const level = switches.guard.global.level;
     items.push({
@@ -145,6 +154,7 @@ export function SwitchesState({ switches, appId }: { switches: SwitchesResponse;
   const guard = appId === undefined ? null : appGuard(switches, appId);
   const guardLevel = guard && guard.level !== "on" ? guard.level : null;
   if (!safe && guardLevel === null) return null;
+  // Without an App, the top bar names safe mode only; the banner sums up the Guard switches.
   return (
     <span
       data-testid="switches-state"

@@ -464,7 +464,8 @@ describe("kill-switch drill: App and global safe mode (slice 18i), as Shield see
   }, 70_000);
 
   it("global safe mode: the operator's switch reaches two Organizations, lifting it leaves an App's own, and each chain records it", async () => {
-    const [acme] = tenants as [Tenant];
+    // Its own Organizations: this case runs alone too (review L12).
+    const acme = await tenant("Initech");
     const globex = await tenant("Globex");
     expect(await blocked(acme.customer)).toBe(true);
     expect(await blocked(globex.customer)).toBe(true);
@@ -534,14 +535,19 @@ describe("kill-switch drill: the Guard kill switch (slice 18i), with page Guards
   const answers: { path: string; status: number }[] = [];
   /** When set, the page's fetch rewrites the challenge's configuration as a forger would. */
   let forge: ((payload: string) => string) | null = null;
+  /** When true, the page's fetch strips the configuration's signature and makes it say off. */
+  let unsign = false;
 
   const pageFetch: GuardFetch = async (url, init) => {
     const response = await fetch(url, init as RequestInit);
     const path = new URL(url).pathname;
     if (path.startsWith("/v1/attest")) answers.push({ path, status: response.status });
-    if (forge !== null && path === "/v1/attest/challenge" && response.ok) {
+    if ((forge !== null || unsign) && path === "/v1/attest/challenge" && response.ok) {
       const body = (await response.json()) as { config?: { payload: string; signature: string } };
-      if (body.config) body.config = { ...body.config, payload: forge(body.config.payload) };
+      if (body.config && forge !== null) body.config = { ...body.config, payload: forge(body.config.payload) };
+      if (body.config && unsign) {
+        body.config = { payload: body.config.payload.replace('"level":"on"', '"level":"off"'), signature: "" };
+      }
       return new Response(JSON.stringify(body), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -587,7 +593,7 @@ describe("kill-switch drill: the Guard kill switch (slice 18i), with page Guards
     released010?.close();
   });
 
-  it("off: Guard 0.2.0 obeys the signed configuration, a forged one is ignored, the published 0.1.0 gets 403; on: both attest again", async () => {
+  it("off: Guard 0.2.0 obeys the signed configuration, a forged or unsigned one is ignored, the published 0.1.0 gets 403; on: both attest again", async () => {
     const key = (await (await fetch(`${api.url}/v1/guard-config-key`)).json()) as { public_key: string };
     const current = createGuard020({ ...guardOptions, appId, configKey: key.public_key });
     const old = released010.guard.createGuard({ ...guardOptions, appId });
@@ -598,9 +604,21 @@ describe("kill-switch drill: the Guard kill switch (slice 18i), with page Guards
 
       // A forged configuration that says off, while the App is on: Guard 0.2.0 ignores it and keeps attesting.
       current.stop();
-      forge = (payload) => payload.replace('"level":"on"', '"level":"off"');
+      let forged = 0;
+      forge = (payload) => {
+        const rewritten = payload.replace('"level":"on"', '"level":"off"');
+        if (rewritten !== payload) forged += 1;
+        return rewritten;
+      };
       expect(await current.attest()).not.toBeNull();
+      // The rewrite happened (review L7): the page was shown an off it did not obey.
+      expect(forged).toBe(1);
       forge = null;
+      // An unsigned configuration (its signature removed) that says off: ignored too.
+      current.stop();
+      unsign = true;
+      expect(await current.attest()).not.toBeNull();
+      unsign = false;
 
       // The switch.
       await setLevel("off", "Drill: Guard breaks checkout");

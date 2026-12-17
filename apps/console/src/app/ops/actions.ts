@@ -196,7 +196,7 @@ export async function opsSwitchAction(_previous: OpsSwitchState, formData: FormD
     else await setGlobalSafeMode(token, change === "safe-mode-enable", reason);
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.opsExpired);
-    if (error instanceof NotFoundError) return refused("", t("ops.prove.error.disabled"));
+    if (error instanceof NotFoundError) return refused("", t("ops.switches.error.disabled"));
     if (error instanceof ValidationError) return refused("reason", t("ops.prove.error.reason"));
     if (error instanceof ApiError) return refused("", t("ops.prove.error.failed"));
     throw error;

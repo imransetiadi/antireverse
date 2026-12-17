@@ -61,7 +61,7 @@ export const CHECKS = {
   },
   "kill-switch-drill": {
     title:
-      "Local kill-switch drill: every switch thrown and taken back over HTTP, with what the API records of each (slices 18h, 18i); not staging",
+      "Local kill-switch drill: the kill switches thrown and taken back over HTTP, with what the API records of each (slices 18h, 18i); not staging",
     slow: false,
     online: false,
   },
@@ -349,7 +349,7 @@ export const CRITERIA: readonly Criterion[] = [
     gaps: [
       {
         reason:
-          "there is no staging environment to exercise them in, and nothing records an exercise per release; locally every switch is thrown and taken back by gate-kill-switch-drill (with gate-campaign-safety) and the data rollback is rehearsed by gate-rollback-local; step-up and two approvers (SC-IAM-03) do not exist",
+          "there is no staging environment to exercise them in, and nothing records an exercise per release; locally the switches are thrown and taken back by gate-kill-switch-drill (with gate-campaign-safety; the global Guard level, the operator's throws for one App, integrity_off, the model switch and the probe Organization's exemption are covered by API tests only) and the data rollback is rehearsed by gate-rollback-local; step-up and two approvers (SC-IAM-03) do not exist",
         slice: "18",
       },
     ],
@@ -465,7 +465,7 @@ export const CRITERIA: readonly Criterion[] = [
   },
   {
     id: "gate-kill-switch-drill",
-    title: "Every kill switch works, on and off",
+    title: "The kill switches work, on and off",
     source: {
       doc: "gate",
       section: "D-123",
@@ -475,6 +475,7 @@ export const CRITERIA: readonly Criterion[] = [
     gaps: [],
     requires: [],
     notes: [
+      "Not drilled here, covered by API tests only: the global Guard level, the operator's App safe mode and App Guard throws, integrity_off, the model switch and the probe Organization's exemption from global switches.",
       "Local: one API process and Shields on loopback that poll every 250 ms, and one at the default poll (5 s) to time App safe mode once (PB-15: within 30 s). This is not a drill in staging.",
       "AR_SHIELD_DISABLED and AR_PROVE_CAMPAIGNS are read at start: the drill starts a new Shield or API with the variable, as a redeploy would. Neither leaves an audit entry.",
       "Lifting the Campaign kill switch affects no Organization: it is recorded in the operator chain only. Throwing it, and suspending or resuming an Organization, each also write one in the affected Organization's chain; global safe mode and the global Guard level are fanned out to every affected Organization's chain after the switch.",

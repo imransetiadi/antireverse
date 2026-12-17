@@ -196,7 +196,12 @@ export default async function OpsPage({ searchParams }: OpsPageProps = {}) {
           ) : null}
           {switches.kind === "state" ? (
             <>
-              <GlobalSwitches safeMode={switches.safeMode} guard={switches.guard} />
+              {/* Keyed by the state: after a change the forms start afresh, with no refusal of an earlier attempt. */}
+              <GlobalSwitches
+                key={`${switches.safeMode.safe_mode?.since ?? "off"}:${switches.guard.guard?.level ?? "on"}:${switches.guard.guard?.since ?? ""}`}
+                safeMode={switches.safeMode}
+                guard={switches.guard}
+              />
               <h3 className="heading-5">{t("ops.chain.title")}</h3>
               <p className="max-w-3xl body-5 text-fg-muted">{t("ops.chain.lead")}</p>
               {switches.chain ? (
