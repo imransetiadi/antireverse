@@ -2,8 +2,12 @@ import "server-only";
 import {
   type AllowlistEntryResponse,
   AllowlistEntryResponseSchema,
+  type AppGuardSwitchResponse,
+  AppGuardSwitchResponseSchema,
   type AppResponse,
   AppResponseSchema,
+  type AppSafeModeResponse,
+  AppSafeModeResponseSchema,
   type AppSetupResponse,
   AppSetupResponseSchema,
   type AssessmentResponse,
@@ -65,6 +69,7 @@ import {
   type FindingSeverity,
   type FindingSource,
   type FindingStatus,
+  type GuardLevel,
   type IgnoreFindingRequestInput,
   type IncidentDetailResponse,
   IncidentDetailResponseSchema,
@@ -95,6 +100,8 @@ import {
   ListFindingsResponseSchema,
   type ListIncidentsResponse,
   ListIncidentsResponseSchema,
+  type ListOpsAuditResponse,
+  ListOpsAuditResponseSchema,
   type ListPatchesResponse,
   ListPatchesResponseSchema,
   type ListRulesOfEngagementResponse,
@@ -105,6 +112,12 @@ import {
   MembersResponseSchema,
   type MeResponse,
   MeResponseSchema,
+  type OpsAuditVerifyResponse,
+  OpsAuditVerifyResponseSchema,
+  type OpsGuardState,
+  OpsGuardStateSchema,
+  type OpsSafeModeState,
+  OpsSafeModeStateSchema,
   ORGANIZATION_HEADER,
   type OrganizationResponse,
   OrganizationResponseSchema,
@@ -137,6 +150,8 @@ import {
   SloReportSchema,
   type SubjectEraseResponse,
   SubjectEraseResponseSchema,
+  type SwitchesResponse,
+  SwitchesResponseSchema,
   type TargetResponse,
   TargetResponseSchema,
   type TestAlertChannelResponse,
@@ -1242,4 +1257,82 @@ export function suspendCampaigns(token: string, organizationId: string, reason: 
 /** `POST /v1/ops/prove/organizations/:id/resume` — lifts the suspension of one Organization. */
 export function resumeCampaigns(token: string, organizationId: string, reason: string): Promise<ProveOperatorState> {
   return proveChange(token, `/v1/ops/prove/organizations/${encodeURIComponent(organizationId)}/resume`, reason);
+}
+
+// ── The kill switches (slice 18i, step F) ──────────────────────────────────────────────────────────────
+// The tenant's: `GET /v1/switches`, App safe mode per App Environment and the App's Guard switch, with the admin key or
+// member credential and the reason in `X-Airverse-Reason` both ways (D-209). A safe mode or a Guard level the operator
+// holds is a 409 (ConflictError, reason `safe-mode-held-by-operator` / `guard-switch-held-by-operator`). The
+// operator's: global safe mode, the global Guard switch and the operator chain, behind the operator token, the reason
+// in the body as every operator switch.
+
+/** `GET /v1/switches` — the switches in force for the Organization. */
+export function getSwitches(key: string): Promise<SwitchesResponse> {
+  return call("/v1/switches", SwitchesResponseSchema, { key });
+}
+
+/** `PUT /v1/apps/:appId/environments/:environment/safe-mode` — throws (`on`) or lifts App safe mode. */
+export function setAppSafeMode(
+  key: string,
+  appId: string,
+  environment: Environment,
+  on: boolean,
+  reason: string,
+): Promise<AppSafeModeResponse> {
+  const path = `/v1/apps/${encodeURIComponent(appId)}/environments/${encodeURIComponent(environment)}/safe-mode`;
+  return call(path, AppSafeModeResponseSchema, { method: "PUT", key, body: { on }, reason });
+}
+
+/** `PUT /v1/apps/:appId/guard-switch` — the App's own Guard level. */
+export function setGuardSwitch(
+  key: string,
+  appId: string,
+  level: GuardLevel,
+  reason: string,
+): Promise<AppGuardSwitchResponse> {
+  return call(`/v1/apps/${encodeURIComponent(appId)}/guard-switch`, AppGuardSwitchResponseSchema, {
+    method: "PUT",
+    key,
+    body: { level },
+    reason,
+  });
+}
+
+/** `GET /v1/ops/safe-mode` — global safe mode and the fan-outs to the Organizations' chains still pending. */
+export function getOpsSafeMode(token: string): Promise<OpsSafeModeState> {
+  return call("/v1/ops/safe-mode", OpsSafeModeStateSchema, { key: token });
+}
+
+/** `POST /v1/ops/safe-mode/enable` or `…/disable` — every App Environment of every Organization (the probe's excepted). */
+export function setGlobalSafeMode(token: string, on: boolean, reason: string): Promise<OpsSafeModeState> {
+  return call(`/v1/ops/safe-mode/${on ? "enable" : "disable"}`, OpsSafeModeStateSchema, {
+    method: "POST",
+    key: token,
+    body: { reason },
+  });
+}
+
+/** `GET /v1/ops/guard` — the global Guard switch and its fan-outs. */
+export function getOpsGuard(token: string): Promise<OpsGuardState> {
+  return call("/v1/ops/guard", OpsGuardStateSchema, { key: token });
+}
+
+/** `POST /v1/ops/guard` — the global Guard level. */
+export function setGlobalGuard(token: string, level: GuardLevel, reason: string): Promise<OpsGuardState> {
+  return call("/v1/ops/guard", OpsGuardStateSchema, { method: "POST", key: token, body: { level, reason } });
+}
+
+/** How many operator-chain entries `/ops` shows at once. */
+export const OPS_AUDIT_PAGE = 20;
+
+/** `GET /v1/ops/audit` — the operator chain, newest first; `cursor` is the previous page's `next_cursor`. */
+export function listOpsAudit(token: string, cursor?: string): Promise<ListOpsAuditResponse> {
+  const query = new URLSearchParams({ limit: String(OPS_AUDIT_PAGE) });
+  if (cursor !== undefined) query.set("cursor", cursor);
+  return call(`/v1/ops/audit?${query.toString()}`, ListOpsAuditResponseSchema, { key: token });
+}
+
+/** `GET /v1/ops/audit/verify` — the operator chain recomputed, and its head. */
+export function verifyOpsAudit(token: string): Promise<OpsAuditVerifyResponse> {
+  return call("/v1/ops/audit/verify", OpsAuditVerifyResponseSchema, { key: token });
 }

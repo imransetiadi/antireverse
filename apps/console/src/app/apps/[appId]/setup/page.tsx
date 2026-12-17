@@ -7,6 +7,9 @@ import { PageHeader } from "@/components/page-header.tsx";
 import { policyPublicKey } from "@/features/policy/signing-key.ts";
 import { SetupGuide } from "@/features/setup/setup-guide.tsx";
 import { doneCount } from "@/features/setup/setup-state.ts";
+import { appGuard } from "@/features/switches/describe.ts";
+import { GuardCard } from "@/features/switches/guard-card.tsx";
+import { shellSwitches } from "@/features/switches/load.ts";
 import { apiBaseUrl, getApp, getAppSetup, NotFoundError, UnauthorizedError } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
@@ -48,8 +51,12 @@ export default async function SetupPage({ params, searchParams }: SetupPageProps
   const asked = (await searchParams).environment;
   const { app, setup, publicKey } = await load(key, appId, isEnvironment(asked) ? asked : undefined);
 
+  // Slice 18i, step F: the kill switches in force, for the banner and the top bar.
+
+  const switches = await shellSwitches(key, appId);
+
   return (
-    <AppShell organization={organization}>
+    <AppShell organization={organization} switches={switches}>
       <PageHeader
         eyebrow={app.name}
         title={t("setup.title", { app: app.name })}
@@ -66,6 +73,16 @@ export default async function SetupPage({ params, searchParams }: SetupPageProps
         apiUrl={apiBaseUrl()}
         policyPublicKey={publicKey}
       />
+      {/* Slice 18i, step F: the App's Guard kill switch; not shown when the switches could not be read. */}
+      {switches ? (
+        <section id="guard" aria-labelledby="guard-title" data-testid="guard-section" className="flex flex-col gap-3">
+          <h2 id="guard-title" className="heading-4">
+            {t("guard.title")}
+          </h2>
+          <p className="max-w-3xl text-fg-muted">{t("guard.lead")}</p>
+          <GuardCard appId={app.id} own={appGuard(switches.state, app.id).own} global={switches.state.guard.global} />
+        </section>
+      ) : null}
     </AppShell>
   );
 }

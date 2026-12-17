@@ -1,6 +1,8 @@
 "use server";
 
 import {
+  GUARD_LEVELS,
+  type GuardLevel,
   holdsSecretShape,
   ID_PATTERNS,
   ProveOperatorRequestSchema,
@@ -8,6 +10,7 @@ import {
 } from "@antireverse/protocol";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { ALL_APPS } from "@/features/switches/describe.ts";
 import {
   ApiError,
   disableModelSpending,
@@ -17,6 +20,8 @@ import {
   killCampaigns,
   NotFoundError,
   resumeCampaigns,
+  setGlobalGuard,
+  setGlobalSafeMode,
   suspendCampaigns,
   UnauthorizedError,
   ValidationError,
@@ -28,7 +33,7 @@ import {
   readOpsSession,
   writeOpsSession,
 } from "@/lib/ops-session.ts";
-import { type OpsProveDone, ROUTES } from "@/lib/routes.ts";
+import { type OpsProveDone, type OpsSwitchDone, ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
 
 // Slice 18d: the Server Actions of the operator dashboard. Each is a public POST endpoint: a form another site sent is
@@ -146,4 +151,55 @@ export async function proveSwitchAction(_previous: OpsProveState, formData: Form
         : { done: change },
     ),
   );
+}
+
+// ── The operator's kill switches (slice 18i, step F) ───────────────────────────────────────────────────
+// Global safe mode and the global Guard level. A reason both ways (D-209); a change that reduces protection everywhere
+// (safe mode on, Guard not on) also needs "all Apps" typed exactly (2.5). Checked here before anything is sent.
+
+export type OpsSwitchState = null | {
+  ok: false;
+  errors: Array<{ path: "" | "reason" | "typed" | "level"; message: string }>;
+  /** What was typed, shown again. Never the token. */
+  values: { reason: string };
+};
+
+const SWITCH_CHANGES: readonly OpsSwitchDone[] = ["safe-mode-enable", "safe-mode-disable", "guard"];
+const isSwitchChange = (value: string): value is OpsSwitchDone => (SWITCH_CHANGES as readonly string[]).includes(value);
+const isGuardLevel = (value: string): value is GuardLevel => (GUARD_LEVELS as readonly string[]).includes(value);
+
+export async function opsSwitchAction(_previous: OpsSwitchState, formData: FormData): Promise<OpsSwitchState> {
+  const values = { reason: field(formData, "reason") };
+  const refused = (path: "" | "reason" | "typed" | "level", message: string): OpsSwitchState => ({
+    ok: false,
+    errors: [{ path, message }],
+    values,
+  });
+  if (isCrossSiteForm(await headers())) return refused("", t("ops.prove.error.crossSite"));
+  const token = await readOpsSession();
+  if (token === undefined) redirect(ROUTES.opsSignIn);
+
+  const change = field(formData, "change");
+  if (!isSwitchChange(change)) return refused("", t("ops.prove.error.change"));
+  const level = field(formData, "level");
+  if (change === "guard" && !isGuardLevel(level)) return refused("level", t("ops.switches.error.level"));
+  const widens = change === "safe-mode-enable" || (change === "guard" && level !== "on");
+  // Exactly as typed: not trimmed, not folded.
+  if (widens && formData.get("typed") !== ALL_APPS) return refused("typed", t("ops.switches.error.typed"));
+  const parsed = ProveOperatorRequestSchema.safeParse({ reason: values.reason });
+  if (!parsed.success) return refused("reason", t("ops.prove.error.reason"));
+  const { reason } = parsed.data;
+  if (holdsSecretShape(reason)) return refused("reason", t("error.reason.secret"));
+
+  try {
+    if (change === "guard") await setGlobalGuard(token, level as GuardLevel, reason);
+    else await setGlobalSafeMode(token, change === "safe-mode-enable", reason);
+  } catch (error) {
+    if (error instanceof UnauthorizedError) redirect(ROUTES.opsExpired);
+    if (error instanceof NotFoundError) return refused("", t("ops.prove.error.disabled"));
+    if (error instanceof ValidationError) return refused("reason", t("ops.prove.error.reason"));
+    if (error instanceof ApiError) return refused("", t("ops.prove.error.failed"));
+    throw error;
+  }
+  redirect(ROUTES.opsSwitch(change));
 }
