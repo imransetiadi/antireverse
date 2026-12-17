@@ -321,7 +321,9 @@ describe("slice 18h: upgrade, rollback and kill switches", () => {
     expect(switches?.gaps[0]?.reason).toMatch(/gate-rollback-local/);
     // Slice 18i: every switch now exists; what stays open is staging, a record per release, and step-up (SC-IAM-03).
     expect(switches?.gaps[0]?.reason).not.toMatch(/do not exist yet/);
-    expect(switches?.gaps[0]?.reason).toMatch(/locally every switch is thrown and taken back by gate-kill-switch-drill/);
+    expect(switches?.gaps[0]?.reason).toMatch(
+      /locally every switch is thrown and taken back by gate-kill-switch-drill/,
+    );
     expect(switches?.gaps[0]?.reason).toMatch(/step-up and two approvers \(SC-IAM-03\) do not exist/);
     // The security gate still includes the kill-switch line, so it cannot complete from a local run either.
     expect(criterion("qa16-security-gate")?.requires).toContain("sec12-kill-switches");

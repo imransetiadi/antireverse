@@ -15,12 +15,12 @@ import { createGuard as createGuard020, type GuardFetch, type GuardResponse } fr
 import {
   AppSafeModeResponseSchema,
   AuditExportLineSchema,
-  ListOpsAuditResponseSchema,
-  OpsSafeModeStateSchema,
   BLOCK_RESPONSE_BODY,
   CreateAppResponseSchema,
   CreateOrganizationResponseSchema,
   ListCampaignsResponseSchema,
+  ListOpsAuditResponseSchema,
+  OpsSafeModeStateSchema,
   PolicyResponseSchema,
   type PolicyRuleInput,
   ProblemSchema,
@@ -412,7 +412,9 @@ describe("kill-switch drill: App and global safe mode (slice 18i), as Shield see
     ).policy;
     expect(during.version).toBe(before.version);
     expect(during.rules.map((rule) => rule.mode)).toEqual(["enforce"]);
-    const switches = SwitchesResponseSchema.parse(await (await call(api, "/v1/switches", { key: acme.adminKey })).json());
+    const switches = SwitchesResponseSchema.parse(
+      await (await call(api, "/v1/switches", { key: acme.adminKey })).json(),
+    );
     expect(switches.safe_mode.app_environments).toMatchObject([{ app_id: acme.appId, environment: "development" }]);
 
     // Back.
@@ -468,7 +470,10 @@ describe("kill-switch drill: App and global safe mode (slice 18i), as Shield see
     expect(await blocked(globex.customer)).toBe(true);
 
     // An admin key cannot throw it.
-    expect((await call(api, "/v1/ops/safe-mode/enable", { method: "POST", key: acme.adminKey, body: { reason: "x" } })).status).toBe(401);
+    expect(
+      (await call(api, "/v1/ops/safe-mode/enable", { method: "POST", key: acme.adminKey, body: { reason: "x" } }))
+        .status,
+    ).toBe(401);
 
     const enabled = await ops(api, "/v1/ops/safe-mode/enable", { reason: "Drill: platform release blocks users" });
     expect(enabled.status, await enabled.clone().text()).toBe(200);
@@ -545,7 +550,12 @@ describe("kill-switch drill: the Guard kill switch (slice 18i), with page Guards
     return response as unknown as GuardResponse;
   };
   const setLevel = async (level: string, reason: string) => {
-    const res = await call(api, `/v1/apps/${appId}/guard-switch`, { method: "PUT", key: adminKey, body: { level }, reason });
+    const res = await call(api, `/v1/apps/${appId}/guard-switch`, {
+      method: "PUT",
+      key: adminKey,
+      body: { level },
+      reason,
+    });
     expect(res.status, await res.clone().text()).toBe(200);
   };
   const page = { ms: Date.now() };
