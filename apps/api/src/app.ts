@@ -301,7 +301,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     }),
   );
   app.route("/", organizationRoutes(deps));
-  app.route("/", accountRoutes(deps));
+  app.route("/", accountRoutes({ ...deps, clientAddress }));
   app.route("/", appRoutes(deps));
   app.route(
     "/",

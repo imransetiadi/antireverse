@@ -16,11 +16,25 @@ export const AUTH_LIMITS = Object.freeze({
   codesPerAddressPerHour: 5,
   /** Codes mailed in a rolling day across every address, unless `AR_AUTH_CODES_PER_DAY` says otherwise. */
   codesPerDayDefault: 1_000,
+  /** Codes mailed to one address in a rolling day, unless `AR_AUTH_CODES_PER_ADDRESS_PER_DAY` says otherwise. */
+  codesPerAddressPerDayDefault: 10,
+  /**
+   * Codes asked for from one client network (IPv4 /24, IPv6 /48) in a rolling day, unless
+   * `AR_AUTH_CODES_PER_CLIENT_PER_DAY` says otherwise. It keeps one network from spending the service's daily cap.
+   */
+  codesPerClientPerDayDefault: 30,
   /** A session unused for 12 hours ends. */
   sessionIdleSeconds: 12 * 3_600,
   /** A session ends 7 days after sign-in, used or not. */
   sessionAbsoluteSeconds: 7 * 86_400,
 });
+
+/**
+ * The request header in which a caller on loopback (the Console) forwards the address of the visitor it asks a sign-in
+ * code for. The API reads it on `POST /v1/auth/email/start` only, and only from a loopback peer; from any other peer,
+ * and when it is not one address, the peer's own address counts.
+ */
+export const CLIENT_ADDRESS_HEADER = "X-Airverse-Client-Address";
 
 /** The request header that names the Organization a signed-in member acts in. */
 export const ORGANIZATION_HEADER = "X-Airverse-Organization";

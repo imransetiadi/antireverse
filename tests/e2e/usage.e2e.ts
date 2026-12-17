@@ -7,6 +7,7 @@ import { CreateAppResponseSchema, usageMonthOf } from "@antireverse/protocol";
 import { SDK_NAME, SDK_VERSION } from "@antireverse/shield-node";
 import { expect, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 const MONTHS = [
   "January",
@@ -58,7 +59,7 @@ async function send(shieldKey: string, batch: ReturnType<typeof batchOf>): Promi
 }
 
 test("usage: protected requests per App and per day, and the month picker", async ({ page }) => {
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill("Usage e2e");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();

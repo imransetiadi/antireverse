@@ -87,7 +87,8 @@ export async function findPolicyRules(
 
 /**
  * Stores `rules` as the version after the newest one, and returns the Policy. Of the admin key that
- * publishes, the prefix is stored: the statement reads it from the key's row.
+ * publishes, the prefix is stored: the statement reads it from the key's row. A signed-in user (slice 24a) has no
+ * key: their user id is stored.
  *
  * The version is computed in this statement. Two transactions can compute the same one only when they
  * run at the same time; the primary key then refuses the second (SQL state 23505). The caller holds the
@@ -102,9 +103,9 @@ export async function insertPolicyVersion(
     `INSERT INTO policy_versions (organization_id, app_id, environment, version, rules, published_at, published_by)
      SELECT $1::text, $2::text, $3::text,
             COALESCE((SELECT max(version) FROM policy_versions WHERE ${OF_TARGET}), 0) + 1,
-            $4::jsonb, $5::timestamptz, k.prefix
-     FROM api_keys k
-     WHERE k.id = $6::text
+            $4::jsonb, $5::timestamptz,
+            CASE WHEN left($6::text, 4) = 'usr_' THEN $6::text
+                 ELSE (SELECT k.prefix FROM api_keys k WHERE k.id = $6::text) END
      RETURNING version, published_at`,
     [...targetParams(target), JSON.stringify(input.rules), input.publishedAt.toISOString(), input.publishedByKeyId],
   );

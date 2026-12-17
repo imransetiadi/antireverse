@@ -15,6 +15,7 @@ import { createShield, type Shield } from "@antireverse/shield-node";
 import { expect, test } from "@playwright/test";
 import express from "express";
 import { API_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 /** TC-CON-001: signup to the first protected request on screen. */
 const ONBOARDING_BUDGET_MS = 15 * 60_000;
@@ -123,7 +124,7 @@ test("TC-CON-001: signup to the first protected request, then Guard and Harden t
 
   // 1. The timer starts at signup: create the Organization, then the App.
   const startedAt = Date.now();
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toHaveText("Acme is ready");

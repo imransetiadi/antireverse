@@ -9,6 +9,7 @@ import { newId } from "@antireverse/protocol/server";
 import { SDK_NAME, SDK_VERSION } from "@antireverse/shield-node";
 import { expect, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 /** PB-17 is 60 s; the detector answers in about a second here. */
 const INCIDENT_BUDGET_MS = 15_000;
@@ -26,7 +27,7 @@ function uuidv7(ms: number): string {
 
 test("a Build shows its leak scan and Canaries, and a Canary Incident links to the Build", async ({ page }) => {
   // 1. Organization and App in the Console; capture the admin key, the Shield key and the App id.
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   const adminKey = (await page.getByTestId("admin-key").textContent()) ?? "";

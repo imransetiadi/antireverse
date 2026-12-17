@@ -13,6 +13,7 @@ import { createShield, type Shield } from "@antireverse/shield-node";
 import { expect, type Page, test } from "@playwright/test";
 import express from "express";
 import { API_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 /** The traffic: admin reads the Rule would block, and searches over the limit of the Rule being typed. */
 const ADMIN_READS = 5;
@@ -20,7 +21,7 @@ const SEARCHES = 12;
 const SEARCH_LIMIT = 10;
 
 async function createOrganizationAndApp(page: Page): Promise<{ shieldKey: string; publicKey: string }> {
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();

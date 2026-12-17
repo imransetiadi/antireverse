@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 import { type Incident, ListIncidentsResponseSchema } from "@antireverse/protocol";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 /** The ticket's budget from the page load to the Incident in the Console; Guard waits 30 s of it. */
 const INCIDENT_BUDGET_MS = 60_000;
@@ -195,7 +196,7 @@ test("Guard reports the files a browser received: an untouched Build becomes wat
   test.setTimeout(240_000);
 
   // 1. Organization and App in the Console; capture the admin key and the App id.
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   const adminKey = (await page.getByTestId("admin-key").textContent()) ?? "";

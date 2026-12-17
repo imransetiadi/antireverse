@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { CLIENT_ADDRESS_HEADER } from "@antireverse/protocol";
 import { generateKey, generateSessionToken, newId } from "@antireverse/protocol/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -68,6 +69,15 @@ describe("api client — user accounts (slice 24a)", () => {
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({ email: "ana@example.com" });
     expect(headers.has("authorization")).toBe(false);
+  });
+
+  it("forwards the visitor's address it is given, and no header without one", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 202 }));
+    await startEmailSignIn("ana@example.com", "203.0.113.5");
+    expect(lastCall().headers.get(CLIENT_ADDRESS_HEADER)).toBe("203.0.113.5");
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 202 }));
+    await startEmailSignIn("ana@example.com");
+    expect(lastCall().headers.has(CLIENT_ADDRESS_HEADER)).toBe(false);
   });
 
   it("names the refusals of a code request: too many codes, and sign-in not set up", async () => {

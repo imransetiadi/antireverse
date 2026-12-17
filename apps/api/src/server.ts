@@ -383,6 +383,8 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
           ? devCodeSink()
           : undefined,
     codesPerDay: signInSettings.codesPerDay,
+    codesPerAddressPerDay: signInSettings.codesPerAddressPerDay,
+    codesPerClientPerDay: signInSettings.codesPerClientPerDay,
   };
   if (options.signIn === undefined) {
     if (email !== undefined) logger.info("sign-in codes by email: on");

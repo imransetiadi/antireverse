@@ -12,16 +12,26 @@ export function codeHash(email: string, code: string): string {
   return createHash("sha256").update(`${email}/${code}`, "utf8").digest("hex");
 }
 
-export type IssueOutcome = "issued" | "address-limit" | "daily-limit";
+/** Issued, or which cap refused the code (migration 0051 checks them in this order). */
+export type IssueOutcome = "issued" | "address-limit" | "address-daily-limit" | "client-limit" | "daily-limit";
 
 /** Records a new code for the address if the caps allow it (it supersedes the address's earlier unused codes). */
 export async function issueCode(
   db: Db,
-  input: { email: string; code: string; at: Date; codesPerDay: number },
+  input: {
+    email: string;
+    code: string;
+    at: Date;
+    /** The client network the code is asked from (`addressPrefix`), or "unknown". */
+    client: string;
+    codesPerDay: number;
+    codesPerAddressPerDay: number;
+    codesPerClientPerDay: number;
+  },
 ): Promise<IssueOutcome> {
   return db.tx("none", async (q) => {
     const { rows } = await q.query<{ outcome: IssueOutcome }>(
-      "SELECT auth_code_issue($1, $2, $3, $4, $5, $6) AS outcome",
+      "SELECT auth_code_issue($1, $2, $3, $4, $5, $6, $7, $8, $9) AS outcome",
       [
         input.email,
         codeHash(input.email, input.code),
@@ -29,6 +39,9 @@ export async function issueCode(
         AUTH_LIMITS.codeTtlSeconds,
         AUTH_LIMITS.codesPerAddressPerHour,
         input.codesPerDay,
+        input.client,
+        input.codesPerAddressPerDay,
+        input.codesPerClientPerDay,
       ],
     );
     const outcome = rows[0]?.outcome;

@@ -712,6 +712,8 @@ npm run sdk:record-check -- releases/0.1.0 --online        # the same, then asks
 | `AR_SMTP_*` | API (email alerts and sign-in codes) | none — email alerts are off and sign-in answers 503 `sign-in-unavailable` unless `AR_AUTH_DEV_CODES=1`; see [Detection and alerts](#detection-and-alerts) |
 | `AR_AUTH_DEV_CODES=1` | API (sign-in) | off. Prints each sign-in code on the API's standard error instead of mailing it, for local development. The API refuses to start with it when `NODE_ENV=production` |
 | `AR_AUTH_CODES_PER_DAY` | API (sign-in) | `1000`. Sign-in codes sent in a rolling day across every address; each address is also limited to 5 an hour |
+| `AR_AUTH_CODES_PER_ADDRESS_PER_DAY` | API (sign-in) | `10`. Sign-in codes sent to one address in a rolling day |
+| `AR_AUTH_CODES_PER_CLIENT_PER_DAY` | API (sign-in) | `30`. Sign-in codes asked for from one client network (IPv4 /24, IPv6 /48) in a rolling day, whatever the address, so that one network cannot spend the service's daily cap. Behind the Console, the network is the visitor's: the Console forwards the last `X-Forwarded-For` entry in `X-Airverse-Client-Address`, which the API accepts from a loopback peer only |
 | `AR_OPS_TOKEN` | API (operator routes, `/ops`) | none — operator routes answer 404 |
 | `AR_OPS_WEBHOOK_URL`, `AR_OPS_WEBHOOK_SECRET` | API (SLO burn alerts) | none — alerts are logged only |
 | `AR_PROVE_CAMPAIGNS=1` | API | off — Campaigns cannot be created |

@@ -5,13 +5,14 @@
 import { ListAuditResponseSchema, RetentionResponseSchema, UpdateRetentionResponseSchema } from "@antireverse/protocol";
 import { expect, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
+import { signIn } from "./support/sign-in.ts";
 
 const REASON = "Storage policy: keep request metadata one week";
 
 const utcTime = (iso: string): string => `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
 
 test("retention: see what is kept, lengthen without a reason, shorten with one", async ({ page }) => {
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Organization name").fill("Retention e2e");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();

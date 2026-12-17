@@ -1,4 +1,5 @@
-// Browser journey of slice 01. Starts the API (fresh data directory) and the Console (next dev);
+// Browser journeys. Starts the API (fresh data directory) and the Console (next dev); each journey signs in by a
+// code mailed to the fake SMTP server (support/sign-in.ts);
 // the customer's Express server with Shield is started by the test itself, with the key the Console shows.
 // One-time browser install: npx playwright install --only-shell --no-remove chromium
 import { mkdtempSync } from "node:fs";
@@ -69,6 +70,10 @@ export default defineConfig({
         // fixtures/api-fixture-patches.ts) and no test-only transport option is set here, so no Campaign of this API
         // ever sends a request: each is refused at its start checks, or stopped while it waits for them.
         AR_PROVE_CAMPAIGNS: "1",
+        // Slice 24a: every journey signs in with a code mailed through the fake SMTP server (support/sign-in.ts),
+        // each from this machine's network. The daily cap of one client network is lifted so that a full run, and
+        // runs one after another, are never refused by it.
+        AR_AUTH_CODES_PER_CLIENT_PER_DAY: "100000",
       },
       url: `${API_URL}/healthz`,
       reuseExistingServer: false,

@@ -18,6 +18,10 @@ export interface SignInDeps {
   sink?: CodeSink | undefined;
   /** Codes mailed in a rolling day across every address (`AR_AUTH_CODES_PER_DAY`). Default `codesPerDayDefault`. */
   codesPerDay?: number | undefined;
+  /** Codes mailed to one address in a rolling day (`AR_AUTH_CODES_PER_ADDRESS_PER_DAY`). Default `codesPerAddressPerDayDefault`. */
+  codesPerAddressPerDay?: number | undefined;
+  /** Codes asked for from one client network in a rolling day (`AR_AUTH_CODES_PER_CLIENT_PER_DAY`). Default `codesPerClientPerDayDefault`. */
+  codesPerClientPerDay?: number | undefined;
 }
 
 /** The sign-in mail. It goes to an address that may belong to anyone, so it carries the code and nothing else. */
@@ -79,9 +83,29 @@ export interface SignInSettings {
   devCodes: boolean;
   /** `AR_AUTH_CODES_PER_DAY`: codes in a rolling day across every address. Default `codesPerDayDefault`. */
   codesPerDay: number | undefined;
+  /** `AR_AUTH_CODES_PER_ADDRESS_PER_DAY`: codes to one address in a rolling day. Default `codesPerAddressPerDayDefault`. */
+  codesPerAddressPerDay: number | undefined;
+  /** `AR_AUTH_CODES_PER_CLIENT_PER_DAY`: codes from one client network in a rolling day. Default `codesPerClientPerDayDefault`. */
+  codesPerClientPerDay: number | undefined;
 }
 
-export const SIGN_IN_VARIABLES = ["AR_AUTH_DEV_CODES", "AR_AUTH_CODES_PER_DAY"] as const;
+export const SIGN_IN_VARIABLES = [
+  "AR_AUTH_DEV_CODES",
+  "AR_AUTH_CODES_PER_DAY",
+  "AR_AUTH_CODES_PER_ADDRESS_PER_DAY",
+  "AR_AUTH_CODES_PER_CLIENT_PER_DAY",
+] as const;
+
+/** A cap: unset or empty is undefined (the default applies); otherwise a whole number from 1, or the start stops. */
+function readCap(
+  env: Record<string, string | undefined>,
+  name: (typeof SIGN_IN_VARIABLES)[number],
+): number | undefined {
+  const value = env[name];
+  if (value === undefined || value === "") return undefined;
+  if (!/^[1-9][0-9]{0,6}$/.test(value)) throw new Error(`${name} must be a whole number from 1.`);
+  return Number(value);
+}
 
 /** Reads the sign-in settings. A value that is not understood stops the start; no message quotes a value. */
 export function readSignInSettings(env: Record<string, string | undefined>): SignInSettings {
@@ -93,11 +117,10 @@ export function readSignInSettings(env: Record<string, string | undefined>): Sig
   if (devCodes && env.NODE_ENV === "production") {
     throw new Error("AR_AUTH_DEV_CODES=1 prints sign-in codes and is refused in production (NODE_ENV=production).");
   }
-  const cap = env.AR_AUTH_CODES_PER_DAY;
-  let codesPerDay: number | undefined;
-  if (cap !== undefined && cap !== "") {
-    if (!/^[1-9][0-9]{0,6}$/.test(cap)) throw new Error("AR_AUTH_CODES_PER_DAY must be a whole number from 1.");
-    codesPerDay = Number(cap);
-  }
-  return { devCodes, codesPerDay };
+  return {
+    devCodes,
+    codesPerDay: readCap(env, "AR_AUTH_CODES_PER_DAY"),
+    codesPerAddressPerDay: readCap(env, "AR_AUTH_CODES_PER_ADDRESS_PER_DAY"),
+    codesPerClientPerDay: readCap(env, "AR_AUTH_CODES_PER_CLIENT_PER_DAY"),
+  };
 }
