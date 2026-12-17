@@ -131,6 +131,8 @@ Rules:
 - **Communication:** status page for platform incidents; direct notice to affected tenants; security incidents follow SECURITY.md §11.
 - **Afterwards:** a blameless review within 5 working days. Each action item becomes a regression test, a runbook change, or a lesson in MEMORY.md — otherwise it is not done.
 
+> **As built (slice 18i, 2026-12-17).** Rule to monitor, App safe mode and global safe mode all exist. App safe mode: the App Environment's Policy page (type the Environment and give a reason), or `PUT /v1/apps/:appId/environments/:environment/safe-mode` with `X-Airverse-Reason`, or the operator's `POST /v1/ops/safe-mode/apps/:appId/environments/:environment/{enable,disable}`. Global safe mode: `/ops` (type `all Apps`), or `POST /v1/ops/safe-mode/{enable,disable}`. The synthetic probe's Organization is exempt. Every Rule and virtual patch is served as Monitor at Shield's next poll; the drill measured 5.9 s at the default 5 s poll. Containment blocks keep blocking, and the stored Policy does not change. A reason is required both ways, and there is no step-up and no second approver (SC-IAM-03, §12).
+
 ## 9. Runbooks
 
 | ID | Trigger | Immediate action | Resolution | Verify |
@@ -151,6 +153,8 @@ Rules:
 | RB-14 | Regional failure | Invoke failover for edge; assess the core | Restore core in the secondary region from replicas and backups | Recovery objectives in §10 met |
 | RB-15 | Abuse report or Acceptable Use Policy suspicion | Suspend Prove for the Organization | Investigate with audit log and evidence; decide reinstatement or termination | Decision recorded |
 | RB-16 | Customer reports Guard breaking their application | Per-App Guard kill switch | Reproduce on the compatibility matrix, fix, add the case to the false-positive corpus | Customer confirms; corpus test passes |
+
+> **As built (slice 18i, 2026-12-17).** RB-01: rule to monitor, App safe mode and global safe mode as §8 says. Percentage rollout does not exist, so re-enabling is the lift. RB-05: the Guard kill switch exists, global on `/ops` or `POST /v1/ops/guard` `{ level, reason }`, per App as RB-16. Marking a version yanked and pinning CDN assets do not exist. RB-12: lifting the Campaign kill switch is now recorded in the operator chain (`GET /v1/ops/audit`, `GET /v1/ops/audit/verify`, shown on `/ops`), as every operator switch is, both ways. RB-16: the App's Set-up page, *Guard kill switch* (`off` or `integrity_off`, with a reason), or `PUT /v1/apps/:appId/guard-switch`. Guard 0.2.0 with `configKey` obeys at its next handshake (within 5 min). Guard 0.1.0 pages are refused a token (403 `guard-disabled`) and hold none once theirs expires (within 5 min). While Guard is off, the App's signature Rules are served as Monitor. Under `integrity_off`, a Guard 0.1.0 page believes its integrity report was delivered and does not report again for 24 hours, so lifting it does not bring reports back from those pages at once. Guard and Shield 0.2.0 are built, not published.
 
 **RB-01 in detail (the one that matters most).**
 
@@ -178,7 +182,7 @@ Rules:
 3. Read what happened, never the model's words (none are stored): the Campaign's request log (each sent request with its source — `link`, `seed`, `literal`, `ownership`, `repeat`, `control` — and each refused call as a reason and a size bucket), its Findings, its end reason, and on `/ops` the month's spend, the reservations in flight and the history of the model switch in `prove_model_events`.
 4. If the stop came from a spending anomaly (end reason `spend_anomaly`; the engine is tripped, and the trip is kept in the owner-only `prove_switch` row): compare the ledger with the provider's console before anything else. Clear it only when the cause is understood: `POST /v1/ops/prove/model/clear-anomaly`, then restart the API — the engine starts again only with the trip clear. After `broker_ceiling` (the broker's own count since start reached the month's cap): check the ledger, then restart the API.
 5. Review the Rules of Engagement with the tenant (exclusions, `queries`, intensity) and contact them, as for any Campaign.
-6. Allow again deliberately: `POST /v1/ops/prove/enable` (kill switch) or `POST /v1/ops/prove/model/enable` (model switch). The model switch's changes are kept, with when and why, in `prove_model_events`; lifting the kill switch is recorded by the switch's state and the log.
+6. Allow again deliberately: `POST /v1/ops/prove/enable` (kill switch) or `POST /v1/ops/prove/model/enable` (model switch). The model switch's changes are kept, with when and why, in `prove_model_events`. Since slice 18i every operator switch, lifting the kill switch included, is also recorded in the operator chain (`GET /v1/ops/audit`).
 
 Verify: no further traffic at the target, the model switch's state and history on `/ops`, and month-to-date spend unchanged since the stop.
 
@@ -253,6 +257,8 @@ The rollout that keeps customers safe — also the default path in the Console.
 | Ongoing — Prove | RRS gate in CI; Pentest Campaigns against staging; weekly review | Regressions caught before release |
 
 Rollback options, fastest first: rule to monitor (Console, seconds) → App safe mode (Console, seconds) → local Shield switch by environment variable (customer deploy) → Guard kill switch (minutes).
+
+> **As built (slice 18i, 2026-12-17).** All four exist. App safe mode is on the Policy page of each App Environment. The Guard kill switch is on the App's Set-up page, and Guard 0.2.0 (not yet published) obeys within 5 minutes. A banner on every page of the App shows a switch in force: who threw it, since when and why. Percentage rollout and the per-route fail stance do not exist yet.
 
 ## 16. Support
 

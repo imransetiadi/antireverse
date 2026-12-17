@@ -61,7 +61,7 @@ export const CHECKS = {
   },
   "kill-switch-drill": {
     title:
-      "Local kill-switch drill: every switch that exists thrown and taken back over HTTP, with what the API records of each (slice 18h); not staging",
+      "Local kill-switch drill: every switch thrown and taken back over HTTP, with what the API records of each (slices 18h, 18i); not staging",
     slow: false,
     online: false,
   },
@@ -349,7 +349,7 @@ export const CRITERIA: readonly Criterion[] = [
     gaps: [
       {
         reason:
-          "there is no staging environment to exercise them in, and nothing records an exercise per release; locally every switch that exists is thrown and taken back by gate-kill-switch-drill (with gate-campaign-safety for running Campaigns) and the data rollback is rehearsed by gate-rollback-local (slice 18h); App safe mode, global safe mode and the Guard kill switch do not exist yet",
+          "there is no staging environment to exercise them in, and nothing records an exercise per release; locally every switch is thrown and taken back by gate-kill-switch-drill (with gate-campaign-safety) and the data rollback is rehearsed by gate-rollback-local; step-up and two approvers (SC-IAM-03) do not exist",
         slice: "18",
       },
     ],
@@ -465,20 +465,19 @@ export const CRITERIA: readonly Criterion[] = [
   },
   {
     id: "gate-kill-switch-drill",
-    title: "Every kill switch that exists works, on and off",
+    title: "Every kill switch works, on and off",
     source: {
       doc: "gate",
       section: "D-123",
-      text: "Each switch is thrown, its effect observed, taken back, and normal behaviour observed again, over HTTP: a Rule set back to monitor and a Policy roll back as a real Shield applies them, AR_SHIELD_DISABLED and Shield's disabled option on a Shield in front of a handler, the operator's Campaign kill switch and the suspension of one Organization, and the service flag AR_PROVE_CAMPAIGNS; with what the API records of each read back (an audit entry where the switch writes one, the switch's own state where it does not).",
+      text: "Each switch is thrown, its effect observed, taken back, and normal behaviour observed again, over HTTP: a Rule set back to monitor and a Policy roll back as a real Shield applies them, AR_SHIELD_DISABLED and Shield's disabled option on a Shield in front of a handler, the operator's Campaign kill switch and the suspension of one Organization, the service flag AR_PROVE_CAMPAIGNS, App safe mode at a real Shield (once at the default poll, timed), global safe mode across two Organizations, and the Guard kill switch with page Guards over HTTP (0.2.0 obeys the signed configuration and ignores a forged one; the published 0.1.0 is refused a token); with what the API records of each read back (an entry in the Organization's chain where the switch writes one, and the operator chain for every operator switch, both ways).",
     },
     checks: ["kill-switch-drill", "campaign-safety"],
     gaps: [],
     requires: [],
     notes: [
-      "App safe mode, global safe mode and the Guard kill switch do not exist in code yet (OPERATION §15 names them): nothing is drilled for them.",
-      "Local: one API process and one Shield on loopback, a Shield that polls every 250 ms (the default is 5 s). This is not a drill in staging.",
+      "Local: one API process and Shields on loopback that poll every 250 ms, and one at the default poll (5 s) to time App safe mode once (PB-15: within 30 s). This is not a drill in staging.",
       "AR_SHIELD_DISABLED and AR_PROVE_CAMPAIGNS are read at start: the drill starts a new Shield or API with the variable, as a redeploy would. Neither leaves an audit entry.",
-      "Lifting the Campaign kill switch writes no audit entry: it is recorded in the switch's own state (read back by the drill) and in the API's log. Throwing it, and suspending or resuming an Organization, each write one in the affected Organization's chain.",
+      "Lifting the Campaign kill switch affects no Organization: it is recorded in the operator chain only. Throwing it, and suspending or resuming an Organization, each also write one in the affected Organization's chain; global safe mode and the global Guard level are fanned out to every affected Organization's chain after the switch.",
     ],
   },
   {

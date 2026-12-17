@@ -5,13 +5,18 @@
 // nothing for the two that live in a deployment's environment. Local: one API process, one Shield, loopback. Not a
 // drill in staging.
 //
-// Switches the specification names that do not exist in code, and so are not drilled: App safe mode, global safe mode
-// and the Guard kill switch (OPERATION §15).
+// Slice 18i, step G: App safe mode (at a real Shield, once at the default poll, timed), global safe mode across two
+// Organizations, and the Guard kill switch with a page Guard over HTTP (0.2.0 obeys the signed configuration and ignores
+// a forged one; the published 0.1.0 is refused a token). Every operator switch, both ways, is in the operator chain.
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { type RunningApi, startApi } from "@antireverse/api";
+import { createGuard as createGuard020, type GuardFetch, type GuardResponse } from "@antireverse/guard";
 import {
+  AppSafeModeResponseSchema,
   AuditExportLineSchema,
+  ListOpsAuditResponseSchema,
+  OpsSafeModeStateSchema,
   BLOCK_RESPONSE_BODY,
   CreateAppResponseSchema,
   CreateOrganizationResponseSchema,
@@ -20,6 +25,7 @@ import {
   type PolicyRuleInput,
   ProblemSchema,
   ProveOperatorStateSchema,
+  SwitchesResponseSchema,
 } from "@antireverse/protocol";
 import { createShield, type Shield } from "@antireverse/shield-node";
 import express from "express";
@@ -41,6 +47,7 @@ import {
   startHarness,
   until,
 } from "./fixtures/campaign-harness.ts";
+import { loadPublished } from "./fixtures/published-0.1.0.ts";
 
 /** PB-16: a published Policy is applied within 15 seconds. */
 const APPLIED_BUDGET_MS = 15_000;
@@ -57,7 +64,7 @@ interface Customer {
 async function startCustomer(
   api: RunningApi,
   shieldKey: string,
-  options: { disabled?: boolean } = {},
+  options: { disabled?: boolean; policyPollIntervalMs?: number } = {},
 ): Promise<Customer> {
   const signingKey = (await (await fetch(`${api.url}/v1/signing-key`)).json()) as { public_key: string };
   const shield = createShield({
@@ -301,6 +308,325 @@ describe("kill-switch drill: the switches a customer throws, as Shield sees them
   });
 });
 
+describe("kill-switch drill: App and global safe mode (slice 18i), as Shield sees them", () => {
+  let api: RunningApi;
+  interface Tenant {
+    id: string;
+    adminKey: string;
+    appId: string;
+    customer: Customer;
+  }
+  const tenants: Tenant[] = [];
+
+  async function tenant(name: string): Promise<Tenant> {
+    const organization = CreateOrganizationResponseSchema.parse(
+      await (await call(api, "/v1/organizations", { method: "POST", body: { name } })).json(),
+    );
+    const adminKey = organization.admin_key.key;
+    const created = CreateAppResponseSchema.parse(
+      await (await call(api, "/v1/apps", { method: "POST", key: adminKey, body: { name: "shop-web" } })).json(),
+    );
+    const customer = await startCustomer(api, created.shield_key.key);
+    const published = await call(api, `/v1/apps/${created.app.id}/policies/development`, {
+      method: "PUT",
+      key: adminKey,
+      body: { rules: [ADMIN_RULE] },
+      reason: "Drill: the admin area is enforced",
+    });
+    expect(published.status, await published.clone().text()).toBe(201);
+    await untilApplied(customer.shield, PolicyResponseSchema.parse(await published.json()).policy.version);
+    const made = { id: organization.organization.id, adminKey, appId: created.app.id, customer };
+    tenants.push(made);
+    return made;
+  }
+
+  /** Whether the admin area is blocked at this customer's Shield now. */
+  const blocked = async (customer: Customer): Promise<boolean> => {
+    const response = await fetch(`${customer.url}/api/admin/reports`);
+    const body = await response.text();
+    if (response.status === 403) expect(body).toBe(BLOCK_RESPONSE_BODY);
+    return response.status === 403;
+  };
+  /** Waits until the admin area is (or is not) blocked; the time it took. */
+  const until403 = async (customer: Customer, want: boolean, budgetMs = APPLIED_BUDGET_MS): Promise<number> => {
+    const started = Date.now();
+    while ((await blocked(customer)) !== want) {
+      if (Date.now() - started > budgetMs) throw new Error(`blocked never became ${want}`);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    return Date.now() - started;
+  };
+  const switchSafeMode = (t: Tenant, on: boolean, reason: string) =>
+    call(api, `/v1/apps/${t.appId}/environments/development/safe-mode`, {
+      method: "PUT",
+      key: t.adminKey,
+      body: { on },
+      reason,
+    });
+  const chainOf = async (t: Tenant) => {
+    const exported = await (await call(api, "/v1/audit/export", { key: t.adminKey })).text();
+    return exported
+      .trim()
+      .split("\n")
+      .slice(1)
+      .map((line) => AuditExportLineSchema.parse(JSON.parse(line)));
+  };
+
+  beforeAll(async () => {
+    api = await startApi({ logger: silent, ops: { token: OPS_TOKEN, webhook: null } });
+  });
+
+  afterAll(async () => {
+    for (const t of tenants) await t.customer.close();
+    await api?.close();
+  });
+
+  it("App safe mode: every Rule observes at the next poll, the Policy is untouched, and the lift blocks again", async () => {
+    const acme = await tenant("Acme");
+    expect(await blocked(acme.customer)).toBe(true);
+    const before = PolicyResponseSchema.parse(
+      await (await call(api, `/v1/apps/${acme.appId}/policies/development`, { key: acme.adminKey })).json(),
+    ).policy;
+
+    // Without a reason: refused, nothing changes.
+    const refused = await call(api, `/v1/apps/${acme.appId}/environments/development/safe-mode`, {
+      method: "PUT",
+      key: acme.adminKey,
+      body: { on: true },
+      reason: null,
+    });
+    expect(refused.status).toBe(400);
+    expect(await blocked(acme.customer)).toBe(true);
+
+    // The switch.
+    const thrown = await switchSafeMode(acme, true, "Drill: the admin Rule blocks real users");
+    expect(thrown.status, await thrown.clone().text()).toBe(200);
+    expect(AppSafeModeResponseSchema.parse(await thrown.json()).safe_mode).toMatchObject({ held_by: "admin_key" });
+    const tookMs = await until403(acme.customer, false);
+    expect((await fetch(`${acme.customer.url}/api/products/1`)).status).toBe(200);
+    // Shield 0.2.0 reports it; its decisions come from the Monitor modes alone.
+    expect(acme.customer.shield.stats().safeMode).toMatchObject({ scope: "app" });
+    // The stored Policy is unchanged: same version, same modes.
+    const during = PolicyResponseSchema.parse(
+      await (await call(api, `/v1/apps/${acme.appId}/policies/development`, { key: acme.adminKey })).json(),
+    ).policy;
+    expect(during.version).toBe(before.version);
+    expect(during.rules.map((rule) => rule.mode)).toEqual(["enforce"]);
+    const switches = SwitchesResponseSchema.parse(await (await call(api, "/v1/switches", { key: acme.adminKey })).json());
+    expect(switches.safe_mode.app_environments).toMatchObject([{ app_id: acme.appId, environment: "development" }]);
+
+    // Back.
+    const lifted = await switchSafeMode(acme, false, "Drill over");
+    expect(lifted.status).toBe(200);
+    await until403(acme.customer, true);
+    expect(acme.customer.shield.stats().safeMode).toBeNull();
+
+    // One entry each way in the Organization's chain, with its reason.
+    const entries = (await chainOf(acme)).filter((entry) => entry.action.startsWith("app.safe_mode."));
+    expect(entries.map((entry) => [entry.action, entry.reason])).toEqual([
+      ["app.safe_mode.enable", "Drill: the admin Rule blocks real users"],
+      ["app.safe_mode.disable", "Drill over"],
+    ]);
+    expect(tookMs).toBeLessThan(APPLIED_BUDGET_MS);
+  });
+
+  it("App safe mode at the default poll interval (5 s): applied within PB-15's 30 s, measured once", async () => {
+    const organization = CreateOrganizationResponseSchema.parse(
+      await (await call(api, "/v1/organizations", { method: "POST", body: { name: "Default poll" } })).json(),
+    );
+    const adminKey = organization.admin_key.key;
+    const created = CreateAppResponseSchema.parse(
+      await (await call(api, "/v1/apps", { method: "POST", key: adminKey, body: { name: "shop-web" } })).json(),
+    );
+    const published = await call(api, `/v1/apps/${created.app.id}/policies/development`, {
+      method: "PUT",
+      key: adminKey,
+      body: { rules: [ADMIN_RULE] },
+      reason: "Drill: the admin area is enforced",
+    });
+    expect(published.status).toBe(201);
+    // Started after the publish, the Shield holds the enforced Policy from its first fetch; its poll is the default.
+    const customer = await startCustomer(api, created.shield_key.key, { policyPollIntervalMs: 5_000 });
+    const t: Tenant = { id: organization.organization.id, adminKey, appId: created.app.id, customer };
+    tenants.push(t);
+    await until403(customer, true);
+    const thrownAt = Date.now();
+    expect((await switchSafeMode(t, true, "Drill: timed at the default poll")).status).toBe(200);
+    await until403(customer, false, 30_000);
+    const appliedMs = Date.now() - thrownAt;
+    // PB-15: p95 within 30 s; at a 5 s poll one interval is the expected bound. Recorded in ticket 18i.
+    expect(appliedMs).toBeLessThanOrEqual(30_000);
+    process.stdout.write(`[kill-switch drill] App safe mode applied at the default poll in ${appliedMs} ms\n`);
+    expect((await switchSafeMode(t, false, "Drill over")).status).toBe(200);
+    await until403(customer, true, 30_000);
+  }, 70_000);
+
+  it("global safe mode: the operator's switch reaches two Organizations, lifting it leaves an App's own, and each chain records it", async () => {
+    const [acme] = tenants as [Tenant];
+    const globex = await tenant("Globex");
+    expect(await blocked(acme.customer)).toBe(true);
+    expect(await blocked(globex.customer)).toBe(true);
+
+    // An admin key cannot throw it.
+    expect((await call(api, "/v1/ops/safe-mode/enable", { method: "POST", key: acme.adminKey, body: { reason: "x" } })).status).toBe(401);
+
+    const enabled = await ops(api, "/v1/ops/safe-mode/enable", { reason: "Drill: platform release blocks users" });
+    expect(enabled.status, await enabled.clone().text()).toBe(200);
+    expect(OpsSafeModeStateSchema.parse(await enabled.json()).safe_mode).toMatchObject({
+      reason: "Drill: platform release blocks users",
+    });
+    await until403(acme.customer, false);
+    await until403(globex.customer, false);
+    expect(acme.customer.shield.stats().safeMode).toMatchObject({ scope: "global" });
+    const seen = SwitchesResponseSchema.parse(await (await call(api, "/v1/switches", { key: globex.adminKey })).json());
+    expect(seen.safe_mode.global).toMatchObject({ actor: { kind: "operator" } });
+
+    // App OR global: Globex throws its own; lifting the global one leaves it.
+    expect((await switchSafeMode(globex, true, "Drill: our own as well")).status).toBe(200);
+    const disabled = await ops(api, "/v1/ops/safe-mode/disable", { reason: "Drill: release rolled back" });
+    expect(disabled.status).toBe(200);
+    await until403(acme.customer, true);
+    // Globex's Shield, at its next poll: its own safe mode alone; still nothing blocked.
+    const started = Date.now();
+    while (globex.customer.shield.stats().safeMode?.scope !== "app") {
+      if (Date.now() - started > APPLIED_BUDGET_MS) throw new Error("Globex never saw its own safe mode alone");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(await blocked(globex.customer)).toBe(false);
+    expect((await switchSafeMode(globex, false, "Drill over")).status).toBe(200);
+    await until403(globex.customer, true);
+
+    // One entry each way in each affected Organization's chain (fanned out after the switch), and the operator chain.
+    for (const t of [acme, globex]) {
+      const started = Date.now();
+      for (;;) {
+        const platform = (await chainOf(t)).filter((entry) => entry.action.startsWith("platform.safe_mode."));
+        if (platform.length === 2) {
+          expect(platform.map((entry) => [entry.action, entry.actor.kind, entry.reason])).toEqual([
+            ["platform.safe_mode.enable", "operator", "Drill: platform release blocks users"],
+            ["platform.safe_mode.disable", "operator", "Drill: release rolled back"],
+          ]);
+          break;
+        }
+        if (Date.now() - started > APPLIED_BUDGET_MS) throw new Error(`fan-out to ${t.id} incomplete`);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+    const chain = ListOpsAuditResponseSchema.parse(await (await ops(api, "/v1/ops/audit")).json()).entries;
+    expect(chain.slice(0, 2).map((entry) => [entry.action, entry.reason])).toEqual([
+      ["platform.safe_mode.disable", "Drill: release rolled back"],
+      ["platform.safe_mode.enable", "Drill: platform release blocks users"],
+    ]);
+  });
+});
+
+describe("kill-switch drill: the Guard kill switch (slice 18i), with page Guards over HTTP", () => {
+  let api: RunningApi;
+  let adminKey: string;
+  let appId: string;
+  let released010: Awaited<ReturnType<typeof loadPublished>>;
+  /** Every answer of the attestation endpoints to the pages, in order. */
+  const answers: { path: string; status: number }[] = [];
+  /** When set, the page's fetch rewrites the challenge's configuration as a forger would. */
+  let forge: ((payload: string) => string) | null = null;
+
+  const pageFetch: GuardFetch = async (url, init) => {
+    const response = await fetch(url, init as RequestInit);
+    const path = new URL(url).pathname;
+    if (path.startsWith("/v1/attest")) answers.push({ path, status: response.status });
+    if (forge !== null && path === "/v1/attest/challenge" && response.ok) {
+      const body = (await response.json()) as { config?: { payload: string; signature: string } };
+      if (body.config) body.config = { ...body.config, payload: forge(body.config.payload) };
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }) as unknown as GuardResponse;
+    }
+    return response as unknown as GuardResponse;
+  };
+  const setLevel = async (level: string, reason: string) => {
+    const res = await call(api, `/v1/apps/${appId}/guard-switch`, { method: "PUT", key: adminKey, body: { level }, reason });
+    expect(res.status, await res.clone().text()).toBe(200);
+  };
+  const page = { ms: Date.now() };
+  const guardOptions = {
+    endpoint: "",
+    storage: null,
+    now: () => page.ms,
+    fetch: pageFetch,
+    crypto: globalThis.crypto as never,
+    navigator: { webdriver: false, userAgent: "Mozilla/5.0 (drill)", languages: ["en"] } as never,
+    integrity: false,
+  };
+
+  beforeAll(async () => {
+    released010 = await loadPublished();
+    api = await startApi({ logger: silent, ops: { token: OPS_TOKEN, webhook: null } });
+    guardOptions.endpoint = api.url;
+    const organization = CreateOrganizationResponseSchema.parse(
+      await (await call(api, "/v1/organizations", { method: "POST", body: { name: "Acme" } })).json(),
+    );
+    adminKey = organization.admin_key.key;
+    appId = CreateAppResponseSchema.parse(
+      await (await call(api, "/v1/apps", { method: "POST", key: adminKey, body: { name: "shop-web" } })).json(),
+    ).app.id;
+  });
+
+  afterAll(async () => {
+    await api?.close();
+    released010?.close();
+  });
+
+  it("off: Guard 0.2.0 obeys the signed configuration, a forged one is ignored, the published 0.1.0 gets 403; on: both attest again", async () => {
+    const key = (await (await fetch(`${api.url}/v1/guard-config-key`)).json()) as { public_key: string };
+    const current = createGuard020({ ...guardOptions, appId, configKey: key.public_key });
+    const old = released010.guard.createGuard({ ...guardOptions, appId });
+    try {
+      // On: both attest.
+      expect(await current.attest()).not.toBeNull();
+      expect(await old.attest()).not.toBeNull();
+
+      // A forged configuration that says off, while the App is on: Guard 0.2.0 ignores it and keeps attesting.
+      current.stop();
+      forge = (payload) => payload.replace('"level":"on"', '"level":"off"');
+      expect(await current.attest()).not.toBeNull();
+      forge = null;
+
+      // The switch.
+      await setLevel("off", "Drill: Guard breaks checkout");
+      current.stop();
+      const from = answers.length;
+      expect(await current.attest()).toBeNull();
+      // 0.2.0 asks one challenge, reads the signed off, and asks for no attestation.
+      expect(answers.slice(from)).toEqual([{ path: "/v1/attest/challenge", status: 200 }]);
+      expect(current.token()).toBeNull();
+      // The published 0.1.0 cannot read the configuration: the API refuses its attestation with 403.
+      old.stop();
+      const fromOld = answers.length;
+      expect(await old.attest()).toBeNull();
+      expect(answers.slice(fromOld).map((answer) => [answer.path, answer.status])).toContainEqual(["/v1/attest", 403]);
+
+      // Back.
+      await setLevel("on", "Drill over");
+      current.stop();
+      old.stop();
+      expect(await current.attest()).not.toBeNull();
+      expect(await old.attest()).not.toBeNull();
+
+      const entries = (await (await call(api, "/v1/audit/export", { key: adminKey })).text())
+        .trim()
+        .split("\n")
+        .slice(1)
+        .map((line) => AuditExportLineSchema.parse(JSON.parse(line)))
+        .filter((entry) => entry.action === "guard.switch.update");
+      expect(entries.map((entry) => entry.reason)).toEqual(["Drill: Guard breaks checkout", "Drill over"]);
+    } finally {
+      current.stop();
+      old.stop();
+    }
+  });
+});
+
 describe("kill-switch drill: the operator's switches for Pentest Campaigns", () => {
   let h: Harness;
   const slow: NonNullable<Harness["target"]["intercept"]> = (_req, res) => {
@@ -373,12 +699,19 @@ describe("kill-switch drill: the operator's switches for Pentest Campaigns", () 
     ]);
     expect(stopEntries[0]?.actor.key_id).toBeUndefined();
 
-    // Back. Lifting the switch writes no audit entry (no Organization is affected by it): what records it is the
-    // switch's own state, read back here, and the API's log.
+    // Back. Lifting the switch affects no Organization's protection: its record is one entry in the operator chain
+    // (slice 18i, step A), beside the kill's; no Organization's chain gets one.
     const enabled = await ops(h.api, "/v1/ops/prove/enable", { reason: "Drill over" });
     expect(ProveOperatorStateSchema.parse(await enabled.json())).toMatchObject({ killed: false, active: 0 });
     expect(await state()).toMatchObject({ killed: false, killed_at: null });
     expect(await operatorEntries(acme)).toHaveLength(1);
+    const chain = ListOpsAuditResponseSchema.parse(await (await ops(h.api, "/v1/ops/audit")).json()).entries;
+    expect(chain.slice(0, 2).map((entry) => [entry.action, entry.reason])).toEqual([
+      ["prove.enable", "Drill over"],
+      ["prove.kill", "Drill: kill switch"],
+    ]);
+    const verified = (await (await ops(h.api, "/v1/ops/audit/verify")).json()) as { verify: { valid: boolean } };
+    expect(verified.verify.valid).toBe(true);
     calm(acme);
     expect((await runCampaign(h, acme, "passive")).status).toBe("completed");
     // What the switch stopped stays stopped.
