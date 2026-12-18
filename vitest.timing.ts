@@ -39,7 +39,7 @@ export const TIMING_FILES: readonly TimingFile[] = [
     project: "shield-node",
     file: "packages/shield-node/test/decide.test.ts",
     kind: "cpu",
-    why: "decide() against a 16 KB path: p99 of 200 calls under 0.5 ms. Alone 0.21 ms, in the full run 0.34 ms.",
+    why: "decide() against a 16 KB path: p99 of 200 calls under 0.5 ms (1.5 ms where CI is set: shared runners are slower). Alone 0.21 ms, in the full run 0.34 ms.",
   },
   {
     project: "shield-node",
