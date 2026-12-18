@@ -295,8 +295,18 @@ describe("decide: the text of the path and its canonical forms (review 02, F1)",
   });
 });
 
+/**
+ * The budget of one decide() call, p99 (PB-02: 0.5 ms). On a shared CI runner it is 1.5 ms. Quiet, the slowest case below
+ * (16 KB of encoded characters) reads 0.35 ms on a 4-core Linux machine, 70% of the budget with nothing else running; it
+ * missed 0.5 ms on GitHub's macOS runners and failed the macOS job of main twice (2026-12-18) with no change to the
+ * code. What the test guards against, a cost that grows with Rules × path length, was 2.5 ms and more before the fix:
+ * 1.5 ms still fails it. The release gate's own benchmark (`npm run bench`) keeps 0.5 ms. Each case logs its p99, so the
+ * room a runner leaves can be read in its log.
+ */
+const BUDGET_MS = process.env.CI ? 1.5 : 0.5;
+
 describe("decide: cost on long paths (review 02, F3)", () => {
-  it("50 Rules that start with * against a 16 KB path of one segment: p99 of 200 calls well under 0.5 ms", () => {
+  it("50 Rules that start with * against a 16 KB path of one segment: p99 of 200 calls within the budget (0.5 ms; 1.5 ms on CI)", () => {
     const rules = Array.from({ length: 50 }, (_, i) => ({
       id: `rul_${i.toString(16).padStart(24, "0")}`,
       path: `/*/r${i}/**`,
@@ -325,7 +335,8 @@ describe("decide: cost on long paths (review 02, F3)", () => {
       }
       times.sort((a, b) => a - b);
       const best = times[Math.floor(times.length * 0.99)] as number;
-      expect(best, label).toBeLessThan(0.5);
+      console.info(`decide F3, ${label}: p99 ${best.toFixed(3)} ms (budget ${BUDGET_MS} ms)`);
+      expect(best, label).toBeLessThan(BUDGET_MS);
     }
   });
 });
