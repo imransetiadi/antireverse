@@ -130,10 +130,28 @@ describe("setSafeModeAction", () => {
 describe("setGuardSwitchAction", () => {
   it("sets the level with the reason, then opens the App's Guard card", async () => {
     vi.mocked(api.setGuardSwitch).mockResolvedValue({ app_id: APP, guard_switch: EXAMPLE_APP_GUARD_SWITCH });
-    expect(await redirectOf(setGuardSwitchAction(null, form({ appId: APP, level: "off", reason: "Checkout" })))).toBe(
-      `/apps/${APP}/setup#guard`,
-    );
+    expect(
+      await redirectOf(
+        setGuardSwitchAction(null, form({ appId: APP, level: "off", reason: "Checkout", typedApp: APP })),
+      ),
+    ).toBe(`/apps/${APP}/setup#guard`);
     expect(api.setGuardSwitch).toHaveBeenCalledWith(admin, APP, "off", "Checkout");
+  });
+
+  it("turns Guard off only with the App id typed exactly; other levels need no phrase (review L10)", async () => {
+    vi.mocked(api.setGuardSwitch).mockResolvedValue({ app_id: APP, guard_switch: EXAMPLE_APP_GUARD_SWITCH });
+    for (const typedApp of [undefined, "", ` ${APP}`, APP.toUpperCase(), "off"]) {
+      const fields: Record<string, string> = { appId: APP, level: "off", reason: "Checkout" };
+      if (typedApp !== undefined) fields.typedApp = typedApp;
+      const state = await setGuardSwitchAction(null, form(fields));
+      expect(pathsOf(state)).toEqual(["typedApp"]);
+      expect(state?.errors[0]?.message).toContain("Type the App id exactly as shown");
+    }
+    expect(api.setGuardSwitch).not.toHaveBeenCalled();
+    for (const level of ["on", "integrity_off"]) {
+      await redirectOf(setGuardSwitchAction(null, form({ appId: APP, level, reason: "Why" })));
+      expect(api.setGuardSwitch).toHaveBeenLastCalledWith(admin, APP, level, "Why");
+    }
   });
 
   it("refuses an unknown level and a missing reason; names the operator's hold", async () => {

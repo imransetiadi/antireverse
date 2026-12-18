@@ -2479,6 +2479,8 @@ async function setGuardSwitchChange(_previous: SwitchChangeState, formData: Form
   const level = text(formData, "level");
   if (!ID_PATTERNS.app.test(appId)) return switchStale();
   if (!isGuardLevel(level)) return failed("level", t("error.guard.level"));
+  // Turning Guard off stops every collector of the App: its id is typed exactly, not trimmed, not folded (review L10).
+  if (level === "off" && formData.get("typedApp") !== appId) return failed("typedApp", t("error.guard.typed"));
   const read = reasonFrom(formData, true);
   if ("error" in read) return { ok: false, errors: [read.error] };
   const reason = read.reason as string;
