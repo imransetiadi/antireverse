@@ -913,6 +913,22 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
       [ctx.b.organizationId, ctx.b.appId, new Date(ctx.at.getTime() + 430_000), owners[1]],
     );
   },
+  // Roles and invitations (slice 24c1): a pending invitation in each tenant, invited by that tenant's Owner.
+  "0052_roles_and_invitations.sql": async (db, ctx) => {
+    for (const [i, t] of [ctx.a, ctx.b].entries()) {
+      await db.query(
+        `INSERT INTO invitations (id, organization_id, email, role, invited_by, created_at, expires_at)
+         SELECT $1, $2, $3, 'viewer', m.user_id, $4, $5 FROM memberships m WHERE m.organization_id = $2 LIMIT 1`,
+        [
+          newId("inv"),
+          t.organizationId,
+          `guest-${i}@example.com`,
+          new Date(ctx.at.getTime() + 500_000),
+          new Date(ctx.at.getTime() + 500_000 + 7 * 86_400_000),
+        ],
+      );
+    }
+  },
 };
 
 /**

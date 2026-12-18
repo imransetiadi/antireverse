@@ -181,3 +181,142 @@ export async function insertMembership(
     input.at,
   ]);
 }
+
+// --- Slice 24c1: roles and invitations -----------------------------------------------------------------------------
+
+/** One member's role in the transaction's Organization, or null when the user is not a member. Tenant transaction. */
+export async function memberRole(q: Queryable, organizationId: string, userId: string): Promise<MemberRole | null> {
+  const { rows } = await q.query<{ role: MemberRole }>(
+    "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2",
+    [organizationId, userId],
+  );
+  return rows[0]?.role ?? null;
+}
+
+/** Changes a member's role. Tenant transaction. */
+export async function setMemberRole(q: Queryable, userId: string, role: MemberRole): Promise<void> {
+  await q.query("UPDATE memberships SET role = $2 WHERE user_id = $1", [userId, role]);
+}
+
+/** Removes a member. Tenant transaction. */
+export async function deleteMembership(q: Queryable, userId: string): Promise<void> {
+  await q.query("DELETE FROM memberships WHERE user_id = $1", [userId]);
+}
+
+/** A pending invitation as its Organization sees it. */
+export interface InvitationRow {
+  id: string;
+  email: string;
+  role: "admin" | "viewer";
+  invitedBy: string;
+  createdAt: Date;
+  expiresAt: Date;
+}
+
+interface RawInvitation {
+  id: string;
+  email: string;
+  role: "admin" | "viewer";
+  invited_by: string;
+  created_at: Date;
+  expires_at: Date;
+}
+
+const toInvitation = (row: RawInvitation): InvitationRow => ({
+  id: row.id,
+  email: row.email,
+  role: row.role,
+  invitedBy: row.invited_by,
+  createdAt: row.created_at,
+  expiresAt: row.expires_at,
+});
+
+/** The Organization's unexpired invitations, oldest first. Tenant transaction. */
+export async function pendingInvitations(q: Queryable, at: Date): Promise<InvitationRow[]> {
+  const { rows } = await q.query<RawInvitation>(
+    "SELECT id, email, role, invited_by, created_at, expires_at FROM invitations WHERE expires_at > $1 ORDER BY created_at, id",
+    [at],
+  );
+  return rows.map(toInvitation);
+}
+
+/**
+ * Invites an address: an earlier invitation to it is replaced, expired ones are removed. `limit` refuses the invitation
+ * of a new address when that many are pending. Tenant transaction.
+ */
+export async function createInvitation(
+  q: Queryable,
+  input: {
+    organizationId: string;
+    email: string;
+    role: "admin" | "viewer";
+    invitedBy: string;
+    at: Date;
+    limit: number;
+  },
+): Promise<InvitationRow | "limit"> {
+  await q.query("DELETE FROM invitations WHERE expires_at <= $1 OR email = $2", [input.at, input.email]);
+  const { rows: counted } = await q.query<{ n: string }>("SELECT count(*) AS n FROM invitations");
+  if (Number(counted[0]?.n ?? 0) >= input.limit) return "limit";
+  const id = newId("inv");
+  const expiresAt = new Date(input.at.getTime() + AUTH_LIMITS.invitationTtlSeconds * 1_000);
+  await q.query(
+    "INSERT INTO invitations (id, organization_id, email, role, invited_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    [id, input.organizationId, input.email, input.role, input.invitedBy, input.at, expiresAt],
+  );
+  return { id, email: input.email, role: input.role, invitedBy: input.invitedBy, createdAt: input.at, expiresAt };
+}
+
+/** Removes an invitation; true when there was one. Tenant transaction. */
+export async function deleteInvitation(q: Queryable, id: string): Promise<boolean> {
+  const { rows } = await q.query("DELETE FROM invitations WHERE id = $1 RETURNING id", [id]);
+  return rows.length > 0;
+}
+
+/** An invitation to the user's own address, with its Organization's name. */
+export interface MyInvitationRow {
+  id: string;
+  organizationId: string;
+  organizationName: string;
+  role: "admin" | "viewer";
+  createdAt: Date;
+  expiresAt: Date;
+}
+
+/** The unexpired invitations to the address of this user, across Organizations. */
+export async function userInvitations(db: Db, userId: string, at: Date): Promise<MyInvitationRow[]> {
+  return db.tx("none", async (q) => {
+    const { rows } = await q.query<{
+      id: string;
+      organization_id: string;
+      name: string;
+      role: "admin" | "viewer";
+      created_at: Date;
+      expires_at: Date;
+    }>("SELECT * FROM auth_user_invitations($1, $2)", [userId, at]);
+    return rows.map((row) => ({
+      id: row.id,
+      organizationId: row.organization_id,
+      organizationName: row.name,
+      role: row.role,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+    }));
+  });
+}
+
+/**
+ * Answers an invitation of the transaction's Organization as this user: the invitation is removed and, on acceptance,
+ * the membership is made. The role when it was the user's and (on acceptance) made a membership; null otherwise.
+ * Tenant transaction.
+ */
+export async function respondToInvitation(
+  q: Queryable,
+  input: { id: string; userId: string; accept: boolean; at: Date },
+): Promise<"admin" | "viewer" | null> {
+  const { rows } = await q.query<{ role: "admin" | "viewer" }>(
+    "SELECT * FROM auth_invitation_respond($1, $2, $3, $4)",
+    [input.id, input.userId, input.accept, input.at],
+  );
+  return rows[0]?.role ?? null;
+}

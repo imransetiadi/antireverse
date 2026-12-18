@@ -19,6 +19,8 @@ interface PackageProject {
   root: string;
   environment: "node" | "happy-dom";
   testTimeout?: number;
+  /** Environment of the test workers. */
+  env?: Record<string, string>;
 }
 
 /**
@@ -26,8 +28,13 @@ interface PackageProject {
  * files, one at a time (`fileParallelism: false`), in a group of its own after the ordinary projects (group 0).
  */
 function packageProjects(project: PackageProject) {
-  const { name, root, environment, testTimeout } = project;
-  const shared = { root, environment, ...(testTimeout === undefined ? {} : { testTimeout }) };
+  const { name, root, environment, testTimeout, env } = project;
+  const shared = {
+    root,
+    environment,
+    ...(testTimeout === undefined ? {} : { testTimeout }),
+    ...(env === undefined ? {} : { env }),
+  };
   const late = timingFilesOf(name);
   if (late.length === 0) return [{ extends: true as const, test: { name, ...shared, include } }];
   return [
@@ -55,6 +62,8 @@ function e2eProjects() {
     environment: "node" as const,
     testTimeout: 20_000,
     hookTimeout: 30_000,
+    // Slice 24c3: the HTTP tests make their Organizations through the public route, which is closed by default.
+    env: { AR_PUBLIC_ORGANIZATIONS: "1" },
   };
   // The HTTP journey lives at the workspace root (journey.http.test.ts); Playwright files are *.e2e.ts.
   const e2eInclude = ["*.test.ts", ...include];
@@ -86,7 +95,13 @@ export const allProjects = [
   ...packageProjects({ name: "harden", root: "./packages/harden", environment: "node" }),
   // The Reverse Assessment core: its code runner starts worker_threads workers, each call up to 5 s.
   ...packageProjects({ name: "prove", root: "./packages/prove", environment: "node", testTimeout: 20_000 }),
-  ...packageProjects({ name: "api", root: "./apps/api", environment: "node" }),
+  ...packageProjects({
+    name: "api",
+    root: "./apps/api",
+    environment: "node",
+    // Slice 24c3: tests that start the whole API (`startApi`) make Organizations through the public route.
+    env: { AR_PUBLIC_ORGANIZATIONS: "1" },
+  }),
   ...packageProjects({ name: "range", root: "./apps/range", environment: "node" }),
   {
     extends: true,

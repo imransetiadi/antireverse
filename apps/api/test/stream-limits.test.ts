@@ -140,7 +140,7 @@ describe("unexpected errors", () => {
     };
     const logger = captureLogger();
     const { bus, signer } = await makeTestApi({ db: failing });
-    const app = createApp({ db: failing, bus, signer, logger });
+    const app = createApp({ db: failing, bus, signer, logger, publicOrganizations: true });
 
     const res = await app.request("/v1/organizations", {
       method: "POST",

@@ -50,11 +50,19 @@ export const ACTION_LABEL: Readonly<Record<AuditAction, MessageKey>> = {
   "platform.guard.update": "audit.action.platform.guard.update",
   "organization.claim": "audit.action.organization.claim",
   "user.sign_in": "audit.action.user.sign_in",
+  "member.invite": "audit.action.member.invite",
+  "member.invitation_revoke": "audit.action.member.invitation_revoke",
+  "member.join": "audit.action.member.join",
+  "member.decline": "audit.action.member.decline",
+  "member.role_change": "audit.action.member.role_change",
+  "member.remove": "audit.action.member.remove",
 };
 
 /** What an entry's target is, in readable words. */
 export const TARGET_LABEL: Readonly<Record<AuditTargetKind, MessageKey>> = {
   organization: "audit.target.organization",
+  member: "audit.target.member",
+  invitation: "audit.target.invitation",
   app: "audit.target.app",
   build: "audit.target.build",
   assessment: "audit.target.assessment",

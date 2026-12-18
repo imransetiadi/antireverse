@@ -43,6 +43,13 @@ const PROBLEMS = {
     title: "Sign-in failed",
     detail: "The code is wrong or no longer valid. Ask for a new code and try again.",
   },
+  // Slice 24c3: `POST /v1/organizations` is closed unless the operator opens it (`AR_PUBLIC_ORGANIZATIONS=1`).
+  "signup-closed": {
+    status: 403,
+    title: "Sign-up is closed",
+    detail:
+      "Organizations are made by a signed-in person: sign in to the Console and create one there. The operator can open this route for scripts.",
+  },
   "sign-in-unavailable": {
     status: 503,
     title: "Sign-in unavailable",
@@ -291,6 +298,9 @@ export const CONFLICT_DETAILS: Readonly<Record<ConflictReason, string>> = {
   "guard-switch-held-by-operator":
     "The Airverse operator set this App's Guard level. Only the operator can change it; contact support.",
   "organization-claimed": "This Organization already has an owner. Ask its owner to add you instead.",
+  "invitation-limit": `This Organization already has ${AUTH_LIMITS.invitationsPerOrganization} pending invitations. Revoke one first.`,
+  "already-member": "A person with this address is already a member of this Organization.",
+  "last-owner": "An Organization keeps at least one Owner. Make another member an Owner first.",
 };
 
 /**

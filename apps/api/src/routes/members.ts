@@ -1,0 +1,185 @@
+import {
+  AUTH_LIMITS,
+  ChangeRoleRequestSchema,
+  CreateInvitationRequestSchema,
+  type CreateInvitationResponse,
+  ID_PATTERNS,
+  type InvitationsResponse,
+  type MemberRole,
+} from "@antireverse/protocol";
+import { Hono } from "hono";
+import { audit, requestIdOf } from "../audit.ts";
+import { type AppEnv, requireKey, requireOwner } from "../auth/authenticate.ts";
+import {
+  createInvitation,
+  deleteInvitation,
+  deleteMembership,
+  type InvitationRow,
+  organizationMembers,
+  pendingInvitations,
+  setMemberRole,
+} from "../auth/sessions.ts";
+import { limitBody } from "../body.ts";
+import type { Db } from "../db/db.ts";
+import { problem } from "../problem.ts";
+import { validateJson } from "../validate.ts";
+
+// Slice 24c1: who is in an Organization and as what. Any admin principal reads; only an Owner (a signed-in member, not
+// a key) invites, revokes, changes roles and removes. An Organization keeps at least one Owner. Every change is audited
+// by the user and names ids and roles, never an address.
+
+const wire = (row: InvitationRow): InvitationsResponse["invitations"][number] => ({
+  id: row.id,
+  email: row.email,
+  role: row.role,
+  invited_by: row.invitedBy,
+  created_at: row.createdAt.toISOString(),
+  expires_at: row.expiresAt.toISOString(),
+});
+
+const ROLE_WORDS: Record<MemberRole, string> = { owner: "Owner", admin: "Admin", viewer: "Viewer" };
+
+export function memberRoutes(deps: { db: Db; now?: (() => Date) | undefined }): Hono<AppEnv> {
+  const { db } = deps;
+  const now = deps.now ?? (() => new Date());
+  const routes = new Hono<AppEnv>();
+  const admin = requireKey(db, "admin");
+
+  routes.get("/v1/members/invitations", admin, async (c) => {
+    const { organizationId } = c.var.principal;
+    const rows = await db.tx({ organizationId }, (q) => pendingInvitations(q, now()));
+    return c.json({ invitations: rows.map(wire) } satisfies InvitationsResponse);
+  });
+
+  routes.post(
+    "/v1/members/invitations",
+    admin,
+    requireOwner,
+    limitBody(),
+    validateJson(CreateInvitationRequestSchema),
+    async (c) => {
+      const { organizationId, actorId } = c.var.principal;
+      const { email, role } = c.req.valid("json");
+      const at = now();
+      const outcome = await db.tx({ organizationId }, async (q) => {
+        if ((await organizationMembers(q)).some((member) => member.email === email)) return "already-member" as const;
+        const made = await createInvitation(q, {
+          organizationId,
+          email,
+          role,
+          invitedBy: actorId,
+          at,
+          limit: AUTH_LIMITS.invitationsPerOrganization,
+        });
+        if (made === "limit") return made;
+        await audit(
+          q,
+          { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
+          {
+            action: "member.invite",
+            target: { kind: "invitation", id: made.id },
+            summary: `The user ${actorId} invited a person as ${ROLE_WORDS[role]} (${made.id}).`,
+            at,
+          },
+        );
+        return made;
+      });
+      if (outcome === "already-member") return problem(c, "conflict", undefined, "already-member");
+      if (outcome === "limit") return problem(c, "conflict", undefined, "invitation-limit");
+      return c.json({ invitation: wire(outcome) } satisfies CreateInvitationResponse, 201);
+    },
+  );
+
+  routes.delete("/v1/members/invitations/:id", admin, requireOwner, async (c) => {
+    const { organizationId, actorId } = c.var.principal;
+    const id = c.req.param("id");
+    if (!ID_PATTERNS.inv.test(id)) return problem(c, "not-found");
+    const at = now();
+    const removed = await db.tx({ organizationId }, async (q) => {
+      if (!(await deleteInvitation(q, id))) return false;
+      await audit(
+        q,
+        { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
+        {
+          action: "member.invitation_revoke",
+          target: { kind: "invitation", id },
+          summary: `The user ${actorId} revoked the invitation ${id}.`,
+          at,
+        },
+      );
+      return true;
+    });
+    return removed ? c.body(null, 204) : problem(c, "not-found");
+  });
+
+  routes.patch(
+    "/v1/members/:userId",
+    admin,
+    requireOwner,
+    limitBody(),
+    validateJson(ChangeRoleRequestSchema),
+    async (c) => {
+      const { organizationId, actorId } = c.var.principal;
+      const userId = c.req.param("userId");
+      if (!ID_PATTERNS.usr.test(userId)) return problem(c, "not-found");
+      const { role } = c.req.valid("json");
+      const at = now();
+      const outcome = await db.tx({ organizationId }, async (q) => {
+        const members = await organizationMembers(q);
+        const target = members.find((member) => member.user_id === userId);
+        if (target === undefined) return "not-found" as const;
+        if (target.role === role) return target;
+        if (target.role === "owner" && members.filter((member) => member.role === "owner").length === 1) {
+          return "last-owner" as const;
+        }
+        await setMemberRole(q, userId, role);
+        await audit(
+          q,
+          { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
+          {
+            action: "member.role_change",
+            target: { kind: "member", id: userId },
+            summary: `The user ${actorId} changed the role of ${userId} from ${ROLE_WORDS[target.role]} to ${ROLE_WORDS[role]}.`,
+            at,
+          },
+        );
+        return { ...target, role };
+      });
+      if (outcome === "not-found") return problem(c, "not-found");
+      if (outcome === "last-owner") return problem(c, "conflict", undefined, "last-owner");
+      return c.json({ member: outcome });
+    },
+  );
+
+  routes.delete("/v1/members/:userId", admin, requireOwner, async (c) => {
+    const { organizationId, actorId } = c.var.principal;
+    const userId = c.req.param("userId");
+    if (!ID_PATTERNS.usr.test(userId)) return problem(c, "not-found");
+    const at = now();
+    const outcome = await db.tx({ organizationId }, async (q) => {
+      const members = await organizationMembers(q);
+      const target = members.find((member) => member.user_id === userId);
+      if (target === undefined) return "not-found" as const;
+      if (target.role === "owner" && members.filter((member) => member.role === "owner").length === 1) {
+        return "last-owner" as const;
+      }
+      await deleteMembership(q, userId);
+      await audit(
+        q,
+        { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
+        {
+          action: "member.remove",
+          target: { kind: "member", id: userId },
+          summary: `The user ${actorId} removed the member ${userId} (${ROLE_WORDS[target.role]}).`,
+          at,
+        },
+      );
+      return "removed" as const;
+    });
+    if (outcome === "not-found") return problem(c, "not-found");
+    if (outcome === "last-owner") return problem(c, "conflict", undefined, "last-owner");
+    return c.body(null, 204);
+  });
+
+  return routes;
+}

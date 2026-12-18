@@ -44,6 +44,7 @@ import { healthRoutes } from "./routes/health.ts";
 import { incidentRoutes } from "./routes/incidents.ts";
 import { ingestRoutes } from "./routes/ingest.ts";
 import { inventoryRoutes } from "./routes/inventory.ts";
+import { memberRoutes } from "./routes/members.ts";
 import { opsRoutes } from "./routes/ops.ts";
 import { organizationRoutes } from "./routes/organizations.ts";
 import { patchRoutes } from "./routes/patches.ts";
@@ -193,6 +194,11 @@ export interface AppDeps {
    * (`startApi` passes the SMTP account's, or the development sink behind `AR_AUTH_DEV_CODES=1`).
    */
   signIn?: SignInDeps;
+  /**
+   * Slice 24c3: whether the unauthenticated `POST /v1/organizations` answers. Default: closed (403 `signup-closed`);
+   * `startApi` reads `AR_PUBLIC_ORGANIZATIONS=1`.
+   */
+  publicOrganizations?: boolean | undefined;
 }
 
 /** The socket's peer address; undefined outside a Node server (e.g. `app.request` in tests). */
@@ -302,6 +308,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   );
   app.route("/", organizationRoutes(deps));
   app.route("/", accountRoutes({ ...deps, clientAddress }));
+  app.route("/", memberRoutes(deps));
   app.route("/", appRoutes(deps));
   app.route(
     "/",

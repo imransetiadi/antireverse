@@ -211,6 +211,9 @@ export async function startHarness(
   const clock = { ms: T0 };
   const engine: Harness["engine"] = { run: null };
   const api = await startApi({
+    // Slice 24c3: the harness makes its Organization through the public route, which is closed by default; a child
+    // process of an evaluation run does not inherit the test environment.
+    publicOrganizations: true,
     logger: options.logger ?? silent,
     ...(options.real === true ? {} : { now: () => new Date(clock.ms) }),
     ...(options.dataDir === undefined ? {} : { dataDir: options.dataDir }),

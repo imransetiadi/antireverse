@@ -29,6 +29,7 @@ import {
   confirmationPhrase,
   DECISION_MODES,
   type DecisionMode,
+  EMAIL_ADDRESS_PATTERN,
   EMAIL_CODE_PATTERN,
   ENVIRONMENTS,
   type Environment,
@@ -80,10 +81,12 @@ import { RULE_METHODS } from "@/features/policy/methods.ts";
 import { ruleFingerprint } from "@/features/policy/simulation.ts";
 import {
   ApiError,
+  acceptInvitation,
   type CampaignsUnavailable,
   CampaignsUnavailableError,
   ConflictError,
   cancelDeletion,
+  changeMemberRole,
   checkAuthorization,
   claimOrganization,
   createAlertChannel,
@@ -92,9 +95,11 @@ import {
   createAssessment,
   createCampaign,
   createContainment,
+  createInvitation,
   createMyOrganization,
   createTarget,
   DeletionPendingError,
+  declineInvitation,
   deleteAlertChannel,
   deleteAllowlistEntry,
   deleteTarget,
@@ -110,9 +115,11 @@ import {
   publishPolicy,
   RateLimitedError,
   ReasonRequiredError,
+  removeMember,
   reopenFinding,
   requestDeletion,
   resendConfirmation,
+  revokeInvitation,
   rollbackPolicy,
   setAppSafeMode,
   setGuardSwitch,
@@ -2413,6 +2420,131 @@ export async function signOutAction(): Promise<void> {
   }
   await clearSession();
   redirect(ROUTES.signIn);
+}
+
+// ── Members (slice 24c1) ──────────────────────────────────────────────────────────────────────────────
+// Each action does one thing and goes back to the members page with a notice the page words (`?notice=`): the API's
+// own words are never shown. Only an Owner can do any of them; the API decides, the page just hides what it refuses.
+
+const MEMBER_NOTICES = [
+  "invited",
+  "revoked",
+  "role",
+  "removed",
+  "already-member",
+  "limit",
+  "last-owner",
+  "forbidden",
+  "failed",
+  "invalid",
+] as const;
+export type MemberNotice = (typeof MEMBER_NOTICES)[number];
+
+/** The members page with a notice. */
+const membersNotice = (notice: MemberNotice): never => redirect(`${ROUTES.members}?notice=${notice}`);
+
+/** What a refused member change says. A session the API no longer accepts signs in again. */
+function memberRefusal(error: unknown): MemberNotice {
+  if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+  if (error instanceof ConflictError) {
+    if (error.reason === "already-member") return "already-member";
+    if (error.reason === "invitation-limit") return "limit";
+    if (error.reason === "last-owner") return "last-owner";
+    return "failed";
+  }
+  if (error instanceof ApiError && error.status === 403) return "forbidden";
+  if (error instanceof ValidationError) return "invalid";
+  if (error instanceof NotFoundError) return "failed";
+  if (error instanceof ApiError) return "failed";
+  throw error;
+}
+
+const isInvitableRole = (value: string): value is "admin" | "viewer" => value === "admin" || value === "viewer";
+const isMemberRole = (value: string): value is "owner" | "admin" | "viewer" =>
+  value === "owner" || isInvitableRole(value);
+
+/** An Owner invites an address as Admin or Viewer. */
+export async function inviteMemberAction(formData: FormData): Promise<never> {
+  const key = await readSession();
+  if (!key) redirect(ROUTES.home);
+  const email = text(formData, "email").toLowerCase();
+  const role = text(formData, "role");
+  if (!EMAIL_ADDRESS_PATTERN.test(email) || !isInvitableRole(role)) return membersNotice("invalid");
+  try {
+    await createInvitation(key, { email, role });
+  } catch (error) {
+    return membersNotice(memberRefusal(error));
+  }
+  revalidatePath(ROUTES.members);
+  return membersNotice("invited");
+}
+
+/** An Owner revokes a pending invitation. */
+export async function revokeInvitationAction(formData: FormData): Promise<never> {
+  const key = await readSession();
+  if (!key) redirect(ROUTES.home);
+  const id = text(formData, "invitation");
+  if (!ID_PATTERNS.inv.test(id)) return membersNotice("failed");
+  try {
+    await revokeInvitation(key, id);
+  } catch (error) {
+    // An invitation that is already gone is what was asked for.
+    if (!(error instanceof NotFoundError)) return membersNotice(memberRefusal(error));
+  }
+  revalidatePath(ROUTES.members);
+  return membersNotice("revoked");
+}
+
+/** An Owner changes a member's role. */
+export async function changeMemberRoleAction(formData: FormData): Promise<never> {
+  const key = await readSession();
+  if (!key) redirect(ROUTES.home);
+  const userId = text(formData, "member");
+  const role = text(formData, "role");
+  if (!ID_PATTERNS.usr.test(userId) || !isMemberRole(role)) return membersNotice("invalid");
+  try {
+    await changeMemberRole(key, userId, role);
+  } catch (error) {
+    return membersNotice(memberRefusal(error));
+  }
+  revalidatePath(ROUTES.members);
+  return membersNotice("role");
+}
+
+/** An Owner removes a member. */
+export async function removeMemberAction(formData: FormData): Promise<never> {
+  const key = await readSession();
+  if (!key) redirect(ROUTES.home);
+  const userId = text(formData, "member");
+  if (!ID_PATTERNS.usr.test(userId)) return membersNotice("invalid");
+  try {
+    await removeMember(key, userId);
+  } catch (error) {
+    return membersNotice(memberRefusal(error));
+  }
+  revalidatePath(ROUTES.members);
+  return membersNotice("removed");
+}
+
+/** The signed-in person answers an invitation to their address: accepting opens the Organization. */
+export async function answerInvitationAction(formData: FormData): Promise<never> {
+  const token = await requireToken();
+  const id = text(formData, "invitation");
+  if (!ID_PATTERNS.inv.test(id)) redirect(ROUTES.home);
+  const accept = text(formData, "answer") === "accept";
+  try {
+    if (accept) {
+      const { organization } = await acceptInvitation(token, id);
+      await writeChosenOrganization(organization.id);
+      redirect(ROUTES.apps);
+    }
+    await declineInvitation(token, id);
+  } catch (error) {
+    if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    // Gone, ended or already a member: the list on the home page shows what is left.
+    if (!(error instanceof ApiError)) throw error;
+  }
+  redirect(ROUTES.home);
 }
 
 // ── The kill switches (slice 18i, step F) ─────────────────────────────────────────────────────────────

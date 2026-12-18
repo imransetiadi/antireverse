@@ -4,13 +4,19 @@ import { generateKey, generateSessionToken, newId } from "@antireverse/protocol/
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
+  acceptInvitation,
   ConflictError,
+  changeMemberRole,
   claimOrganization,
+  createInvitation,
   createMyOrganization,
+  declineInvitation,
   getMe,
   getOrganization,
   listMembers,
   RateLimitedError,
+  removeMember,
+  revokeInvitation,
   signOutSession,
   startEmailSignIn,
   UnauthorizedError,
@@ -108,6 +114,7 @@ describe("api client — user accounts (slice 24a)", () => {
       json(200, {
         user: { id: userId, email: "ana@example.com", created_at: "2026-12-10T08:00:00.000Z" },
         organizations: [{ id: organizationId, name: "Acme", role: "owner" }],
+        invitations: [],
       }),
     );
     expect((await getMe(token)).organizations).toEqual([{ id: organizationId, name: "Acme", role: "owner" }]);
@@ -160,5 +167,53 @@ describe("api client — user accounts (slice 24a)", () => {
     fetchMock.mockResolvedValueOnce(json(200, { members }));
     expect(await listMembers(memberCredential(token, organizationId))).toEqual({ members });
     expect(lastCall().url).toBe("http://api.test:9999/v1/members");
+  });
+
+  it("calls the member and invitation routes with the member credential, and the person's with the bare token", async () => {
+    const credential = memberCredential(token, organizationId);
+    const invitationId = newId("inv");
+    const invitation = {
+      id: invitationId,
+      email: "guest@example.com",
+      role: "viewer",
+      invited_by: userId,
+      created_at: "2026-12-18T08:00:00.000Z",
+      expires_at: "2026-12-25T08:00:00.000Z",
+    };
+    fetchMock.mockResolvedValueOnce(json(201, { invitation }));
+    expect((await createInvitation(credential, { email: "guest@example.com", role: "viewer" })).invitation.id).toBe(
+      invitationId,
+    );
+    expect(lastCall().url).toBe("http://api.test:9999/v1/members/invitations");
+    expect(lastCall().headers.get("x-airverse-organization")).toBe(organizationId);
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({ email: "guest@example.com", role: "viewer" });
+
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await revokeInvitation(credential, invitationId);
+    expect(lastCall().init.method).toBe("DELETE");
+    expect(lastCall().url).toBe(`http://api.test:9999/v1/members/invitations/${invitationId}`);
+
+    fetchMock.mockResolvedValueOnce(json(200, { member: {} }));
+    await changeMemberRole(credential, userId, "admin");
+    expect(lastCall().init.method).toBe("PATCH");
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({ role: "admin" });
+
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await removeMember(credential, userId);
+    expect(lastCall().url).toBe(`http://api.test:9999/v1/members/${userId}`);
+
+    fetchMock.mockResolvedValueOnce(json(200, { organization: { id: organizationId, name: "Acme", role: "viewer" } }));
+    expect((await acceptInvitation(token, invitationId)).organization.role).toBe("viewer");
+    expect(lastCall().headers.has("x-airverse-organization")).toBe(false);
+    expect(lastCall().headers.get("authorization")).toBe(`Bearer ${token}`);
+
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await declineInvitation(token, invitationId);
+    expect(lastCall().url).toBe(`http://api.test:9999/v1/me/invitations/${invitationId}/decline`);
+
+    fetchMock.mockResolvedValueOnce(problem(409, { reason: "last-owner" }));
+    const refused = await caught(removeMember(credential, userId));
+    expect(refused).toBeInstanceOf(ConflictError);
+    expect((refused as ConflictError).reason).toBe("last-owner");
   });
 });

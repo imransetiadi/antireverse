@@ -58,9 +58,11 @@ describe("identifiers and secrets of user accounts", () => {
       codesPerAddressPerHour: 5,
       sessionIdleSeconds: 12 * 3_600,
       sessionAbsoluteSeconds: 7 * 86_400,
+      invitationTtlSeconds: 7 * 86_400,
+      invitationsPerOrganization: 50,
     });
     expect(ORGANIZATION_HEADER).toBe("X-Airverse-Organization");
-    expect(MEMBER_ROLES).toEqual(["owner"]);
+    expect(MEMBER_ROLES).toEqual(["owner", "admin", "viewer"]);
   });
 });
 
@@ -110,6 +112,15 @@ describe("account responses", () => {
     const me = {
       user: { ...user, created_at: "2026-12-10T00:00:00.000Z" },
       organizations: [{ id: newId("org"), name: "Acme", role: "owner" }],
+      invitations: [
+        {
+          id: newId("inv"),
+          organization: { id: newId("org"), name: "Beta" },
+          role: "viewer",
+          created_at: "2026-12-18T00:00:00.000Z",
+          expires_at: "2026-12-25T00:00:00.000Z",
+        },
+      ],
     };
     expect(MeResponseSchema.parse(me)).toEqual(me);
     expect(

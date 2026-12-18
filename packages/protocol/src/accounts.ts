@@ -27,6 +27,10 @@ export const AUTH_LIMITS = Object.freeze({
   sessionIdleSeconds: 12 * 3_600,
   /** A session ends 7 days after sign-in, used or not. */
   sessionAbsoluteSeconds: 7 * 86_400,
+  /** An invitation is good for 7 days (slice 24c1). */
+  invitationTtlSeconds: 7 * 86_400,
+  /** Pending invitations of one Organization, at most. */
+  invitationsPerOrganization: 50,
 });
 
 /**
@@ -43,11 +47,14 @@ export const ORGANIZATION_HEADER = "X-Airverse-Organization";
 export const EMAIL_CODE_PATTERN = /^[0-9]{6}$/;
 
 /**
- * The roles of a member. Slice 24a has the Owner only: whoever creates or claims the Organization. Admin and Viewer
- * come with invitations (slice 24c).
+ * The roles of a member (slice 24c1). The Owner may do everything and manages the members; the Admin may do everything
+ * else an admin key may; the Viewer reads and changes nothing.
  */
-export const MEMBER_ROLES = Object.freeze(["owner"] as const);
+export const MEMBER_ROLES = Object.freeze(["owner", "admin", "viewer"] as const);
 export type MemberRole = (typeof MEMBER_ROLES)[number];
+/** The roles an invitation can give: nobody is invited as an Owner, an Owner promotes a member. */
+export const INVITABLE_ROLES = Object.freeze(["admin", "viewer"] as const);
+export type InvitableRole = (typeof INVITABLE_ROLES)[number];
 
 /** An address as a person types it to sign in: trimmed and lower-cased, then the rule of `EmailAddressSchema`. */
 export const SignInEmailSchema = z.string().trim().toLowerCase().pipe(EmailAddressSchema);
@@ -83,8 +90,19 @@ export type Membership = z.infer<typeof MembershipSchema>;
 export const MeResponseSchema = z.object({
   user: UserSchema.extend({ created_at: isoDateTime() }),
   organizations: z.array(MembershipSchema),
+  invitations: z.array(z.lazy(() => MyInvitationSchema)),
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
+
+/** An invitation to the signed-in user's own address, as `GET /v1/me` lists it (slice 24c1). */
+export const MyInvitationSchema = z.object({
+  id: z.string().regex(ID_PATTERNS.inv),
+  organization: z.object({ id: z.string().regex(ID_PATTERNS.org), name: z.string().min(1).max(LIMITS.nameMax) }),
+  role: z.enum(INVITABLE_ROLES),
+  created_at: isoDateTime(),
+  expires_at: isoDateTime(),
+});
+export type MyInvitation = z.infer<typeof MyInvitationSchema>;
 
 /** Body of `POST /v1/me/organizations`. 201: `CreateOrganizationResponse` (its first admin key, once). */
 export const CreateMyOrganizationRequestSchema = z.object({ name: z.string().trim().min(1).max(LIMITS.nameMax) });
@@ -112,3 +130,35 @@ export const MembersResponseSchema = z.object({
   ),
 });
 export type MembersResponse = z.infer<typeof MembersResponseSchema>;
+
+/** An invitation as its Organization's members see it (slice 24c1). */
+export const InvitationSchema = z.object({
+  id: z.string().regex(ID_PATTERNS.inv),
+  email: EmailAddressSchema,
+  role: z.enum(INVITABLE_ROLES),
+  invited_by: z.string().regex(ID_PATTERNS.usr),
+  created_at: isoDateTime(),
+  expires_at: isoDateTime(),
+});
+export type Invitation = z.infer<typeof InvitationSchema>;
+
+/** Body of `POST /v1/members/invitations`. 201: `CreateInvitationResponse`. */
+export const CreateInvitationRequestSchema = z
+  .object({ email: SignInEmailSchema, role: z.enum(INVITABLE_ROLES) })
+  .strict();
+export type CreateInvitationRequest = z.infer<typeof CreateInvitationRequestSchema>;
+
+export const CreateInvitationResponseSchema = z.object({ invitation: InvitationSchema });
+export type CreateInvitationResponse = z.infer<typeof CreateInvitationResponseSchema>;
+
+/** 200 of `GET /v1/members/invitations`. */
+export const InvitationsResponseSchema = z.object({ invitations: z.array(InvitationSchema) });
+export type InvitationsResponse = z.infer<typeof InvitationsResponseSchema>;
+
+/** Body of `PATCH /v1/members/:userId`. */
+export const ChangeRoleRequestSchema = z.object({ role: z.enum(MEMBER_ROLES) }).strict();
+export type ChangeRoleRequest = z.infer<typeof ChangeRoleRequestSchema>;
+
+/** 200 of `POST /v1/me/invitations/:id/accept`: the Organization joined and the role held in it. */
+export const AcceptInvitationResponseSchema = z.object({ organization: MembershipSchema });
+export type AcceptInvitationResponse = z.infer<typeof AcceptInvitationResponseSchema>;

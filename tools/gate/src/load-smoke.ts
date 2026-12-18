@@ -18,7 +18,13 @@ function uuidv7(ms: number, n: number): string {
 }
 
 async function main(): Promise<void> {
-  const api = await startApi({ host: "127.0.0.1", port: 0, logger: { info() {}, warn() {} }, smtp: null });
+  const api = await startApi({
+    host: "127.0.0.1",
+    port: 0,
+    logger: { info() {}, warn() {} },
+    smtp: null,
+    publicOrganizations: true,
+  });
   try {
     if (/:(8787|3000)$/.test(api.url)) throw new Error(`refusing a reserved port: ${api.url}`);
     const call = async (

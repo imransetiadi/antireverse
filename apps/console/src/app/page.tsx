@@ -1,6 +1,6 @@
 import type { MeResponse } from "@antireverse/protocol";
 import { redirect } from "next/navigation";
-import { chooseOrganizationAction, signOutAction } from "@/app/actions.ts";
+import { answerInvitationAction, chooseOrganizationAction, signOutAction } from "@/app/actions.ts";
 import { AppShell } from "@/components/app-shell.tsx";
 import { Button } from "@/components/button.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
@@ -47,6 +47,44 @@ export default async function OnboardingPage({ searchParams }: HomeProps) {
       <p data-testid="signed-in-as" className="break-words text-fg-muted">
         {t("onboarding.signed_in", { email: me.user.email })}
       </p>
+      {me.invitations.length > 0 ? (
+        <section aria-labelledby="invited" className="flex flex-col gap-3" data-testid="invitation-section">
+          <h2 id="invited" className="heading-6">
+            {t("invitations.title")}
+          </h2>
+          <p className="text-fg-muted">{t("invitations.lead")}</p>
+          <ul className="flex flex-col gap-2" data-testid="invitation-list">
+            {me.invitations.map((invitation) => (
+              <li key={invitation.id} className="flex flex-wrap items-center justify-between gap-3">
+                <span className="min-w-0 break-words">
+                  {invitation.organization.name}{" "}
+                  <span className="body-5 text-fg-muted">{t(`members.role.${invitation.role}` as const)}</span>
+                </span>
+                <span className="flex flex-wrap gap-2">
+                  <form action={answerInvitationAction}>
+                    <input type="hidden" name="invitation" value={invitation.id} />
+                    <input type="hidden" name="answer" value="accept" />
+                    <Button type="submit">
+                      {t("invitations.accept", { organization: invitation.organization.name })}
+                    </Button>
+                  </form>
+                  <form action={answerInvitationAction}>
+                    <input type="hidden" name="invitation" value={invitation.id} />
+                    <input type="hidden" name="answer" value="decline" />
+                    <Button
+                      type="submit"
+                      variant="secondary"
+                      aria-label={t("invitations.decline.label", { organization: invitation.organization.name })}
+                    >
+                      {t("invitations.decline")}
+                    </Button>
+                  </form>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {me.organizations.length > 0 ? (
         <section aria-labelledby="mine" className="flex flex-col gap-3">
           <h2 id="mine" className="heading-6">
@@ -56,7 +94,8 @@ export default async function OnboardingPage({ searchParams }: HomeProps) {
             {me.organizations.map((organization) => (
               <li key={organization.id} className="flex flex-wrap items-center justify-between gap-3">
                 <span className="min-w-0 break-words">
-                  {organization.name} <span className="body-5 text-fg-muted">{t("onboarding.role.owner")}</span>
+                  {organization.name}{" "}
+                  <span className="body-5 text-fg-muted">{t(`members.role.${organization.role}` as const)}</span>
                 </span>
                 <form action={chooseOrganizationAction}>
                   <input type="hidden" name="organization" value={organization.id} />

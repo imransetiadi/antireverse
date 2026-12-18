@@ -1,4 +1,5 @@
 import {
+  type AcceptInvitationResponse,
   AUTH_LIMITS,
   CLIENT_ADDRESS_HEADER,
   ClaimOrganizationRequestSchema,
@@ -7,6 +8,7 @@ import {
   type CreateOrganizationResponse,
   EmailStartRequestSchema,
   EmailVerifyRequestSchema,
+  ID_PATTERNS,
   type MembersResponse,
   type MeResponse,
   parseAddress,
@@ -25,10 +27,13 @@ import {
   findSession,
   findUser,
   insertMembership,
+  isMember,
   issueCode,
   organizationMembers,
+  respondToInvitation,
   revokeSession,
   type SessionUser,
+  userInvitations,
   userMemberships,
 } from "../auth/sessions.ts";
 import type { SignInDeps } from "../auth/sign-in.ts";
@@ -177,8 +182,54 @@ export function accountRoutes(deps: {
     return c.json({
       user: { id: user.id, email: user.email, created_at: user.createdAt.toISOString() },
       organizations: await userMemberships(db, userId),
+      invitations: (await userInvitations(db, userId, now())).map((row) => ({
+        id: row.id,
+        organization: { id: row.organizationId, name: row.organizationName },
+        role: row.role,
+        created_at: row.createdAt.toISOString(),
+        expires_at: row.expiresAt.toISOString(),
+      })),
     } satisfies MeResponse);
   });
+
+  // Slice 24c1: the signed-in user answers an invitation to their own address. An invitation that does not exist, is
+  // another address's, has ended or was answered is one 404 (never says which).
+  async function answerInvitation(c: Context<SessionEnv>, accept: boolean): Promise<Response> {
+    const id = c.req.param("id") ?? "";
+    if (!ID_PATTERNS.inv.test(id)) return problem(c, "not-found");
+    const { userId } = c.var.session;
+    const at = now();
+    const mine = (await userInvitations(db, userId, at)).find((row) => row.id === id);
+    if (mine === undefined) return problem(c, "not-found");
+    const organizationId = mine.organizationId;
+    const outcome = await db.tx({ organizationId }, async (q) => {
+      const alreadyMember = accept && (await isMember(q, organizationId, userId));
+      const role = await respondToInvitation(q, { id, userId, accept, at });
+      if (role === null) return alreadyMember ? ("already-member" as const) : ("gone" as const);
+      await audit(
+        q,
+        { organizationId, kind: "user", userId, requestId: requestIdOf(c), reason: undefined },
+        {
+          action: accept ? "member.join" : "member.decline",
+          target: { kind: "invitation", id },
+          summary: accept
+            ? `The user ${userId} accepted the invitation ${id} and joined as ${role}.`
+            : `The user ${userId} declined the invitation ${id}.`,
+          at,
+        },
+      );
+      return role;
+    });
+    if (outcome === "gone") return problem(c, "not-found");
+    if (outcome === "already-member") return problem(c, "conflict", undefined, "already-member");
+    if (!accept) return c.body(null, 204);
+    return c.json({
+      organization: { id: organizationId, name: mine.organizationName, role: outcome },
+    } satisfies AcceptInvitationResponse);
+  }
+
+  routes.post("/v1/me/invitations/:id/accept", requireSession, limitBody(), (c) => answerInvitation(c, true));
+  routes.post("/v1/me/invitations/:id/decline", requireSession, limitBody(), (c) => answerInvitation(c, false));
 
   // A new Organization whose Owner is the signed-in user, and its first admin key (once, in the answer).
   routes.post(

@@ -71,7 +71,7 @@ export async function makeTestApi(overrides: Partial<AppDeps> = {}): Promise<Tes
       notifier: overrides.notifier ?? createNotifier({ db, now: overrides.now, logger }),
       logger,
     });
-  const app = createApp({ db, bus, signer, logger, ...overrides, exposureIncidents });
+  const app = createApp({ db, bus, signer, logger, publicOrganizations: true, ...overrides, exposureIncidents });
   return {
     app,
     db,

@@ -5,8 +5,14 @@ vi.mock("@/app/actions.ts", () => ({
   signOutAction: vi.fn(),
   signInAction: vi.fn(),
   claimOrganizationAction: vi.fn(),
+  changeMemberRoleAction: vi.fn(),
+  removeMemberAction: vi.fn(),
+  revokeInvitationAction: vi.fn(),
+  inviteMemberAction: vi.fn(),
 }));
 
+import { InvitationList } from "@/features/members/invitation-list.tsx";
+import { InviteForm } from "@/features/members/invite-form.tsx";
 import { MemberList } from "@/features/members/member-list.tsx";
 import { ClaimOrganizationForm } from "@/features/onboarding/claim-organization-form.tsx";
 import { SignInForm } from "@/features/onboarding/sign-in-form.tsx";
@@ -30,7 +36,7 @@ const members = [
 
 describe("MemberList", () => {
   it("lists each member's address, role and the time they joined, in a captioned table", () => {
-    render(<MemberList organization="Acme" members={members} />);
+    render(<MemberList organization="Acme" members={members} canManage={false} />);
     const table = screen.getByRole("table", { name: "Members of Acme" });
     const rows = within(table).getAllByTestId("member-row");
     expect(rows).toHaveLength(2);
@@ -44,8 +50,20 @@ describe("MemberList", () => {
     ).toEqual(["Email", "Role", "Joined"]);
   });
 
+  it("shows role and removal controls to an Owner only", () => {
+    const { unmount } = render(<MemberList organization="Acme" members={members} canManage={false} />);
+    expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    unmount();
+    render(<MemberList organization="Acme" members={members} canManage />);
+    expect(screen.getByRole("button", { name: "Remove ana@example.com from this Organization" })).toBeTruthy();
+    const select = screen.getByRole("combobox", { name: "Change role of bo@example.com" }) as HTMLSelectElement;
+    expect([...select.options].map((option) => option.value)).toEqual(["owner", "admin", "viewer"]);
+    expect(select.value).toBe("owner");
+  });
+
   it("says so when no one has signed in yet", () => {
-    render(<MemberList organization="Acme" members={[]} />);
+    render(<MemberList organization="Acme" members={[]} canManage={false} />);
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getByTestId("members-empty").textContent).toBe(
       "No one has signed in to this Organization yet. Its admin key still works for machines.",
@@ -69,5 +87,42 @@ describe("ClaimOrganizationForm", () => {
     expect(field.type).toBe("password");
     expect(field.value).toBe("");
     expect(screen.getByRole("button", { name: "Claim organization" })).toBeTruthy();
+  });
+});
+
+describe("InvitationList and InviteForm", () => {
+  const invitations = [
+    {
+      id: "inv_0123456789abcdef01234567",
+      email: "guest@example.com",
+      role: "viewer" as const,
+      invited_by: "usr_0123456789abcdef01234567",
+      created_at: "2026-12-18T08:00:00.000Z",
+      expires_at: "2026-12-25T08:00:00.000Z",
+    },
+  ];
+
+  it("lists pending invitations, with Revoke for an Owner only", () => {
+    const { unmount } = render(<InvitationList organization="Acme" invitations={invitations} canManage={false} />);
+    expect(screen.getAllByTestId("invitation-row")).toHaveLength(1);
+    expect(screen.getByText("guest@example.com")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Revoke/ })).toBeNull();
+    unmount();
+    render(<InvitationList organization="Acme" invitations={invitations} canManage />);
+    expect(screen.getByRole("button", { name: "Revoke the invitation to guest@example.com" })).toBeTruthy();
+  });
+
+  it("says so when nothing is pending", () => {
+    render(<InvitationList organization="Acme" invitations={[]} canManage />);
+    expect(screen.getByTestId("invitations-empty").textContent).toBe("No invitation is waiting.");
+  });
+
+  it("invites as Admin or Viewer, never as Owner, and says nothing is mailed", () => {
+    render(<InviteForm />);
+    const role = screen.getByLabelText("Role") as HTMLSelectElement;
+    expect([...role.options].map((option) => option.value)).toEqual(["admin", "viewer"]);
+    expect(role.value).toBe("viewer");
+    expect(screen.getByLabelText("Email address").getAttribute("type")).toBe("email");
+    expect(screen.getByText(/Nothing is mailed/)).toBeTruthy();
   });
 });
