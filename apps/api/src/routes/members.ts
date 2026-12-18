@@ -112,37 +112,44 @@ export function memberRoutes(deps: { db: Db; now?: (() => Date) | undefined }): 
     return removed ? c.body(null, 204) : problem(c, "not-found");
   });
 
-  routes.patch("/v1/members/:userId", admin, requireOwner, limitBody(), validateJson(ChangeRoleRequestSchema), async (c) => {
-    const { organizationId, actorId } = c.var.principal;
-    const userId = c.req.param("userId");
-    if (!ID_PATTERNS.usr.test(userId)) return problem(c, "not-found");
-    const { role } = c.req.valid("json");
-    const at = now();
-    const outcome = await db.tx({ organizationId }, async (q) => {
-      const members = await organizationMembers(q);
-      const target = members.find((member) => member.user_id === userId);
-      if (target === undefined) return "not-found" as const;
-      if (target.role === role) return target;
-      if (target.role === "owner" && members.filter((member) => member.role === "owner").length === 1) {
-        return "last-owner" as const;
-      }
-      await setMemberRole(q, userId, role);
-      await audit(
-        q,
-        { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
-        {
-          action: "member.role_change",
-          target: { kind: "member", id: userId },
-          summary: `The user ${actorId} changed the role of ${userId} from ${ROLE_WORDS[target.role]} to ${ROLE_WORDS[role]}.`,
-          at,
-        },
-      );
-      return { ...target, role };
-    });
-    if (outcome === "not-found") return problem(c, "not-found");
-    if (outcome === "last-owner") return problem(c, "conflict", undefined, "last-owner");
-    return c.json({ member: outcome });
-  });
+  routes.patch(
+    "/v1/members/:userId",
+    admin,
+    requireOwner,
+    limitBody(),
+    validateJson(ChangeRoleRequestSchema),
+    async (c) => {
+      const { organizationId, actorId } = c.var.principal;
+      const userId = c.req.param("userId");
+      if (!ID_PATTERNS.usr.test(userId)) return problem(c, "not-found");
+      const { role } = c.req.valid("json");
+      const at = now();
+      const outcome = await db.tx({ organizationId }, async (q) => {
+        const members = await organizationMembers(q);
+        const target = members.find((member) => member.user_id === userId);
+        if (target === undefined) return "not-found" as const;
+        if (target.role === role) return target;
+        if (target.role === "owner" && members.filter((member) => member.role === "owner").length === 1) {
+          return "last-owner" as const;
+        }
+        await setMemberRole(q, userId, role);
+        await audit(
+          q,
+          { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
+          {
+            action: "member.role_change",
+            target: { kind: "member", id: userId },
+            summary: `The user ${actorId} changed the role of ${userId} from ${ROLE_WORDS[target.role]} to ${ROLE_WORDS[role]}.`,
+            at,
+          },
+        );
+        return { ...target, role };
+      });
+      if (outcome === "not-found") return problem(c, "not-found");
+      if (outcome === "last-owner") return problem(c, "conflict", undefined, "last-owner");
+      return c.json({ member: outcome });
+    },
+  );
 
   routes.delete("/v1/members/:userId", admin, requireOwner, async (c) => {
     const { organizationId, actorId } = c.var.principal;

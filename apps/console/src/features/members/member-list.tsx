@@ -1,12 +1,28 @@
-import type { MembersResponse } from "@antireverse/protocol";
+import { MEMBER_ROLES, type MemberRole, type MembersResponse } from "@antireverse/protocol";
+import { changeMemberRoleAction, removeMemberAction } from "@/app/actions.ts";
+import { Button } from "@/components/button.tsx";
 import { formatDateTime } from "@/lib/format.ts";
 import { t } from "@/lib/t.ts";
 
 const HEAD = "h-10 px-3 text-start caption-1 text-fg-muted whitespace-nowrap";
 const CELL = "h-10 px-3 py-2 align-middle";
+const SELECT = "rounded-control border border-border-strong bg-bg px-2 py-1 text-fg";
 
-/** The members of the Organization (slice 24a), oldest first, read only. Owner is the only role until slice 24c. */
-export function MemberList({ organization, members }: { organization: string; members: MembersResponse["members"] }) {
+const roleLabel = (role: MemberRole): string => t(`members.role.${role}` as const);
+
+/**
+ * The members of the Organization, oldest first (slice 24a). An Owner (`canManage`, slice 24c1) also changes roles and
+ * removes members; everyone else only reads. The API decides what each person may do; this only hides what it refuses.
+ */
+export function MemberList({
+  organization,
+  members,
+  canManage,
+}: {
+  organization: string;
+  members: MembersResponse["members"];
+  canManage: boolean;
+}) {
   if (members.length === 0) {
     return (
       <p data-testid="members-empty" className="text-fg-muted">
@@ -35,6 +51,11 @@ export function MemberList({ organization, members }: { organization: string; me
             <th scope="col" className={HEAD}>
               {t("members.col.joined")}
             </th>
+            {canManage ? (
+              <th scope="col" className={HEAD}>
+                {t("members.col.actions")}
+              </th>
+            ) : null}
           </tr>
         </thead>
         <tbody>
@@ -45,10 +66,46 @@ export function MemberList({ organization, members }: { organization: string; me
                 <th scope="row" className={`${CELL} break-all text-start title-5 text-fg`}>
                   {member.email}
                 </th>
-                <td className={CELL}>{t("onboarding.role.owner")}</td>
+                <td className={CELL} data-testid="member-role">
+                  {roleLabel(member.role)}
+                </td>
                 <td className={`${CELL} code-3 whitespace-nowrap`}>
                   <time dateTime={joined.iso}>{joined.text}</time>
                 </td>
+                {canManage ? (
+                  <td className={CELL}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <form action={changeMemberRoleAction} className="flex items-center gap-2">
+                        <input type="hidden" name="member" value={member.user_id} />
+                        <select
+                          name="role"
+                          defaultValue={member.role}
+                          className={SELECT}
+                          aria-label={t("members.role.change", { email: member.email })}
+                        >
+                          {MEMBER_ROLES.map((role) => (
+                            <option key={role} value={role}>
+                              {roleLabel(role)}
+                            </option>
+                          ))}
+                        </select>
+                        <Button type="submit" variant="secondary">
+                          {t("members.role.save")}
+                        </Button>
+                      </form>
+                      <form action={removeMemberAction}>
+                        <input type="hidden" name="member" value={member.user_id} />
+                        <Button
+                          type="submit"
+                          variant="secondary"
+                          aria-label={t("members.remove.label", { email: member.email })}
+                        >
+                          {t("members.remove")}
+                        </Button>
+                      </form>
+                    </div>
+                  </td>
+                ) : null}
               </tr>
             );
           })}

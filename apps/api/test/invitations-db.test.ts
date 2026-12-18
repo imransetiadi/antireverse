@@ -134,9 +134,7 @@ describe("roles and invitations (migration 0052)", () => {
       q.query("UPDATE memberships SET role = 'viewer' WHERE organization_id = $1", [orgA]),
     );
     expect(await role()).toBe("admin");
-    await db.tx({ organizationId: orgB }, (q) =>
-      q.query("DELETE FROM memberships WHERE organization_id = $1", [orgA]),
-    );
+    await db.tx({ organizationId: orgB }, (q) => q.query("DELETE FROM memberships WHERE organization_id = $1", [orgA]));
     expect(await role()).toBe("admin");
     await db.tx({ organizationId: orgA }, (q) =>
       q.query("UPDATE memberships SET role = 'owner' WHERE user_id = $1", [ownerId]),

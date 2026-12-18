@@ -1,4 +1,5 @@
 import {
+  type AcceptInvitationResponse,
   AUTH_LIMITS,
   CLIENT_ADDRESS_HEADER,
   ClaimOrganizationRequestSchema,
@@ -7,7 +8,6 @@ import {
   type CreateOrganizationResponse,
   EmailStartRequestSchema,
   EmailVerifyRequestSchema,
-  type AcceptInvitationResponse,
   ID_PATTERNS,
   type MembersResponse,
   type MeResponse,

@@ -125,7 +125,8 @@ export function requireKey<K extends KeyKind>(
       const outcome = await authorizeMember(db, presented, c.req.header(ORGANIZATION_HEADER), options, now(c));
       if (typeof outcome === "string") return problem(c, outcome);
       // Slice 24c1: a Viewer reads and changes nothing, on every admin route, by this one gate.
-      if (outcome.role === "viewer" && c.req.method !== "GET" && c.req.method !== "HEAD") return problem(c, "forbidden");
+      if (outcome.role === "viewer" && c.req.method !== "GET" && c.req.method !== "HEAD")
+        return problem(c, "forbidden");
       c.set("principal", outcome as PrincipalOf<K>);
       return next();
     }

@@ -246,7 +246,14 @@ export async function pendingInvitations(q: Queryable, at: Date): Promise<Invita
  */
 export async function createInvitation(
   q: Queryable,
-  input: { organizationId: string; email: string; role: "admin" | "viewer"; invitedBy: string; at: Date; limit: number },
+  input: {
+    organizationId: string;
+    email: string;
+    role: "admin" | "viewer";
+    invitedBy: string;
+    at: Date;
+    limit: number;
+  },
 ): Promise<InvitationRow | "limit"> {
   await q.query("DELETE FROM invitations WHERE expires_at <= $1 OR email = $2", [input.at, input.email]);
   const { rows: counted } = await q.query<{ n: string }>("SELECT count(*) AS n FROM invitations");

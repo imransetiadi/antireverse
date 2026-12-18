@@ -1,5 +1,7 @@
 import "server-only";
 import {
+  type AcceptInvitationResponse,
+  AcceptInvitationResponseSchema,
   type AllowlistEntryResponse,
   AllowlistEntryResponseSchema,
   type AppResponse,
@@ -46,6 +48,8 @@ import {
   CreateAssessmentResponseSchema,
   type CreateCampaignRequest,
   type CreateContainmentRequest,
+  type CreateInvitationResponse,
+  CreateInvitationResponseSchema,
   type CreateOrganizationRequestInput,
   type CreateOrganizationResponse,
   CreateOrganizationResponseSchema,
@@ -70,6 +74,9 @@ import {
   IncidentDetailResponseSchema,
   IncidentSchema,
   type IncidentStatus,
+  type InvitableRole,
+  type InvitationsResponse,
+  InvitationsResponseSchema,
   LIMITS,
   type ListAlertChannelsResponse,
   ListAlertChannelsResponseSchema,
@@ -101,6 +108,7 @@ import {
   ListRulesOfEngagementResponseSchema,
   type ListTargetsResponse,
   ListTargetsResponseSchema,
+  type MemberRole,
   type MembersResponse,
   MembersResponseSchema,
   type MeResponse,
@@ -453,6 +461,50 @@ export function claimOrganization(token: string, adminKey: string): Promise<Clai
 /** `GET /v1/members` — the members of the Organization, oldest first. */
 export function listMembers(key: string): Promise<MembersResponse> {
   return call("/v1/members", MembersResponseSchema, { key });
+}
+
+// --- Slice 24c1: roles and invitations ---------------------------------------------------------------------------
+
+/** `GET /v1/members/invitations` — the Organization's pending invitations. */
+export function listInvitations(key: string): Promise<InvitationsResponse> {
+  return call("/v1/members/invitations", InvitationsResponseSchema, { key });
+}
+
+/** `POST /v1/members/invitations` — an Owner invites an address as Admin or Viewer. */
+export function createInvitation(
+  key: string,
+  input: { email: string; role: InvitableRole },
+): Promise<CreateInvitationResponse> {
+  return call("/v1/members/invitations", CreateInvitationResponseSchema, { method: "POST", key, body: input });
+}
+
+/** `DELETE /v1/members/invitations/:id` — an Owner revokes an invitation. */
+export function revokeInvitation(key: string, id: string): Promise<void> {
+  return callNoContent(`/v1/members/invitations/${id}`, { method: "DELETE", key });
+}
+
+/** `PATCH /v1/members/:userId` — an Owner changes a member's role. */
+export function changeMemberRole(key: string, userId: string, role: MemberRole): Promise<void> {
+  return callNoContent(`/v1/members/${userId}`, { method: "PATCH", key, body: { role } });
+}
+
+/** `DELETE /v1/members/:userId` — an Owner removes a member. */
+export function removeMember(key: string, userId: string): Promise<void> {
+  return callNoContent(`/v1/members/${userId}`, { method: "DELETE", key });
+}
+
+/** `POST /v1/me/invitations/:id/accept` — the signed-in person joins the Organization that invited their address. */
+export function acceptInvitation(token: string, id: string): Promise<AcceptInvitationResponse> {
+  return call(`/v1/me/invitations/${id}/accept`, AcceptInvitationResponseSchema, {
+    method: "POST",
+    key: token,
+    body: {},
+  });
+}
+
+/** `POST /v1/me/invitations/:id/decline` — the signed-in person declines an invitation to their address. */
+export function declineInvitation(token: string, id: string): Promise<void> {
+  return callNoContent(`/v1/me/invitations/${id}/decline`, { method: "POST", key: token, body: {} });
 }
 
 /** `GET /v1/organization` — the Organization the admin key belongs to. */

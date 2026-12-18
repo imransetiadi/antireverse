@@ -12,6 +12,12 @@ vi.mock("@/lib/api.ts", async (original) => ({
   getMe: vi.fn(),
   createMyOrganization: vi.fn(),
   claimOrganization: vi.fn(),
+  createInvitation: vi.fn(),
+  revokeInvitation: vi.fn(),
+  changeMemberRole: vi.fn(),
+  removeMember: vi.fn(),
+  acceptInvitation: vi.fn(),
+  declineInvitation: vi.fn(),
 }));
 vi.mock("@/lib/session.ts", () => ({
   readSession: vi.fn(),
@@ -20,6 +26,7 @@ vi.mock("@/lib/session.ts", () => ({
   writeChosenOrganization: vi.fn(),
   clearSession: vi.fn(),
 }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/visitor.ts", () => ({ visitorAddress: vi.fn() }));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((url: string) => {
@@ -29,9 +36,14 @@ vi.mock("next/navigation", () => ({
 
 import { redirect } from "next/navigation";
 import {
+  answerInvitationAction,
+  changeMemberRoleAction,
   chooseOrganizationAction,
   claimOrganizationAction,
   createOrganizationAction,
+  inviteMemberAction,
+  removeMemberAction,
+  revokeInvitationAction,
   signInAction,
   signOutAction,
 } from "@/app/actions.ts";
@@ -108,7 +120,7 @@ describe("signInAction — the code", () => {
       session: { token, expires_at: "2026-12-17T08:00:00.000Z" },
       user: { id: userId, email: "ana@example.com" },
     });
-    vi.mocked(api.getMe).mockResolvedValueOnce({ user, organizations: [mine] });
+    vi.mocked(api.getMe).mockResolvedValueOnce({ user, organizations: [mine], invitations: [] });
     await expect(signInAction(null, form({ email: "ana@example.com", code: " 123456 " }))).rejects.toThrow(
       "REDIRECT /apps",
     );
@@ -125,7 +137,7 @@ describe("signInAction — the code", () => {
       session: { token, expires_at: "2026-12-17T08:00:00.000Z" },
       user: { id: userId, email: "ana@example.com" },
     });
-    vi.mocked(api.getMe).mockResolvedValueOnce({ user, organizations });
+    vi.mocked(api.getMe).mockResolvedValueOnce({ user, organizations, invitations: [] });
     await expect(signInAction(null, form({ email: "ana@example.com", code: "123456" }))).rejects.toThrow("REDIRECT /");
     expect(redirect).toHaveBeenCalledWith("/");
     expect(session.writeChosenOrganization).not.toHaveBeenCalled();
@@ -241,14 +253,14 @@ describe("claimOrganizationAction", () => {
 describe("chooseOrganizationAction", () => {
   it("opens an Organization the member belongs to", async () => {
     vi.mocked(session.readSessionToken).mockResolvedValueOnce(token);
-    vi.mocked(api.getMe).mockResolvedValueOnce({ user, organizations: [mine, other] });
+    vi.mocked(api.getMe).mockResolvedValueOnce({ user, organizations: [mine, other], invitations: [] });
     await expect(chooseOrganizationAction(form({ organization: other.id }))).rejects.toThrow("REDIRECT /apps");
     expect(session.writeChosenOrganization).toHaveBeenCalledWith(other.id);
   });
 
   it("stores nothing for an Organization the member does not belong to, or a malformed id", async () => {
     vi.mocked(session.readSessionToken).mockResolvedValue(token);
-    vi.mocked(api.getMe).mockResolvedValue({ user, organizations: [mine] });
+    vi.mocked(api.getMe).mockResolvedValue({ user, organizations: [mine], invitations: [] });
     await expect(chooseOrganizationAction(form({ organization: newId("org") }))).rejects.toThrow("REDIRECT /");
     await expect(chooseOrganizationAction(form({ organization: "org_x" }))).rejects.toThrow("REDIRECT /");
     expect(session.writeChosenOrganization).not.toHaveBeenCalled();
@@ -269,5 +281,83 @@ describe("signOutAction", () => {
     vi.mocked(api.signOutSession).mockRejectedValueOnce(new api.ApiError("unreachable", 0));
     await expect(signOutAction()).rejects.toThrow("REDIRECT /sign-in");
     expect(session.clearSession).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Slice 24c1: members and invitations. Each action does one thing and goes back with a notice; the API decides.
+describe("member actions", () => {
+  const member = newId("usr");
+  const invitation = newId("inv");
+  const key = "member-credential";
+  const redirectTo = (url: string) => new RegExp(`^REDIRECT ${url.replace("?", "\\?")}$`);
+
+  beforeEach(() => {
+    vi.mocked(session.readSession).mockResolvedValue(key);
+    vi.mocked(session.readSessionToken).mockResolvedValue(token);
+  });
+
+  it("invites an address, lower-cased, and says so", async () => {
+    vi.mocked(api.createInvitation).mockResolvedValueOnce({} as never);
+    await expect(inviteMemberAction(form({ email: " Guest@Example.com ", role: "viewer" }))).rejects.toThrow(
+      redirectTo("/settings/members?notice=invited"),
+    );
+    expect(api.createInvitation).toHaveBeenCalledWith(key, { email: "guest@example.com", role: "viewer" });
+  });
+
+  it("refuses the role owner and a malformed address without asking the API", async () => {
+    await expect(inviteMemberAction(form({ email: "guest@example.com", role: "owner" }))).rejects.toThrow(
+      redirectTo("/settings/members?notice=invalid"),
+    );
+    await expect(inviteMemberAction(form({ email: "nope", role: "viewer" }))).rejects.toThrow(
+      redirectTo("/settings/members?notice=invalid"),
+    );
+    expect(api.createInvitation).not.toHaveBeenCalled();
+  });
+
+  it("words each refusal of the API in its own notice", async () => {
+    const cases: [unknown, string][] = [
+      [new api.ConflictError("x", "already-member"), "already-member"],
+      [new api.ConflictError("x", "invitation-limit"), "limit"],
+      [new api.ApiError("x", 403), "forbidden"],
+    ];
+    for (const [error, notice] of cases) {
+      vi.mocked(api.createInvitation).mockRejectedValueOnce(error);
+      await expect(inviteMemberAction(form({ email: "guest@example.com", role: "admin" }))).rejects.toThrow(
+        redirectTo(`/settings/members?notice=${notice}`),
+      );
+    }
+    vi.mocked(api.removeMember).mockRejectedValueOnce(new api.ConflictError("x", "last-owner"));
+    await expect(removeMemberAction(form({ member }))).rejects.toThrow(
+      redirectTo("/settings/members?notice=last-owner"),
+    );
+  });
+
+  it("changes a role, removes a member and revokes an invitation", async () => {
+    await expect(changeMemberRoleAction(form({ member, role: "admin" }))).rejects.toThrow(
+      redirectTo("/settings/members?notice=role"),
+    );
+    expect(api.changeMemberRole).toHaveBeenCalledWith(key, member, "admin");
+    await expect(removeMemberAction(form({ member }))).rejects.toThrow(redirectTo("/settings/members?notice=removed"));
+    await expect(revokeInvitationAction(form({ invitation }))).rejects.toThrow(
+      redirectTo("/settings/members?notice=revoked"),
+    );
+    expect(api.revokeInvitation).toHaveBeenCalledWith(key, invitation);
+  });
+
+  it("sends a malformed id back with a notice, without asking the API", async () => {
+    await expect(changeMemberRoleAction(form({ member: "usr_x", role: "admin" }))).rejects.toThrow(
+      redirectTo("/settings/members?notice=invalid"),
+    );
+    expect(api.changeMemberRole).not.toHaveBeenCalled();
+  });
+
+  it("accepting opens the Organization that invited; declining goes back home", async () => {
+    vi.mocked(api.acceptInvitation).mockResolvedValueOnce({
+      organization: { id: organization.id, name: "Acme", role: "viewer" },
+    });
+    await expect(answerInvitationAction(form({ invitation, answer: "accept" }))).rejects.toThrow(/REDIRECT \/apps/);
+    expect(session.writeChosenOrganization).toHaveBeenCalledWith(organization.id);
+    await expect(answerInvitationAction(form({ invitation, answer: "decline" }))).rejects.toThrow(/REDIRECT \/$/);
+    expect(api.declineInvitation).toHaveBeenCalledWith(token, invitation);
   });
 });

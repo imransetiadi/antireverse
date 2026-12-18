@@ -338,11 +338,10 @@ describe("identity tables (migration 0050)", () => {
     it("refuses a role that does not exist", async () => {
       await expect(
         db.tx({ organizationId: orgB }, (q) =>
-          q.query("INSERT INTO memberships (organization_id, user_id, role, created_at) VALUES ($1, $2, 'superuser', $3)", [
-            orgB,
-            userId,
-            at(3),
-          ]),
+          q.query(
+            "INSERT INTO memberships (organization_id, user_id, role, created_at) VALUES ($1, $2, 'superuser', $3)",
+            [orgB, userId, at(3)],
+          ),
         ),
       ).rejects.toThrow(/check constraint/);
     });

@@ -2,8 +2,8 @@ import {
   AcceptInvitationResponseSchema,
   AUTH_LIMITS,
   CreateInvitationResponseSchema,
-  ListAuditResponseSchema,
   InvitationsResponseSchema,
+  ListAuditResponseSchema,
   MembersResponseSchema,
   MeResponseSchema,
   ORGANIZATION_HEADER,
@@ -179,7 +179,9 @@ describe("roles and invitations (slice 24c1)", () => {
       });
       expect(res.status).toBe(204);
       const session = await signIn("gone@example.com");
-      const me = MeResponseSchema.parse(await (await api.app.request("/v1/me", { headers: bearer(session.token) })).json());
+      const me = MeResponseSchema.parse(
+        await (await api.app.request("/v1/me", { headers: bearer(session.token) })).json(),
+      );
       expect(me.invitations).toEqual([]);
       await expectProblem(
         await api.app.request(`/v1/members/invitations/${invitation.id}`, {
@@ -203,12 +205,17 @@ describe("roles and invitations (slice 24c1)", () => {
       ).toEqual([]);
 
       const guest = await signIn("guest@example.com");
-      const me = MeResponseSchema.parse(await (await api.app.request("/v1/me", { headers: bearer(guest.token) })).json());
+      const me = MeResponseSchema.parse(
+        await (await api.app.request("/v1/me", { headers: bearer(guest.token) })).json(),
+      );
       expect(me.invitations).toHaveLength(1);
       const [invitation] = me.invitations;
       expect(invitation).toMatchObject({ organization: { id: org.id, name: "Beta" }, role: "admin" });
       // Someone else's session cannot answer it: the same 404 as for an invitation that does not exist.
-      const stolen = await api.app.request(`/v1/me/invitations/${invitation?.id}/accept`, json({}, bearer(other.token)));
+      const stolen = await api.app.request(
+        `/v1/me/invitations/${invitation?.id}/accept`,
+        json({}, bearer(other.token)),
+      );
       await expectProblem(stolen, 404);
       const accepted = await api.app.request(
         `/v1/me/invitations/${invitation?.id}/accept`,
