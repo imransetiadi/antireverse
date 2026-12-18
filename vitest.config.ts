@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
+import { forHost, hostSplit } from "./vitest.macos.ts";
 import { TIMED_PROJECTS, timingFilesOf, timingProjectOf } from "./vitest.timing.ts";
 
 // Vitest 5 has no workspace file: every workspace is an inline project here.
@@ -73,58 +74,65 @@ function e2eProjects() {
   ];
 }
 
+/**
+ * Every project, whichever half of the CI split (vitest.macos.ts) a run covers: the configuration as a whole, for the
+ * tests that inspect it (tools/gate/test/timing.test.ts). The default export below is this list for the run at hand.
+ */
+export const allProjects = [
+  ...packageProjects({ name: "protocol", root: "./packages/protocol", environment: "node" }),
+  ...packageProjects({ name: "shield-node", root: "./packages/shield-node", environment: "node" }),
+  // Guard is browser code: happy-dom gives it browser globals; every browser API it uses is also injectable.
+  ...packageProjects({ name: "guard", root: "./packages/guard", environment: "happy-dom" }),
+  ...packageProjects({ name: "harden", root: "./packages/harden", environment: "node" }),
+  // The Reverse Assessment core: its code runner starts worker_threads workers, each call up to 5 s.
+  ...packageProjects({ name: "prove", root: "./packages/prove", environment: "node", testTimeout: 20_000 }),
+  ...packageProjects({ name: "api", root: "./apps/api", environment: "node" }),
+  ...packageProjects({ name: "range", root: "./apps/range", environment: "node" }),
+  {
+    extends: true,
+    plugins: [react()],
+    resolve: {
+      alias: [
+        // The Console's import alias (tsconfig "paths").
+        { find: /^@\//, replacement: `${abs("./apps/console/src")}/` },
+        // Next resolves "server-only" itself; outside Next it must resolve to an empty module.
+        { find: /^server-only$/, replacement: abs("./node_modules/next/dist/compiled/server-only/empty.js") },
+      ],
+    },
+    test: {
+      name: "console",
+      root: "./apps/console",
+      environment: "happy-dom",
+      include,
+      setupFiles: ["./test/setup.ts"],
+    },
+  },
+  {
+    extends: true,
+    // The release-gate runner (slice 18e): its own unit tests; the gate's real checks run only from `npm run gate:release`.
+    test: { name: "gate", root: "./tools/gate", environment: "node", include },
+  },
+  {
+    extends: true,
+    // The SDK build, pack and verify tooling (slice 23). Its tests compile and pack into temporary folders, run a
+    // real `npm install` against a loopback registry and run three suites again on the compiled output.
+    test: {
+      name: "sdk",
+      root: "./tools/sdk",
+      environment: "node",
+      include,
+      testTimeout: 300_000,
+      hookTimeout: 300_000,
+    },
+  },
+  ...e2eProjects(),
+];
+
 export default defineConfig({
   test: {
     // No test may reach a real model provider: the provider's variables are removed from every test worker.
     setupFiles: [abs("./vitest.provider-guard.ts")],
-    projects: [
-      ...packageProjects({ name: "protocol", root: "./packages/protocol", environment: "node" }),
-      ...packageProjects({ name: "shield-node", root: "./packages/shield-node", environment: "node" }),
-      // Guard is browser code: happy-dom gives it browser globals; every browser API it uses is also injectable.
-      ...packageProjects({ name: "guard", root: "./packages/guard", environment: "happy-dom" }),
-      ...packageProjects({ name: "harden", root: "./packages/harden", environment: "node" }),
-      // The Reverse Assessment core: its code runner starts worker_threads workers, each call up to 5 s.
-      ...packageProjects({ name: "prove", root: "./packages/prove", environment: "node", testTimeout: 20_000 }),
-      ...packageProjects({ name: "api", root: "./apps/api", environment: "node" }),
-      ...packageProjects({ name: "range", root: "./apps/range", environment: "node" }),
-      {
-        extends: true,
-        plugins: [react()],
-        resolve: {
-          alias: [
-            // The Console's import alias (tsconfig "paths").
-            { find: /^@\//, replacement: `${abs("./apps/console/src")}/` },
-            // Next resolves "server-only" itself; outside Next it must resolve to an empty module.
-            { find: /^server-only$/, replacement: abs("./node_modules/next/dist/compiled/server-only/empty.js") },
-          ],
-        },
-        test: {
-          name: "console",
-          root: "./apps/console",
-          environment: "happy-dom",
-          include,
-          setupFiles: ["./test/setup.ts"],
-        },
-      },
-      {
-        extends: true,
-        // The release-gate runner (slice 18e): its own unit tests; the gate's real checks run only from `npm run gate:release`.
-        test: { name: "gate", root: "./tools/gate", environment: "node", include },
-      },
-      {
-        extends: true,
-        // The SDK build, pack and verify tooling (slice 23). Its tests compile and pack into temporary folders, run a
-        // real `npm install` against a loopback registry and run three suites again on the compiled output.
-        test: {
-          name: "sdk",
-          root: "./tools/sdk",
-          environment: "node",
-          include,
-          testTimeout: 300_000,
-          hookTimeout: 300_000,
-        },
-      },
-      ...e2eProjects(),
-    ],
+    // CI runs half of the files on each of two hosts (vitest.macos.ts); with VITEST_HOST unset, all of them.
+    projects: forHost(allProjects, hostSplit()),
   },
 });
