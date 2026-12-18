@@ -103,6 +103,9 @@ const EXCLUDED: Readonly<Record<string, string>> = {
   "DELETE /v1/members/invitations/:id": "Owner: one member.invitation_revoke entry (members.test.ts)",
   "PATCH /v1/members/:userId": "Owner: one member.role_change entry when the role changed (members.test.ts)",
   "DELETE /v1/members/:userId": "Owner: one member.remove entry (members.test.ts)",
+  // Slice 24c2: admin keys; each writes one entry by the user (keys.test.ts checks them).
+  "POST /v1/keys": "Owner: one key.create entry (keys.test.ts)",
+  "DELETE /v1/keys/:id": "Owner: one key.revoke entry (keys.test.ts)",
   "POST /v1/me/invitations/:id/accept": "session: one member.join entry in the Organization joined (members.test.ts)",
   "POST /v1/me/invitations/:id/decline":
     "session: one member.decline entry in the Organization that invited (members.test.ts)",

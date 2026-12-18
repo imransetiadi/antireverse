@@ -16,6 +16,8 @@ vi.mock("@/lib/api.ts", async (original) => ({
   revokeInvitation: vi.fn(),
   changeMemberRole: vi.fn(),
   removeMember: vi.fn(),
+  createAdminKey: vi.fn(),
+  revokeAdminKey: vi.fn(),
   acceptInvitation: vi.fn(),
   declineInvitation: vi.fn(),
 }));
@@ -42,8 +44,10 @@ import {
   claimOrganizationAction,
   createOrganizationAction,
   inviteMemberAction,
+  makeKeyAction,
   removeMemberAction,
   revokeInvitationAction,
+  revokeKeyAction,
   signInAction,
   signOutAction,
 } from "@/app/actions.ts";
@@ -359,5 +363,63 @@ describe("member actions", () => {
     expect(session.writeChosenOrganization).toHaveBeenCalledWith(organization.id);
     await expect(answerInvitationAction(form({ invitation, answer: "decline" }))).rejects.toThrow(/REDIRECT \/$/);
     expect(api.declineInvitation).toHaveBeenCalledWith(token, invitation);
+  });
+});
+
+// Slice 24c2: the API keys page. The key lives in the action's state only; the API decides who may.
+describe("API key actions", () => {
+  const keyId = newId("key");
+  const credential = "member-credential";
+  const redirectTo = (url: string) => new RegExp(`^REDIRECT ${url.replace("?", "\\?")}$`);
+
+  beforeEach(() => {
+    vi.mocked(session.readSession).mockResolvedValue(credential);
+  });
+
+  it("makes a key and returns it once, with the expiry asked for", async () => {
+    const made = generateKey("admin");
+    vi.mocked(api.createAdminKey).mockResolvedValueOnce({ admin_key: { name: "CI", key: made.key } } as never);
+    const state = await makeKeyAction(null, form({ name: "CI", expiry: "90" }));
+    expect(state).toEqual({ ok: true, name: "CI", adminKey: made.key });
+    expect(api.createAdminKey).toHaveBeenCalledWith(credential, { name: "CI", expires_in_days: 90 });
+  });
+
+  it("sends no expiry for 'Never', and refuses an empty name, a long name and an unknown expiry without asking the API", async () => {
+    vi.mocked(api.createAdminKey).mockResolvedValueOnce({ admin_key: { name: "CI", key: "k" } } as never);
+    await makeKeyAction(null, form({ name: "CI", expiry: "" }));
+    expect(api.createAdminKey).toHaveBeenCalledWith(credential, { name: "CI" });
+    vi.mocked(api.createAdminKey).mockClear();
+    for (const fields of [
+      { name: "", expiry: "" },
+      { name: "x".repeat(65), expiry: "" },
+      { name: "CI", expiry: "7" },
+    ]) {
+      expect(await makeKeyAction(null, form(fields))).toMatchObject({ ok: false });
+    }
+    expect(api.createAdminKey).not.toHaveBeenCalled();
+  });
+
+  it("words the API's refusals and keeps what was typed", async () => {
+    vi.mocked(api.createAdminKey).mockRejectedValueOnce(new api.ConflictError("x", "key-limit"));
+    expect(await makeKeyAction(null, form({ name: "CI", expiry: "30" }))).toEqual({
+      ok: false,
+      message: "This Organization has as many active admin keys as it can hold. Revoke one first.",
+      values: { name: "CI", days: "30" },
+    });
+    vi.mocked(api.createAdminKey).mockRejectedValueOnce(new api.ApiError("x", 403));
+    expect(await makeKeyAction(null, form({ name: "CI", expiry: "" }))).toMatchObject({
+      ok: false,
+      message: "Only an Owner can make a key.",
+    });
+  });
+
+  it("revokes a key, treats a key already gone as revoked, and words a refusal", async () => {
+    await expect(revokeKeyAction(form({ key: keyId }))).rejects.toThrow(redirectTo("/settings/keys?notice=revoked"));
+    expect(api.revokeAdminKey).toHaveBeenCalledWith(credential, keyId);
+    vi.mocked(api.revokeAdminKey).mockRejectedValueOnce(new api.NotFoundError("x"));
+    await expect(revokeKeyAction(form({ key: keyId }))).rejects.toThrow(redirectTo("/settings/keys?notice=revoked"));
+    vi.mocked(api.revokeAdminKey).mockRejectedValueOnce(new api.ApiError("x", 403));
+    await expect(revokeKeyAction(form({ key: keyId }))).rejects.toThrow(redirectTo("/settings/keys?notice=forbidden"));
+    await expect(revokeKeyAction(form({ key: "nope" }))).rejects.toThrow(redirectTo("/settings/keys?notice=failed"));
   });
 });

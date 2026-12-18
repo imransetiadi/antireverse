@@ -4,6 +4,8 @@ import {
   AcceptInvitationResponseSchema,
   type AllowlistEntryResponse,
   AllowlistEntryResponseSchema,
+  type ApiKeysResponse,
+  ApiKeysResponseSchema,
   type AppGuardSwitchResponse,
   AppGuardSwitchResponseSchema,
   type AppResponse,
@@ -45,6 +47,9 @@ import {
   type CreateAlertChannelResponse,
   CreateAlertChannelResponseSchema,
   type CreateAllowlistEntryRequest,
+  type CreateApiKeyRequest,
+  type CreateApiKeyResponse,
+  CreateApiKeyResponseSchema,
   type CreateAppRequestInput,
   type CreateAppResponse,
   CreateAppResponseSchema,
@@ -1387,4 +1392,21 @@ export function listOpsAudit(token: string, cursor?: string): Promise<ListOpsAud
 /** `GET /v1/ops/audit/verify` — the operator chain recomputed, and its head. */
 export function verifyOpsAudit(token: string): Promise<OpsAuditVerifyResponse> {
   return call("/v1/ops/audit/verify", OpsAuditVerifyResponseSchema, { key: token });
+}
+
+// --- Slice 24c2: the API keys page --------------------------------------------------------------------------------
+
+/** `GET /v1/keys` — the Organization's keys, never a secret. */
+export function listKeys(key: string): Promise<ApiKeysResponse> {
+  return call("/v1/keys", ApiKeysResponseSchema, { key });
+}
+
+/** `POST /v1/keys` — an Owner makes an admin key; the key comes back once. */
+export function createAdminKey(key: string, input: CreateApiKeyRequest): Promise<CreateApiKeyResponse> {
+  return call("/v1/keys", CreateApiKeyResponseSchema, { method: "POST", key, body: input });
+}
+
+/** `DELETE /v1/keys/:id` — an Owner revokes an admin key. */
+export function revokeAdminKey(key: string, id: string): Promise<void> {
+  return callNoContent(`/v1/keys/${id}`, { method: "DELETE", key });
 }

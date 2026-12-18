@@ -656,6 +656,8 @@ describe("navigation", () => {
       ["Never block", "/settings/allowlist"],
       // Slice 24a.
       ["Members", "/settings/members"],
+      // Slice 24c2.
+      ["API keys", "/settings/keys"],
       // Slice 18a.
       ["Audit log", "/settings/audit"],
       // Slice 17a.

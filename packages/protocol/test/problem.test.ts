@@ -124,6 +124,7 @@ describe("conflict reasons", () => {
       "invitation-limit",
       "already-member",
       "last-owner",
+      "key-limit",
     ]);
     expect(Object.isFrozen(CONFLICT_REASONS)).toBe(true);
   });

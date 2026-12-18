@@ -262,7 +262,7 @@ export function accountRoutes(deps: {
 
   async function claim(c: Context<SessionEnv>, adminKey: string): Promise<Response> {
     if (parseKey(adminKey) === null) return problem(c, "claim-refused");
-    const found = await lookUpKey(db, hashKey(adminKey));
+    const found = await lookUpKey(db, hashKey(adminKey), now());
     if (found === null || found.key.kind !== "admin") return problem(c, "claim-refused");
     if (found.pending) return problem(c, "organization-deletion-pending");
     const { organizationId, actorId: keyId } = found.key;

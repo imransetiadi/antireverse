@@ -2,7 +2,7 @@
 // Slice 24a: user accounts. A person signs in with a one-time code mailed to their address and holds a session token;
 // a member of an Organization acts in it with that token and the Organization's id in `ORGANIZATION_HEADER`.
 import { z } from "zod";
-import { ADMIN_KEY_PATTERN, ID_PATTERNS, LIMITS, SESSION_TOKEN_PATTERN } from "./constants.ts";
+import { ADMIN_KEY_PATTERN, ENVIRONMENTS, ID_PATTERNS, LIMITS, SESSION_TOKEN_PATTERN } from "./constants.ts";
 import { EmailAddressSchema } from "./incidents.ts";
 import { isoDateTime } from "./shared.ts";
 
@@ -31,6 +31,12 @@ export const AUTH_LIMITS = Object.freeze({
   invitationTtlSeconds: 7 * 86_400,
   /** Pending invitations of one Organization, at most. */
   invitationsPerOrganization: 50,
+  /** Active (not revoked, not expired) admin keys of one Organization, at most (slice 24c2). */
+  adminKeysPerOrganization: 20,
+  /** The longest name of an admin key. */
+  keyNameMax: 64,
+  /** The longest an admin key may live, in days, when it is given an expiry. */
+  keyExpiryMaxDays: 365,
 });
 
 /**
@@ -162,3 +168,49 @@ export type ChangeRoleRequest = z.infer<typeof ChangeRoleRequestSchema>;
 /** 200 of `POST /v1/me/invitations/:id/accept`: the Organization joined and the role held in it. */
 export const AcceptInvitationResponseSchema = z.object({ organization: MembershipSchema });
 export type AcceptInvitationResponse = z.infer<typeof AcceptInvitationResponseSchema>;
+
+// --- Slice 24c2: the API keys page --------------------------------------------------------------------------------
+
+const KeyNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(AUTH_LIMITS.keyNameMax)
+  .refine((name) => !name.includes("\u0000"), "A name cannot hold a NUL character.");
+
+/** A key as the API keys page lists it: never the key itself, only what stays visible of it. */
+export const ApiKeySchema = z.object({
+  id: z.string().regex(ID_PATTERNS.key),
+  kind: z.enum(["admin", "shield"]),
+  name: z.string().nullable(),
+  prefix: z.string().min(1).max(16),
+  last4: z.string().length(4),
+  /** A Shield key's App and Environment; null for an admin key. */
+  app_id: z.string().regex(ID_PATTERNS.app).nullable(),
+  environment: z.enum(ENVIRONMENTS).nullable(),
+  created_at: isoDateTime(),
+  /** The member who made the key; null for a key made before slice 24c2 or with the Organization. */
+  created_by: z.string().regex(ID_PATTERNS.usr).nullable(),
+  expires_at: isoDateTime().nullable(),
+  revoked_at: isoDateTime().nullable(),
+});
+export type ApiKey = z.infer<typeof ApiKeySchema>;
+
+/** 200 of `GET /v1/keys`. */
+export const ApiKeysResponseSchema = z.object({ keys: z.array(ApiKeySchema) });
+export type ApiKeysResponse = z.infer<typeof ApiKeysResponseSchema>;
+
+/** Body of `POST /v1/keys`. 201: `CreateApiKeyResponse`. */
+export const CreateApiKeyRequestSchema = z
+  .object({
+    name: KeyNameSchema,
+    expires_in_days: z.number().int().min(1).max(AUTH_LIMITS.keyExpiryMaxDays).optional(),
+  })
+  .strict();
+export type CreateApiKeyRequest = z.infer<typeof CreateApiKeyRequestSchema>;
+
+/** 201 of `POST /v1/keys`. `admin_key.key` is returned exactly once. */
+export const CreateApiKeyResponseSchema = z.object({
+  admin_key: ApiKeySchema.extend({ key: z.string().regex(ADMIN_KEY_PATTERN) }),
+});
+export type CreateApiKeyResponse = z.infer<typeof CreateApiKeyResponseSchema>;

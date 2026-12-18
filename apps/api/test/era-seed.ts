@@ -929,6 +929,15 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
       );
     }
   },
+  // API key names and expiry (slice 24c2): the admin key of each tenant gets a name and an expiry.
+  "0053_api_key_names_and_expiry.sql": async (db, ctx) => {
+    for (const t of [ctx.a, ctx.b]) {
+      await db.query(
+        `UPDATE api_keys SET name = 'Seeded key', expires_at = $2 WHERE organization_id = $1 AND kind = 'admin'`,
+        [t.organizationId, new Date(ctx.at.getTime() + 400 * 86_400_000)],
+      );
+    }
+  },
 };
 
 /**

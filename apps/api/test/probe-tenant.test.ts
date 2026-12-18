@@ -22,7 +22,7 @@ describe("the probe's system Organization", () => {
 
   const count = async (sql: string, params: unknown[] = []): Promise<number> =>
     api.db.owner(async (q) => Number((await q.query<{ n: number }>(sql, params)).rows[0]?.n));
-  const active = (key: string) => api.db.tx("none", (q) => findActiveKey(q, hashKey(key)));
+  const active = (key: string) => api.db.tx("none", (q) => findActiveKey(q, hashKey(key), new Date()));
 
   it("has no registered Organization before the first provisioning, and the registry is an operator table", async () => {
     expect(await api.db.owner((q) => readSystemOrganization(q, "probe"))).toBeNull();

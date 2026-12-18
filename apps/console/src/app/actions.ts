@@ -14,6 +14,7 @@ import {
   type AssessmentTier,
   AUDIT_LIMITS,
   AUDIT_REASON_HEADER,
+  AUTH_LIMITS,
   type AuditEntry,
   type AuditReasonErrorCode,
   AuditReasonSchema,
@@ -89,6 +90,7 @@ import {
   changeMemberRole,
   checkAuthorization,
   claimOrganization,
+  createAdminKey,
   createAlertChannel,
   createAllowlistEntry,
   createApp,
@@ -119,6 +121,7 @@ import {
   reopenFinding,
   requestDeletion,
   resendConfirmation,
+  revokeAdminKey,
   revokeInvitation,
   rollbackPolicy,
   setAppSafeMode,
@@ -2631,4 +2634,70 @@ async function setGuardSwitchChange(_previous: SwitchChangeState, formData: Form
   }
   revalidatePath(ROUTES.setup(appId));
   redirect(`${ROUTES.setup(appId)}#guard`);
+}
+
+// ── API keys (slice 24c2) ────────────────────────────────────────────────────────────────────────────────
+// An Owner makes an admin key (shown once, in the action's state only) or revokes one; the API decides who may.
+
+/** The make-a-key form's state: the form again with a message, or the key, once. */
+export type MakeKeyState =
+  | null
+  | { ok: false; message: string; values: { name: string; days: string } }
+  | { ok: true; name: string; adminKey: string };
+
+const EXPIRY_DAYS = ["30", "90", "365"] as const;
+
+export async function makeKeyAction(_previous: MakeKeyState, formData: FormData): Promise<MakeKeyState> {
+  const key = await readSession();
+  if (!key) redirect(ROUTES.home);
+  const name = text(formData, "name");
+  const days = text(formData, "expiry");
+  const values = { name, days };
+  if (name.length === 0) return { ok: false, message: t("keys.error.name.required"), values };
+  if (name.length > AUTH_LIMITS.keyNameMax) return { ok: false, message: t("keys.error.name.long"), values };
+  const expiryDays = days === "" ? undefined : (EXPIRY_DAYS as readonly string[]).includes(days) ? Number(days) : null;
+  if (expiryDays === null) return { ok: false, message: t("keys.error.failed"), values };
+  try {
+    const made = await createAdminKey(key, {
+      name,
+      ...(expiryDays === undefined ? {} : { expires_in_days: expiryDays }),
+    });
+    revalidatePath(ROUTES.keys);
+    return { ok: true, name: made.admin_key.name ?? name, adminKey: made.admin_key.key };
+  } catch (error) {
+    if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    if (error instanceof ConflictError && error.reason === "key-limit") {
+      return { ok: false, message: t("keys.error.limit"), values };
+    }
+    if (error instanceof ApiError && error.status === 403) {
+      return { ok: false, message: t("keys.error.forbidden"), values };
+    }
+    if (error instanceof ValidationError || error instanceof ApiError) {
+      return { ok: false, message: t("keys.error.failed"), values };
+    }
+    throw error;
+  }
+}
+
+/** The keys page with a notice. */
+const keysNotice = (notice: "revoked" | "forbidden" | "failed"): never => redirect(`${ROUTES.keys}?notice=${notice}`);
+
+/** An Owner revokes an admin key. A key that is already gone is what was asked for. */
+export async function revokeKeyAction(formData: FormData): Promise<never> {
+  const key = await readSession();
+  if (!key) redirect(ROUTES.home);
+  const id = text(formData, "key");
+  if (!ID_PATTERNS.key.test(id)) return keysNotice("failed");
+  try {
+    await revokeAdminKey(key, id);
+  } catch (error) {
+    if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    if (error instanceof ApiError && error.status === 403) return keysNotice("forbidden");
+    if (!(error instanceof NotFoundError)) {
+      if (error instanceof ApiError) return keysNotice("failed");
+      throw error;
+    }
+  }
+  revalidatePath(ROUTES.keys);
+  return keysNotice("revoked");
 }

@@ -56,6 +56,8 @@ export const ACTION_LABEL: Readonly<Record<AuditAction, MessageKey>> = {
   "member.decline": "audit.action.member.decline",
   "member.role_change": "audit.action.member.role_change",
   "member.remove": "audit.action.member.remove",
+  "key.create": "audit.action.key.create",
+  "key.revoke": "audit.action.key.revoke",
 };
 
 /** What an entry's target is, in readable words. */
@@ -63,6 +65,7 @@ export const TARGET_LABEL: Readonly<Record<AuditTargetKind, MessageKey>> = {
   organization: "audit.target.organization",
   member: "audit.target.member",
   invitation: "audit.target.invitation",
+  api_key: "audit.target.api_key",
   app: "audit.target.app",
   build: "audit.target.build",
   assessment: "audit.target.assessment",

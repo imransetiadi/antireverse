@@ -44,6 +44,7 @@ import { healthRoutes } from "./routes/health.ts";
 import { incidentRoutes } from "./routes/incidents.ts";
 import { ingestRoutes } from "./routes/ingest.ts";
 import { inventoryRoutes } from "./routes/inventory.ts";
+import { keyRoutes } from "./routes/keys.ts";
 import { memberRoutes } from "./routes/members.ts";
 import { opsRoutes } from "./routes/ops.ts";
 import { organizationRoutes } from "./routes/organizations.ts";
@@ -309,6 +310,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", organizationRoutes(deps));
   app.route("/", accountRoutes({ ...deps, clientAddress }));
   app.route("/", memberRoutes(deps));
+  app.route("/", keyRoutes(deps));
   app.route("/", appRoutes(deps));
   app.route(
     "/",
