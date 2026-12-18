@@ -335,10 +335,10 @@ describe("identity tables (migration 0050)", () => {
       ).rejects.toThrow(/row-level security/);
     });
 
-    it("refuses a role that does not exist yet", async () => {
+    it("refuses a role that does not exist", async () => {
       await expect(
         db.tx({ organizationId: orgB }, (q) =>
-          q.query("INSERT INTO memberships (organization_id, user_id, role, created_at) VALUES ($1, $2, 'admin', $3)", [
+          q.query("INSERT INTO memberships (organization_id, user_id, role, created_at) VALUES ($1, $2, 'superuser', $3)", [
             orgB,
             userId,
             at(3),
