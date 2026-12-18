@@ -20,7 +20,7 @@ related:
 
 **What to build:** the two things 24a left open. (1) One client could spend the service's daily cap of sign-in codes (`AR_AUTH_CODES_PER_DAY`) by asking codes for many addresses, and lock everyone out (the risk named in D-215). Add a daily cap per address and a daily cap per client network. (2) The Playwright browser journeys still created an Organization without signing in; make them sign in, and run them in CI if that is cheap and reliable.
 
-**Status:** in review. Asked by the owner on 2026-12-10 ("oke lanjut" to the proposal of this follow-up); the values below were chosen by the thread and stated to the owner, who can change them. Plan: [plans/2026-12-10-slice-24a1-sign-in-limits.md](../plans/2026-12-10-slice-24a1-sign-in-limits.md).
+**Status:** done; merged to `main` as PR #3 on 2026-12-17. Asked by the owner on 2026-12-10 ("oke lanjut" to the proposal of this follow-up); the values below were chosen by the thread and stated to the owner, who can change them. Plan: [plans/2026-12-10-slice-24a1-sign-in-limits.md](../plans/2026-12-10-slice-24a1-sign-in-limits.md).
 
 ## Acceptance
 

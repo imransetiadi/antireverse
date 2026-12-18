@@ -319,6 +319,14 @@ describe("slice 18h: upgrade, rollback and kill switches", () => {
     expect(switches?.gaps[0]?.reason).toMatch(/no staging environment/);
     expect(switches?.gaps[0]?.reason).toMatch(/gate-kill-switch-drill/);
     expect(switches?.gaps[0]?.reason).toMatch(/gate-rollback-local/);
+    // Slice 18i: every switch now exists; what stays open is staging, a record per release, and step-up (SC-IAM-03).
+    expect(switches?.gaps[0]?.reason).not.toMatch(/do not exist yet/);
+    expect(switches?.gaps[0]?.reason).toMatch(
+      /locally the switches are thrown and taken back by gate-kill-switch-drill/,
+    );
+    // Review M3 of 18i: what the drill leaves to API tests is named, not claimed.
+    expect(switches?.gaps[0]?.reason).toMatch(/global Guard level[^;]*API tests only/);
+    expect(switches?.gaps[0]?.reason).toMatch(/step-up and two approvers \(SC-IAM-03\) do not exist/);
     // The security gate still includes the kill-switch line, so it cannot complete from a local run either.
     expect(criterion("qa16-security-gate")?.requires).toContain("sec12-kill-switches");
   });
@@ -368,14 +376,24 @@ describe("slice 18h: upgrade, rollback and kill switches", () => {
       /kill switch/,
       /suspension/,
       /AR_PROVE_CAMPAIGNS/,
+      // Slice 18i, step G.
+      /App safe mode/,
+      /global safe mode/,
+      /Guard kill switch/,
+      /operator chain/,
     ]) {
       expect(entry?.source.text).toMatch(name);
     }
     const notes = entry?.notes?.join(" ") ?? "";
-    expect(notes).toMatch(/App safe mode, global safe mode and the Guard kill switch do not exist/);
+    // Slice 18i, step G: the two notes of 18h that no longer hold are gone.
+    expect(notes).not.toMatch(/do not exist in code/);
+    expect(notes).not.toMatch(/Lifting the Campaign kill switch writes no audit entry/);
     expect(notes).toMatch(/not a drill in staging/);
+    expect(notes).toMatch(/default poll/);
+    expect(notes).toMatch(/Not drilled here, covered by API tests only: the global Guard level/);
+    expect(entry?.title).not.toMatch(/Every kill switch/);
     // Review M3: not every switch writes an audit entry, and the catalog must not say that it does.
-    expect(notes).toMatch(/Lifting the Campaign kill switch writes no audit entry/);
+    expect(notes).toMatch(/AR_SHIELD_DISABLED and AR_PROVE_CAMPAIGNS[^.]*\. Neither leaves an audit entry/);
     expect(`${entry?.source.text} ${CHECKS["kill-switch-drill"].title}`).not.toMatch(/with (its|the) audit entries/);
     expect(entry?.source.text).toMatch(/what the API records/);
     expect(entry?.source.text).toMatch(/disabled option/);

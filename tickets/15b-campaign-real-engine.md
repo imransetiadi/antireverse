@@ -24,7 +24,7 @@ related:
 
 **What to build:** A second Campaign engine beside the scripted stand-in: an AI model chooses what to look at on a Verified Target, inside a boundary that holds even if the model does whatever a hostile page tells it. The stand-in stays the default. Nothing calls a model, and nothing spends, unless a key, an explicit switch and two non-zero spend caps are all set.
 
-**Status:** in progress. The owner approved the design on 2026-12-01 (answers in [Decisions for the owner](#decisions-for-the-owner)); step A is being built. No model call and no spend were made to write the design. The owner said "run 15b" on 2026-12-01 with a spend limit of 50 US dollars.
+**Status:** built; the slice was closed by step E on 2026-12-04 (commit d4e967a). Step E has not been independently reviewed, and the owner's decisions D-186 and D-188 are still open (MEMORY §11). The owner approved the design on 2026-12-01 (answers in [Decisions for the owner](#decisions-for-the-owner)) and said "run 15b" with a spend limit of 50 US dollars.
 
 **Blocked by:** nothing for steps A to C (no key). Step D needs the key from the owner for its run. Plan: [plans/2026-12-01-slice-15b-campaign-real-engine.md](../plans/2026-12-01-slice-15b-campaign-real-engine.md).
 

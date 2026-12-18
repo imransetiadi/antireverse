@@ -25,7 +25,7 @@ related:
 
 **What to build:** The three switches the specification names and the code lacks — **App safe mode**, **global safe mode** and the **Guard kill switch** — end to end: API, store, Shield (through the bundle), Guard (through a signed configuration), Console, `/ops`, the audit log, the kill-switch drill and the gate. And the audit gap 18h found: **lifting the Campaign kill switch writes no audit entry**, and several other operator switches leave no tamper-evident record.
 
-**Status:** design, waiting for the owner. Nothing is built. Chosen by the owner on 2026-12-09. Plan: [plans/2026-12-09-slice-18i-kill-switches.md](../plans/2026-12-09-slice-18i-kill-switches.md).
+**Status:** built, in review (2026-12-17). Steps A–E were built on 2026-12-09; steps F (Console and `/ops`) and G (drill, gate, documents) on 2026-12-17, in a cloud session, after the owner said "approve 1 then 3" to finishing this slice. Guard and Shield 0.2.0 are not published (the owner's act). Chosen by the owner on 2026-12-09. Plan: [plans/2026-12-09-slice-18i-kill-switches.md](../plans/2026-12-09-slice-18i-kill-switches.md).
 
 **Blocked by:** nothing for steps A–D and F–G. Step E changes the published packages `@antireverse/guard` and `@antireverse/shield-node` (a new minor, 0.2.0): building and packing it needs nothing; **publishing it is the owner's act** (D-144, D-145) and is not part of this slice.
 
@@ -187,7 +187,7 @@ Test first: each line below has a failing test, seen failing, before the code.
 **Guard kill switch (steps D, E)**
 - [x] The challenge response carries the signed configuration; the API refuses `POST /v1/attest` from a 0.1.0 Guard of an `off` App with 403 and drops integrity reports under `integrity_off`.
 - [x] Signature Rules of an `off` App are served as Monitor; a request without a token is not blocked.
-- [ ] Guard 0.2.0 (fakes, Vitest): a signed `off` stops every collector and signing at the next handshake; an unsigned, forged, other-App, expired or older configuration is ignored (TC-GRD-008); `on` resumes.
+- [x] Guard 0.2.0 (fakes, Vitest): a signed `off` stops every collector and signing at the next handshake; an unsigned, forged, other-App, expired or older configuration is ignored (TC-GRD-008); `on` resumes.
 - [ ] A Guard 0.1.0 page (the published tarball, under fakes) holds no token after its current one expires.
 - [x] The new key file is in `KEY_FILES`; backup, restore and the rollback rehearsal cover it.
 - [x] Throw and lift audited as 2.3.
@@ -195,12 +195,13 @@ Test first: each line below has a failing test, seen failing, before the code.
 
 **Console and `/ops` (step F)**
 - [ ] Switch, confirmation, banner and dashed chips for App safe mode; Guard card; `/ops` cards for global safe mode, global Guard, operator chain. Component tests and one Playwright journey (not in the gate).
+  - Built on 2026-12-17, except the "safe mode" marker on Events in Live: the API marks them (`safe_mode: true`) but the Console does not show it yet, and the dashed "served as Monitor" mark is on the Policy page only (review L4). The box stays open for that.
 
 **Drill, gate, documents (step G)**
-- [ ] `tests/e2e/kill-switch-drill.http.test.ts` gains: App safe mode on/off at a real Shield (one at the default poll, timed), global safe mode on/off across two Organizations, the Guard switch on/off with a fake page Guard over HTTP (0.2.0 obeys, an unsigned config is ignored, a 0.1.0-shaped client gets 403), and the Campaign-kill lift's operator-chain entry (replacing today's "lifting adds no entry" assertion).
-- [ ] `gate-kill-switch-drill`: text names the new switches; the note "App safe mode, global safe mode and the Guard kill switch do not exist in code yet" and the note "Lifting the Campaign kill switch writes no audit entry" are removed; catalog tests updated first.
-- [ ] `sec12-kill-switches` keeps `checks: []`; its gap becomes: "there is no staging environment to exercise them in, and nothing records an exercise per release; locally every switch is thrown and taken back by gate-kill-switch-drill (with gate-campaign-safety) and the data rollback is rehearsed by gate-rollback-local; step-up and two approvers (SC-IAM-03) do not exist".
-- [ ] OPERATION §8, §9 RB-01/RB-05/RB-12/RB-16, §15 get as-built notes; README (switches, commands); PRD row 18; this ticket's As built and Proof.
+- [x] `tests/e2e/kill-switch-drill.http.test.ts` gains: App safe mode on/off at a real Shield (one at the default poll, timed), global safe mode on/off across two Organizations, the Guard switch on/off with a fake page Guard over HTTP (0.2.0 obeys, an unsigned config is ignored, a 0.1.0-shaped client gets 403) — as built, 0.2.0 ignores both a configuration rewritten after signing and one with its signature removed, and the 0.1.0 client is the released source, and the Campaign-kill lift's operator-chain entry (replacing today's "lifting adds no entry" assertion).
+- [x] `gate-kill-switch-drill`: text names the new switches; the note "App safe mode, global safe mode and the Guard kill switch do not exist in code yet" and the note "Lifting the Campaign kill switch writes no audit entry" are removed; catalog tests updated first.
+- [x] `sec12-kill-switches` keeps `checks: []`; its gap becomes: "there is no staging environment to exercise them in, and nothing records an exercise per release; locally every switch is thrown and taken back by gate-kill-switch-drill (with gate-campaign-safety) and the data rollback is rehearsed by gate-rollback-local; step-up and two approvers (SC-IAM-03) do not exist".
+- [x] OPERATION §8, §9 RB-01/RB-05/RB-12/RB-16, §15 get as-built notes; README (switches, commands); PRD row 18; this ticket's As built and Proof.
 
 ## 5. Out of scope
 
@@ -223,3 +224,33 @@ Test first: each line below has a failing test, seen failing, before the code.
 - From the step D review, for step E (Guard 0.2.0) and step G (operator documents); no code in step D:
   - L2 (step E): a captured `off` configuration stays valid for its 600 s and is not bound to a page: replayed to another page of the same App within that time, it turns that page's Guard off too. A client whose clock is more than 10 minutes off ignores every configuration. Step E should judge expiry relative to the moment the configuration was received (and the challenge it came with), not the client's wall clock alone. **As built in step E (D-213):** each challenge request of Guard 0.2.0 carries a fresh random `config_nonce` (128 bits) that the API signs into the configuration, and Guard applies only a configuration carrying its own value; a challenge without one (Guard 0.1.0) gets no configuration. Freshness is judged against the challenge's own time (its `expires_at` less 60 s; `issued_at` within 5 s of it, `not_after` after it), never the page's wall clock, and an applied level holds at most 600 s from receipt. The real bound: a captured configuration cannot be replayed to another page or a later request; a party between a page and the API can delay or drop the answer to that page's own request (rewriting its times), so the page obeys a level the API had at some moment after the page asked, for at most 600 s from receipt, and nobody without the key can make it obey a level the API never gave.
   - U1 (step G, operator documents): under `integrity_off` a Guard 0.1.0 page is answered as usual and believes its integrity report was delivered; it will not report again for 24 hours, and it still hashes the files. Lifting `integrity_off` therefore does not bring reports back from pages that already sent one.
+
+## 7. As built: steps F and G (2026-12-17)
+
+**Step F, the Console and `/ops`.**
+- API client (`apps/console/src/lib/api.ts`): `getSwitches`, `setAppSafeMode`, `setGuardSwitch` (admin key or member, reason in `X-Airverse-Reason`), and the operator's `getOpsSafeMode`, `setGlobalSafeMode`, `getOpsGuard`, `setGlobalGuard`, `listOpsAudit`, `verifyOpsAudit` (operator token, reason in the body).
+- Server Actions: `setSafeModeAction` (Environment typed exactly to throw, reason both ways, the operator's hold named), `setGuardSwitchAction`, and on `/ops` `opsSwitchAction` (`all Apps` typed to throw global safe mode or set the global Guard level to anything but `on`).
+- `features/switches/`: the banner above the top bar on every page of an App (each of its App Environments in safe mode, global safe mode, its Guard level when not on — who, since when, for how long, why, and that Containment blocks still block, with links), the top-bar state, and on the Apps page a summary for the Organization. The safe-mode switch on the Policy page states "N enforced Rules and M enforced virtual patches will only observe; K Containment blocks still block". Rules keep their stored mode and an enforced one is marked "Served as Monitor — safe mode", dashed. The Guard card is on the App's Set-up page (`#guard`). A switch the operator holds shows who can lift it and no form.
+- `/ops`: *Kill switches* with global safe mode and the global Guard level (fan-outs pending and failed), and the operator chain with its verification. An API without these routes (404) shows nothing of them.
+- If the switches cannot be read, a page renders without the banner. They are read once more per App page.
+
+**Step G, drill, gate and documents.**
+- The drill (`tests/e2e/kill-switch-drill.http.test.ts`) gains App safe mode at a real Shield (a 400 without a reason; the stored Policy unchanged; `stats().safeMode`; one entry each way), one App timed at the default 5 s poll, global safe mode across two Organizations (an admin key refused; App OR global; one fanned-out entry each way in each chain; the operator chain), and the Guard kill switch with Guard 0.2.0 (a configuration rewritten to say `off` while the App is on is ignored; a signed `off` stops it after one challenge) and the published 0.1.0 (403 on `/v1/attest` while off; both attest again on). The Campaign-kill lift now asserts its operator-chain entry.
+- Gate catalog: the check title, `gate-kill-switch-drill` text and notes, and the `sec12-kill-switches` gap as the criteria above. `matrix.test.ts` counts the new test names.
+- README *Kill switches*, OPERATION §8, §9, §15 as-built notes, PRD row 18.
+
+**Independent review (2026-12-17, one pass, 12 findings, each reproduced by the reviewer).** Fixed test-first: the confirmation said "the Rules and virtual patches still block" when the counts could not be read (M2); the Apps page hid Apps whose own Guard is off (L5); the drill's global case depended on test order (L12) and did not check that its forged configuration was really rewritten (L7; an unsigned case was added). Fixed in wording: the Proof's type-check claim was wrong (a mock in `ops-probes.test.tsx` passed one argument, M1); the gate texts and README claimed every switch is drilled, when the global Guard level, the operator's throws for one App, `integrity_off`, the model switch and the probe exemption are covered by API tests only; they are now named (M3); README said every switch needs a reason (L6). Also fixed: a Campaign-specific error on the global switches (L8), the `all Apps` field's auto-capitalisation (L9), and stale errors after a change on the Guard card and `/ops` (both keyed now, L11; not seen in a browser). Left open: the Live marker (L4, box above); no typed confirmation to turn one App's Guard off (L10: §2.5 names safe mode and "all Apps"; a choice for the owner).
+
+**Limits found while building F and G.**
+- U1 (above) is unchanged. Under `integrity_off`, a Guard 0.1.0 page believes its report was delivered and does not report again for 24 hours, so lifting `integrity_off` does not bring reports back from those pages at once.
+- The 0.1.0 Guard of the drill and of `guard-switch.http.test.ts` is the source of the released commit taken from git, not the tarball. The second box under steps D and E stays open until the owner accepts that.
+- Not run by a model or a person: the Console screens were checked by component tests and one browser journey, not looked at by a person.
+- The cloud session had no Jev (CLAUDE.md Rule 1). The owner chose this work; Jev's gate and review were not run.
+
+## 8. Proof (steps F and G, 2026-12-17, Linux cloud container, Node 22.23)
+
+- `npx vitest run --project console`: 1,933 passed after the review (new: `switches-api` 9, `switches-actions` 9, `switches-components` 21, `/ops` 3).
+- `npx vitest run --project e2e tests/e2e/kill-switch-drill.http.test.ts`: 11 passed; "App safe mode applied at the default poll in 5,886 ms" and, on a second run, 5,895 ms (PB-15: within 30 s).
+- Browser journeys with the container's Chromium (`executablePath` set outside the repository): 28 of 29 passed, including the new `safe-mode.e2e.ts`. `clone-beacon.e2e.ts` launches its own browser at Playwright's pinned path, which this container does not have; that is not a code failure.
+- `npx vitest run --project gate`, file by file: `catalog`, `cli`, `checks`, `gate`, `load`, `matrix`, `parsers`, `sign`, `skill-airverse-setup`, `verdict` and `run` passed. Two failures were not caused by this change and fail the same way here without it: `review.test.ts` (a test of a macOS path that differs only in case) and `timing.test.ts` (ended by SIGUSR1 in this container).
+- `npx tsc -p apps/console/tsconfig.json --noEmit` (after `next typegen`, whose output is not committed): no error after the review's fix (the first claim here was wrong: one test mock had a type error). `npx tsc -b`: no error. `npx biome check apps/console`: clean.

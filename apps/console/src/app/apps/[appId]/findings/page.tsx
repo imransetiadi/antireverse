@@ -7,6 +7,7 @@ import { FindingFilters } from "@/features/findings/finding-filters.tsx";
 import { FindingList } from "@/features/findings/finding-list.tsx";
 import { type FindingQuery, findingFilterFrom, findingQueryFrom } from "@/features/findings/query.ts";
 import { loadSetupDone } from "@/features/setup/load.ts";
+import { shellSwitches } from "@/features/switches/load.ts";
 import { getApp, listFindings, NotFoundError, UnauthorizedError } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
@@ -36,8 +37,12 @@ export default async function AppFindingsPage({ params, searchParams }: PageProp
   // The set-up progress is asked for beside the screen's own data (slice 16).
   const [{ app, findings }, setupDone] = await Promise.all([load(key, appId, query), loadSetupDone(key, appId)]);
 
+  // Slice 18i, step F: the kill switches in force, for the banner and the top bar.
+
+  const switches = await shellSwitches(key, appId);
+
   return (
-    <AppShell organization={organization}>
+    <AppShell organization={organization} switches={switches}>
       <PageHeader eyebrow={app.name} title={t("findings.title")} />
       <AppNav appId={app.id} current="findings" setupDone={setupDone} />
       <FindingFilters query={query} href={(next) => ROUTES.appFindings(app.id, next)} />
