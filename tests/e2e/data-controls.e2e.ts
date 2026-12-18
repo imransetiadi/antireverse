@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { ExportLineSchema, ListAuditResponseSchema, ProblemSchema } from "@antireverse/protocol";
 import { expect, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
-import { signIn } from "./support/sign-in.ts";
+import { signIn, stepUp } from "./support/sign-in.ts";
 
 const IP_HASH = "iph_0123456789abcdef0123456789abcdef";
 // A name with every character a pattern could misread (review 18b): the typed confirmation must still accept it.
@@ -25,7 +25,7 @@ async function lines(path: string) {
 test("data controls: export, erase a subject with a reason, request and cancel the Organization's deletion", async ({
   page,
 }) => {
-  await signIn(page);
+  const address = await signIn(page);
   await page.getByLabel("Organization name").fill(NAME);
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();
@@ -89,8 +89,9 @@ test("data controls: export, erase a subject with a reason, request and cancel t
   );
   expect(erased.entries[0]?.reason).toBe(ERASE_REASON);
 
-  // 4. Delete Organization: what happens, then the typed name and a reason.
-  await page.goto("/settings/data");
+  // 4. Delete Organization: what happens, then the typed name and a reason. Requesting a deletion needs a step-up
+  // (slice 24b): a fresh email code confirms it is the person.
+  await stepUp(page, address, "/settings/data");
   const danger = page.getByTestId("delete-organization");
   await expect(danger).toContainText("stops working at once");
   await expect(danger).toContainText("Export the data first");

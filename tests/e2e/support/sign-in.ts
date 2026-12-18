@@ -55,3 +55,19 @@ export async function signIn(page: Page, address: string = newAddress()): Promis
   await expect(page.getByTestId("signed-in-as")).toHaveText(`Signed in as ${address}`);
   return address;
 }
+
+/**
+ * Slice 24b: confirms it is the person for the next ten minutes, the way a member with no passkey does: on the step-up
+ * page, with a fresh code mailed to `address`. Ends back on `next`, a path of the Console. A journey that changes
+ * members, keys or the Organization's deletion as a signed-in member calls it first.
+ */
+export async function stepUp(page: Page, address: string, next: string): Promise<void> {
+  const earlier = codeMailedTo(address);
+  await page.goto(`/step-up?next=${encodeURIComponent(next)}`);
+  await page.getByRole("button", { name: "Email me a code" }).click();
+  await expect(page.getByText("A code was sent to your address.")).toBeVisible();
+  await expect.poll(() => codeMailedTo(address), { timeout: MAIL_BUDGET_MS }).not.toBe(earlier);
+  await page.getByLabel("Code of six digits").fill(codeMailedTo(address) ?? "");
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page).toHaveURL(new RegExp(`${next.replaceAll("/", "\\/")}$`));
+}
