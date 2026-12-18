@@ -48,7 +48,7 @@ const keys = [
     prefix: "ark_prod_StUvWx",
     last4: "9abc",
     app_id: "app_0123456789abcdef01234567",
-    environment: "prod" as const,
+    environment: "production" as const,
   },
 ];
 
@@ -61,7 +61,7 @@ describe("KeyList", () => {
     expect(rows[0]?.textContent).toContain("aro_AbCdEf…wxyz");
     expect(rows[0]?.textContent).toContain("Never");
     expect(rows[3]?.textContent).toContain("(no name)");
-    expect(rows[3]?.textContent).toContain("Shield, prod");
+    expect(rows[3]?.textContent).toContain("Shield, production");
     expect(screen.queryByRole("button")).toBeNull();
   });
 
