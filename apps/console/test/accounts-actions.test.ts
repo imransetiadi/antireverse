@@ -17,6 +17,13 @@ vi.mock("@/lib/api.ts", async (original) => ({
   changeMemberRole: vi.fn(),
   removeMember: vi.fn(),
   createAdminKey: vi.fn(),
+  passkeyRegistrationOptions: vi.fn(),
+  registerPasskey: vi.fn(),
+  deletePasskey: vi.fn(),
+  stepUpOptions: vi.fn(),
+  stepUpWithPasskey: vi.fn(),
+  startStepUpCode: vi.fn(),
+  stepUpWithCode: vi.fn(),
   revokeAdminKey: vi.fn(),
   acceptInvitation: vi.fn(),
   declineInvitation: vi.fn(),
@@ -43,13 +50,20 @@ import {
   chooseOrganizationAction,
   claimOrganizationAction,
   createOrganizationAction,
+  finishPasskeyRegistrationAction,
+  finishStepUpAction,
+  finishStepUpCodeAction,
   inviteMemberAction,
   makeKeyAction,
   removeMemberAction,
+  removePasskeyAction,
   revokeInvitationAction,
   revokeKeyAction,
   signInAction,
   signOutAction,
+  startPasskeyRegistrationAction,
+  startStepUpAction,
+  startStepUpCodeAction,
 } from "@/app/actions.ts";
 import * as api from "@/lib/api.ts";
 import * as session from "@/lib/session.ts";
@@ -421,5 +435,144 @@ describe("API key actions", () => {
     vi.mocked(api.revokeAdminKey).mockRejectedValueOnce(new api.ApiError("x", 403));
     await expect(revokeKeyAction(form({ key: keyId }))).rejects.toThrow(redirectTo("/settings/keys?notice=forbidden"));
     await expect(revokeKeyAction(form({ key: "nope" }))).rejects.toThrow(redirectTo("/settings/keys?notice=failed"));
+  });
+});
+
+// Slice 24b: passkeys and step-up. The browser does the ceremony; these carry the challenge out and the answer back.
+describe("passkey and step-up actions", () => {
+  const credential = "member-credential";
+  const redirectTo = (url: string) => new RegExp(`^REDIRECT ${url.replace(/[?]/g, "\\?")}$`);
+  const assertion = { id: "AAAA", clientDataJSON: "BBBB", authenticatorData: "CCCC", signature: "DDDD" };
+
+  beforeEach(() => {
+    vi.mocked(session.readSession).mockResolvedValue(credential);
+    vi.mocked(session.readSessionToken).mockResolvedValue(token);
+  });
+
+  it("sends a refused sensitive act to the step-up page, which comes back to the page it left", async () => {
+    vi.mocked(api.createInvitation).mockRejectedValueOnce(new api.StepUpRequiredError("x"));
+    await expect(inviteMemberAction(form({ email: "guest@example.com", role: "viewer" }))).rejects.toThrow(
+      redirectTo("/step-up?next=%2Fsettings%2Fmembers"),
+    );
+    vi.mocked(api.createAdminKey).mockRejectedValueOnce(new api.StepUpRequiredError("x"));
+    await expect(makeKeyAction(null, form({ name: "CI", expiry: "" }))).rejects.toThrow(
+      redirectTo("/step-up?next=%2Fsettings%2Fkeys"),
+    );
+    vi.mocked(api.revokeAdminKey).mockRejectedValueOnce(new api.StepUpRequiredError("x"));
+    await expect(revokeKeyAction(form({ key: newId("key") }))).rejects.toThrow(
+      redirectTo("/step-up?next=%2Fsettings%2Fkeys"),
+    );
+  });
+
+  it("carries the registration options out and the credential back, with the session token alone", async () => {
+    const options = {
+      challenge: "AAAA",
+      rp: { id: "x", name: "x" },
+      user: { id: "A", name: "n", display_name: "n" },
+      exclude_credentials: [],
+    };
+    vi.mocked(api.passkeyRegistrationOptions).mockResolvedValueOnce(options);
+    expect(await startPasskeyRegistrationAction()).toEqual({ ok: true, options });
+    expect(api.passkeyRegistrationOptions).toHaveBeenCalledWith(token);
+    vi.mocked(api.registerPasskey).mockResolvedValueOnce({} as never);
+    expect(
+      await finishPasskeyRegistrationAction({
+        name: " Laptop ",
+        id: "AAAA",
+        clientDataJSON: "B",
+        attestationObject: "C",
+      }),
+    ).toEqual({ ok: true });
+    expect(api.registerPasskey).toHaveBeenCalledWith(token, {
+      name: "Laptop",
+      id: "AAAA",
+      client_data_json: "B",
+      attestation_object: "C",
+    });
+  });
+
+  it("words the refusals of a registration, and refuses an empty name without asking the API", async () => {
+    vi.mocked(api.registerPasskey).mockClear();
+    expect(
+      await finishPasskeyRegistrationAction({ name: "  ", id: "A", clientDataJSON: "B", attestationObject: "C" }),
+    ).toMatchObject({ ok: false });
+    expect(api.registerPasskey).not.toHaveBeenCalled();
+    const cases: [unknown, RegExp][] = [
+      [new api.ConflictError("x", "passkey-limit"), /most passkeys/],
+      [new api.ConflictError("x", "passkey-exists"), /already has a passkey/],
+      [new api.ValidationError("x", []), /not accepted/],
+      [new api.ApiError("x", 503), /no passkey settings/],
+    ];
+    for (const [error, message] of cases) {
+      vi.mocked(api.registerPasskey).mockRejectedValueOnce(error);
+      const done = await finishPasskeyRegistrationAction({
+        name: "L",
+        id: "A",
+        clientDataJSON: "B",
+        attestationObject: "C",
+      });
+      expect(done).toMatchObject({ ok: false });
+      expect((done as { message: string }).message).toMatch(message);
+    }
+  });
+
+  it("removes a passkey, treats one already gone as removed, and refuses a malformed id", async () => {
+    const id = newId("pk");
+    await expect(removePasskeyAction(form({ passkey: id }))).rejects.toThrow(
+      redirectTo("/settings/security?notice=removed"),
+    );
+    expect(api.deletePasskey).toHaveBeenCalledWith(token, id);
+    vi.mocked(api.deletePasskey).mockRejectedValueOnce(new api.NotFoundError("x"));
+    await expect(removePasskeyAction(form({ passkey: id }))).rejects.toThrow(
+      redirectTo("/settings/security?notice=removed"),
+    );
+    await expect(removePasskeyAction(form({ passkey: "nope" }))).rejects.toThrow(
+      redirectTo("/settings/security?notice=failed"),
+    );
+  });
+
+  it("steps up with a passkey and goes back only to a path of this Console", async () => {
+    const options = { challenge: "AAAA", rp_id: "x", allow_credentials: ["AAAA"] };
+    vi.mocked(api.stepUpOptions).mockResolvedValueOnce(options);
+    expect(await startStepUpAction()).toEqual({ ok: true, options });
+    vi.mocked(api.stepUpWithPasskey).mockResolvedValue(undefined);
+    expect(await finishStepUpAction({ ...assertion, next: "/settings/keys" })).toEqual({
+      ok: true,
+      next: "/settings/keys",
+    });
+    expect(api.stepUpWithPasskey).toHaveBeenCalledWith(token, {
+      id: "AAAA",
+      client_data_json: "BBBB",
+      authenticator_data: "CCCC",
+      signature: "DDDD",
+    });
+    for (const next of ["https://evil.example.com/", "//evil.example.com", "/\\evil", "javascript:alert(1)", ""]) {
+      expect(await finishStepUpAction({ ...assertion, next })).toEqual({ ok: true, next: "/" });
+    }
+  });
+
+  it("words a refused assertion, and a wrong email code, without leaving the page", async () => {
+    vi.mocked(api.stepUpWithPasskey).mockRejectedValueOnce(new api.ValidationError("x", []));
+    expect(await finishStepUpAction({ ...assertion, next: "/" })).toMatchObject({ ok: false, message: /not accepted/ });
+    vi.mocked(api.stepUpWithCode).mockRejectedValueOnce(new api.UnauthorizedError("x"));
+    expect(await finishStepUpCodeAction({ code: "123456", next: "/" })).toMatchObject({
+      ok: false,
+      message: /wrong or no longer valid/,
+    });
+    vi.mocked(api.stepUpWithCode).mockClear();
+    expect(await finishStepUpCodeAction({ code: "12a", next: "/" })).toMatchObject({ ok: false });
+    expect(api.stepUpWithCode).not.toHaveBeenCalled();
+    vi.mocked(api.stepUpWithCode).mockResolvedValueOnce(undefined);
+    expect(await finishStepUpCodeAction({ code: " 123456 ", next: "/settings/members" })).toEqual({
+      ok: true,
+      next: "/settings/members",
+    });
+    expect(api.stepUpWithCode).toHaveBeenCalledWith(token, "123456");
+  });
+
+  it("mails a step-up code, and says when the server cannot", async () => {
+    expect(await startStepUpCodeAction()).toEqual({ ok: true });
+    vi.mocked(api.startStepUpCode).mockRejectedValueOnce(new api.ApiError("x", 503));
+    expect(await startStepUpCodeAction()).toMatchObject({ ok: false, message: /cannot send codes/ });
   });
 });

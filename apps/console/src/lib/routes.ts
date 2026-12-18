@@ -174,6 +174,10 @@ export const ROUTES = {
   members: "/settings/members",
   /** Settings → API keys (slice 24c2): the Organization's keys; an Owner makes and revokes admin keys. */
   keys: "/settings/keys",
+  /** Settings → Security (slice 24b): the member's passkeys. */
+  security: "/settings/security",
+  /** Confirms it is the person (a passkey or an email code), then goes back to `next`, a path of this Console. */
+  stepUp: (next: string) => `/step-up?next=${encodeURIComponent(next)}`,
   apps: "/apps",
   newApp: "/apps/new",
   live: (appId: string): string => `/apps/${appId}/live`,

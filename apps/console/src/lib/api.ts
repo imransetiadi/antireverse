@@ -134,6 +134,10 @@ import {
   ORGANIZATION_HEADER,
   type OrganizationResponse,
   OrganizationResponseSchema,
+  type PasskeyRegistrationOptions,
+  PasskeyRegistrationOptionsSchema,
+  type PasskeysResponse,
+  PasskeysResponseSchema,
   type PolicyResponse,
   PolicyResponseSchema,
   type PolicyRuleInput,
@@ -143,6 +147,9 @@ import {
   ProblemSchema,
   type ProveOperatorState,
   ProveOperatorStateSchema,
+  type RegisterPasskeyRequest,
+  type RegisterPasskeyResponse,
+  RegisterPasskeyResponseSchema,
   type ResendConfirmationResponse,
   ResendConfirmationResponseSchema,
   type RetentionResponse,
@@ -161,6 +168,9 @@ import {
   SimulatePolicyResponseSchema,
   type SloReport,
   SloReportSchema,
+  type StepUpAssertionRequest,
+  type StepUpOptions,
+  StepUpOptionsSchema,
   type SubjectEraseResponse,
   SubjectEraseResponseSchema,
   type SwitchesResponse,
@@ -235,6 +245,17 @@ export class ConflictError extends ApiError {
     super(message, 409);
     this.name = "ConflictError";
     this.reason = reason;
+  }
+}
+
+/**
+ * 403 `step-up-required` (slice 24b): a sensitive act of a signed-in member needs a passkey assertion or a fresh email
+ * code first. Nothing was stored.
+ */
+export class StepUpRequiredError extends ApiError {
+  constructor(message: string) {
+    super(message, 403);
+    this.name = "StepUpRequiredError";
   }
 }
 
@@ -383,6 +404,9 @@ async function failure(what: string, response: Response): Promise<ApiError> {
   if (response.status === 401) return new UnauthorizedError(message);
   if (response.status === 403 && parsed.success && DELETION_PENDING_TYPE.test(parsed.data.type)) {
     return new DeletionPendingError(message);
+  }
+  if (response.status === 403 && parsed.success && /step-up-required$/.test(parsed.data.type)) {
+    return new StepUpRequiredError(message);
   }
   if (response.status === 403 && parsed.success) {
     const kind = CAMPAIGNS_UNAVAILABLE_TYPE.exec(parsed.data.type)?.[1];
@@ -1409,4 +1433,46 @@ export function createAdminKey(key: string, input: CreateApiKeyRequest): Promise
 /** `DELETE /v1/keys/:id` — an Owner revokes an admin key. */
 export function revokeAdminKey(key: string, id: string): Promise<void> {
   return callNoContent(`/v1/keys/${id}`, { method: "DELETE", key });
+}
+
+// --- Slice 24b: passkeys and step-up (a member's own, with the session token alone) --------------------------------
+
+/** `GET /v1/me/passkeys` */
+export function listPasskeys(token: string): Promise<PasskeysResponse> {
+  return call("/v1/me/passkeys", PasskeysResponseSchema, { key: token });
+}
+
+/** `POST /v1/me/passkeys/options` — a challenge for `navigator.credentials.create`. */
+export function passkeyRegistrationOptions(token: string): Promise<PasskeyRegistrationOptions> {
+  return call("/v1/me/passkeys/options", PasskeyRegistrationOptionsSchema, { method: "POST", key: token, body: {} });
+}
+
+/** `POST /v1/me/passkeys` — registers what the browser made. */
+export function registerPasskey(token: string, input: RegisterPasskeyRequest): Promise<RegisterPasskeyResponse> {
+  return call("/v1/me/passkeys", RegisterPasskeyResponseSchema, { method: "POST", key: token, body: input });
+}
+
+/** `DELETE /v1/me/passkeys/:id` */
+export function deletePasskey(token: string, id: string): Promise<void> {
+  return callNoContent(`/v1/me/passkeys/${id}`, { method: "DELETE", key: token });
+}
+
+/** `POST /v1/me/step-up/options` — a challenge and the member's credential ids. */
+export function stepUpOptions(token: string): Promise<StepUpOptions> {
+  return call("/v1/me/step-up/options", StepUpOptionsSchema, { method: "POST", key: token, body: {} });
+}
+
+/** `POST /v1/me/step-up` — a passkey assertion. */
+export function stepUpWithPasskey(token: string, input: StepUpAssertionRequest): Promise<void> {
+  return callNoContent("/v1/me/step-up", { method: "POST", key: token, body: input });
+}
+
+/** `POST /v1/me/step-up/code/start` — mails a code to the member's address. */
+export function startStepUpCode(token: string): Promise<void> {
+  return callNoContent("/v1/me/step-up/code/start", { method: "POST", key: token, body: {} });
+}
+
+/** `POST /v1/me/step-up/code` — the code, for a step-up. A wrong code: 401. */
+export function stepUpWithCode(token: string, code: string): Promise<void> {
+  return callNoContent("/v1/me/step-up/code", { method: "POST", key: token, body: { code } });
 }

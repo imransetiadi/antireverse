@@ -14,6 +14,7 @@ export type ShellSection =
   | "apps"
   | "members"
   | "keys"
+  | "security"
   | "incidents"
   | "findings"
   | "targets"
@@ -117,6 +118,7 @@ export function AppShell({ organization, deletion, switches, width = "wide", cur
               <NavLink section="allowlist" current={current} href={ROUTES.allowlist()} label={t("nav.allowlist")} />
               <NavLink section="members" current={current} href={ROUTES.members} label={t("nav.members")} />
               <NavLink section="keys" current={current} href={ROUTES.keys} label={t("nav.keys")} />
+              <NavLink section="security" current={current} href={ROUTES.security} label={t("nav.security")} />
               <NavLink section="audit" current={current} href={ROUTES.audit()} label={t("nav.audit")} />
               <NavLink section="usage" current={current} href={ROUTES.usage()} label={t("nav.usage")} />
               <NavLink section="data" current={current} href={ROUTES.dataControls()} label={t("nav.data")} />

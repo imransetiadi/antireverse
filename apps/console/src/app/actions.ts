@@ -56,6 +56,7 @@ import {
   type Organization,
   PATCH_ID_PATTERN,
   PATH_PATTERN,
+  type PasskeyRegistrationOptions,
   POLICY_LIMITS,
   type PolicyRule,
   type PolicyRuleInput,
@@ -65,6 +66,7 @@ import {
   RulesOfEngagementContentSchema,
   SignInEmailSchema,
   type SimulationResult,
+  type StepUpOptions,
   type SubjectEraseReport,
   TIER_IDS,
   VERIFICATION_FILE_PATH,
@@ -104,6 +106,7 @@ import {
   declineInvitation,
   deleteAlertChannel,
   deleteAllowlistEntry,
+  deletePasskey,
   deleteTarget,
   eraseSubject,
   getMe,
@@ -114,9 +117,11 @@ import {
   listAudit,
   NotFoundError,
   type PatchModeRequest,
+  passkeyRegistrationOptions,
   publishPolicy,
   RateLimitedError,
   ReasonRequiredError,
+  registerPasskey,
   removeMember,
   reopenFinding,
   requestDeletion,
@@ -124,6 +129,7 @@ import {
   revokeAdminKey,
   revokeInvitation,
   rollbackPolicy,
+  StepUpRequiredError,
   setAppSafeMode,
   setGuardSwitch,
   setPatchMode,
@@ -131,6 +137,10 @@ import {
   signRulesOfEngagement,
   simulatePolicy,
   startEmailSignIn,
+  startStepUpCode,
+  stepUpOptions,
+  stepUpWithCode,
+  stepUpWithPasskey,
   stopCampaign,
   testAlertChannel,
   UnauthorizedError,
@@ -294,6 +304,14 @@ async function requireToken(): Promise<string> {
   const token = await readSessionToken();
   if (!token) redirect(ROUTES.signIn);
   return token;
+}
+
+/**
+ * Slice 24b: a sensitive act the API refused for want of a step-up goes to the step-up page, which comes back to `next`.
+ * Anything else is left to the caller.
+ */
+function stepUpRedirect(error: unknown, next: string): void {
+  if (error instanceof StepUpRequiredError) redirect(ROUTES.stepUp(next));
 }
 
 /**
@@ -2280,6 +2298,7 @@ async function requestDeletionChange(_previous: DeletionChangeState, formData: F
     await requestDeletion(key, { confirm_name: confirmName }, withReason(read.reason));
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.dataControls());
     // Already pending: the page shows it.
     if (error instanceof ConflictError || error instanceof DeletionPendingError) redirect(ROUTES.dataControls());
     const refusal = reasonRefusal(error);
@@ -2449,6 +2468,7 @@ const membersNotice = (notice: MemberNotice): never => redirect(`${ROUTES.member
 /** What a refused member change says. A session the API no longer accepts signs in again. */
 function memberRefusal(error: unknown): MemberNotice {
   if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+  stepUpRedirect(error, ROUTES.members);
   if (error instanceof ConflictError) {
     if (error.reason === "already-member") return "already-member";
     if (error.reason === "invitation-limit") return "limit";
@@ -2666,6 +2686,7 @@ export async function makeKeyAction(_previous: MakeKeyState, formData: FormData)
     return { ok: true, name: made.admin_key.name ?? name, adminKey: made.admin_key.key };
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.keys);
     if (error instanceof ConflictError && error.reason === "key-limit") {
       return { ok: false, message: t("keys.error.limit"), values };
     }
@@ -2692,6 +2713,7 @@ export async function revokeKeyAction(formData: FormData): Promise<never> {
     await revokeAdminKey(key, id);
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.keys);
     if (error instanceof ApiError && error.status === 403) return keysNotice("forbidden");
     if (!(error instanceof NotFoundError)) {
       if (error instanceof ApiError) return keysNotice("failed");
@@ -2700,4 +2722,146 @@ export async function revokeKeyAction(formData: FormData): Promise<never> {
   }
   revalidatePath(ROUTES.keys);
   return keysNotice("revoked");
+}
+
+// ── Passkeys and step-up (slice 24b) ─────────────────────────────────────────────────────────────────────
+// A member's own, with the session token alone. The browser does the WebAuthn ceremony; these actions carry the
+// challenge out and the result back. Nothing secret passes through: a passkey's private key never leaves the device.
+
+type Done = { ok: true } | { ok: false; message: string };
+
+/** What a refused passkey or step-up call says, in the page's words. A session the API no longer accepts signs in again. */
+function passkeyFailure(error: unknown): Done & { ok: false } {
+  if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+  if (error instanceof ConflictError) {
+    if (error.reason === "passkey-limit") return { ok: false, message: t("security.error.limit") };
+    if (error.reason === "passkey-exists") return { ok: false, message: t("security.error.exists") };
+    return { ok: false, message: t("security.error.failed") };
+  }
+  if (error instanceof ValidationError) return { ok: false, message: t("security.error.refused") };
+  if (error instanceof RateLimitedError) return { ok: false, message: t("stepup.error.limited") };
+  if (error instanceof ApiError && error.status === 503) return { ok: false, message: t("security.error.unavailable") };
+  if (error instanceof ApiError) return { ok: false, message: t("security.error.failed") };
+  throw error;
+}
+
+/** A path of this Console, for going back after a step-up; anything else is the home page. */
+function safeNext(value: string): string {
+  return /^\/(?![/\\])[\w\-./?=&%]*$/.test(value) && value.length <= 200 ? value : ROUTES.home;
+}
+
+export async function startPasskeyRegistrationAction(): Promise<
+  { ok: true; options: PasskeyRegistrationOptions } | { ok: false; message: string }
+> {
+  const token = await requireToken();
+  try {
+    return { ok: true, options: await passkeyRegistrationOptions(token) };
+  } catch (error) {
+    return passkeyFailure(error);
+  }
+}
+
+export interface FinishPasskeyInput {
+  name: string;
+  id: string;
+  clientDataJSON: string;
+  attestationObject: string;
+}
+
+export async function finishPasskeyRegistrationAction(input: FinishPasskeyInput): Promise<Done> {
+  const token = await requireToken();
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  if (name.length === 0 || name.length > AUTH_LIMITS.keyNameMax) {
+    return { ok: false, message: t("security.error.name.required") };
+  }
+  try {
+    await registerPasskey(token, {
+      name,
+      id: String(input.id),
+      client_data_json: String(input.clientDataJSON),
+      attestation_object: String(input.attestationObject),
+    });
+  } catch (error) {
+    return passkeyFailure(error);
+  }
+  revalidatePath(ROUTES.security);
+  return { ok: true };
+}
+
+/** Removes one of the member's passkeys, and says so on the Security page. */
+export async function removePasskeyAction(formData: FormData): Promise<never> {
+  const token = await requireToken();
+  const id = text(formData, "passkey");
+  if (!ID_PATTERNS.pk.test(id)) return redirect(`${ROUTES.security}?notice=failed`);
+  try {
+    await deletePasskey(token, id);
+  } catch (error) {
+    if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    if (!(error instanceof NotFoundError)) {
+      if (error instanceof ApiError) return redirect(`${ROUTES.security}?notice=failed`);
+      throw error;
+    }
+  }
+  revalidatePath(ROUTES.security);
+  return redirect(`${ROUTES.security}?notice=removed`);
+}
+
+export async function startStepUpAction(): Promise<
+  { ok: true; options: StepUpOptions } | { ok: false; message: string }
+> {
+  const token = await requireToken();
+  try {
+    return { ok: true, options: await stepUpOptions(token) };
+  } catch (error) {
+    return passkeyFailure(error);
+  }
+}
+
+export interface FinishStepUpInput {
+  id: string;
+  clientDataJSON: string;
+  authenticatorData: string;
+  signature: string;
+  next: string;
+}
+
+export async function finishStepUpAction(input: FinishStepUpInput): Promise<Done & { next?: string }> {
+  const token = await requireToken();
+  try {
+    await stepUpWithPasskey(token, {
+      id: String(input.id),
+      client_data_json: String(input.clientDataJSON),
+      authenticator_data: String(input.authenticatorData),
+      signature: String(input.signature),
+    });
+  } catch (error) {
+    const failure = passkeyFailure(error);
+    return error instanceof ValidationError ? { ok: false, message: t("stepup.error.refused") } : failure;
+  }
+  return { ok: true, next: safeNext(String(input.next)) };
+}
+
+export async function startStepUpCodeAction(): Promise<Done> {
+  const token = await requireToken();
+  try {
+    await startStepUpCode(token);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 503) return { ok: false, message: t("stepup.error.unavailable") };
+    return passkeyFailure(error);
+  }
+  return { ok: true };
+}
+
+export async function finishStepUpCodeAction(input: { code: string; next: string }): Promise<Done & { next?: string }> {
+  const token = await requireToken();
+  const code = String(input.code).trim();
+  if (!/^[0-9]{6}$/.test(code)) return { ok: false, message: t("stepup.error.code") };
+  try {
+    await stepUpWithCode(token, code);
+  } catch (error) {
+    // A wrong code is a 401 from the API; the session itself is still good when the person can read this page.
+    if (error instanceof UnauthorizedError) return { ok: false, message: t("stepup.error.code") };
+    return passkeyFailure(error);
+  }
+  return { ok: true, next: safeNext(String(input.next)) };
 }

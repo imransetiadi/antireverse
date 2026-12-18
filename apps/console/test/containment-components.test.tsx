@@ -658,6 +658,8 @@ describe("navigation", () => {
       ["Members", "/settings/members"],
       // Slice 24c2.
       ["API keys", "/settings/keys"],
+      // Slice 24b.
+      ["Security", "/settings/security"],
       // Slice 18a.
       ["Audit log", "/settings/audit"],
       // Slice 17a.
