@@ -3,7 +3,7 @@ title: "Plan — slice 24c1, roles and invitations"
 project: anti-reverse
 doc: PLAN
 slice: 24
-status: in progress
+status: built, awaiting review
 updated: 2026-12-18
 language: en
 related:
@@ -31,3 +31,10 @@ Ticket: [tickets/24c1-roles-and-invitations.md](../tickets/24c1-roles-and-invita
 ## Decisions
 
 Jev, 2026-12-18: 24c before 24b (1.0); pending row without mail or token (0.98).
+
+## As built (2026-12-18)
+
+- Migration `0052_roles_and_invitations.sql`; API `routes/members.ts`, `auth/sessions.ts` (invitation and role helpers), the Viewer gate and `requireOwner` in `auth/authenticate.ts`; Console actions, `member-list`, `invite-form`, `invitation-list`, invitations on `/`.
+- Tests seen failing first: `invitations-db.test.ts` (8, before the migration) and `members.test.ts` (14, before the routes). Written after their code: the Console's tests (`members-components`, `accounts-actions`, `accounts-api` additions) and the updates of existing tests (era seed, audit coverage, protocol lists).
+- The API project passes except `attestation-keys.test.ts` "backs off for a minute…", which fails the same way on `main` in this container.
+- Not run: the Playwright journeys (no sign-in change here) and the macOS-only sandbox tests.

@@ -5,7 +5,7 @@ project: anti-reverse
 doc: TICKET
 slice: 24
 version: 0.1.0
-status: in progress
+status: built, awaiting review
 updated: 2026-12-18
 language: en
 tags:
