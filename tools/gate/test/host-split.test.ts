@@ -5,7 +5,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { allProjects } from "../../../vitest.config.ts";
-import { forHost, hostSplit, MACOS_FILES, MACOS_PROJECTS } from "../../../vitest.macos.ts";
+import { ALONE_SUFFIX, forHost, hostSplit, MACOS_FILES, MACOS_PROJECTS } from "../../../vitest.macos.ts";
+import { TIMED_PROJECTS } from "../../../vitest.timing.ts";
 import { REPO_ROOT } from "../src/paths.ts";
 
 const project = (name: string, root: string, include: string[], exclude?: string[]) => ({
@@ -48,6 +49,7 @@ describe("forHost", () => {
     project("prove", "./packages/prove", ["test/**/*.test.ts"]),
     project("prove-timing", "./packages/prove", ["test/late.test.ts"]),
     project("shield-node", "./packages/shield-node", ["test/**/*.test.ts"]),
+    project("sdk", "./tools/sdk", ["test/**/*.test.ts"]),
     project("e2e", "./tests/e2e", ["*.test.ts", "test/**/*.test.ts"], [lateE2e]),
     project("e2e-timing", "./tests/e2e", [lateE2e, "slo.http.test.ts"]),
   ];
@@ -58,10 +60,11 @@ describe("forHost", () => {
 
   it("Linux: every project but the macOS ones, and a project that has macOS files leaves them out", () => {
     const linux = forHost(projects, "linux");
-    expect(names(linux)).toEqual(["guard", "shield-node", "e2e", "e2e-timing"]);
+    expect(names(linux)).toEqual(["guard", "shield-node", "sdk", "e2e", "e2e-timing"]);
     const byName = (name: string) => linux.find((p) => p.test.name === name)?.test;
     expect(byName("guard")?.exclude).toBeUndefined();
     expect(byName("shield-node")?.exclude).toEqual(["test/static.test.ts"]);
+    expect(byName("sdk")?.exclude).toEqual(["test/equivalence.test.ts"]);
     expect(byName("e2e")?.exclude).toEqual([
       lateE2e,
       ...MACOS_FILES.filter((m) => m.file.startsWith("tests/e2e/")).map((m) => m.file.slice(10)),
@@ -71,7 +74,7 @@ describe("forHost", () => {
 
   it("macOS: the macOS projects, and of the others only their macOS files; a late file stays in its twin", () => {
     const mac = forHost(projects, "macos");
-    expect(names(mac)).toEqual(["prove", "prove-timing", "shield-node", "e2e", "e2e-timing"]);
+    expect(names(mac)).toEqual(["prove", "prove-timing", "shield-node", "e2e", "e2e-timing", `sdk${ALONE_SUFFIX}`]);
     const byName = (name: string) => mac.find((p) => p.test.name === name)?.test;
     expect(byName("shield-node")?.include).toEqual(["test/static.test.ts"]);
     const e2eOwn = byName("e2e")?.include ?? [];
@@ -79,6 +82,19 @@ describe("forHost", () => {
     expect(e2eOwn).toContain("campaign.http.test.ts");
     expect(byName("e2e")?.exclude).toEqual([lateE2e]);
     expect(byName("e2e-timing")?.include).toEqual([lateE2e]);
+  });
+
+  it("macOS: a file marked alone leaves its project for one that runs after every other group, one file at a time", () => {
+    const mac = forHost(projects, "macos") as Array<{ test: Record<string, unknown> & { name: string } }>;
+    expect(mac.some((p) => p.test.name === "sdk")).toBe(false);
+    const alone = mac.find((p) => p.test.name === `sdk${ALONE_SUFFIX}`)?.test;
+    expect(alone?.include).toEqual(["test/equivalence.test.ts"]);
+    expect(alone?.fileParallelism).toBe(false);
+    const later = (alone?.sequence as { groupOrder?: number } | undefined)?.groupOrder ?? 0;
+    expect(later).toBe(TIMED_PROJECTS.length + 1);
+    for (const other of allProjects as unknown as Array<{ test: { sequence?: { groupOrder?: number } } }>) {
+      expect(other.test.sequence?.groupOrder ?? 0, "every other project runs before it").toBeLessThan(later);
+    }
   });
 
   it("drops a project that has no macOS file", () => {
@@ -107,24 +123,24 @@ function listFiles(host: string | undefined): Promise<string[]> {
 describe("a real listing", () => {
   it("splits every file into exactly one half, and the macOS half is what the list says", async () => {
     const [all, linux, mac] = await Promise.all([listFiles(undefined), listFiles("linux"), listFiles("macos")]);
-    const lines = (half: string[]) => [...half].sort();
-    // Each file once in a half, none in both, none lost.
-    expect(new Set(all).size).toBe(all.length);
-    expect(lines([...linux, ...mac])).toEqual(lines(all));
-    expect(linux.filter((line) => mac.includes(line))).toEqual([]);
     const pathOf = (line: string) => line.replace(/^\[[^\]]+\] /, "");
-    const macPaths = new Set(mac.map(pathOf));
+    const projectOf = (line: string) => /^\[([^\]]+)\]/.exec(line)?.[1] ?? "";
+    const [allPaths, linuxPaths, macPaths] = [all, linux, mac].map((half) => half.map(pathOf));
+    // A file is in one project, so once in the full list; each file once in a half, none in both, none lost.
+    expect(new Set(allPaths).size).toBe(allPaths.length);
+    expect(new Set(linuxPaths).size).toBe(linuxPaths.length);
+    expect(new Set(macPaths).size).toBe(macPaths.length);
+    expect([...linuxPaths, ...macPaths].sort()).toEqual([...allPaths].sort());
+    expect(linuxPaths.filter((path) => macPaths.includes(path))).toEqual([]);
     // The macOS half: every listed file, every file of the macOS projects, and nothing else.
-    for (const entry of MACOS_FILES) expect(macPaths.has(entry.file), entry.file).toBe(true);
+    for (const entry of MACOS_FILES) expect(macPaths, entry.file).toContain(entry.file);
     for (const line of mac) {
-      const project = /^\[([^\]]+)\]/.exec(line)?.[1] ?? "";
       const listed = MACOS_FILES.some((entry) => entry.file === pathOf(line));
-      expect(MACOS_PROJECTS.includes(project) || listed, line).toBe(true);
+      expect(MACOS_PROJECTS.includes(projectOf(line)) || listed, line).toBe(true);
     }
     // The Linux half has none of them, and is most of the suite.
     for (const line of linux) {
-      const project = /^\[([^\]]+)\]/.exec(line)?.[1] ?? "";
-      expect(MACOS_PROJECTS.includes(project), line).toBe(false);
+      expect(MACOS_PROJECTS.includes(projectOf(line)), line).toBe(false);
       expect(
         MACOS_FILES.some((entry) => entry.file === pathOf(line)),
         line,

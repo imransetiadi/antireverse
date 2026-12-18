@@ -9,6 +9,8 @@
 // A file is added here only when it fails on Linux for a reason of the platform, with the reason written down. It is
 // never skipped, weakened or made optional: it runs, unchanged, on macOS.
 
+import { TIMED_PROJECTS } from "./vitest.timing.ts";
+
 export type HostSplit = "macos" | "linux" | undefined;
 
 /** The half this run covers, from VITEST_HOST. Anything but "macos" or "linux" means both halves. */
@@ -24,6 +26,11 @@ export interface MacosFile {
   /** Relative to the repository root. */
   file: string;
   why: string;
+  /**
+   * The file runs on macOS after every other file of the run, alone (a late group of its own, as vitest.timing.ts does
+   * for its files): it starts whole Vitest runs whose wall-clock budgets a busy machine pushes over.
+   */
+  alone?: true;
 }
 
 const ENGINE = "starts an engine child, the sandbox self-test or the broker child (macOS sandbox-exec)";
@@ -61,6 +68,7 @@ export const MACOS_FILES: readonly MacosFile[] = [
   {
     file: "tools/sdk/test/equivalence.test.ts",
     why: "runs the whole shield-node suite again, static.test.ts included, on source and compiled output",
+    alone: true,
   },
 ];
 
@@ -71,39 +79,61 @@ interface ProjectLike {
 const rootOf = (project: ProjectLike): string => project.test.root.replace(/^\.\//, "").replace(/\/$/, "");
 
 /** The macOS files of a project, relative to its root (as `include` and `exclude` want them). */
-function macosFilesOf(project: ProjectLike): string[] {
+function macosFilesOf(project: ProjectLike, alone: boolean): string[] {
   const prefix = `${rootOf(project)}/`;
-  return MACOS_FILES.filter((entry) => entry.file.startsWith(prefix)).map((entry) => entry.file.slice(prefix.length));
+  return MACOS_FILES.filter((entry) => entry.file.startsWith(prefix) && (entry.alone === true) === alone).map((entry) =>
+    entry.file.slice(prefix.length),
+  );
 }
+
+/** The suffix of the project that runs a project's files alone, in the last group. */
+export const ALONE_SUFFIX = "-alone";
 
 /**
  * The projects of one half. On Linux a project keeps everything but its macOS files. On macOS only the macOS projects
  * and, of the others, only their macOS files: an ordinary project keeps its own exclusions (so a late file still runs
- * only in its late twin), and a late twin, which names its files, keeps those that are macOS files.
+ * only in its late twin), and a late twin, which names its files, keeps those that are macOS files. A file marked
+ * `alone` leaves its project for a project of its own, one file at a time, in a group after every late group.
  */
 export function forHost<T extends ProjectLike>(projects: T[], split: HostSplit): T[] {
   if (split === undefined) return projects;
   const out: T[] = [];
+  const alone: T[] = [];
   for (const project of projects) {
     if (MACOS_PROJECTS.includes(project.test.name)) {
       if (split === "macos") out.push(project);
       continue;
     }
-    const files = macosFilesOf(project);
+    const all = [...macosFilesOf(project, false), ...macosFilesOf(project, true)];
     if (split === "linux") {
       out.push(
-        files.length === 0
+        all.length === 0
           ? project
-          : { ...project, test: { ...project.test, exclude: [...(project.test.exclude ?? []), ...files] } },
+          : { ...project, test: { ...project.test, exclude: [...(project.test.exclude ?? []), ...all] } },
       );
       continue;
     }
     const exclude = project.test.exclude ?? [];
     const named = !project.test.include.some((pattern) => pattern.includes("*"));
-    const own = named
-      ? files.filter((file) => project.test.include.includes(file))
-      : files.filter((file) => !exclude.includes(file));
+    const mine = (files: string[]) =>
+      named
+        ? files.filter((file) => project.test.include.includes(file))
+        : files.filter((file) => !exclude.includes(file));
+    const own = mine(macosFilesOf(project, false));
     if (own.length > 0) out.push({ ...project, test: { ...project.test, include: own } });
+    const lonely = mine(macosFilesOf(project, true));
+    if (lonely.length > 0) {
+      alone.push({
+        ...project,
+        test: {
+          ...project.test,
+          name: `${project.test.name}${ALONE_SUFFIX}`,
+          include: lonely,
+          fileParallelism: false,
+          sequence: { groupOrder: TIMED_PROJECTS.length + 1 },
+        },
+      });
+    }
   }
-  return out;
+  return [...out, ...alone];
 }
