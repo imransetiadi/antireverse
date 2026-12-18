@@ -43,6 +43,8 @@ const SESSION_ROUTES = new Set([
   "GET /v1/me",
   "POST /v1/me/organizations",
   "POST /v1/me/organizations/claim",
+  "POST /v1/me/invitations/:id/accept",
+  "POST /v1/me/invitations/:id/decline",
 ]);
 
 describe("organization deletion", () => {
