@@ -2733,6 +2733,8 @@ type Done = { ok: true } | { ok: false; message: string };
 /** What a refused passkey or step-up call says, in the page's words. A session the API no longer accepts signs in again. */
 function passkeyFailure(error: unknown): Done & { ok: false } {
   if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+  // Changing passkeys is itself a step-up act: confirm, then come back to Security.
+  stepUpRedirect(error, ROUTES.security);
   if (error instanceof ConflictError) {
     if (error.reason === "passkey-limit") return { ok: false, message: t("security.error.limit") };
     if (error.reason === "passkey-exists") return { ok: false, message: t("security.error.exists") };
@@ -2797,6 +2799,7 @@ export async function removePasskeyAction(formData: FormData): Promise<never> {
     await deletePasskey(token, id);
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.security);
     if (!(error instanceof NotFoundError)) {
       if (error instanceof ApiError) return redirect(`${ROUTES.security}?notice=failed`);
       throw error;

@@ -59,11 +59,22 @@ describe("passkeys and step-up (slice 24b)", () => {
     return body.organization.id;
   }
 
-  /** Registers a new software passkey for the session. */
-  async function register(token: string, name = "Laptop"): Promise<SoftwareAuthenticator> {
-    const options = PasskeyRegistrationOptionsSchema.parse(
-      await (await api.app.request("/v1/me/passkeys/options", json({}, bearer(token)))).json(),
-    );
+  /** Confirms by a fresh email code, as a member with no passkey does. */
+  async function stepUpByCode(token: string, email: string): Promise<void> {
+    await api.app.request("/v1/me/step-up/code/start", json({}, bearer(token)));
+    const done = await api.app.request("/v1/me/step-up/code", json({ code: sink.codeFor(email) }, bearer(token)));
+    expect(done.status).toBe(204);
+  }
+
+  /** Registers a new software passkey for the session (changing passkeys needs a step-up; the helper takes one). */
+  async function register(who: { token: string; email: string }, name = "Laptop"): Promise<SoftwareAuthenticator> {
+    const token = who.token;
+    let asked = await api.app.request("/v1/me/passkeys/options", json({}, bearer(token)));
+    if (asked.status === 403) {
+      await stepUpByCode(token, who.email);
+      asked = await api.app.request("/v1/me/passkeys/options", json({}, bearer(token)));
+    }
+    const options = PasskeyRegistrationOptionsSchema.parse(await asked.json());
     const device = softwareAuthenticator(RP, ORIGIN);
     const made = device.register(options.challenge);
     const res = await api.app.request(
@@ -112,7 +123,7 @@ describe("passkeys and step-up (slice 24b)", () => {
   describe("registering", () => {
     it("registers, lists and removes a passkey, without any key material in the list", async () => {
       const user = await signIn("p-a@example.com");
-      const device = await register(user.token, "Work laptop");
+      const device = await register(user, "Work laptop");
       const listed = PasskeysResponseSchema.parse(
         await (await api.app.request("/v1/me/passkeys", { headers: bearer(user.token) })).json(),
       );
@@ -129,6 +140,7 @@ describe("passkeys and step-up (slice 24b)", () => {
 
     it("spends the challenge once and refuses what does not verify", async () => {
       const user = await signIn("p-b@example.com");
+      await stepUpByCode(user.token, user.email);
       const options = PasskeyRegistrationOptionsSchema.parse(
         await (await api.app.request("/v1/me/passkeys/options", json({}, bearer(user.token)))).json(),
       );
@@ -155,6 +167,7 @@ describe("passkeys and step-up (slice 24b)", () => {
 
     it("refuses a credential id that is not the one inside the attestation", async () => {
       const user = await signIn("p-c@example.com");
+      await stepUpByCode(user.token, user.email);
       const options = PasskeyRegistrationOptionsSchema.parse(
         await (await api.app.request("/v1/me/passkeys/options", json({}, bearer(user.token)))).json(),
       );
@@ -171,12 +184,13 @@ describe("passkeys and step-up (slice 24b)", () => {
 
     it("refuses a credential that is already registered, and more than the limit", async () => {
       const user = await signIn("p-d@example.com");
-      await register(user.token);
+      await stepUpByCode(user.token, user.email);
+      await register(user);
       const options = PasskeyRegistrationOptionsSchema.parse(
         await (await api.app.request("/v1/me/passkeys/options", json({}, bearer(user.token)))).json(),
       );
       expect(options.exclude_credentials).toHaveLength(1);
-      for (let i = 1; i < AUTH_LIMITS.passkeysPerUser; i++) await register(user.token, `Key ${i}`);
+      for (let i = 1; i < AUTH_LIMITS.passkeysPerUser; i++) await register(user, `Key ${i}`);
       const device = softwareAuthenticator(RP, ORIGIN);
       const fresh = PasskeyRegistrationOptionsSchema.parse(
         await (await api.app.request("/v1/me/passkeys/options", json({}, bearer(user.token)))).json(),
@@ -209,6 +223,12 @@ describe("passkeys and step-up (slice 24b)", () => {
           json({ email: "p-e@example.com", code: sink.codeFor("p-e@example.com") }),
         );
         const { session } = SessionResponseSchema.parse(await verified.json());
+        await bare.app.request("/v1/me/step-up/code/start", json({}, bearer(session.token)));
+        const stepped = await bare.app.request(
+          "/v1/me/step-up/code",
+          json({ code: sink.codeFor("p-e@example.com") }, bearer(session.token)),
+        );
+        expect(stepped.status).toBe(204);
         await expectProblem(await bare.app.request("/v1/me/passkeys/options", json({}, bearer(session.token))), 503);
         const options = await bare.app.request("/v1/me/step-up/options", json({}, bearer(session.token)));
         expect(options.status).toBe(200);
@@ -219,25 +239,67 @@ describe("passkeys and step-up (slice 24b)", () => {
     });
   });
 
+  describe("changing passkeys", () => {
+    it("needs a step-up itself, so that a stolen session token cannot register its own passkey", async () => {
+      const owner = await signIn("c-a@example.com");
+      const org = await organizationOf(owner.token);
+      const thief = await signIn("c-a@example.com");
+      // The thief has the session token and nothing else: no inbox, no device.
+      expect(
+        (await expectProblem(await api.app.request("/v1/me/passkeys/options", json({}, bearer(thief.token))), 403))
+          .type,
+      ).toContain("step-up-required");
+      const made = softwareAuthenticator(RP, ORIGIN).register("AAAA");
+      const attempt = await api.app.request(
+        "/v1/me/passkeys",
+        json(
+          {
+            name: "Mine",
+            id: made.id,
+            client_data_json: made.clientDataJSON,
+            attestation_object: made.attestationObject,
+          },
+          bearer(thief.token),
+        ),
+      );
+      expect((await expectProblem(attempt, 403)).type).toContain("step-up-required");
+      expect((await makeKey(thief.token, org)).status).toBe(403);
+      // Removing a passkey is asked the same.
+      const device = await register(owner);
+      void device;
+      const listed = PasskeysResponseSchema.parse(
+        await (await api.app.request("/v1/me/passkeys", { headers: bearer(thief.token) })).json(),
+      );
+      const removal = await api.app.request(`/v1/me/passkeys/${listed.passkeys[0]?.id}`, {
+        method: "DELETE",
+        headers: bearer(thief.token),
+      });
+      expect((await expectProblem(removal, 403)).type).toContain("step-up-required");
+    });
+  });
+
   describe("the step-up gate", () => {
     it("refuses a member's sensitive act without a step-up, and lets it through after a passkey assertion", async () => {
       const owner = await signIn("s-a@example.com");
       const org = await organizationOf(owner.token);
-      const device = await register(owner.token);
-      expect((await expectProblem(await makeKey(owner.token, org), 403)).type).toContain("step-up-required");
-      expect((await stepUpWith(owner.token, device)).status).toBe(204);
-      expect((await makeKey(owner.token, org)).status).toBe(201);
+      const device = await register(owner);
+      // Registering took a step-up on that session; another session of the member starts without one.
+      const fresh = await signIn("s-a@example.com");
+      expect((await expectProblem(await makeKey(fresh.token, org), 403)).type).toContain("step-up-required");
+      expect((await stepUpWith(fresh.token, device)).status).toBe(204);
+      expect((await makeKey(fresh.token, org)).status).toBe(201);
     });
 
     it("lasts ten minutes by the API's clock", async () => {
       const owner = await signIn("s-b@example.com");
       const org = await organizationOf(owner.token);
-      const device = await register(owner.token);
-      await stepUpWith(owner.token, device);
+      const device = await register(owner);
+      const fresh = await signIn("s-b@example.com");
+      await stepUpWith(fresh.token, device);
       clock += (AUTH_LIMITS.stepUpSeconds - 1) * 1_000;
-      expect((await makeKey(owner.token, org)).status).toBe(201);
+      expect((await makeKey(fresh.token, org)).status).toBe(201);
       clock += 2_000;
-      expect((await expectProblem(await makeKey(owner.token, org), 403)).type).toContain("step-up-required");
+      expect((await expectProblem(await makeKey(fresh.token, org), 403)).type).toContain("step-up-required");
       clock = T0;
     });
 
@@ -258,7 +320,7 @@ describe("passkeys and step-up (slice 24b)", () => {
     it("is per session: another session of the same member is not stepped up", async () => {
       const owner = await signIn("s-d@example.com");
       const org = await organizationOf(owner.token);
-      const device = await register(owner.token);
+      const device = await register(owner);
       await stepUpWith(owner.token, device);
       const second = await signIn("s-d@example.com");
       expect((await makeKey(second.token, org)).status).toBe(403);
@@ -293,7 +355,7 @@ describe("passkeys and step-up (slice 24b)", () => {
   describe("assertions", () => {
     it("refuses a forged signature, a replayed counter and a stranger's credential", async () => {
       const owner = await signIn("a-a@example.com");
-      const device = await register(owner.token);
+      const device = await register(owner);
       const attempt = async (options: Parameters<SoftwareAuthenticator["assert"]>[1], who = device) => {
         const challenge = StepUpOptionsSchema.parse(
           await (await api.app.request("/v1/me/step-up/options", json({}, bearer(owner.token)))).json(),
@@ -321,7 +383,7 @@ describe("passkeys and step-up (slice 24b)", () => {
 
     it("spends the challenge once", async () => {
       const owner = await signIn("a-b@example.com");
-      const device = await register(owner.token);
+      const device = await register(owner);
       const challenge = StepUpOptionsSchema.parse(
         await (await api.app.request("/v1/me/step-up/options", json({}, bearer(owner.token)))).json(),
       ).challenge;
@@ -340,7 +402,7 @@ describe("passkeys and step-up (slice 24b)", () => {
   it("audits passkeys and step-ups by the user in the member's Organizations, never with credential material", async () => {
     const owner = await signIn("u-a@example.com");
     const org = await organizationOf(owner.token);
-    const device = await register(owner.token, "Audited");
+    const device = await register(owner, "Audited");
     await stepUpWith(owner.token, device);
     const listed = PasskeysResponseSchema.parse(
       await (await api.app.request("/v1/me/passkeys", { headers: bearer(owner.token) })).json(),

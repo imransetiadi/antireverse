@@ -464,6 +464,15 @@ describe("passkey and step-up actions", () => {
     );
   });
 
+  it("sends adding or removing a passkey to the step-up page too, back to Security", async () => {
+    vi.mocked(api.passkeyRegistrationOptions).mockRejectedValueOnce(new api.StepUpRequiredError("x"));
+    await expect(startPasskeyRegistrationAction()).rejects.toThrow(redirectTo("/step-up?next=%2Fsettings%2Fsecurity"));
+    vi.mocked(api.deletePasskey).mockRejectedValueOnce(new api.StepUpRequiredError("x"));
+    await expect(removePasskeyAction(form({ passkey: newId("pk") }))).rejects.toThrow(
+      redirectTo("/step-up?next=%2Fsettings%2Fsecurity"),
+    );
+  });
+
   it("carries the registration options out and the credential back, with the session token alone", async () => {
     const options = {
       challenge: "AAAA",

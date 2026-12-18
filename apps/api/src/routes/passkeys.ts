@@ -35,6 +35,7 @@ import {
   issueCode,
   markSteppedUp,
   type SessionUser,
+  sessionSteppedUp,
   userMemberships,
 } from "../auth/sessions.ts";
 import type { SignInDeps } from "../auth/sign-in.ts";
@@ -97,6 +98,15 @@ export function passkeyRoutes(deps: {
     return next();
   });
 
+  // Changing what proves a person is present must itself be proven: otherwise a stolen session token registers its own
+  // passkey and steps up with it. A member with no passkey confirms by email code, which the thief cannot read.
+  const requireFreshStepUp = createMiddleware<SessionEnv>(async (c, next) => {
+    const { sessionId } = c.var.session;
+    if (!(await sessionSteppedUp(db, sessionId, now(), AUTH_LIMITS.stepUpSeconds)))
+      return problem(c, "step-up-required");
+    return next();
+  });
+
   /** One entry in the chain of each Organization the user belongs to. */
   async function record(
     c: Context<SessionEnv>,
@@ -122,7 +132,7 @@ export function passkeyRoutes(deps: {
     return c.json({ passkeys: rows.map(wire) } satisfies PasskeysResponse);
   });
 
-  routes.post("/v1/me/passkeys/options", requireSession, async (c) => {
+  routes.post("/v1/me/passkeys/options", requireSession, requireFreshStepUp, async (c) => {
     if (webauthn === undefined) return problem(c, "passkeys-unavailable");
     const { userId, email } = c.var.session;
     const challenge = newChallenge();
@@ -136,44 +146,51 @@ export function passkeyRoutes(deps: {
     } satisfies PasskeyRegistrationOptions);
   });
 
-  routes.post("/v1/me/passkeys", requireSession, limitBody(), validateJson(RegisterPasskeyRequestSchema), async (c) => {
-    if (webauthn === undefined) return problem(c, "passkeys-unavailable");
-    const { userId } = c.var.session;
-    const body = c.req.valid("json");
-    const at = now();
-    const challenge = clientChallenge(body.client_data_json);
-    if (challenge === null || !(await consumeChallenge(db, userId, "register", challenge, at))) {
-      return problem(c, "passkey-refused");
-    }
-    const verified = verifyRegistration(
-      { clientDataJSON: body.client_data_json, attestationObject: body.attestation_object },
-      { challenge, origin: webauthn.origin, rpId: webauthn.rpId },
-    );
-    if (!verified.ok || verified.credentialId !== body.id) return problem(c, "passkey-refused");
-    const added = await addPasskey(db, {
-      userId,
-      credentialId: verified.credentialId,
-      publicKey: verified.publicKey,
-      signCount: verified.signCount,
-      name: body.name,
-      at,
-    });
-    if (added.outcome !== "added") {
-      return problem(c, "conflict", undefined, added.outcome === "duplicate" ? "passkey-exists" : "passkey-limit");
-    }
-    await record(
-      c,
-      "passkey.add",
-      { kind: "passkey", id: added.id },
-      `The user ${userId} registered the passkey ${added.id} named "${body.name}".`,
-      at,
-    );
-    const row = (await listPasskeys(db, userId)).find((item) => item.id === added.id);
-    if (row === undefined) return problem(c, "not-found");
-    return c.json({ passkey: wire(row) } satisfies RegisterPasskeyResponse, 201);
-  });
+  routes.post(
+    "/v1/me/passkeys",
+    requireSession,
+    requireFreshStepUp,
+    limitBody(),
+    validateJson(RegisterPasskeyRequestSchema),
+    async (c) => {
+      if (webauthn === undefined) return problem(c, "passkeys-unavailable");
+      const { userId } = c.var.session;
+      const body = c.req.valid("json");
+      const at = now();
+      const challenge = clientChallenge(body.client_data_json);
+      if (challenge === null || !(await consumeChallenge(db, userId, "register", challenge, at))) {
+        return problem(c, "passkey-refused");
+      }
+      const verified = verifyRegistration(
+        { clientDataJSON: body.client_data_json, attestationObject: body.attestation_object },
+        { challenge, origin: webauthn.origin, rpId: webauthn.rpId },
+      );
+      if (!verified.ok || verified.credentialId !== body.id) return problem(c, "passkey-refused");
+      const added = await addPasskey(db, {
+        userId,
+        credentialId: verified.credentialId,
+        publicKey: verified.publicKey,
+        signCount: verified.signCount,
+        name: body.name,
+        at,
+      });
+      if (added.outcome !== "added") {
+        return problem(c, "conflict", undefined, added.outcome === "duplicate" ? "passkey-exists" : "passkey-limit");
+      }
+      await record(
+        c,
+        "passkey.add",
+        { kind: "passkey", id: added.id },
+        `The user ${userId} registered the passkey ${added.id} named "${body.name}".`,
+        at,
+      );
+      const row = (await listPasskeys(db, userId)).find((item) => item.id === added.id);
+      if (row === undefined) return problem(c, "not-found");
+      return c.json({ passkey: wire(row) } satisfies RegisterPasskeyResponse, 201);
+    },
+  );
 
-  routes.delete("/v1/me/passkeys/:id", requireSession, async (c) => {
+  routes.delete("/v1/me/passkeys/:id", requireSession, requireFreshStepUp, async (c) => {
     const id = c.req.param("id");
     if (!ID_PATTERNS.pk.test(id)) return problem(c, "not-found");
     const { userId } = c.var.session;

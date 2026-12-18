@@ -4,7 +4,7 @@
 // a relying-party id must be a domain, and the e2e API trusts that origin (playwright.config.ts).
 import { expect, test } from "@playwright/test";
 import { CONSOLE_PORT } from "./playwright.config.ts";
-import { codeMailedTo, signIn } from "./support/sign-in.ts";
+import { codeMailedTo, signIn, stepUp } from "./support/sign-in.ts";
 
 test.use({ baseURL: `http://localhost:${CONSOLE_PORT}` });
 
@@ -32,13 +32,18 @@ test("a member adds a passkey and confirms a sensitive act with it, or with an e
   await page.getByRole("link", { name: "Continue" }).click();
 
   // Without a passkey, the Security page says so; then one is added with the browser's own prompt.
-  await page.goto("/settings/security");
+  // Changing passkeys is a step-up act too, so that a stolen session cannot add its own: a code confirms first.
+  await stepUp(page, address, "/settings/security");
   await expect(page.getByTestId("passkeys-empty")).toBeVisible();
   await page.getByLabel("Name", { exact: true }).fill("Test device");
   await page.getByRole("button", { name: "Add passkey" }).click();
   await expect(page.getByTestId("add-passkey-message")).toHaveText("Passkey added.");
   await expect(page.getByTestId("passkey-row")).toHaveCount(1);
   await expect(page.getByTestId("passkey-row")).toContainText("Test device");
+
+  // A new session starts without a step-up.
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await signInAgain(page, address);
 
   // A sensitive act asks for a step-up first: the page goes to /step-up and back.
   await page.goto("/settings/keys");
