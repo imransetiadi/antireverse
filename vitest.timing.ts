@@ -121,6 +121,12 @@ export const TIMING_FILES: readonly TimingFile[] = [
   },
   {
     project: "api",
+    file: "apps/api/test/campaign-review3-runner.test.ts",
+    kind: "cpu",
+    why: "F4 race: with 3 ms slept in every transaction, no request of a killed Campaign arrives more than 4 ms after the kill commits. A busy machine delays an arrival: +4.1 ms failed one full Linux run (main e75f972); alone it passes in 3 to 4 s.",
+  },
+  {
+    project: "api",
     file: "apps/api/test/integrity-review.test.ts",
     kind: "cpu",
     why: "Forged integrity reports must not delay another visitor or cost the database: bounds on measured request times that read 16 to 22 ms in a quiet run and up to 186 ms of 250 in a busy one.",
