@@ -11,6 +11,7 @@ vi.mock("@/app/ops/actions.ts", () => ({
   opsSignInAction: vi.fn(),
   opsSignOutAction: vi.fn(),
   proveSwitchAction: vi.fn(),
+  opsSwitchAction: vi.fn(),
 }));
 vi.mock("@/app/actions.ts", () => ({ signOutAction: vi.fn() }));
 vi.mock("@/lib/ops-session.ts", () => ({ readOpsSession: vi.fn(async () => OPS_TOKEN) }));
@@ -27,7 +28,22 @@ vi.mock("@/lib/api.ts", () => {
   const getProveOperatorState = vi.fn(async () => {
     throw new NotFoundError("404", 404);
   });
-  return { getSloReport: vi.fn(), getProveOperatorState, ApiError, UnauthorizedError, NotFoundError };
+  // Slice 18i, step F: an API without the kill switches (404).
+  const off = () =>
+    vi.fn(async () => {
+      throw new NotFoundError("404", 404);
+    });
+  return {
+    getSloReport: vi.fn(),
+    getProveOperatorState,
+    getOpsSafeMode: off(),
+    getOpsGuard: off(),
+    listOpsAudit: off(),
+    verifyOpsAudit: off(),
+    ApiError,
+    UnauthorizedError,
+    NotFoundError,
+  };
 });
 
 import OpsPage from "@/app/ops/page.tsx";

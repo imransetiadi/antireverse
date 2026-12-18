@@ -22,7 +22,7 @@ related:
 
 **What to build:** people, not keys, sign in to the Console. A person signs in with a one-time code sent to their email address, gets a session, and acts in an Organization as one of its members. The Organization admin key stays, but only for machines (CI, scripts): the Console no longer accepts it as a sign-in. Organizations made before this slice are claimed once with their admin key.
 
-**Status:** in progress. Direction chosen by the owner on 2026-12-10: accounts are built in-house (design: the Claude Doc "Desain akun pengguna Airverse", 2026-12-10). Plan: [plans/2026-12-10-slice-24a-user-accounts.md](../plans/2026-12-10-slice-24a-user-accounts.md).
+**Status:** done on 2026-12-10, merged to `main` as PR #2. Two things it left open were done in 24a1 (the browser journeys sign in; daily caps per address and network). Direction chosen by the owner on 2026-12-10: accounts are built in-house (design: the Claude Doc "Desain akun pengguna Airverse", 2026-12-10). Plan: [plans/2026-12-10-slice-24a-user-accounts.md](../plans/2026-12-10-slice-24a-user-accounts.md).
 
 **Blocked by:** nothing. No npm dependency is added in this slice (passkeys, which need one, are 24b).
 

@@ -84,7 +84,11 @@ describe("selectMatrixFiles", () => {
       names?.filter((name) =>
         /monitor|roll back|AR_SHIELD_DISABLED|kill switch|suspending|AR_PROVE_CAMPAIGNS/.test(name),
       ),
-    ).toHaveLength(6);
+      // Six of slice 18h, and the suite of slice 18i named after the Guard kill switch (suite names count too).
+    ).toHaveLength(7);
+    // Slice 18i, step G: the safe-mode suite and its three tests (App safe mode at the drill's poll and once timed at
+    // the default poll, global safe mode), and the Guard kill switch's test.
+    expect(names?.filter((name) => /App safe mode|global safe mode|Guard 0\.2\.0 obeys/.test(name))).toHaveLength(5);
   });
 
   it("slice 23: the SDK checks select exactly their files, in the sdk project, with the tests the gate will demand", () => {

@@ -17,10 +17,14 @@ import { PolicySimulation } from "@/features/policy/simulation-context.tsx";
 import { SimulationPanel } from "@/features/policy/simulation-panel.tsx";
 import { VersionHistory } from "@/features/policy/version-history.tsx";
 import { loadSetupDone } from "@/features/setup/load.ts";
+import { appSafeMode } from "@/features/switches/describe.ts";
+import { shellSwitches } from "@/features/switches/load.ts";
+import { SafeModeSwitch } from "@/features/switches/safe-mode-switch.tsx";
 import {
   getApp,
   getPolicy,
   getPolicyVersion,
+  listContainments,
   listPolicyVersions,
   NotFoundError,
   UnauthorizedError,
@@ -72,6 +76,16 @@ async function rollbackEffect(
   }
 }
 
+/** How many Containment blocks of the App Environment are active, or null when that could not be read. */
+async function activeContainments(key: string, appId: string, environment: Environment): Promise<number | null> {
+  try {
+    return (await listContainments(key, { appId, environment, status: "active" })).containments.length;
+  } catch (error) {
+    if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    return null;
+  }
+}
+
 const SECTION = "flex flex-col gap-3";
 const SECTION_TITLE = "heading-4";
 
@@ -97,9 +111,20 @@ export default async function PolicyPage({ params, searchParams }: PageProps<"/a
   // A new version, another Environment, or a confirmation step that opens or closes starts the client
   // components afresh: no refusal of an earlier change stays on the screen.
   const revision = `${environment}:${policy.version}`;
+  // Slice 18i, step F: the safe-mode switch of this App Environment, and what it would suspend.
+  const [switches, containments] = await Promise.all([
+    shellSwitches(key, appId),
+    activeContainments(key, appId, environment),
+  ]);
+  const safeMode = switches ? appSafeMode(switches.state, appId, environment) : null;
+  const counts = {
+    rules: policy.rules.filter((rule) => rule.mode === "enforce").length,
+    patches: patches === null ? null : patches.filter((patch) => patch.mode === "enforce").length,
+    containments,
+  };
 
   return (
-    <AppShell organization={organization}>
+    <AppShell organization={organization} switches={switches}>
       <PageHeader eyebrow={app.name} title={t("policy.title")} tags={<EnvironmentTag environment={environment} />} />
       <AppNav appId={app.id} current="policy" setupDone={setupDone} />
       <div className="flex flex-col gap-2">
@@ -127,6 +152,7 @@ export default async function PolicyPage({ params, searchParams }: PageProps<"/a
             version={policy.version}
             rules={policy.rules}
             confirmRuleId={confirmation.promote}
+            safeMode={safeMode !== null && safeMode.scope !== null}
           />
           <SimulationPanel
             appId={app.id}
@@ -152,6 +178,23 @@ export default async function PolicyPage({ params, searchParams }: PageProps<"/a
         <p className="text-fg-muted">{t("policy.patches.lead")}</p>
         <PolicyPatches environment={environment} patches={patches} />
       </section>
+
+      {safeMode ? (
+        <section aria-labelledby="safe-mode-title" data-testid="safe-mode-section" className={SECTION}>
+          <h2 id="safe-mode-title" className={SECTION_TITLE}>
+            {t("safeMode.title")}
+          </h2>
+          <p className="max-w-3xl text-fg-muted">{t("safeMode.lead")}</p>
+          <SafeModeSwitch
+            key={`${environment}:${safeMode.scope ?? "off"}`}
+            appId={app.id}
+            appName={app.name}
+            environment={environment}
+            state={safeMode}
+            counts={counts}
+          />
+        </section>
+      ) : null}
 
       <section aria-labelledby="policy-history-title" className={SECTION}>
         <h2 id="policy-history-title" className={SECTION_TITLE}>
