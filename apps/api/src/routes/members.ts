@@ -9,7 +9,7 @@ import {
 } from "@antireverse/protocol";
 import { Hono } from "hono";
 import { audit, requestIdOf } from "../audit.ts";
-import { type AppEnv, requireKey, requireOwner } from "../auth/authenticate.ts";
+import { type AppEnv, requireKey, requireOwner, requireStepUp } from "../auth/authenticate.ts";
 import {
   createInvitation,
   deleteInvitation,
@@ -44,6 +44,7 @@ export function memberRoutes(deps: { db: Db; now?: (() => Date) | undefined }): 
   const now = deps.now ?? (() => new Date());
   const routes = new Hono<AppEnv>();
   const admin = requireKey(db, "admin");
+  const stepUp = requireStepUp(db);
 
   routes.get("/v1/members/invitations", admin, async (c) => {
     const { organizationId } = c.var.principal;
@@ -55,6 +56,7 @@ export function memberRoutes(deps: { db: Db; now?: (() => Date) | undefined }): 
     "/v1/members/invitations",
     admin,
     requireOwner,
+    stepUp,
     limitBody(),
     validateJson(CreateInvitationRequestSchema),
     async (c) => {
@@ -90,7 +92,7 @@ export function memberRoutes(deps: { db: Db; now?: (() => Date) | undefined }): 
     },
   );
 
-  routes.delete("/v1/members/invitations/:id", admin, requireOwner, async (c) => {
+  routes.delete("/v1/members/invitations/:id", admin, requireOwner, stepUp, async (c) => {
     const { organizationId, actorId } = c.var.principal;
     const id = c.req.param("id");
     if (!ID_PATTERNS.inv.test(id)) return problem(c, "not-found");
@@ -116,6 +118,7 @@ export function memberRoutes(deps: { db: Db; now?: (() => Date) | undefined }): 
     "/v1/members/:userId",
     admin,
     requireOwner,
+    stepUp,
     limitBody(),
     validateJson(ChangeRoleRequestSchema),
     async (c) => {
@@ -151,7 +154,7 @@ export function memberRoutes(deps: { db: Db; now?: (() => Date) | undefined }): 
     },
   );
 
-  routes.delete("/v1/members/:userId", admin, requireOwner, async (c) => {
+  routes.delete("/v1/members/:userId", admin, requireOwner, stepUp, async (c) => {
     const { organizationId, actorId } = c.var.principal;
     const userId = c.req.param("userId");
     if (!ID_PATTERNS.usr.test(userId)) return problem(c, "not-found");

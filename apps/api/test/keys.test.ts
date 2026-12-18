@@ -48,7 +48,15 @@ describe("API keys page (slice 24c2)", () => {
     expect((await api.app.request("/v1/auth/email/start", json({ email }))).status).toBe(202);
     const verified = await api.app.request("/v1/auth/email/verify", json({ email, code: sink.codeFor(email) }));
     const body = SessionResponseSchema.parse(await verified.json());
+    await stepUp(body.session.token, email);
     return { token: body.session.token, userId: body.user.id };
+  }
+
+  /** Slice 24b: the sensitive acts of a member need a step-up; the tests confirm with a fresh email code. */
+  async function stepUp(token: string, email: string): Promise<void> {
+    expect((await api.app.request("/v1/me/step-up/code/start", json({}, bearer(token)))).status).toBe(202);
+    const done = await api.app.request("/v1/me/step-up/code", json({ code: sink.codeFor(email) }, bearer(token)));
+    expect(done.status).toBe(204);
   }
 
   async function organizationOf(token: string): Promise<{ id: string; adminKey: string }> {

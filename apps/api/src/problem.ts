@@ -50,6 +50,23 @@ const PROBLEMS = {
     detail:
       "Organizations are made by a signed-in person: sign in to the Console and create one there. The operator can open this route for scripts.",
   },
+  // Slice 24b: a sensitive act by a signed-in member needs a step-up in the last ten minutes.
+  "step-up-required": {
+    status: 403,
+    title: "Step-up required",
+    detail:
+      "Confirm that it is you: use a passkey or a fresh email code (POST /v1/me/step-up), then repeat this request.",
+  },
+  "passkeys-unavailable": {
+    status: 503,
+    title: "Passkeys unavailable",
+    detail: "This service has no passkey settings (AR_WEBAUTHN_RP_ID and AR_WEBAUTHN_ORIGIN). Use an email code.",
+  },
+  "passkey-refused": {
+    status: 400,
+    title: "Passkey refused",
+    detail: "The passkey was not accepted. Ask for new options and try again.",
+  },
   "sign-in-unavailable": {
     status: 503,
     title: "Sign-in unavailable",
@@ -301,6 +318,8 @@ export const CONFLICT_DETAILS: Readonly<Record<ConflictReason, string>> = {
   "invitation-limit": `This Organization already has ${AUTH_LIMITS.invitationsPerOrganization} pending invitations. Revoke one first.`,
   "already-member": "A person with this address is already a member of this Organization.",
   "last-owner": "An Organization keeps at least one Owner. Make another member an Owner first.",
+  "passkey-limit": "This account already has the most passkeys it may have. Remove one first.",
+  "passkey-exists": "This passkey is already registered.",
   "key-limit": "This Organization already has the most active admin keys it may have. Revoke one first.",
 };
 

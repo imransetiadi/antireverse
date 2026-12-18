@@ -473,6 +473,13 @@ describe("user accounts (slice 24a)", () => {
 
     it("is refused once the Organization's deletion is pending, like a key", async () => {
       const doomed = await createMine(owner.token, "Doomed Co");
+      // Slice 24b: requesting a deletion needs a step-up: confirm with a fresh email code.
+      await api.app.request("/v1/me/step-up/code/start", json({}, bearer(owner.token)));
+      const stepped = await api.app.request(
+        "/v1/me/step-up/code",
+        json({ code: sink.codeFor("member@example.com") }, bearer(owner.token)),
+      );
+      expect(stepped.status).toBe(204);
       const requested = await api.app.request(
         "/v1/organization/deletion",
         json({ confirm_name: "Doomed Co" }, withReason(member(owner.token, doomed))),

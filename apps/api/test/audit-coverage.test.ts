@@ -104,6 +104,14 @@ const EXCLUDED: Readonly<Record<string, string>> = {
   "PATCH /v1/members/:userId": "Owner: one member.role_change entry when the role changed (members.test.ts)",
   "DELETE /v1/members/:userId": "Owner: one member.remove entry (members.test.ts)",
   // Slice 24c2: admin keys; each writes one entry by the user (keys.test.ts checks them).
+  // Slice 24b: a member's own passkeys and step-up, written into each of their Organizations' chains.
+  "POST /v1/me/passkeys/options": "session: issues a challenge; nothing changes",
+  "POST /v1/me/passkeys": "session: one passkey.add entry per Organization of the member (passkeys.test.ts)",
+  "DELETE /v1/me/passkeys/:id": "session: one passkey.remove entry per Organization of the member (passkeys.test.ts)",
+  "POST /v1/me/step-up/options": "session: issues a challenge; nothing changes",
+  "POST /v1/me/step-up": "session: one session.step_up entry per Organization of the member (passkeys.test.ts)",
+  "POST /v1/me/step-up/code/start": "session: mails a code; nothing changes",
+  "POST /v1/me/step-up/code": "session: one session.step_up entry per Organization of the member (passkeys.test.ts)",
   "POST /v1/keys": "Owner: one key.create entry (keys.test.ts)",
   "DELETE /v1/keys/:id": "Owner: one key.revoke entry (keys.test.ts)",
   "POST /v1/me/invitations/:id/accept": "session: one member.join entry in the Organization joined (members.test.ts)",

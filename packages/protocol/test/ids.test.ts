@@ -53,6 +53,7 @@ describe("newId", () => {
       "usr",
       "ses",
       "inv",
+      "pk",
     ];
     expect(Object.keys(ID_PATTERNS).sort()).toEqual([...prefixes].sort());
     for (const prefix of prefixes) {

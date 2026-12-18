@@ -111,6 +111,10 @@ export const GLOBAL_TABLES: Readonly<Record<string, string>> = {
     "the one-time sign-in codes (slice 24a): an address, the code's hash, its expiry and guesses; removed a day after issue, unreadable by the request role",
   sessions:
     "the signed-in sessions (slice 24a): a user id, the token's hash and the session's times; removed a day after they end, unreadable by the request role",
+  passkeys:
+    "the passkeys of people who sign in (slice 24b): a user id, the credential's id and public key, a name and a counter; nothing secret; unreadable by the request role",
+  webauthn_challenges:
+    "the open passkey ceremony challenge of a user, one per purpose (slice 24b): a random value good for five minutes; unreadable by the request role",
   slo_minutes:
     "the operator's per-minute SLI buckets (slice 18d): SLO, counts and a latency histogram, no tenant identifier; swept after 35 days",
 };

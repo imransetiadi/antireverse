@@ -1,0 +1,283 @@
+import { randomBytes } from "node:crypto";
+import {
+  AUTH_LIMITS,
+  type AuditAction,
+  type AuditTargetKind,
+  ID_PATTERNS,
+  type PasskeyRegistrationOptions,
+  type PasskeysResponse,
+  RegisterPasskeyRequestSchema,
+  type RegisterPasskeyResponse,
+  SESSION_TOKEN_PATTERN,
+  StepUpAssertionRequestSchema,
+  StepUpCodeRequestSchema,
+  type StepUpOptions,
+} from "@antireverse/protocol";
+import { generateEmailCode, hashKey } from "@antireverse/protocol/server";
+import type { Context } from "hono";
+import { Hono } from "hono";
+import { createMiddleware } from "hono/factory";
+import { audit, requestIdOf } from "../audit.ts";
+import { type AppEnv, presentedKey } from "../auth/authenticate.ts";
+import {
+  addPasskey,
+  consumeChallenge,
+  findCredential,
+  issueChallenge,
+  listPasskeys,
+  type PasskeyRow,
+  removePasskey,
+  useCredential,
+} from "../auth/passkeys.ts";
+import {
+  consumeCode,
+  findSession,
+  issueCode,
+  markSteppedUp,
+  type SessionUser,
+  userMemberships,
+} from "../auth/sessions.ts";
+import type { SignInDeps } from "../auth/sign-in.ts";
+import { clientChallenge, verifyAssertion, verifyRegistration } from "../auth/webauthn.ts";
+import { limitBody } from "../body.ts";
+import type { Db } from "../db/db.ts";
+import { addressPrefix } from "../prefix.ts";
+import { problem } from "../problem.ts";
+import { validateJson } from "../validate.ts";
+import type { ClientAddress } from "./beacon.ts";
+
+// Slice 24b: a member's passkeys and step-up. These routes act for the signed-in person, not for an Organization: they
+// take the session token alone. Each change is written into the chain of every Organization the member belongs to, by
+// the user, naming the passkey's id and the method, never credential material.
+
+/** What the relying party needs: the domain credentials bind to, the origin the browser is on, a display name. */
+export interface WebAuthnConfig {
+  rpId: string;
+  origin: string;
+  rpName: string;
+}
+
+/** Reads `AR_WEBAUTHN_RP_ID` and `AR_WEBAUTHN_ORIGIN` (and `AR_WEBAUTHN_RP_NAME`); undefined unless both are set. */
+export function readWebAuthnConfig(env: NodeJS.ProcessEnv): WebAuthnConfig | undefined {
+  const rpId = env.AR_WEBAUTHN_RP_ID?.trim();
+  const origin = env.AR_WEBAUTHN_ORIGIN?.trim();
+  if (!rpId || !origin) return undefined;
+  return { rpId, origin, rpName: env.AR_WEBAUTHN_RP_NAME?.trim() || "Airverse" };
+}
+
+type SessionEnv = AppEnv & { Variables: { session: SessionUser } };
+
+const wire = (row: PasskeyRow): PasskeysResponse["passkeys"][number] => ({
+  id: row.id,
+  name: row.name,
+  created_at: row.createdAt.toISOString(),
+  last_used_at: row.lastUsedAt?.toISOString() ?? null,
+});
+
+const newChallenge = (): string => randomBytes(32).toString("base64url");
+
+export function passkeyRoutes(deps: {
+  db: Db;
+  now?: (() => Date) | undefined;
+  webauthn?: WebAuthnConfig | undefined;
+  signIn?: SignInDeps | undefined;
+  clientAddress?: ClientAddress | undefined;
+}): Hono<AppEnv> {
+  const { db, webauthn } = deps;
+  const now = deps.now ?? (() => new Date());
+  const sink = deps.signIn?.sink;
+  const routes = new Hono<AppEnv>();
+
+  const requireSession = createMiddleware<SessionEnv>(async (c, next) => {
+    const token = presentedKey(c);
+    if (token === undefined || !SESSION_TOKEN_PATTERN.test(token)) return problem(c, "unauthorized");
+    const session = await findSession(db, hashKey(token), now());
+    if (session === null) return problem(c, "unauthorized");
+    c.set("session", session);
+    return next();
+  });
+
+  /** One entry in the chain of each Organization the user belongs to. */
+  async function record(
+    c: Context<SessionEnv>,
+    action: AuditAction,
+    target: { kind: AuditTargetKind; id: string },
+    summary: string,
+    at: Date,
+  ): Promise<void> {
+    const { userId } = c.var.session;
+    for (const membership of await userMemberships(db, userId)) {
+      await db.tx({ organizationId: membership.id }, (q) =>
+        audit(
+          q,
+          { organizationId: membership.id, kind: "user", userId, requestId: requestIdOf(c), reason: undefined },
+          { action, target, summary, at },
+        ),
+      );
+    }
+  }
+
+  routes.get("/v1/me/passkeys", requireSession, async (c) => {
+    const rows = await listPasskeys(db, c.var.session.userId);
+    return c.json({ passkeys: rows.map(wire) } satisfies PasskeysResponse);
+  });
+
+  routes.post("/v1/me/passkeys/options", requireSession, async (c) => {
+    if (webauthn === undefined) return problem(c, "passkeys-unavailable");
+    const { userId, email } = c.var.session;
+    const challenge = newChallenge();
+    await issueChallenge(db, userId, "register", challenge, now());
+    const existing = await listPasskeys(db, userId);
+    return c.json({
+      challenge,
+      rp: { id: webauthn.rpId, name: webauthn.rpName },
+      user: { id: Buffer.from(userId, "utf8").toString("base64url"), name: email, display_name: email },
+      exclude_credentials: existing.map((row) => row.credentialId),
+    } satisfies PasskeyRegistrationOptions);
+  });
+
+  routes.post("/v1/me/passkeys", requireSession, limitBody(), validateJson(RegisterPasskeyRequestSchema), async (c) => {
+    if (webauthn === undefined) return problem(c, "passkeys-unavailable");
+    const { userId } = c.var.session;
+    const body = c.req.valid("json");
+    const at = now();
+    const challenge = clientChallenge(body.client_data_json);
+    if (challenge === null || !(await consumeChallenge(db, userId, "register", challenge, at))) {
+      return problem(c, "passkey-refused");
+    }
+    const verified = verifyRegistration(
+      { clientDataJSON: body.client_data_json, attestationObject: body.attestation_object },
+      { challenge, origin: webauthn.origin, rpId: webauthn.rpId },
+    );
+    if (!verified.ok || verified.credentialId !== body.id) return problem(c, "passkey-refused");
+    const added = await addPasskey(db, {
+      userId,
+      credentialId: verified.credentialId,
+      publicKey: verified.publicKey,
+      signCount: verified.signCount,
+      name: body.name,
+      at,
+    });
+    if (added.outcome !== "added") {
+      return problem(c, "conflict", undefined, added.outcome === "duplicate" ? "passkey-exists" : "passkey-limit");
+    }
+    await record(
+      c,
+      "passkey.add",
+      { kind: "passkey", id: added.id },
+      `The user ${userId} registered the passkey ${added.id} named "${body.name}".`,
+      at,
+    );
+    const row = (await listPasskeys(db, userId)).find((item) => item.id === added.id);
+    if (row === undefined) return problem(c, "not-found");
+    return c.json({ passkey: wire(row) } satisfies RegisterPasskeyResponse, 201);
+  });
+
+  routes.delete("/v1/me/passkeys/:id", requireSession, async (c) => {
+    const id = c.req.param("id");
+    if (!ID_PATTERNS.pk.test(id)) return problem(c, "not-found");
+    const { userId } = c.var.session;
+    if (!(await removePasskey(db, userId, id))) return problem(c, "not-found");
+    await record(c, "passkey.remove", { kind: "passkey", id }, `The user ${userId} removed the passkey ${id}.`, now());
+    return c.body(null, 204);
+  });
+
+  // Step-up by passkey: options, then the assertion.
+  routes.post("/v1/me/step-up/options", requireSession, async (c) => {
+    const { userId } = c.var.session;
+    const challenge = newChallenge();
+    await issueChallenge(db, userId, "step-up", challenge, now());
+    const passkeys = webauthn === undefined ? [] : await listPasskeys(db, userId);
+    return c.json({
+      challenge,
+      rp_id: webauthn?.rpId ?? "",
+      allow_credentials: passkeys.map((row) => row.credentialId),
+    } satisfies StepUpOptions);
+  });
+
+  routes.post("/v1/me/step-up", requireSession, limitBody(), validateJson(StepUpAssertionRequestSchema), async (c) => {
+    if (webauthn === undefined) return problem(c, "passkeys-unavailable");
+    const { userId, sessionId } = c.var.session;
+    const body = c.req.valid("json");
+    const at = now();
+    const challenge = clientChallenge(body.client_data_json);
+    if (challenge === null || !(await consumeChallenge(db, userId, "step-up", challenge, at))) {
+      return problem(c, "passkey-refused");
+    }
+    const credential = await findCredential(db, userId, body.id);
+    if (credential === null) return problem(c, "passkey-refused");
+    const verified = verifyAssertion(
+      { clientDataJSON: body.client_data_json, authenticatorData: body.authenticator_data, signature: body.signature },
+      {
+        challenge,
+        origin: webauthn.origin,
+        rpId: webauthn.rpId,
+        publicKey: credential.publicKey,
+        signCount: credential.signCount,
+      },
+    );
+    if (!verified.ok) return problem(c, "passkey-refused");
+    const used = await useCredential(db, {
+      userId,
+      id: credential.id,
+      oldCount: credential.signCount,
+      newCount: verified.signCount,
+      at,
+    });
+    if (!used) return problem(c, "passkey-refused");
+    await markSteppedUp(db, sessionId, at);
+    await record(
+      c,
+      "session.step_up",
+      { kind: "session", id: sessionId },
+      `The user ${userId} confirmed with a passkey (${credential.id}) in the session ${sessionId}.`,
+      at,
+    );
+    return c.body(null, 204);
+  });
+
+  // Step-up by email code, for a member with no passkey (or without one at hand).
+  routes.post("/v1/me/step-up/code/start", requireSession, async (c) => {
+    if (sink === undefined) return problem(c, "sign-in-unavailable");
+    const { email } = c.var.session;
+    const code = generateEmailCode();
+    const peer = deps.clientAddress?.(c);
+    const outcome = await issueCode(db, {
+      email,
+      code,
+      at: now(),
+      client: addressPrefix(peer) ?? "unknown",
+      codesPerDay: deps.signIn?.codesPerDay ?? AUTH_LIMITS.codesPerDayDefault,
+      codesPerAddressPerDay: deps.signIn?.codesPerAddressPerDay ?? AUTH_LIMITS.codesPerAddressPerDayDefault,
+      codesPerClientPerDay: deps.signIn?.codesPerClientPerDay ?? AUTH_LIMITS.codesPerClientPerDayDefault,
+    });
+    if (outcome === "address-limit") {
+      c.header("Retry-After", "3600");
+      return problem(c, "too-many-sign-in-codes");
+    }
+    if (outcome !== "issued") {
+      c.header("Retry-After", "86400");
+      return problem(c, "too-many-sign-in-codes-today");
+    }
+    sink.send(email, code);
+    return c.body(null, 202);
+  });
+
+  routes.post("/v1/me/step-up/code", requireSession, limitBody(), validateJson(StepUpCodeRequestSchema), async (c) => {
+    const { userId, sessionId, email } = c.var.session;
+    const at = now();
+    const spent = await consumeCode(db, { email, code: c.req.valid("json").code, at });
+    if (spent === null || spent.userId !== userId) return problem(c, "sign-in-failed");
+    await markSteppedUp(db, sessionId, at);
+    await record(
+      c,
+      "session.step_up",
+      { kind: "session", id: sessionId },
+      `The user ${userId} confirmed with an email code in the session ${sessionId}.`,
+      at,
+    );
+    return c.body(null, 204);
+  });
+
+  return routes;
+}

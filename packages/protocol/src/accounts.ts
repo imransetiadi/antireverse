@@ -37,6 +37,12 @@ export const AUTH_LIMITS = Object.freeze({
   keyNameMax: 64,
   /** The longest an admin key may live, in days, when it is given an expiry. */
   keyExpiryMaxDays: 365,
+  /** Passkeys one member may hold (slice 24b). */
+  passkeysPerUser: 10,
+  /** A passkey ceremony's challenge is good for 5 minutes. */
+  challengeTtlSeconds: 300,
+  /** A step-up lasts 10 minutes. */
+  stepUpSeconds: 600,
 });
 
 /**
@@ -214,3 +220,70 @@ export const CreateApiKeyResponseSchema = z.object({
   admin_key: ApiKeySchema.extend({ key: z.string().regex(ADMIN_KEY_PATTERN) }),
 });
 export type CreateApiKeyResponse = z.infer<typeof CreateApiKeyResponseSchema>;
+
+// --- Slice 24b: passkeys and step-up ------------------------------------------------------------------------------
+
+/** A base64url text as a browser's WebAuthn API hands it over (ArrayBuffers are encoded by the Console). */
+const Base64UrlSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]+$/)
+  .max(8_192);
+
+/** A passkey as the member's list shows it: never anything of the key itself. */
+export const PasskeySchema = z.object({
+  id: z.string().regex(ID_PATTERNS.pk),
+  name: z.string().min(1).max(AUTH_LIMITS.keyNameMax),
+  created_at: isoDateTime(),
+  last_used_at: isoDateTime().nullable(),
+});
+export type Passkey = z.infer<typeof PasskeySchema>;
+
+/** 200 of `GET /v1/me/passkeys`. */
+export const PasskeysResponseSchema = z.object({ passkeys: z.array(PasskeySchema) });
+export type PasskeysResponse = z.infer<typeof PasskeysResponseSchema>;
+
+/** 200 of `POST /v1/me/passkeys/options`: what the browser's `navigator.credentials.create` needs. */
+export const PasskeyRegistrationOptionsSchema = z.object({
+  challenge: Base64UrlSchema,
+  rp: z.object({ id: z.string(), name: z.string() }),
+  user: z.object({ id: Base64UrlSchema, name: z.string(), display_name: z.string() }),
+  /** Credential ids the member already has, so that the browser does not register the same authenticator twice. */
+  exclude_credentials: z.array(Base64UrlSchema),
+});
+export type PasskeyRegistrationOptions = z.infer<typeof PasskeyRegistrationOptionsSchema>;
+
+/** Body of `POST /v1/me/passkeys`. 201: `{ passkey }`. */
+export const RegisterPasskeyRequestSchema = z
+  .object({
+    name: KeyNameSchema,
+    id: Base64UrlSchema,
+    client_data_json: Base64UrlSchema,
+    attestation_object: Base64UrlSchema,
+  })
+  .strict();
+export type RegisterPasskeyRequest = z.infer<typeof RegisterPasskeyRequestSchema>;
+export const RegisterPasskeyResponseSchema = z.object({ passkey: PasskeySchema });
+export type RegisterPasskeyResponse = z.infer<typeof RegisterPasskeyResponseSchema>;
+
+/** 200 of `POST /v1/me/step-up/options`: what `navigator.credentials.get` needs. Empty list: no passkey, use a code. */
+export const StepUpOptionsSchema = z.object({
+  challenge: Base64UrlSchema,
+  rp_id: z.string(),
+  allow_credentials: z.array(Base64UrlSchema),
+});
+export type StepUpOptions = z.infer<typeof StepUpOptionsSchema>;
+
+/** Body of `POST /v1/me/step-up`: a passkey assertion. 204. */
+export const StepUpAssertionRequestSchema = z
+  .object({
+    id: Base64UrlSchema,
+    client_data_json: Base64UrlSchema,
+    authenticator_data: Base64UrlSchema,
+    signature: Base64UrlSchema,
+  })
+  .strict();
+export type StepUpAssertionRequest = z.infer<typeof StepUpAssertionRequestSchema>;
+
+/** Body of `POST /v1/me/step-up/code`: the code mailed by `POST /v1/me/step-up/code/start`. 204. */
+export const StepUpCodeRequestSchema = z.object({ code: z.string().regex(/^[0-9]{6}$/) }).strict();
+export type StepUpCodeRequest = z.infer<typeof StepUpCodeRequestSchema>;
