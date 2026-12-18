@@ -121,6 +121,9 @@ describe("conflict reasons", () => {
       "safe-mode-held-by-operator",
       "guard-switch-held-by-operator",
       "organization-claimed",
+      "invitation-limit",
+      "already-member",
+      "last-owner",
     ]);
     expect(Object.isFrozen(CONFLICT_REASONS)).toBe(true);
   });
