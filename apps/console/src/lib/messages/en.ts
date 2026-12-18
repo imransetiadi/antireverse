@@ -906,6 +906,7 @@ export const en = {
   "policy.patches.finding": "View Finding",
   "policy.patches.finding.n": "View Finding {n}",
   "live.patch": "Patch: {patch}",
+  "live.safeMode": "Safe mode",
   "live.patch.unchecked": "body not checked",
   "live.patch.undecodable": "body in an unreadable character set",
 
@@ -2145,6 +2146,9 @@ export const en = {
   "guard.change": "Change the level",
   "guard.reason.help": "Recorded in the audit log. Required for every change.",
   "guard.submit": "Set level",
+  "guard.typed": "Type {appId} to confirm",
+  "guard.typed.help": "Turning Guard off stops every collector of this App. Type its App id exactly as shown.",
+  "error.guard.typed": "Type the App id exactly as shown to turn Guard off. Nothing was changed.",
   "error.safeMode.typed": "Type the Environment exactly as shown to confirm.",
   "error.safeMode.held": "Only the Airverse operator can lift this safe mode. Nothing was changed.",
   "error.safeMode.stale": "This App or Environment is no longer available. Nothing was changed.",

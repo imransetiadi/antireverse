@@ -107,6 +107,22 @@ export function GuardCard({ appId, own, global, now = Date.now() }: GuardCardPro
               {errorOf(state, "")}
             </p>
           ) : null}
+          {chosen === "off" ? (
+            <div data-testid="guard-typed" className="max-w-xl">
+              <Input
+                id="guard-typed-app"
+                name="typedApp"
+                label={t("guard.typed", { appId })}
+                help={t("guard.typed.help")}
+                error={errorOf(state, "typedApp")}
+                required
+                aria-required="true"
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+              />
+            </div>
+          ) : null}
           <div className="max-w-xl">
             <Input
               id="guard-reason"

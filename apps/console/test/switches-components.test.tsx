@@ -7,10 +7,11 @@ import {
   EXAMPLE_GLOBAL_SAFE_MODE,
   EXAMPLE_OPS_AUDIT_ENTRY,
   EXAMPLE_POLICY,
+  EXAMPLE_STORED_EVENT,
   type PolicyRule,
   type SwitchesResponse,
 } from "@antireverse/protocol";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Slice 18i, step F: the kill switches in the Console — the banner on every page of an App while a switch holds, the
@@ -28,6 +29,7 @@ vi.mock("@/app/actions.ts", () => ({
 vi.mock("@/app/ops/actions.ts", () => ({ opsSwitchAction: vi.fn() }));
 
 import { AppShell } from "@/components/app-shell.tsx";
+import { EventRow } from "@/features/live-feed/event-row.tsx";
 import { GlobalSwitches } from "@/features/ops/global-switches.tsx";
 import { OperatorChain } from "@/features/ops/operator-chain.tsx";
 import { RuleList } from "@/features/policy/rule-list.tsx";
@@ -377,5 +379,43 @@ describe("/ops — global switches and the operator chain", () => {
     );
     expect(screen.getByTestId("ops-chain-verify").textContent).toContain("broken at entry 3");
     expect(screen.getByTestId("ops-chain-empty")).toBeTruthy();
+  });
+});
+
+describe("GuardCard typed confirmation (review L10)", () => {
+  const pick = (level: string) => fireEvent.click(screen.getByDisplayValue(level));
+
+  it("asks for the App id only when the level chosen is off", () => {
+    render(<GuardCard appId={APP} own={null} global={null} />);
+    expect(screen.queryByTestId("guard-typed")).toBeNull();
+    pick("integrity_off");
+    expect(screen.queryByTestId("guard-typed")).toBeNull();
+    pick("off");
+    const typed = screen.getByLabelText(`Type ${APP} to confirm`) as HTMLInputElement;
+    expect(typed.name).toBe("typedApp");
+    expect(typed.required).toBe(true);
+    pick("on");
+    expect(screen.queryByTestId("guard-typed")).toBeNull();
+  });
+});
+
+describe("EventRow safe-mode marker (review L4)", () => {
+  const renderRow = (event: typeof EXAMPLE_STORED_EVENT) =>
+    render(
+      <table>
+        <tbody>
+          <EventRow event={event} />
+        </tbody>
+      </table>,
+    );
+
+  it("marks an Event recorded while its App Environment was in safe mode", () => {
+    renderRow({ ...EXAMPLE_STORED_EVENT, safe_mode: true });
+    expect(screen.getByTestId("event-safe-mode").textContent).toBe("Safe mode");
+  });
+
+  it("shows no mark for an Event recorded outside safe mode", () => {
+    renderRow(EXAMPLE_STORED_EVENT);
+    expect(screen.queryByTestId("event-safe-mode")).toBeNull();
   });
 });

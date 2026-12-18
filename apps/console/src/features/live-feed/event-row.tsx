@@ -140,6 +140,15 @@ export const EventRow = memo(function EventRow({
         <span className="inline-flex items-center gap-2">
           <DecisionChip action={event.decision.action} mode={observed ? "monitor" : "enforce"} />
           {observed ? <ModeTag mode="monitor" /> : null}
+          {/* Recorded while the App Environment was in safe mode (D-207): every Rule only observed. */}
+          {event.safe_mode === true ? (
+            <span
+              data-testid="event-safe-mode"
+              className="inline-flex h-6 items-center rounded-control border border-border-strong border-dashed px-2 caption-1 text-fg-muted"
+            >
+              {t("live.safeMode")}
+            </span>
+          ) : null}
           <PatchMark decision={event.decision} titles={patchTitles} />
         </span>
       </td>
