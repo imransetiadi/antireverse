@@ -8,7 +8,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import rootConfig from "../../../vitest.config.ts";
+// The whole configuration, not the half this run covers (VITEST_HOST, vitest.macos.ts): the files below belong to it.
+import { allProjects } from "../../../vitest.config.ts";
 import { TIMING_FILES, TIMING_SUFFIX, timingFilesOf, timingProjectOf } from "../../../vitest.timing.ts";
 import { MATRICES, PROJECT_DIRS, selectMatrixFiles } from "../src/matrix.ts";
 import { REPO_ROOT } from "../src/paths.ts";
@@ -26,7 +27,7 @@ interface Project {
     sequence?: { groupOrder?: number };
   };
 }
-const projects = (rootConfig as unknown as { test: { projects: Project[] } }).test.projects.map((p) => p.test);
+const projects = (allProjects as unknown as Array<{ test: Project["test"] }>).map((p) => p.test);
 const project = (name: string) => projects.find((p) => p.name === name);
 const timed = [...new Set(TIMING_FILES.map((entry) => entry.project))];
 
