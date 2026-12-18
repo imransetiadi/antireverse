@@ -125,7 +125,9 @@ describe("a real listing", () => {
     const [all, linux, mac] = await Promise.all([listFiles(undefined), listFiles("linux"), listFiles("macos")]);
     const pathOf = (line: string) => line.replace(/^\[[^\]]+\] /, "");
     const projectOf = (line: string) => /^\[([^\]]+)\]/.exec(line)?.[1] ?? "";
-    const [allPaths, linuxPaths, macPaths] = [all, linux, mac].map((half) => half.map(pathOf));
+    const allPaths = all.map(pathOf);
+    const linuxPaths = linux.map(pathOf);
+    const macPaths = mac.map(pathOf);
     // A file is in one project, so once in the full list; each file once in a half, none in both, none lost.
     expect(new Set(allPaths).size).toBe(allPaths.length);
     expect(new Set(linuxPaths).size).toBe(linuxPaths.length);
