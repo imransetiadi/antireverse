@@ -69,5 +69,11 @@ export async function stepUp(page: Page, address: string, next: string): Promise
   await expect.poll(() => codeMailedTo(address), { timeout: MAIL_BUDGET_MS }).not.toBe(earlier);
   await page.getByLabel("Code of six digits").fill(codeMailedTo(address) ?? "");
   await page.getByRole("button", { name: "Confirm" }).click();
-  await expect(page).toHaveURL(new RegExp(`${next.replaceAll("/", "\\/")}$`));
+  await expect(page).toHaveURL(new RegExp(`${next.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}$`));
+}
+
+/** A step-up that comes back to the page the journey is on now (path and query). */
+export async function stepUpHere(page: Page, address: string): Promise<void> {
+  const here = new URL(page.url());
+  await stepUp(page, address, `${here.pathname}${here.search}`);
 }

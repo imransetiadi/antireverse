@@ -3,10 +3,13 @@
 // mode holds: the banner says what is suspended, who threw it and why, the top bar shows the state, and the enforced
 // Rule keeps its stored mode, marked "served as Monitor". Lifted with a reason, everything is back as stored.
 import { expect, type Page, test } from "@playwright/test";
-import { signIn } from "./support/sign-in.ts";
+import { signIn, stepUpHere } from "./support/sign-in.ts";
+
+/** The signed-in address: sensitive acts ask for a step-up by a code mailed to it (slice 24b2). */
+let address = "";
 
 async function createOrganizationAndApp(page: Page): Promise<void> {
-  await signIn(page);
+  address = await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();
@@ -19,6 +22,8 @@ async function createOrganizationAndApp(page: Page): Promise<void> {
 
 async function enforceAdminRule(page: Page): Promise<void> {
   await page.getByTestId("policy-link").click();
+  await expect(page).toHaveURL(/\/policy/);
+  await stepUpHere(page, address);
   await expect(page).toHaveURL(/\/policy\?environment=development$/);
   await page.getByLabel("Rule name").fill("Admin area");
   await page.getByLabel("Path pattern").fill("/api/admin/**");

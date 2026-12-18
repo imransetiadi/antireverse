@@ -6,10 +6,13 @@ import { createShield, type Shield } from "@antireverse/shield-node";
 import { expect, type Page, test } from "@playwright/test";
 import express from "express";
 import { API_URL } from "./playwright.config.ts";
-import { signIn } from "./support/sign-in.ts";
+import { signIn, stepUpHere } from "./support/sign-in.ts";
+
+/** The signed-in address: sensitive acts ask for a step-up by a code mailed to it (slice 24b2). */
+let address = "";
 
 async function createOrganizationAndApp(page: Page): Promise<{ shieldKey: string; publicKey: string }> {
-  await signIn(page);
+  address = await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();
@@ -43,6 +46,8 @@ test("a Rule promoted in the Console blocks a request, and a rollback lifts the 
 
   // 1. Add a Rule: it starts in Monitor mode (version 1).
   await page.getByTestId("policy-link").click();
+  await expect(page).toHaveURL(/\/policy/);
+  await stepUpHere(page, address);
   await expect(page).toHaveURL(/\/policy\?environment=development$/);
   await expect(page.getByTestId("policy-empty")).toBeVisible();
   await page.getByLabel("Rule name").fill("Admin area");
@@ -130,6 +135,8 @@ test("a Rule promoted in the Console blocks a request, and a rollback lifts the 
 test("enforcing a broad Rule needs the stronger confirmation with the Environment typed", async ({ page }) => {
   await createOrganizationAndApp(page);
   await page.getByTestId("policy-link").click();
+  await expect(page).toHaveURL(/\/policy/);
+  await stepUpHere(page, address);
   await page.getByLabel("Rule name").fill("Everything below the root");
   await page.getByLabel("Path pattern").fill("/*/**");
   await page.getByRole("button", { name: "Add Rule" }).click();

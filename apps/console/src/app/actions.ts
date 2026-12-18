@@ -665,6 +665,7 @@ async function changePolicy(
     return null;
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.policy(target.appId, target.environment));
     return reasonRefusal(error) ?? policyErrors(error, index === undefined ? undefined : { index, fields }, sent);
   }
 }
@@ -981,6 +982,7 @@ async function rollbackPolicyChange(_previous: PolicyChangeState, formData: Form
     } else await rollbackPolicy(key, target.appId, target.environment, Number(version), shown);
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.policy(target.appId, target.environment));
     return { ok: false, errors: reasonRefusal(error) ?? policyErrors(error, undefined, sent) };
   }
   published(target);
@@ -1548,6 +1550,7 @@ async function setPatchModeChange(_previous: PatchModeState, formData: FormData)
     else await setPatchMode(key, appId, patchId, request, { reason: read.reason });
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.finding(findingId));
     const refusal = reasonRefusal(error);
     if (refusal) return { ok: false, errors: refusal };
     if (error instanceof ConflictError || error instanceof NotFoundError) return patchStale();
@@ -2109,6 +2112,7 @@ async function createCampaignChange(_previous: CreateCampaignState, formData: Fo
     ));
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.newCampaign);
     const refusal = reasonRefusal(error);
     if (refusal) return refused(refusal);
     if (error instanceof CampaignsUnavailableError) {
@@ -2605,6 +2609,7 @@ async function setSafeModeChange(_previous: SwitchChangeState, formData: FormDat
     await setAppSafeMode(key, appId, environment, on === "true", reason);
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.policy(appId, environment));
     const refusal = reasonRefusal(error);
     if (refusal) return { ok: false, errors: refusal };
     if (error instanceof ConflictError && error.reason === "safe-mode-held-by-operator") {
@@ -2644,6 +2649,7 @@ async function setGuardSwitchChange(_previous: SwitchChangeState, formData: Form
     await setGuardSwitch(key, appId, level, reason);
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.setup(appId));
     const refusal = reasonRefusal(error);
     if (refusal) return { ok: false, errors: refusal };
     if (error instanceof ConflictError && error.reason === "guard-switch-held-by-operator") {

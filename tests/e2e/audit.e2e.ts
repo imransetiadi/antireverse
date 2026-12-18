@@ -10,14 +10,14 @@ import {
 } from "@antireverse/protocol";
 import { expect, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
-import { signIn } from "./support/sign-in.ts";
+import { signIn, stepUpHere } from "./support/sign-in.ts";
 
 const REASON = "Credential stuffing on /login since 08:40 — 100 % of it from one network";
 
 test("a Rule promoted with a reason appears in the audit log with its actor, its reason and a verified chain", async ({
   page,
 }) => {
-  await signIn(page);
+  const address = await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();
@@ -30,6 +30,8 @@ test("a Rule promoted with a reason appears in the audit log with its actor, its
 
   // 1. A Rule in Monitor mode, then the promotion: the step asks for a reason and refuses to send without one.
   await page.getByTestId("policy-link").click();
+  await expect(page).toHaveURL(/\/policy/);
+  await stepUpHere(page, address);
   await page.getByLabel("Rule name").fill("Login");
   await page.getByLabel("Path pattern").fill("/login");
   await page.getByRole("button", { name: "Add Rule" }).click();

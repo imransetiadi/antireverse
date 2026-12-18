@@ -28,7 +28,7 @@ import {
 import { newId } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import { audit, auditActor, reasonMissing, systemActor } from "../audit.ts";
-import { type AppEnv, requireKey } from "../auth/authenticate.ts";
+import { type AppEnv, requireKey, requireStepUp } from "../auth/authenticate.ts";
 import { NO_MODEL_ENGINE } from "../campaign/model-engine.ts";
 import type { CampaignService } from "../campaign/runner.ts";
 import type { Db } from "../db/db.ts";
@@ -71,8 +71,9 @@ export function campaignRoutes(deps: {
   const now = deps.now ?? (() => new Date());
   const routes = new Hono<AppEnv>();
   const admin = requireKey(db, "admin");
+  const stepUp = requireStepUp(db);
 
-  routes.post("/v1/campaigns", admin, validateJson(CreateCampaignRequestSchema), async (c) => {
+  routes.post("/v1/campaigns", admin, stepUp, validateJson(CreateCampaignRequestSchema), async (c) => {
     const missing = reasonMissing(c);
     if (missing !== null) return missing;
     const { organizationId } = c.var.principal;

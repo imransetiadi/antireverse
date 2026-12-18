@@ -394,6 +394,16 @@ describe("user accounts (slice 24a)", () => {
       otherOrgId = await createMine(stranger.token, "Stranger Co");
     });
 
+    /** Slice 24b2: the sensitive acts ask for a fresh email code first. */
+    const stepUp = async (): Promise<void> => {
+      await api.app.request("/v1/me/step-up/code/start", json({}, bearer(owner.token)));
+      const done = await api.app.request(
+        "/v1/me/step-up/code",
+        json({ code: sink.codeFor("member@example.com") }, bearer(owner.token)),
+      );
+      expect(done.status).toBe(204);
+    };
+
     it("acts where an admin key of the Organization would", async () => {
       const res = await api.app.request("/v1/organization", { headers: member(owner.token, orgId) });
       expect(res.status).toBe(200);
@@ -424,6 +434,7 @@ describe("user accounts (slice 24a)", () => {
     it("throws and lifts safe mode as a user", async () => {
       const { app } = await createAppFor(api, await adminKeyOf(orgId), { name: "Safe" });
       const path = `/v1/apps/${app.id}/environments/production/safe-mode`;
+      await stepUp();
       const on = await api.app.request(path, put({ on: true }, withReason(member(owner.token, orgId))));
       expect(on.status).toBe(200);
       const off = await api.app.request(path, put({ on: false }, withReason(member(owner.token, orgId))));
@@ -432,6 +443,7 @@ describe("user accounts (slice 24a)", () => {
 
     it("sets the Guard switch as a user", async () => {
       const { app } = await createAppFor(api, await adminKeyOf(orgId), { name: "Guarded" });
+      await stepUp();
       const res = await api.app.request(
         `/v1/apps/${app.id}/guard-switch`,
         put({ level: "off" }, withReason(member(owner.token, orgId))),

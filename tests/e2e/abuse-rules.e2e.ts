@@ -9,13 +9,16 @@ import { createShield, type Shield } from "@antireverse/shield-node";
 import { expect, type Page, test } from "@playwright/test";
 import express from "express";
 import { API_URL } from "./playwright.config.ts";
-import { signIn } from "./support/sign-in.ts";
+import { signIn, stepUpHere } from "./support/sign-in.ts";
 
 /** What the preset fills in. */
 const FAILURES = 10;
 
+/** The signed-in address: sensitive acts ask for a step-up by a code mailed to it (slice 24b2). */
+let address = "";
+
 async function createOrganizationAndApp(page: Page): Promise<{ shieldKey: string; publicKey: string }> {
-  await signIn(page);
+  address = await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();
@@ -39,6 +42,8 @@ test("a Login protection Rule added and promoted in the Console throttles failed
 
   // 1. The Rule form: name and path are the admin's, the preset fills the rest and sends nothing.
   await page.getByTestId("policy-link").click();
+  await expect(page).toHaveURL(/\/policy/);
+  await stepUpHere(page, address);
   await expect(page).toHaveURL(/\/policy\?environment=development$/);
   await expect(page.getByTestId("policy-empty")).toBeVisible();
   await expect(page.getByTestId("rule-limit-fields")).toHaveCount(0);
