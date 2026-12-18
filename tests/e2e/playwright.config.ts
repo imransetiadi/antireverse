@@ -74,6 +74,10 @@ export default defineConfig({
         // each from this machine's network. The daily cap of one client network is lifted so that a full run, and
         // runs one after another, are never refused by it.
         AR_AUTH_CODES_PER_CLIENT_PER_DAY: "100000",
+        // Slice 24b: passkeys. A browser accepts a relying-party id that is a domain, not an IP address, so the passkey
+        // journey opens the Console as `localhost` (the same server) and the API trusts that origin.
+        AR_WEBAUTHN_RP_ID: "localhost",
+        AR_WEBAUTHN_ORIGIN: `http://localhost:${CONSOLE_PORT}`,
       },
       url: `${API_URL}/healthz`,
       reuseExistingServer: false,

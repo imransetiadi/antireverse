@@ -45,6 +45,15 @@ const SESSION_ROUTES = new Set([
   "POST /v1/me/organizations/claim",
   "POST /v1/me/invitations/:id/accept",
   "POST /v1/me/invitations/:id/decline",
+  // Slice 24b: passkeys and step-up are a member's own.
+  "GET /v1/me/passkeys",
+  "POST /v1/me/passkeys/options",
+  "POST /v1/me/passkeys",
+  "DELETE /v1/me/passkeys/:id",
+  "POST /v1/me/step-up/options",
+  "POST /v1/me/step-up",
+  "POST /v1/me/step-up/code/start",
+  "POST /v1/me/step-up/code",
 ]);
 
 describe("organization deletion", () => {

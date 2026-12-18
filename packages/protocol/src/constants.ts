@@ -69,6 +69,8 @@ export const ID_PATTERNS = {
   ses: /^ses_[0-9a-f]{24}$/,
   /** An invitation to an Organization (slice 24c1). */
   inv: /^inv_[0-9a-f]{24}$/,
+  /** A passkey of a user (slice 24b). */
+  pk: /^pk_[0-9a-f]{24}$/,
 } as const;
 export type IdPrefix = keyof typeof ID_PATTERNS;
 

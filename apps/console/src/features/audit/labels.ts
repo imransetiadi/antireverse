@@ -58,6 +58,9 @@ export const ACTION_LABEL: Readonly<Record<AuditAction, MessageKey>> = {
   "member.remove": "audit.action.member.remove",
   "key.create": "audit.action.key.create",
   "key.revoke": "audit.action.key.revoke",
+  "passkey.add": "audit.action.passkey.add",
+  "passkey.remove": "audit.action.passkey.remove",
+  "session.step_up": "audit.action.session.step_up",
 };
 
 /** What an entry's target is, in readable words. */
@@ -66,6 +69,8 @@ export const TARGET_LABEL: Readonly<Record<AuditTargetKind, MessageKey>> = {
   member: "audit.target.member",
   invitation: "audit.target.invitation",
   api_key: "audit.target.api_key",
+  passkey: "audit.target.passkey",
+  session: "audit.target.session",
   app: "audit.target.app",
   build: "audit.target.build",
   assessment: "audit.target.assessment",

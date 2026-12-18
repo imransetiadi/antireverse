@@ -48,6 +48,7 @@ import { keyRoutes } from "./routes/keys.ts";
 import { memberRoutes } from "./routes/members.ts";
 import { opsRoutes } from "./routes/ops.ts";
 import { organizationRoutes } from "./routes/organizations.ts";
+import { passkeyRoutes, type WebAuthnConfig } from "./routes/passkeys.ts";
 import { patchRoutes } from "./routes/patches.ts";
 import { policyRoutes } from "./routes/policies.ts";
 import { proveRoutes } from "./routes/prove.ts";
@@ -200,6 +201,11 @@ export interface AppDeps {
    * `startApi` reads `AR_PUBLIC_ORGANIZATIONS=1`.
    */
   publicOrganizations?: boolean | undefined;
+  /**
+   * Slice 24b: the relying party for passkeys (`AR_WEBAUTHN_RP_ID`, `AR_WEBAUTHN_ORIGIN`). Absent: the passkey routes
+   * answer 503 `passkeys-unavailable` and a step-up is by email code only.
+   */
+  webauthn?: WebAuthnConfig | undefined;
 }
 
 /** The socket's peer address; undefined outside a Node server (e.g. `app.request` in tests). */
@@ -311,6 +317,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", accountRoutes({ ...deps, clientAddress }));
   app.route("/", memberRoutes(deps));
   app.route("/", keyRoutes(deps));
+  app.route("/", passkeyRoutes({ ...deps, clientAddress }));
   app.route("/", appRoutes(deps));
   app.route(
     "/",

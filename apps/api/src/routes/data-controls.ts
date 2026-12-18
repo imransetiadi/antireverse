@@ -19,7 +19,7 @@ import { auditSubjectRef, newId } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import type { WindowLimiter } from "../attestation/limiter.ts";
 import { audit, auditActor, auditActorId, reasonMissing } from "../audit.ts";
-import { type AppEnv, requireKey } from "../auth/authenticate.ts";
+import { type AppEnv, requireKey, requireStepUp } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { CampaignService } from "../campaign/runner.ts";
 import { EXPORT_TABLES, type ExportSource, exportStream } from "../data/export.ts";
@@ -127,6 +127,7 @@ export function dataControlRoutes(deps: {
   routes.post(
     "/v1/organization/deletion",
     admin,
+    requireStepUp(db),
     limitBody(),
     validateJson(RequestDeletionRequestSchema),
     async (c) => {

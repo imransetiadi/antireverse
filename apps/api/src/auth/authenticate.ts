@@ -1,4 +1,5 @@
 import {
+  AUTH_LIMITS,
   type Environment,
   ID_PATTERNS,
   type MemberRole,
@@ -12,7 +13,7 @@ import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
 import { pendingDeletion } from "../stores/deletions.ts";
 import { findActiveKey } from "../stores/keys.ts";
-import { findSession, memberRole, type SessionUser } from "./sessions.ts";
+import { findSession, memberRole, type SessionUser, sessionSteppedUp } from "./sessions.ts";
 
 /**
  * Who acts on a tenant's administrative routes: one of its admin keys, or (slice 24a) a signed-in member of it. The
@@ -31,6 +32,8 @@ export type Principal =
       actorId: string;
       /** Slice 24c1: a member's role in the Organization, read at this request; absent for an admin key. */
       role?: MemberRole;
+      /** Slice 24b: the session of a member, for the step-up gate; absent for an admin key. */
+      sessionId?: string;
     }
   | { kind: "shield"; keyId: string; organizationId: string; appId: string; environment: Environment };
 
@@ -184,6 +187,7 @@ export async function authorizeMember(
     actor: { kind: "user", userId: session.userId },
     actorId: session.userId,
     role: standing.role,
+    sessionId: session.sessionId,
   };
 }
 
@@ -195,6 +199,23 @@ export const requireOwner = createMiddleware<{ Variables: { principal: Principal
   if (c.var.principal.role !== "owner") return problem(c, "forbidden");
   return next();
 });
+
+/**
+ * Slice 24b: behind `requireKey(db, "admin")`, requires a member's session to have stepped up (a passkey assertion or a
+ * fresh email code) in the last ten minutes, by the request's clock: 403 `step-up-required` otherwise. An admin key is a
+ * machine credential and passes: the gate asks a person to prove they are present.
+ */
+export const requireStepUp = (db: Db) =>
+  createMiddleware<{ Variables: { principal: PrincipalOf<"admin"> } }>(async (c, next) => {
+    const { actor, sessionId } = c.var.principal;
+    if (actor.kind === "user") {
+      if (sessionId === undefined) return problem(c, "step-up-required");
+      if (!(await sessionSteppedUp(db, sessionId, now(c), AUTH_LIMITS.stepUpSeconds))) {
+        return problem(c, "step-up-required");
+      }
+    }
+    return next();
+  });
 
 /** Whether the user is a member of the Organization, and whether its deletion is pending; null when not a member. */
 async function memberStanding(

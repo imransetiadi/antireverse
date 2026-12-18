@@ -1,0 +1,138 @@
+import { AUTH_LIMITS } from "@antireverse/protocol";
+import { newId } from "@antireverse/protocol/server";
+import type { Db } from "../db/db.ts";
+
+// Slice 24b: the passkey, challenge and step-up questions of migration 0054, each through its definer function and
+// bound to the user it is asked for. A passkey is its credential id and its public key; nothing secret exists here.
+
+export interface PasskeyRow {
+  id: string;
+  name: string;
+  credentialId: string;
+  createdAt: Date;
+  lastUsedAt: Date | null;
+}
+
+export type ChallengePurpose = "register" | "step-up";
+
+export async function addPasskey(
+  db: Db,
+  input: { userId: string; credentialId: string; publicKey: string; signCount: number; name: string; at: Date },
+): Promise<{ outcome: "added"; id: string } | { outcome: "duplicate" | "limit" }> {
+  const id = newId("pk");
+  const outcome = await db.tx("none", async (q) => {
+    const { rows } = await q.query<{ outcome: "added" | "duplicate" | "limit" }>(
+      "SELECT auth_passkey_add($1, $2, $3, $4, $5, $6, $7, $8) AS outcome",
+      [
+        id,
+        input.userId,
+        input.credentialId,
+        input.publicKey,
+        input.signCount,
+        input.name,
+        input.at,
+        AUTH_LIMITS.passkeysPerUser,
+      ],
+    );
+    return rows[0]?.outcome ?? "limit";
+  });
+  return outcome === "added" ? { outcome, id } : { outcome };
+}
+
+export async function listPasskeys(db: Db, userId: string): Promise<PasskeyRow[]> {
+  return db.tx("none", async (q) => {
+    const { rows } = await q.query<{
+      id: string;
+      name: string;
+      credential_id: string;
+      created_at: Date;
+      last_used_at: Date | null;
+    }>("SELECT * FROM auth_passkey_list($1)", [userId]);
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      credentialId: row.credential_id,
+      createdAt: row.created_at,
+      lastUsedAt: row.last_used_at,
+    }));
+  });
+}
+
+export async function removePasskey(db: Db, userId: string, id: string): Promise<boolean> {
+  return db.tx("none", async (q) => {
+    const { rows } = await q.query<{ r: boolean }>("SELECT auth_passkey_remove($1, $2) AS r", [userId, id]);
+    return rows[0]?.r === true;
+  });
+}
+
+export interface StoredCredential {
+  id: string;
+  publicKey: string;
+  signCount: number;
+}
+
+/** The user's own credential with this id, or null. */
+export async function findCredential(db: Db, userId: string, credentialId: string): Promise<StoredCredential | null> {
+  return db.tx("none", async (q) => {
+    const { rows } = await q.query<{ id: string; public_key: string; sign_count: string }>(
+      "SELECT * FROM auth_passkey_find($1, $2)",
+      [userId, credentialId],
+    );
+    const row = rows[0];
+    return row === undefined ? null : { id: row.id, publicKey: row.public_key, signCount: Number(row.sign_count) };
+  });
+}
+
+/** Records a use if the stored counter is still `oldCount`; false when another use got there first. */
+export async function useCredential(
+  db: Db,
+  input: { userId: string; id: string; oldCount: number; newCount: number; at: Date },
+): Promise<boolean> {
+  return db.tx("none", async (q) => {
+    const { rows } = await q.query<{ r: boolean }>("SELECT auth_passkey_use($1, $2, $3, $4, $5) AS r", [
+      input.userId,
+      input.id,
+      input.oldCount,
+      input.newCount,
+      input.at,
+    ]);
+    return rows[0]?.r === true;
+  });
+}
+
+export async function issueChallenge(
+  db: Db,
+  userId: string,
+  purpose: ChallengePurpose,
+  challenge: string,
+  at: Date,
+): Promise<void> {
+  await db.tx("none", (q) =>
+    q.query("SELECT auth_challenge_issue($1, $2, $3, $4, $5)", [
+      userId,
+      purpose,
+      challenge,
+      at,
+      AUTH_LIMITS.challengeTtlSeconds,
+    ]),
+  );
+}
+
+/** Spends the challenge if it is the user's open one for the purpose and still good. */
+export async function consumeChallenge(
+  db: Db,
+  userId: string,
+  purpose: ChallengePurpose,
+  challenge: string,
+  at: Date,
+): Promise<boolean> {
+  return db.tx("none", async (q) => {
+    const { rows } = await q.query<{ r: boolean }>("SELECT auth_challenge_consume($1, $2, $3, $4) AS r", [
+      userId,
+      purpose,
+      challenge,
+      at,
+    ]);
+    return rows[0]?.r === true;
+  });
+}

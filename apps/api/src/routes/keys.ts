@@ -8,7 +8,7 @@ import {
 import { generateKey, newId } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import { audit, requestIdOf } from "../audit.ts";
-import { type AppEnv, requireKey, requireOwner } from "../auth/authenticate.ts";
+import { type AppEnv, requireKey, requireOwner, requireStepUp } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
@@ -38,50 +38,59 @@ export function keyRoutes(deps: { db: Db; now?: (() => Date) | undefined }): Hon
   const now = deps.now ?? (() => new Date());
   const routes = new Hono<AppEnv>();
   const admin = requireKey(db, "admin");
+  const stepUp = requireStepUp(db);
 
   routes.get("/v1/keys", admin, async (c) => {
     const rows = await db.tx({ organizationId: c.var.principal.organizationId }, (q) => listKeys(q));
     return c.json({ keys: rows.map(wire) } satisfies ApiKeysResponse);
   });
 
-  routes.post("/v1/keys", admin, requireOwner, limitBody(), validateJson(CreateApiKeyRequestSchema), async (c) => {
-    const { organizationId, actorId } = c.var.principal;
-    const { name, expires_in_days: days } = c.req.valid("json");
-    const at = now();
-    const expiresAt = days === undefined ? null : new Date(at.getTime() + days * 86_400_000);
-    const generated = generateKey("admin");
-    const id = newId("key");
-    const made = await db.tx({ organizationId }, async (q) => {
-      const row = await createNamedAdminKey(q, {
-        id,
-        organizationId,
-        generated,
-        name,
-        createdBy: actorId,
-        at,
-        expiresAt,
-        limit: AUTH_LIMITS.adminKeysPerOrganization,
-      });
-      if (row === "limit") return row;
-      await audit(
-        q,
-        { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
-        {
-          action: "key.create",
-          target: { kind: "api_key", id },
-          summary: `The user ${actorId} made the admin key ${id} named "${name}", ${
-            expiresAt === null ? "with no expiry" : `expiring ${expiresAt.toISOString()}`
-          }.`,
+  routes.post(
+    "/v1/keys",
+    admin,
+    requireOwner,
+    stepUp,
+    limitBody(),
+    validateJson(CreateApiKeyRequestSchema),
+    async (c) => {
+      const { organizationId, actorId } = c.var.principal;
+      const { name, expires_in_days: days } = c.req.valid("json");
+      const at = now();
+      const expiresAt = days === undefined ? null : new Date(at.getTime() + days * 86_400_000);
+      const generated = generateKey("admin");
+      const id = newId("key");
+      const made = await db.tx({ organizationId }, async (q) => {
+        const row = await createNamedAdminKey(q, {
+          id,
+          organizationId,
+          generated,
+          name,
+          createdBy: actorId,
           at,
-        },
-      );
-      return row;
-    });
-    if (made === "limit") return problem(c, "conflict", undefined, "key-limit");
-    return c.json({ admin_key: { ...wire(made), key: generated.key } } satisfies CreateApiKeyResponse, 201);
-  });
+          expiresAt,
+          limit: AUTH_LIMITS.adminKeysPerOrganization,
+        });
+        if (row === "limit") return row;
+        await audit(
+          q,
+          { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
+          {
+            action: "key.create",
+            target: { kind: "api_key", id },
+            summary: `The user ${actorId} made the admin key ${id} named "${name}", ${
+              expiresAt === null ? "with no expiry" : `expiring ${expiresAt.toISOString()}`
+            }.`,
+            at,
+          },
+        );
+        return row;
+      });
+      if (made === "limit") return problem(c, "conflict", undefined, "key-limit");
+      return c.json({ admin_key: { ...wire(made), key: generated.key } } satisfies CreateApiKeyResponse, 201);
+    },
+  );
 
-  routes.delete("/v1/keys/:id", admin, requireOwner, async (c) => {
+  routes.delete("/v1/keys/:id", admin, requireOwner, stepUp, async (c) => {
     const { organizationId, actorId } = c.var.principal;
     const id = c.req.param("id");
     if (!ID_PATTERNS.key.test(id)) return problem(c, "not-found");

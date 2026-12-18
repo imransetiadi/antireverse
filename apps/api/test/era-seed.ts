@@ -938,6 +938,24 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
       );
     }
   },
+  // Passkeys and step-up (slice 24b): a passkey and an open challenge for the first user, and a step-up on a session.
+  "0054_passkeys_and_step_up.sql": async (db, ctx) => {
+    const { rows } = await db.query<{ id: string }>("SELECT id FROM users ORDER BY created_at, id LIMIT 1");
+    const userId = rows[0]?.id as string;
+    await db.query(
+      `INSERT INTO passkeys (id, user_id, credential_id, public_key, sign_count, name, created_at)
+       VALUES ($1, $2, 'seeded-credential', 'seeded-public-key', 3, 'Seeded passkey', $3)`,
+      [newId("pk"), userId, new Date(ctx.at.getTime() + 600_000)],
+    );
+    await db.query(
+      `INSERT INTO webauthn_challenges (user_id, purpose, challenge, expires_at) VALUES ($1, 'step-up', 'seeded', $2)`,
+      [userId, new Date(ctx.at.getTime() + 900_000)],
+    );
+    await db.query("UPDATE sessions SET stepped_up_at = $1 WHERE user_id = $2", [
+      new Date(ctx.at.getTime() + 610_000),
+      userId,
+    ]);
+  },
 };
 
 /**

@@ -320,3 +320,22 @@ export async function respondToInvitation(
   );
   return rows[0]?.role ?? null;
 }
+
+// --- Slice 24b: step-up --------------------------------------------------------------------------------------------
+
+/** Marks the session as stepped up at `at`. */
+export async function markSteppedUp(db: Db, sessionId: string, at: Date): Promise<void> {
+  await db.tx("none", (q) => q.query("SELECT auth_session_step_up($1, $2)", [sessionId, at]));
+}
+
+/** True while the live session stepped up within the last `windowSeconds`. */
+export async function sessionSteppedUp(db: Db, sessionId: string, at: Date, windowSeconds: number): Promise<boolean> {
+  return db.tx("none", async (q) => {
+    const { rows } = await q.query<{ ok: boolean }>("SELECT auth_session_stepped_up($1, $2, $3) AS ok", [
+      sessionId,
+      at,
+      windowSeconds,
+    ]);
+    return rows[0]?.ok === true;
+  });
+}

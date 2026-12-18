@@ -54,6 +54,7 @@ import { type Authorize, createAuthorize } from "./prove/authorize.ts";
 import { type ProveDeps, proveNetwork } from "./prove/deps.ts";
 import { createRecheckJob, type RecheckOptions } from "./prove/recheck.ts";
 import { readPublicSignupSetting } from "./routes/organizations.ts";
+import { readWebAuthnConfig, type WebAuthnConfig } from "./routes/passkeys.ts";
 import { createSigner, type Signer } from "./signer.ts";
 import { createSloService, type SloService } from "./slo/service.ts";
 import { type OpsSettings, readOpsSettings } from "./slo/settings.ts";
@@ -151,6 +152,8 @@ export interface StartApiOptions {
    * opens it; otherwise it is closed. The release gate's tools open it for the Organization they make.
    */
   publicOrganizations?: boolean;
+  /** Slice 24b: the relying party for passkeys. Default: `AR_WEBAUTHN_RP_ID` and `AR_WEBAUTHN_ORIGIN`. */
+  webauthn?: WebAuthnConfig | undefined;
   /** The Virtual patch catalog (slice 20). Default: `PATCH_CATALOG`; tests pass a fixture catalog. */
   patches?: PatchCatalog;
   /**
@@ -382,6 +385,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     opsFanout,
   };
   deps.publicOrganizations = publicOrganizations;
+  deps.webauthn = options.webauthn ?? readWebAuthnConfig(process.env);
   if (publicOrganizations) {
     logger.warn(
       "public sign-up is open (AR_PUBLIC_ORGANIZATIONS=1): anyone who can reach the API can make an Organization",
