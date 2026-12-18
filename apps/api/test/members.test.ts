@@ -217,6 +217,8 @@ describe("roles and invitations (slice 24c1)", () => {
         json({}, bearer(other.token)),
       );
       await expectProblem(stolen, 404);
+      // Later than the Owner's own membership, so that the order of the list is not a tie.
+      clock += 1_000;
       const accepted = await api.app.request(
         `/v1/me/invitations/${invitation?.id}/accept`,
         json({}, bearer(guest.token)),
