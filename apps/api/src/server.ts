@@ -53,6 +53,7 @@ import { createHttpProbeTransport, type HttpProbeOptions } from "./probe/transpo
 import { type Authorize, createAuthorize } from "./prove/authorize.ts";
 import { type ProveDeps, proveNetwork } from "./prove/deps.ts";
 import { createRecheckJob, type RecheckOptions } from "./prove/recheck.ts";
+import { readPublicSignupSetting } from "./routes/organizations.ts";
 import { createSigner, type Signer } from "./signer.ts";
 import { createSloService, type SloService } from "./slo/service.ts";
 import { type OpsSettings, readOpsSettings } from "./slo/settings.ts";
@@ -145,6 +146,11 @@ export interface StartApiOptions {
    * cap of `AR_AUTH_CODES_PER_DAY`.
    */
   signIn?: SignInDeps;
+  /**
+   * Slice 24c3: whether the unauthenticated `POST /v1/organizations` answers. Default: `AR_PUBLIC_ORGANIZATIONS=1`
+   * opens it; otherwise it is closed. The release gate's tools open it for the Organization they make.
+   */
+  publicOrganizations?: boolean;
   /** The Virtual patch catalog (slice 20). Default: `PATCH_CATALOG`; tests pass a fixture catalog. */
   patches?: PatchCatalog;
   /**
@@ -280,6 +286,8 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
   const ops = options.ops ?? readOpsSettings(process.env);
   // Slice 24a: the sign-in settings (development codes refused in production).
   const signInSettings = readSignInSettings(process.env);
+  // Slice 24c3: the public signup route, closed unless opened (a bad value fails the start).
+  const publicOrganizations = options.publicOrganizations ?? readPublicSignupSetting(process.env);
   // And the probes' switch (slice 18g): a value that is neither on nor off fails the start.
   const probesEnabled = options.probes?.enabled ?? readProbeSettings(process.env).enabled;
   const email: EmailDeps | undefined =
@@ -373,6 +381,12 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     systemOrganizations,
     opsFanout,
   };
+  deps.publicOrganizations = publicOrganizations;
+  if (publicOrganizations) {
+    logger.warn(
+      "public sign-up is open (AR_PUBLIC_ORGANIZATIONS=1): anyone who can reach the API can make an Organization",
+    );
+  }
   if (ops.token !== null) deps.opsToken = ops.token;
   if (email !== undefined) deps.email = email;
   deps.signIn = options.signIn ?? {

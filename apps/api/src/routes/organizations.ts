@@ -78,23 +78,47 @@ export async function createNewOrganization(
   return { organization, admin_key: { key, prefix, last4 } };
 }
 
-export function organizationRoutes(deps: { db: Db; now?: (() => Date) | undefined }): Hono<AppEnv> {
+/** The variable that opens the public signup route. */
+export const PUBLIC_SIGNUP_VARIABLE = "AR_PUBLIC_ORGANIZATIONS";
+
+/** `AR_PUBLIC_ORGANIZATIONS`: `1` opens `POST /v1/organizations`; unset, empty or `0` leaves it closed; else the start stops. */
+export function readPublicSignupSetting(env: Record<string, string | undefined>): boolean {
+  const value = env[PUBLIC_SIGNUP_VARIABLE];
+  if (value === undefined || value === "" || value === "0") return false;
+  if (value === "1") return true;
+  throw new Error(`${PUBLIC_SIGNUP_VARIABLE} must be 1 (open) or 0 (closed).`);
+}
+
+export function organizationRoutes(deps: {
+  db: Db;
+  now?: (() => Date) | undefined;
+  /** Slice 24c3: whether `POST /v1/organizations` answers. Default: closed. */
+  publicOrganizations?: boolean | undefined;
+}): Hono<AppEnv> {
   const { db } = deps;
+  const publicSignup = deps.publicOrganizations === true;
   const now = deps.now ?? (() => new Date());
   const routes = new Hono<AppEnv>();
 
   // Creates the Organization and its first admin key. The key leaves the API in this response only. Public (no key
-  // exists yet); its audit entry is the Organization's first, by the key it creates (slice 18a).
-  routes.post("/v1/organizations", limitBody(), validateJson(CreateOrganizationRequestSchema), async (c) => {
-    const { name } = c.req.valid("json");
-    const created = await createNewOrganization(db, {
-      name,
-      requestId: requestIdOf(c),
-      reason: c.get("reason"),
-      at: now,
-    });
-    return c.json(created satisfies CreateOrganizationResponse, 201);
-  });
+  // exists yet); its audit entry is the Organization's first, by the key it creates (slice 18a). Slice 24c3: closed
+  // unless the operator opens it; the answer does not depend on the body.
+  routes.post(
+    "/v1/organizations",
+    (c, next) => (publicSignup ? next() : problem(c, "signup-closed")),
+    limitBody(),
+    validateJson(CreateOrganizationRequestSchema),
+    async (c) => {
+      const { name } = c.req.valid("json");
+      const created = await createNewOrganization(db, {
+        name,
+        requestId: requestIdOf(c),
+        reason: c.get("reason"),
+        at: now,
+      });
+      return c.json(created satisfies CreateOrganizationResponse, 201);
+    },
+  );
 
   routes.get("/v1/organization", requireKey(db, "admin"), async (c) => {
     const { organizationId } = c.var.principal;

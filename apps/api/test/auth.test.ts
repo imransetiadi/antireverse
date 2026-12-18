@@ -109,7 +109,13 @@ describe("authentication", () => {
       tx: () => Promise.reject(new Error(`relation "secret_table" exploded for ${adminKey}`)),
       close: () => Promise.resolve(),
     };
-    const app = createApp({ db: failing, bus: createEventBus(), signer: api.signer, logger });
+    const app = createApp({
+      db: failing,
+      bus: createEventBus(),
+      signer: api.signer,
+      logger,
+      publicOrganizations: true,
+    });
 
     const res = await app.request("/v1/organizations", json({ name: "Acme" }));
     const problem = await expectProblem(res, 500);

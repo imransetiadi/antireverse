@@ -194,6 +194,11 @@ export interface AppDeps {
    * (`startApi` passes the SMTP account's, or the development sink behind `AR_AUTH_DEV_CODES=1`).
    */
   signIn?: SignInDeps;
+  /**
+   * Slice 24c3: whether the unauthenticated `POST /v1/organizations` answers. Default: closed (403 `signup-closed`);
+   * `startApi` reads `AR_PUBLIC_ORGANIZATIONS=1`.
+   */
+  publicOrganizations?: boolean | undefined;
 }
 
 /** The socket's peer address; undefined outside a Node server (e.g. `app.request` in tests). */

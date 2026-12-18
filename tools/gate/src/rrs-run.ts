@@ -52,6 +52,7 @@ async function main(): Promise<void> {
     dataDir: join(temp, "data", "pg"),
     logger: { info() {}, warn() {} },
     smtp: null,
+    publicOrganizations: true,
   });
   try {
     if (/:(8787|3000)$/.test(api.url)) throw new Error(`refusing a reserved port: ${api.url}`);
