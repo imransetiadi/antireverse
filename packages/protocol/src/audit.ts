@@ -79,6 +79,9 @@ export const AUDIT_ACTIONS = deepFreeze([
   "member.decline",
   "member.role_change",
   "member.remove",
+  // Slice 24c2: an admin key made or revoked by an Owner; summaries name the key's id, name and expiry, never the key.
+  "key.create",
+  "key.revoke",
 ] as const);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -106,6 +109,8 @@ export const AUDIT_TARGET_KINDS = deepFreeze([
   // Slice 24c1: a member (its `usr_` id) and an invitation (its `inv_` id).
   "member",
   "invitation",
+  // Slice 24c2: an admin key (its `key_` id).
+  "api_key",
 ] as const);
 export type AuditTargetKind = (typeof AUDIT_TARGET_KINDS)[number];
 

@@ -79,9 +79,13 @@ export function presentedKey(c: Context): string | undefined {
  * The active key with this hash and whether its Organization's deletion is pending, in one transaction; null when
  * there is no such key (unknown, revoked, or purged with its Organization).
  */
-export async function lookUpKey(db: Db, keyHash: string): Promise<{ key: Principal; pending: boolean } | null> {
+export async function lookUpKey(
+  db: Db,
+  keyHash: string,
+  at: Date = new Date(),
+): Promise<{ key: Principal; pending: boolean } | null> {
   return db.tx("none", async (q) => {
-    const key = await findActiveKey(q, keyHash);
+    const key = await findActiveKey(q, keyHash, at);
     if (key === null) return null;
     // Slice 18b: in the same transaction, scoped to the key's own Organization (and to nothing else), whether its
     // deletion is pending.
@@ -94,8 +98,8 @@ export async function lookUpKey(db: Db, keyHash: string): Promise<{ key: Princip
  * True while the key with this hash would still pass `requireKey` on a route closed during a deletion: it exists, is
  * not revoked, and its Organization is not pending deletion. A long-lived response (a live stream) asks it again.
  */
-export async function keyStillValid(db: Db, keyHash: string): Promise<boolean> {
-  const found = await lookUpKey(db, keyHash);
+export async function keyStillValid(db: Db, keyHash: string, at: Date = new Date()): Promise<boolean> {
+  const found = await lookUpKey(db, keyHash, at);
   return found !== null && !found.pending;
 }
 
@@ -133,7 +137,7 @@ export function requireKey<K extends KeyKind>(
     // A key that is not well formed cannot exist: answer without asking the database.
     if (presented === undefined || parseKey(presented) === null) return problem(c, "unauthorized");
 
-    const found = await lookUpKey(db, hashKey(presented));
+    const found = await lookUpKey(db, hashKey(presented), now(c));
     if (found === null) return problem(c, "unauthorized");
     const { key } = found;
     if (found.pending && options.duringDeletion !== true) return problem(c, "organization-deletion-pending");
@@ -221,5 +225,5 @@ export async function stillAuthorized(
     const outcome = await authorizeMember(db, credential, organizationId, {}, at, false);
     return typeof outcome !== "string";
   }
-  return keyStillValid(db, hashKey(credential));
+  return keyStillValid(db, hashKey(credential), at);
 }

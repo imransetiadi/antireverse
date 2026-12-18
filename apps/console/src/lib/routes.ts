@@ -172,6 +172,8 @@ export const ROUTES = {
   signInExpired: "/sign-in?reason=expired",
   /** Settings → Members (slice 24a, SCR-13 in part): who belongs to the Organization. */
   members: "/settings/members",
+  /** Settings → API keys (slice 24c2): the Organization's keys; an Owner makes and revokes admin keys. */
+  keys: "/settings/keys",
   apps: "/apps",
   newApp: "/apps/new",
   live: (appId: string): string => `/apps/${appId}/live`,

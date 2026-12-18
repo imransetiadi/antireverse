@@ -58,6 +58,7 @@ export const CONFLICT_REASONS = deepFreeze([
   "invitation-limit",
   "already-member",
   "last-owner",
+  "key-limit",
 ] as const);
 export type ConflictReason = (typeof CONFLICT_REASONS)[number];
 

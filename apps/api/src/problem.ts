@@ -301,6 +301,7 @@ export const CONFLICT_DETAILS: Readonly<Record<ConflictReason, string>> = {
   "invitation-limit": `This Organization already has ${AUTH_LIMITS.invitationsPerOrganization} pending invitations. Revoke one first.`,
   "already-member": "A person with this address is already a member of this Organization.",
   "last-owner": "An Organization keeps at least one Owner. Make another member an Owner first.",
+  "key-limit": "This Organization already has the most active admin keys it may have. Revoke one first.",
 };
 
 /**
