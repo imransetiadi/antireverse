@@ -1,8 +1,9 @@
-import type { Organization, OrganizationDeletion } from "@antireverse/protocol";
+import type { Organization, OrganizationDeletion, SwitchesResponse } from "@antireverse/protocol";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { signOutAction } from "@/app/actions.ts";
 import { DeletionBanner } from "@/features/data-controls/deletion-banner.tsx";
+import { SwitchesBanner, SwitchesState } from "@/features/switches/banner.tsx";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
 import { BrandMark } from "./brand-mark.tsx";
@@ -62,6 +63,11 @@ interface AppShellProps {
    * erased and links to Data controls. The navigation and sign-out stay.
    */
   deletion?: OrganizationDeletion | null | undefined;
+  /**
+   * The kill switches in force for the Organization (slice 18i, step F), and the App the page is of: the banner above
+   * the bar while one holds, and the safe-mode state in the bar. Null when they could not be read.
+   */
+  switches?: { state: SwitchesResponse; appId?: string | undefined } | null | undefined;
   /** `narrow` for a single form, `wide` for lists and tables. */
   width?: "narrow" | "wide";
   /** The navigation entry to mark as current. */
@@ -70,11 +76,12 @@ interface AppShellProps {
 }
 
 /** The top bar (48 px: brand, Organization, navigation, settings, sign-out) and the main region. */
-export function AppShell({ organization, deletion, width = "wide", current, children }: AppShellProps) {
+export function AppShell({ organization, deletion, switches, width = "wide", current, children }: AppShellProps) {
   const signedIn = Boolean(organization) || Boolean(deletion);
   return (
     <>
       <DeletionBanner deletion={deletion} />
+      <SwitchesBanner switches={switches?.state} appId={switches?.appId} />
       <header className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-1 border-border border-b bg-bg px-4 py-2">
         <span data-testid="brand" className="inline-flex items-center gap-2 heading-6 text-fg">
           <BrandMark />
@@ -93,6 +100,7 @@ export function AppShell({ organization, deletion, width = "wide", current, chil
                 </>
               ) : null}
             </span>
+            {switches ? <SwitchesState switches={switches.state} appId={switches.appId} /> : null}
             <nav aria-label={t("nav.main")} className="flex flex-wrap items-center gap-3">
               <NavLink section="apps" current={current} href={ROUTES.apps} label={t("nav.apps")} />
               <NavLink section="incidents" current={current} href={ROUTES.incidents()} label={t("nav.incidents")} />

@@ -12,6 +12,7 @@ vi.mock("@/app/ops/actions.ts", () => ({
   opsSignInAction: vi.fn(),
   opsSignOutAction: vi.fn(),
   proveSwitchAction: vi.fn(),
+  opsSwitchAction: vi.fn(),
 }));
 vi.mock("@/app/actions.ts", () => ({ signOutAction: vi.fn() }));
 const opsSession = vi.hoisted(() => ({ token: undefined as string | undefined }));
@@ -38,7 +39,22 @@ vi.mock("@/lib/api.ts", () => {
   const getProveOperatorState = vi.fn(async () => {
     throw new NotFoundError("404");
   });
-  return { getSloReport: vi.fn(), getProveOperatorState, ApiError, UnauthorizedError, NotFoundError };
+  // Slice 18i, step F: the kill switches are read beside the report; here, an API that does not have them (404).
+  const off = () =>
+    vi.fn(async () => {
+      throw new NotFoundError("404");
+    });
+  return {
+    getSloReport: vi.fn(),
+    getProveOperatorState,
+    getOpsSafeMode: off(),
+    getOpsGuard: off(),
+    listOpsAudit: off(),
+    verifyOpsAudit: off(),
+    ApiError,
+    UnauthorizedError,
+    NotFoundError,
+  };
 });
 vi.mock("next/navigation", async (original) => ({
   ...(await original<typeof import("next/navigation")>()),
@@ -374,5 +390,40 @@ describe("tenant navigation", () => {
     const hrefs = [...container.querySelectorAll("a")].map((link) => link.getAttribute("href") ?? "");
     expect(hrefs.length).toBeGreaterThan(5);
     expect(hrefs.some((href) => href.startsWith("/ops"))).toBe(false);
+  });
+});
+
+describe("/ops — kill switches (slice 18i, step F)", () => {
+  it("shows nothing of them on an API without them", async () => {
+    vi.mocked(api.getSloReport).mockResolvedValueOnce(sloReport());
+    await open();
+    expect(screen.queryByTestId("ops-switches")).toBeNull();
+  });
+
+  it("shows global safe mode, the global Guard level, the operator chain, and what was just done", async () => {
+    vi.mocked(api.getSloReport).mockResolvedValueOnce(sloReport());
+    vi.mocked(api.getOpsSafeMode).mockResolvedValueOnce({ safe_mode: null, fanout_pending: 0, fanout_failures: 0 });
+    vi.mocked(api.getOpsGuard).mockResolvedValueOnce({ guard: null, fanout_pending: 0, fanout_failures: 0 });
+    vi.mocked(api.listOpsAudit).mockResolvedValueOnce({ entries: [], next_cursor: null });
+    vi.mocked(api.verifyOpsAudit).mockResolvedValueOnce({
+      verify: { valid: true, entries: 0, last_seq: 0, first_broken_seq: null },
+      head: { seq: 0, hash: "0".repeat(64), at: "2026-12-09T10:00:00.000Z" },
+    });
+    render(await OpsPage({ searchParams: Promise.resolve({ switch: "safe-mode-disable" }) }));
+    const section = screen.getByTestId("ops-switches");
+    expect(within(section).getByTestId("ops-switches-done").textContent).toBe("Global safe mode is lifted.");
+    expect(within(section).getByTestId("ops-safe-mode")).toBeTruthy();
+    expect(within(section).getByTestId("ops-guard")).toBeTruthy();
+    expect(within(section).getByTestId("ops-chain-empty")).toBeTruthy();
+  });
+
+  it("keeps the switches when the chain cannot be read, and says so", async () => {
+    vi.mocked(api.getSloReport).mockResolvedValueOnce(sloReport());
+    vi.mocked(api.getOpsSafeMode).mockResolvedValueOnce({ safe_mode: null, fanout_pending: 0, fanout_failures: 0 });
+    vi.mocked(api.getOpsGuard).mockResolvedValueOnce({ guard: null, fanout_pending: 0, fanout_failures: 0 });
+    vi.mocked(api.listOpsAudit).mockRejectedValueOnce(new api.ApiError("down", 0));
+    await open();
+    expect(screen.getByTestId("ops-safe-mode")).toBeTruthy();
+    expect(screen.getByTestId("ops-chain-unavailable")).toBeTruthy();
   });
 });

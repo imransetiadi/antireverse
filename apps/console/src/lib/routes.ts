@@ -146,6 +146,14 @@ function campaign(campaignId: string, options: { confirm?: "stop"; notice?: Camp
 /** The operator's change of the Campaign switches that was just made. */
 export type OpsProveDone = "kill" | "enable" | "suspend" | "resume" | "model-disable" | "model-enable";
 
+/** An operator change of the kill switches on `/ops` (slice 18i, step F). */
+export type OpsSwitchDone = "safe-mode-enable" | "safe-mode-disable" | "guard";
+
+/** `/ops` after an operator change of the kill switches: which one. */
+function opsSwitch(done: OpsSwitchDone): string {
+  return `/ops?switch=${done}`;
+}
+
 /** `/ops` after an operator change of the Campaign switches: which one, and how many Campaigns it ended. */
 function opsProve(options: { done: OpsProveDone; stopped?: number }): string {
   const query = new URLSearchParams({ prove: options.done });
@@ -223,6 +231,7 @@ export const ROUTES = {
   /** The operator SLO dashboard (slice 18d). Not linked from the tenant navigation. */
   ops: "/ops",
   opsProve,
+  opsSwitch,
   /** Operator sign-in with the operator token (slice 18d). */
   opsSignIn: "/ops/sign-in",
   /** Operator sign-in after the API stopped accepting the saved token. */

@@ -1,17 +1,36 @@
-import type { ProveOperatorState, SloReport } from "@antireverse/protocol";
+import type {
+  OpsAuditEntry,
+  OpsAuditVerifyResponse,
+  OpsGuardState,
+  OpsSafeModeState,
+  ProveOperatorState,
+  SloReport,
+} from "@antireverse/protocol";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { opsSignOutAction } from "@/app/ops/actions.ts";
 import { AppShell } from "@/components/app-shell.tsx";
 import { Button, ButtonLink } from "@/components/button.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
+import { GlobalSwitches } from "@/features/ops/global-switches.tsx";
+import { OperatorChain } from "@/features/ops/operator-chain.tsx";
 import { OpsSummary } from "@/features/ops/ops-summary.tsx";
 import { ProbeStatusSection } from "@/features/ops/probe-status.tsx";
 import { ProveSwitch } from "@/features/ops/prove-switch.tsx";
 import { SloPanel } from "@/features/ops/slo-panel.tsx";
-import { ApiError, getProveOperatorState, getSloReport, NotFoundError, UnauthorizedError } from "@/lib/api.ts";
+import {
+  ApiError,
+  getOpsGuard,
+  getOpsSafeMode,
+  getProveOperatorState,
+  getSloReport,
+  listOpsAudit,
+  NotFoundError,
+  UnauthorizedError,
+  verifyOpsAudit,
+} from "@/lib/api.ts";
 import { readOpsSession } from "@/lib/ops-session.ts";
-import { type OpsProveDone, ROUTES } from "@/lib/routes.ts";
+import { type OpsProveDone, type OpsSwitchDone, ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
@@ -52,6 +71,43 @@ async function loadProve(token: string): Promise<LoadedProve> {
   }
 }
 
+type LoadedSwitches =
+  | {
+      kind: "state";
+      safeMode: OpsSafeModeState;
+      guard: OpsGuardState;
+      chain: { entries: OpsAuditEntry[]; verify: OpsAuditVerifyResponse } | null;
+    }
+  | { kind: "disabled" }
+  | { kind: "unavailable" };
+
+/**
+ * The kill switches (slice 18i, step F): global safe mode, the global Guard level and the operator chain, or why they
+ * are not shown — an API without them answers 404. The chain is shown when it can be read; a failure here never hides
+ * the rest of the page.
+ */
+async function loadSwitches(token: string): Promise<LoadedSwitches> {
+  try {
+    const [safeMode, guard] = await Promise.all([getOpsSafeMode(token), getOpsGuard(token)]);
+    let chain: { entries: OpsAuditEntry[]; verify: OpsAuditVerifyResponse } | null = null;
+    try {
+      const [page, verify] = await Promise.all([listOpsAudit(token), verifyOpsAudit(token)]);
+      chain = { entries: page.entries, verify };
+    } catch (error) {
+      if (error instanceof UnauthorizedError) redirect(ROUTES.opsExpired);
+      if (!(error instanceof ApiError)) throw error;
+    }
+    return { kind: "state", safeMode, guard, chain };
+  } catch (error) {
+    if (error instanceof UnauthorizedError) redirect(ROUTES.opsExpired);
+    if (error instanceof NotFoundError) return { kind: "disabled" };
+    if (error instanceof ApiError) return { kind: "unavailable" };
+    throw error;
+  }
+}
+
+const SWITCH_CHANGES: readonly OpsSwitchDone[] = ["safe-mode-enable", "safe-mode-disable", "guard"];
+
 const PROVE_CHANGES: readonly OpsProveDone[] = ["kill", "enable", "suspend", "resume", "model-disable", "model-enable"];
 const COUNT = /^[0-9]{1,6}$/;
 
@@ -79,8 +135,10 @@ interface OpsPageProps {
 export default async function OpsPage({ searchParams }: OpsPageProps = {}) {
   const token = await readOpsSession();
   if (token === undefined) redirect(ROUTES.opsSignIn);
-  const [loaded, prove] = await Promise.all([loadReport(token), loadProve(token)]);
-  const done = proveDone((await searchParams) ?? {});
+  const [loaded, prove, switches] = await Promise.all([loadReport(token), loadProve(token), loadSwitches(token)]);
+  const query = (await searchParams) ?? {};
+  const done = proveDone(query);
+  const switchDone = SWITCH_CHANGES.find((known) => known === query.switch);
 
   return (
     <AppShell>
@@ -121,6 +179,54 @@ export default async function OpsPage({ searchParams }: OpsPageProps = {}) {
           </p>
         ) : null}
       </section>
+      {switches.kind === "disabled" ? null : (
+        <section aria-labelledby="ops-switches-title" data-testid="ops-switches" className="flex flex-col gap-3">
+          <h2 id="ops-switches-title" className="heading-4">
+            {t("ops.switches.title")}
+          </h2>
+          <p className="max-w-3xl body-5 text-fg-muted">{t("ops.switches.lead")}</p>
+          {switchDone ? (
+            <p
+              role="status"
+              data-testid="ops-switches-done"
+              className="max-w-3xl rounded-card border border-border p-3"
+            >
+              {t(`ops.switches.done.${switchDone}`)}
+            </p>
+          ) : null}
+          {switches.kind === "state" ? (
+            <>
+              {/* Keyed by the state: after a change the forms start afresh, with no refusal of an earlier attempt. */}
+              <GlobalSwitches
+                key={`${switches.safeMode.safe_mode?.since ?? "off"}:${switches.guard.guard?.level ?? "on"}:${switches.guard.guard?.since ?? ""}`}
+                safeMode={switches.safeMode}
+                guard={switches.guard}
+              />
+              <h3 className="heading-5">{t("ops.chain.title")}</h3>
+              <p className="max-w-3xl body-5 text-fg-muted">{t("ops.chain.lead")}</p>
+              {switches.chain ? (
+                <OperatorChain entries={switches.chain.entries} verify={switches.chain.verify} />
+              ) : (
+                <p
+                  role="alert"
+                  data-testid="ops-chain-unavailable"
+                  className="max-w-3xl rounded-card border border-sev-medium p-3"
+                >
+                  {t("ops.chain.unavailable")}
+                </p>
+              )}
+            </>
+          ) : (
+            <p
+              role="alert"
+              data-testid="ops-switches-unavailable"
+              className="max-w-3xl rounded-card border border-sev-medium p-3"
+            >
+              {t("ops.switches.unavailable")}
+            </p>
+          )}
+        </section>
+      )}
       {loaded.kind === "disabled" ? (
         <p role="alert" data-testid="ops-disabled" className="max-w-3xl rounded-card border border-sev-medium p-3">
           {t("ops.disabled")}

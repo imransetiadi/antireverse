@@ -5,6 +5,7 @@ import { EmptyState } from "@/components/empty-state.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
 import { loadSetupDone } from "@/features/setup/load.ts";
 import { SetupProgressLink } from "@/features/setup/setup-progress.tsx";
+import { shellSwitches } from "@/features/switches/load.ts";
 import { listApps } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
@@ -15,12 +16,16 @@ export default async function AppsPage() {
   const { key, organization } = await requireSession();
   const { apps } = await listApps(key);
   // "Set up: n of 3" per App (slice 16), asked for in parallel; an App whose progress is unknown shows a plain link.
-  const setupDone = await Promise.all(apps.map((app) => loadSetupDone(key, app.id)));
+  const [setupDone, switches] = await Promise.all([
+    Promise.all(apps.map((app) => loadSetupDone(key, app.id))),
+    // Slice 18i, step F: the kill switches in force, summed up for the Organization.
+    shellSwitches(key),
+  ]);
   const caption = t("apps.caption", { organization: organization.name });
   const newApp = <ButtonLink href={ROUTES.newApp}>{t("apps.new")}</ButtonLink>;
 
   return (
-    <AppShell organization={organization} current="apps">
+    <AppShell organization={organization} current="apps" switches={switches}>
       {/* Exactly one "New App": inside the empty state while there is no App, in the header afterwards. */}
       <PageHeader title={t("apps.title")} actions={apps.length === 0 ? undefined : newApp} />
       {apps.length === 0 ? (

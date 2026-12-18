@@ -4,6 +4,7 @@ import { AppNav } from "@/components/app-nav.tsx";
 import { AppShell } from "@/components/app-shell.tsx";
 import { BuildDetail } from "@/features/builds/build-detail.tsx";
 import { loadSetupDone } from "@/features/setup/load.ts";
+import { shellSwitches } from "@/features/switches/load.ts";
 import {
   ApiError,
   getApp,
@@ -50,8 +51,12 @@ export default async function BuildPage({ params }: PageProps<"/apps/[appId]/bui
     loadSetupDone(key, appId),
   ]);
 
+  // Slice 18i, step F: the kill switches in force, for the banner and the top bar.
+
+  const switches = await shellSwitches(key, appId);
+
   return (
-    <AppShell organization={organization}>
+    <AppShell organization={organization} switches={switches}>
       <AppNav appId={app.id} current="builds" setupDone={setupDone} />
       <BuildDetail build={build} appName={app.name} findings={findings} assessments={assessments} />
     </AppShell>

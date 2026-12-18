@@ -36,6 +36,8 @@ import {
   EVENT_RETENTION_DAYS,
   type EventRetentionDays,
   EXPOSURE_LIMITS,
+  GUARD_LEVELS,
+  type GuardLevel,
   holdsSecretShape,
   ID_PATTERNS,
   INCIDENT_LIMITS,
@@ -119,6 +121,8 @@ import {
   resendConfirmation,
   revokeInvitation,
   rollbackPolicy,
+  setAppSafeMode,
+  setGuardSwitch,
   setPatchMode,
   signOutSession,
   signRulesOfEngagement,
@@ -2541,4 +2545,88 @@ export async function answerInvitationAction(formData: FormData): Promise<never>
     if (!(error instanceof ApiError)) throw error;
   }
   redirect(ROUTES.home);
+}
+
+// ── The kill switches (slice 18i, step F) ─────────────────────────────────────────────────────────────
+// App safe mode per App Environment and the App's Guard level. A reason is required both ways (D-209), checked here
+// before anything is sent; throwing safe mode also needs the Environment typed exactly as shown (2.5). A switch the
+// operator holds is the operator's to change (D-210): the API answers 409 and nothing is changed.
+
+export type SwitchChangeState = null | { ok: false; errors: FieldError[]; reason?: string };
+
+const switchStale = (): { ok: false; errors: FieldError[] } => failed("", t("error.safeMode.stale"));
+
+/** Throws (`on=true`) or lifts App safe mode for one App Environment, then opens its Policy page. */
+export async function setSafeModeAction(previous: SwitchChangeState, formData: FormData): Promise<SwitchChangeState> {
+  return keptReason(await setSafeModeChange(previous, formData), formData);
+}
+
+async function setSafeModeChange(_previous: SwitchChangeState, formData: FormData): Promise<SwitchChangeState> {
+  const key = await readSession();
+  if (!key) redirect(ROUTES.home);
+  const appId = text(formData, "appId");
+  const environment = text(formData, "environment");
+  const on = text(formData, "on");
+  if (!ID_PATTERNS.app.test(appId) || !isEnvironment(environment) || (on !== "true" && on !== "false")) {
+    return switchStale();
+  }
+  // Exactly as typed: not trimmed, not folded.
+  if (on === "true" && formData.get("typedEnvironment") !== environment) {
+    return failed("typedEnvironment", t("error.safeMode.typed"));
+  }
+  const read = reasonFrom(formData, true);
+  if ("error" in read) return { ok: false, errors: [read.error] };
+  const reason = read.reason as string;
+
+  try {
+    await setAppSafeMode(key, appId, environment, on === "true", reason);
+  } catch (error) {
+    if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    const refusal = reasonRefusal(error);
+    if (refusal) return { ok: false, errors: refusal };
+    if (error instanceof ConflictError && error.reason === "safe-mode-held-by-operator") {
+      return failed("", t("error.safeMode.held"));
+    }
+    if (error instanceof NotFoundError) return switchStale();
+    return { ok: false, errors: apiErrors(error, []) };
+  }
+  revalidatePath(ROUTES.policy(appId, environment));
+  redirect(ROUTES.policy(appId, environment));
+}
+
+const isGuardLevel = (value: string): value is GuardLevel => (GUARD_LEVELS as readonly string[]).includes(value);
+
+/** Sets the App's own Guard level, then opens its Guard card. */
+export async function setGuardSwitchAction(
+  previous: SwitchChangeState,
+  formData: FormData,
+): Promise<SwitchChangeState> {
+  return keptReason(await setGuardSwitchChange(previous, formData), formData);
+}
+
+async function setGuardSwitchChange(_previous: SwitchChangeState, formData: FormData): Promise<SwitchChangeState> {
+  const key = await readSession();
+  if (!key) redirect(ROUTES.home);
+  const appId = text(formData, "appId");
+  const level = text(formData, "level");
+  if (!ID_PATTERNS.app.test(appId)) return switchStale();
+  if (!isGuardLevel(level)) return failed("level", t("error.guard.level"));
+  const read = reasonFrom(formData, true);
+  if ("error" in read) return { ok: false, errors: [read.error] };
+  const reason = read.reason as string;
+
+  try {
+    await setGuardSwitch(key, appId, level, reason);
+  } catch (error) {
+    if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    const refusal = reasonRefusal(error);
+    if (refusal) return { ok: false, errors: refusal };
+    if (error instanceof ConflictError && error.reason === "guard-switch-held-by-operator") {
+      return failed("", t("error.guard.held"));
+    }
+    if (error instanceof NotFoundError) return switchStale();
+    return { ok: false, errors: apiErrors(error, []) };
+  }
+  revalidatePath(ROUTES.setup(appId));
+  redirect(`${ROUTES.setup(appId)}#guard`);
 }

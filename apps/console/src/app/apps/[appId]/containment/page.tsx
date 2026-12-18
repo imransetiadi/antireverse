@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/page-header.tsx";
 import { AppContainment } from "@/features/containment/app-containment.tsx";
 import { liftFrom } from "@/features/containment/query.ts";
 import { loadSetupDone } from "@/features/setup/load.ts";
+import { shellSwitches } from "@/features/switches/load.ts";
 import { getApp, listContainments, NotFoundError, UnauthorizedError } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
@@ -36,8 +37,12 @@ export default async function ContainmentPage({ params, searchParams }: PageProp
   const [{ app, containments }, setupDone] = await Promise.all([load(key, appId), loadSetupDone(key, appId)]);
   const confirmLiftId = liftFrom((await searchParams).lift, containments);
 
+  // Slice 18i, step F: the kill switches in force, for the banner and the top bar.
+
+  const switches = await shellSwitches(key, appId);
+
   return (
-    <AppShell organization={organization}>
+    <AppShell organization={organization} switches={switches}>
       <PageHeader eyebrow={app.name} title={t("appContainment.title")} />
       <AppNav appId={app.id} current="containment" setupDone={setupDone} />
       <p className="text-fg-muted">{t("appContainment.lead", { app: app.name })}</p>

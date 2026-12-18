@@ -36,6 +36,11 @@ interface RuleListProps {
   rules: readonly PolicyRule[];
   /** The Rule whose promotion the address asks to confirm, if any. */
   confirmRuleId?: string | undefined;
+  /**
+   * Slice 18i, step F: the App Environment is in safe mode — every Rule is served as Monitor. Each Rule keeps its
+   * stored mode, and an enforced one is marked "served as Monitor", dashed as a Monitor mark is (UIUX.md §4.2).
+   */
+  safeMode?: boolean | undefined;
 }
 
 /**
@@ -43,7 +48,15 @@ interface RuleListProps {
  * the control is a link to the confirmation step, and only that step holds a form that can send it.
  * Going back to Monitor and removing a Rule reduce enforcement and are sent at once.
  */
-export function RuleList({ appId, appName, environment, version, rules, confirmRuleId }: RuleListProps) {
+export function RuleList({
+  appId,
+  appName,
+  environment,
+  version,
+  rules,
+  confirmRuleId,
+  safeMode = false,
+}: RuleListProps) {
   const [modeState, modeAction, modePending] = useActionState(setRuleModeAction, null);
   const [removeState, removeAction, removePending] = useActionState(removeRuleAction, null);
   const baseId = useId();
@@ -150,6 +163,14 @@ export function RuleList({ appId, appName, environment, version, rules, confirmR
                     </td>
                     <td className={`${CELL} whitespace-nowrap`}>
                       <ModeTag mode={rule.mode} />
+                      {safeMode && rule.mode === "enforce" ? (
+                        <span
+                          data-testid="rule-served-monitor"
+                          className="ml-2 inline-flex h-6 items-center rounded-control border border-dashed border-dec-monitor bg-transparent px-2 caption-1 text-dec-monitor"
+                        >
+                          {t("policy.rule.servedMonitor")}
+                        </span>
+                      ) : null}
                     </td>
                     <td className={CELL}>
                       <div className="flex flex-wrap items-center gap-2">
