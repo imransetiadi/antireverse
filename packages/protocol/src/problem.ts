@@ -55,6 +55,9 @@ export const CONFLICT_REASONS = deepFreeze([
   "guard-switch-held-by-operator",
   // Slice 24a: a claim of an Organization that already has a member; its Owner adds people (slice 24c).
   "organization-claimed",
+  "invitation-limit",
+  "already-member",
+  "last-owner",
 ] as const);
 export type ConflictReason = (typeof CONFLICT_REASONS)[number];
 

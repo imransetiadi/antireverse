@@ -72,6 +72,13 @@ export const AUDIT_ACTIONS = deepFreeze([
   "organization.claim",
   // Slice 24a: a member signed in; one entry in each Organization they are a member of (SC-LOG-02).
   "user.sign_in",
+  // Slice 24c1: members and invitations. By a user; summaries name ids and roles, never addresses.
+  "member.invite",
+  "member.invitation_revoke",
+  "member.join",
+  "member.decline",
+  "member.role_change",
+  "member.remove",
 ] as const);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -96,6 +103,9 @@ export const AUDIT_TARGET_KINDS = deepFreeze([
   "subject",
   // Slice 15a.
   "campaign",
+  // Slice 24c1: a member (its `usr_` id) and an invitation (its `inv_` id).
+  "member",
+  "invitation",
 ] as const);
 export type AuditTargetKind = (typeof AUDIT_TARGET_KINDS)[number];
 

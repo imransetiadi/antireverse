@@ -422,6 +422,19 @@ export async function seedOrganization(api: TestApi, name: string, options: Seed
       ownerId,
       now(),
     ]);
+    // A pending invitation (slice 24c1), made by that Owner.
+    await q.query(
+      `INSERT INTO invitations (id, organization_id, email, role, invited_by, created_at, expires_at)
+       VALUES ($1, $2, $3, 'viewer', $4, $5, $6)`,
+      [
+        newId("inv"),
+        organizationId,
+        `guest-${organizationId}@example.com`,
+        ownerId,
+        now(),
+        new Date(now().getTime() + 7 * 86_400_000),
+      ],
+    );
   });
 
   return {

@@ -1,4 +1,10 @@
-import { type Environment, ID_PATTERNS, ORGANIZATION_HEADER, SESSION_TOKEN_PATTERN } from "@antireverse/protocol";
+import {
+  type Environment,
+  ID_PATTERNS,
+  type MemberRole,
+  ORGANIZATION_HEADER,
+  SESSION_TOKEN_PATTERN,
+} from "@antireverse/protocol";
 import { hashKey, type KeyKind, parseKey } from "@antireverse/protocol/server";
 import type { Context, MiddlewareHandler } from "hono";
 import { createMiddleware } from "hono/factory";
@@ -6,7 +12,7 @@ import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
 import { pendingDeletion } from "../stores/deletions.ts";
 import { findActiveKey } from "../stores/keys.ts";
-import { findSession, isMember, type SessionUser } from "./sessions.ts";
+import { findSession, memberRole, type SessionUser } from "./sessions.ts";
 
 /**
  * Who acts on a tenant's administrative routes: one of its admin keys, or (slice 24a) a signed-in member of it. The
@@ -23,6 +29,8 @@ export type Principal =
       actor: TenantActor;
       /** The actor's id: the key id, or the user id (slice 24a). */
       actorId: string;
+      /** Slice 24c1: a member's role in the Organization, read at this request; absent for an admin key. */
+      role?: MemberRole;
     }
   | { kind: "shield"; keyId: string; organizationId: string; appId: string; environment: Environment };
 
@@ -116,6 +124,8 @@ export function requireKey<K extends KeyKind>(
     if (kind === "admin" && presented !== undefined && SESSION_TOKEN_PATTERN.test(presented)) {
       const outcome = await authorizeMember(db, presented, c.req.header(ORGANIZATION_HEADER), options, now(c));
       if (typeof outcome === "string") return problem(c, outcome);
+      // Slice 24c1: a Viewer reads and changes nothing, on every admin route, by this one gate.
+      if (outcome.role === "viewer" && c.req.method !== "GET" && c.req.method !== "HEAD") return problem(c, "forbidden");
       c.set("principal", outcome as PrincipalOf<K>);
       return next();
     }
@@ -163,18 +173,34 @@ export async function authorizeMember(
   const standing = await memberStanding(db, session, organizationId);
   if (standing === null) return "forbidden";
   if (standing.pending && options.duringDeletion !== true) return "organization-deletion-pending";
-  return { kind: "admin", organizationId, actor: { kind: "user", userId: session.userId }, actorId: session.userId };
+  return {
+    kind: "admin",
+    organizationId,
+    actor: { kind: "user", userId: session.userId },
+    actorId: session.userId,
+    role: standing.role,
+  };
 }
+
+/**
+ * Slice 24c1: behind `requireKey(db, "admin")`, requires an Owner acting as a signed-in member. Managing members is a
+ * person's act: an admin key, an Admin and a Viewer are refused (403).
+ */
+export const requireOwner = createMiddleware<{ Variables: { principal: PrincipalOf<"admin"> } }>(async (c, next) => {
+  if (c.var.principal.role !== "owner") return problem(c, "forbidden");
+  return next();
+});
 
 /** Whether the user is a member of the Organization, and whether its deletion is pending; null when not a member. */
 async function memberStanding(
   db: Db,
   session: SessionUser,
   organizationId: string,
-): Promise<{ pending: boolean } | null> {
+): Promise<{ pending: boolean; role: MemberRole } | null> {
   return db.tx({ organizationId }, async (q) => {
-    if (!(await isMember(q, organizationId, session.userId))) return null;
-    return { pending: (await pendingDeletion(q)) !== null };
+    const role = await memberRole(q, organizationId, session.userId);
+    if (role === null) return null;
+    return { pending: (await pendingDeletion(q)) !== null, role };
   });
 }
 

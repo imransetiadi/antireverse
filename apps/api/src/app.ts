@@ -25,6 +25,7 @@ import { problem } from "./problem.ts";
 import { createAuthorize } from "./prove/authorize.ts";
 import { type ProveDeps, proveNetwork } from "./prove/deps.ts";
 import { accountRoutes } from "./routes/accounts.ts";
+import { memberRoutes } from "./routes/members.ts";
 import { alertChannelRoutes } from "./routes/alert-channels.ts";
 import { allowlistRoutes } from "./routes/allowlist.ts";
 import { appRoutes } from "./routes/apps.ts";
@@ -302,6 +303,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   );
   app.route("/", organizationRoutes(deps));
   app.route("/", accountRoutes({ ...deps, clientAddress }));
+  app.route("/", memberRoutes(deps));
   app.route("/", appRoutes(deps));
   app.route(
     "/",

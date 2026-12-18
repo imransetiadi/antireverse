@@ -291,6 +291,9 @@ export const CONFLICT_DETAILS: Readonly<Record<ConflictReason, string>> = {
   "guard-switch-held-by-operator":
     "The Airverse operator set this App's Guard level. Only the operator can change it; contact support.",
   "organization-claimed": "This Organization already has an owner. Ask its owner to add you instead.",
+  "invitation-limit": `This Organization already has ${AUTH_LIMITS.invitationsPerOrganization} pending invitations. Revoke one first.`,
+  "already-member": "A person with this address is already a member of this Organization.",
+  "last-owner": "An Organization keeps at least one Owner. Make another member an Owner first.",
 };
 
 /**

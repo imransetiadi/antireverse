@@ -98,6 +98,14 @@ const EXCLUDED: Readonly<Record<string, string>> = {
     "session: creates an Organization; its first entry is organization.create by the user (accounts.test.ts)",
   "POST /v1/me/organizations/claim":
     "session: one organization.claim entry by the user in the claimed Organization (accounts.test.ts)",
+  // Slice 24c1: members and invitations; each writes one entry by the user (members.test.ts checks them).
+  "POST /v1/members/invitations": "Owner: one member.invite entry (members.test.ts)",
+  "DELETE /v1/members/invitations/:id": "Owner: one member.invitation_revoke entry (members.test.ts)",
+  "PATCH /v1/members/:userId": "Owner: one member.role_change entry when the role changed (members.test.ts)",
+  "DELETE /v1/members/:userId": "Owner: one member.remove entry (members.test.ts)",
+  "POST /v1/me/invitations/:id/accept": "session: one member.join entry in the Organization joined (members.test.ts)",
+  "POST /v1/me/invitations/:id/decline":
+    "session: one member.decline entry in the Organization that invited (members.test.ts)",
 };
 
 /** The Organization signup: public, and its entry is the new Organization's first (checked on its own below). */

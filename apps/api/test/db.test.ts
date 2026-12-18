@@ -304,6 +304,7 @@ describe("data directory", () => {
         { version: "0049_kill_switches.sql" },
         { version: "0050_user_accounts.sql" },
         { version: "0051_sign_in_daily_caps.sql" },
+        { version: "0052_roles_and_invitations.sql" },
       ]);
     } finally {
       await second.close();
