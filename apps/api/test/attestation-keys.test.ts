@@ -1,5 +1,14 @@
 import { generateKeyPairSync } from "node:crypto";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inspect } from "node:util";
@@ -311,7 +320,12 @@ describe("attestation keys", () => {
     const keys = createAttestationKeys({ file, now: () => new Date(clock.ms), logger, generate });
     const first = keys.currentKid();
     const made = generated;
-    chmodSync(directory, 0o500);
+    // The write must fail for every user: a read-only directory does not stop root (a container runs as root), and the
+    // key store makes a missing directory. So the directory is moved away and a plain file stands in its place: nothing
+    // can be written below a file.
+    const away = `${directory}.away`;
+    renameSync(directory, away);
+    writeFileSync(directory, "not a directory");
     try {
       clock.ms = T0 + DAY;
       for (let i = 0; i < 100; i++) {
@@ -327,7 +341,8 @@ describe("attestation keys", () => {
       expect(generated - made).toBe(2);
       expect(logger.lines.filter((line) => line.includes("not rotated"))).toHaveLength(2);
     } finally {
-      chmodSync(directory, 0o700);
+      rmSync(directory, { force: true });
+      renameSync(away, directory);
     }
     clock.ms = T0 + DAY + 3 * MINUTE;
     expect(keys.currentKid()).not.toBe(first);
