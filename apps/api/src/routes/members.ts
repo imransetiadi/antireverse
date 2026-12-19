@@ -6,10 +6,12 @@ import {
   ID_PATTERNS,
   type InvitationsResponse,
   type MemberRole,
+  type ResetPasskeysResponse,
 } from "@antireverse/protocol";
 import { Hono } from "hono";
 import { audit, requestIdOf } from "../audit.ts";
 import { type AppEnv, requireKey, requireOwner, requireStepUp } from "../auth/authenticate.ts";
+import { resetPasskeys } from "../auth/passkeys.ts";
 import {
   createInvitation,
   deleteInvitation,
@@ -182,6 +184,35 @@ export function memberRoutes(deps: { db: Db; now?: (() => Date) | undefined }): 
     if (outcome === "not-found") return problem(c, "not-found");
     if (outcome === "last-owner") return problem(c, "conflict", undefined, "last-owner");
     return c.body(null, 204);
+  });
+
+  // Slice 24k: a member lost their device. An Owner removes the member's passkeys and ends their sessions; the member
+  // signs in again with an email code and adds a new passkey. Never on oneself (the Security page does that).
+  routes.post("/v1/members/:userId/passkeys/reset", admin, requireOwner, stepUp, async (c) => {
+    const { organizationId, actorId } = c.var.principal;
+    const userId = c.req.param("userId");
+    if (!ID_PATTERNS.usr.test(userId)) return problem(c, "not-found");
+    if (userId === actorId) return problem(c, "conflict", undefined, "member-is-self");
+    const at = now();
+    const reset = await resetPasskeys(db, organizationId, userId, at);
+    if (reset.outcome !== "reset") {
+      if (reset.outcome === "not-member") return problem(c, "not-found");
+      return problem(c, "conflict", undefined, "member-in-other-organization");
+    }
+    const { passkeysRemoved, sessionsEnded } = reset;
+    await db.tx({ organizationId }, (q) =>
+      audit(
+        q,
+        { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
+        {
+          action: "passkey.reset",
+          target: { kind: "member", id: userId },
+          summary: `The user ${actorId} reset the passkeys of the member ${userId}: ${passkeysRemoved} removed, ${sessionsEnded} session(s) ended.`,
+          at,
+        },
+      ),
+    );
+    return c.json({ passkeys_removed: passkeysRemoved, sessions_ended: sessionsEnded } satisfies ResetPasskeysResponse);
   });
 
   return routes;

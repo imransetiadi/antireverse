@@ -155,6 +155,8 @@ import {
   RegisterPasskeyResponseSchema,
   type ResendConfirmationResponse,
   ResendConfirmationResponseSchema,
+  type ResetPasskeysResponse,
+  ResetPasskeysResponseSchema,
   type RetentionResponse,
   RetentionResponseSchema,
   type RevokeOthersResponse,
@@ -565,6 +567,11 @@ export function changeMemberRole(key: string, userId: string, role: MemberRole):
 /** `DELETE /v1/members/:userId` — an Owner removes a member. */
 export function removeMember(key: string, userId: string): Promise<void> {
   return callNoContent(`/v1/members/${userId}`, { method: "DELETE", key });
+}
+
+/** `POST /v1/members/:userId/passkeys/reset` — an Owner removes a member's passkeys and ends their sessions (slice 24k). */
+export function resetMemberPasskeys(key: string, userId: string): Promise<ResetPasskeysResponse> {
+  return call(`/v1/members/${userId}/passkeys/reset`, ResetPasskeysResponseSchema, { method: "POST", key, body: {} });
 }
 
 /** `POST /v1/me/invitations/:id/accept` — the signed-in person joins the Organization that invited their address. */

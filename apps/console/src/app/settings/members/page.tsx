@@ -47,6 +47,7 @@ const NOTICES = [
   "revoked",
   "role",
   "removed",
+  "passkeys-reset",
   "already-member",
   "limit",
   "last-owner",

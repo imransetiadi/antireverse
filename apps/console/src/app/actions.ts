@@ -133,6 +133,7 @@ import {
   reopenFinding,
   requestDeletion,
   resendConfirmation,
+  resetMemberPasskeys,
   revokeAdminKey,
   revokeInvitation,
   rollbackPolicy,
@@ -2518,6 +2519,7 @@ const MEMBER_NOTICES = [
   "revoked",
   "role",
   "removed",
+  "passkeys-reset",
   "already-member",
   "limit",
   "last-owner",
@@ -2612,6 +2614,21 @@ export async function removeMemberAction(formData: FormData): Promise<never> {
   }
   revalidatePath(ROUTES.members);
   return membersNotice("removed");
+}
+
+/** An Owner resets a member's passkeys (a lost device): their sessions end too, and they sign in again by code. */
+export async function resetMemberPasskeysAction(formData: FormData): Promise<never> {
+  const key = await readSession();
+  if (!key) redirect(ROUTES.home);
+  const userId = text(formData, "member");
+  if (!ID_PATTERNS.usr.test(userId)) return membersNotice("invalid");
+  try {
+    await resetMemberPasskeys(key, userId);
+  } catch (error) {
+    return membersNotice(memberRefusal(error));
+  }
+  revalidatePath(ROUTES.members);
+  return membersNotice("passkeys-reset");
 }
 
 /** The signed-in person answers an invitation to their address: accepting opens the Organization. */

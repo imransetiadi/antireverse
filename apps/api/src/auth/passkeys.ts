@@ -65,6 +65,29 @@ export async function removePasskey(db: Db, userId: string, id: string): Promise
   });
 }
 
+/** Slice 24k: what a reset of a member's passkeys did. */
+export type PasskeyReset =
+  | { outcome: "reset"; passkeysRemoved: number; sessionsEnded: number }
+  | { outcome: "not-member" | "other-organization" };
+
+/**
+ * Removes every passkey of the user and ends their live sessions, but only for a person whose one membership is in
+ * `organizationId` (a passkey is the person's: with another Organization the reset would reach into it).
+ */
+export async function resetPasskeys(db: Db, organizationId: string, userId: string, at: Date): Promise<PasskeyReset> {
+  return db.tx("none", async (q) => {
+    const { rows } = await q.query<{ outcome: string; passkeys_removed: number; sessions_ended: number }>(
+      "SELECT outcome, passkeys_removed, sessions_ended FROM auth_passkeys_reset($1, $2, $3)",
+      [organizationId, userId, at],
+    );
+    const row = rows[0];
+    if (row?.outcome === "reset") {
+      return { outcome: "reset", passkeysRemoved: row.passkeys_removed, sessionsEnded: row.sessions_ended };
+    }
+    return { outcome: row?.outcome === "other-organization" ? "other-organization" : "not-member" };
+  });
+}
+
 export interface StoredCredential {
   id: string;
   publicKey: string;

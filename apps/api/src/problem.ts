@@ -333,6 +333,9 @@ export const CONFLICT_DETAILS: Readonly<Record<ConflictReason, string>> = {
   "last-owner": "An Organization keeps at least one Owner. Make another member an Owner first.",
   "passkey-limit": "This account already has the most passkeys it may have. Remove one first.",
   "passkey-exists": "This passkey is already registered.",
+  "member-in-other-organization":
+    "This person is also a member of another Organization, and a passkey belongs to the person. They cannot be reset from here.",
+  "member-is-self": "This is your own account. Change your passkeys on the Security page.",
   "key-limit": "This Organization already has the most active admin keys it may have. Revoke one first.",
 };
 

@@ -16,6 +16,7 @@ vi.mock("@/lib/api.ts", async (original) => ({
   revokeInvitation: vi.fn(),
   changeMemberRole: vi.fn(),
   removeMember: vi.fn(),
+  resetMemberPasskeys: vi.fn(),
   createAdminKey: vi.fn(),
   passkeyRegistrationOptions: vi.fn(),
   registerPasskey: vi.fn(),
@@ -57,6 +58,7 @@ import {
   makeKeyAction,
   removeMemberAction,
   removePasskeyAction,
+  resetMemberPasskeysAction,
   revokeInvitationAction,
   revokeKeyAction,
   signInAction,
@@ -347,6 +349,20 @@ describe("member actions", () => {
     vi.mocked(api.removeMember).mockRejectedValueOnce(new api.ConflictError("x", "last-owner"));
     await expect(removeMemberAction(form({ member }))).rejects.toThrow(
       redirectTo("/settings/members?notice=last-owner"),
+    );
+  });
+
+  it("resets a member's passkeys, and says so, or says why not (slice 24k)", async () => {
+    await expect(resetMemberPasskeysAction(form({ member }))).rejects.toThrow(
+      redirectTo("/settings/members?notice=passkeys-reset"),
+    );
+    expect(api.resetMemberPasskeys).toHaveBeenCalledWith(key, member);
+    vi.mocked(api.resetMemberPasskeys).mockRejectedValueOnce(new api.ApiError("x", 403));
+    await expect(resetMemberPasskeysAction(form({ member }))).rejects.toThrow(
+      redirectTo("/settings/members?notice=forbidden"),
+    );
+    await expect(resetMemberPasskeysAction(form({ member: "nope" }))).rejects.toThrow(
+      redirectTo("/settings/members?notice=invalid"),
     );
   });
 

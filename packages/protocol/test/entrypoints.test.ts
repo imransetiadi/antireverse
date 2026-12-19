@@ -431,6 +431,7 @@ describe("entry points", () => {
       "RegisterPasskeyResponseSchema",
       "RequestDeletionRequestSchema",
       "ResendConfirmationResponseSchema",
+      "ResetPasskeysResponseSchema",
       "RetentionResponseSchema",
       "RetentionRunSchema",
       "RevokeOthersResponseSchema",

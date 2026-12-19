@@ -1,5 +1,5 @@
 import { MEMBER_ROLES, type MemberRole, type MembersResponse } from "@antireverse/protocol";
-import { changeMemberRoleAction, removeMemberAction } from "@/app/actions.ts";
+import { changeMemberRoleAction, removeMemberAction, resetMemberPasskeysAction } from "@/app/actions.ts";
 import { Button } from "@/components/button.tsx";
 import { formatDateTime } from "@/lib/format.ts";
 import { t } from "@/lib/t.ts";
@@ -91,6 +91,16 @@ export function MemberList({
                         </select>
                         <Button type="submit" variant="secondary">
                           {t("members.role.save")}
+                        </Button>
+                      </form>
+                      <form action={resetMemberPasskeysAction}>
+                        <input type="hidden" name="member" value={member.user_id} />
+                        <Button
+                          type="submit"
+                          variant="secondary"
+                          aria-label={t("members.passkeys.reset.label", { email: member.email })}
+                        >
+                          {t("members.passkeys.reset")}
                         </Button>
                       </form>
                       <form action={removeMemberAction}>
