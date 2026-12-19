@@ -57,10 +57,6 @@ import { validateJson } from "../validate.ts";
 import { signInClient } from "./accounts.ts";
 import type { ClientAddress } from "./beacon.ts";
 
-/** Slice 24g: challenges one client network may ask for in the window (the challenge lives as long). */
-const LOGIN_CHALLENGES_PER_CLIENT = 30;
-const LOGIN_CHALLENGE_WINDOW_MS = 5 * 60_000;
-
 // Slice 24b: a member's passkeys and step-up. These routes act for the signed-in person, not for an Organization: they
 // take the session token alone. Each change is written into the chain of every Organization the member belongs to, by
 // the user, naming the passkey's id and the method, never credential material.
@@ -237,35 +233,13 @@ export function passkeyRoutes(deps: {
   // Slice 24g: signing in with a discoverable passkey. The person is not known yet: the challenge is anyone's, single
   // use; the assertion must carry user verification and the user handle that names the credential's owner. Every
   // failure is one answer.
-  // One client network gets few challenges per window, so that one client cannot fill the table for everyone.
-  const asked = new Map<string, number[]>();
-  const clientAsked = (c: Context, at: Date): boolean => {
-    const key = signInClient(c, clientAddress);
-    const since = at.getTime() - LOGIN_CHALLENGE_WINDOW_MS;
-    if (asked.size > 10_000) {
-      for (const [k, times] of asked) if ((times.at(-1) ?? 0) <= since) asked.delete(k);
-      if (asked.size > 10_000) asked.clear();
-    }
-    const recent = (asked.get(key) ?? []).filter((time) => time > since);
-    if (recent.length >= LOGIN_CHALLENGES_PER_CLIENT) {
-      asked.set(key, recent);
-      return false;
-    }
-    recent.push(at.getTime());
-    asked.set(key, recent);
-    return true;
-  };
-
   routes.post("/v1/auth/passkey/options", async (c) => {
     if (webauthn === undefined) return problem(c, "passkeys-unavailable");
-    if (!clientAsked(c, now())) {
+    const challenge = newChallenge();
+    // Refused for this client network, or for everyone (the table's cap): the same answer, a short wait.
+    if (!(await issueLoginChallenge(db, challenge, now(), signInClient(c, clientAddress)))) {
       c.header("Retry-After", "300");
       return problem(c, "too-many-passkey-challenges");
-    }
-    const challenge = newChallenge();
-    if (!(await issueLoginChallenge(db, challenge, now()))) {
-      c.header("Retry-After", "60");
-      return problem(c, "too-many-sign-in-codes-today");
     }
     return c.json({ challenge, rp_id: webauthn.rpId } satisfies PasskeySignInOptions);
   });

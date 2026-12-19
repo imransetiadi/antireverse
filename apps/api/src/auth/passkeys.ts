@@ -142,14 +142,19 @@ export async function consumeChallenge(
 /** How many sign-in challenges may be open at once: the route is public, so the table must not grow without bound. */
 const LOGIN_CHALLENGES_MAX = 5_000;
 
-/** Stores a sign-in challenge; false when too many are open. */
-export async function issueLoginChallenge(db: Db, challenge: string, at: Date): Promise<boolean> {
+/** Live sign-in challenges one client network may hold (slice 24j); the challenge lives five minutes. */
+export const LOGIN_CHALLENGES_PER_CLIENT = 30;
+
+/** Stores a sign-in challenge; false when too many are open, in all or for this client network. */
+export async function issueLoginChallenge(db: Db, challenge: string, at: Date, client: string): Promise<boolean> {
   return db.tx("none", async (q) => {
-    const { rows } = await q.query<{ ok: boolean }>("SELECT auth_login_challenge_issue($1, $2, $3, $4) AS ok", [
+    const { rows } = await q.query<{ ok: boolean }>("SELECT auth_login_challenge_issue($1, $2, $3, $4, $5, $6) AS ok", [
       challenge,
       at,
       AUTH_LIMITS.challengeTtlSeconds,
       LOGIN_CHALLENGES_MAX,
+      client,
+      LOGIN_CHALLENGES_PER_CLIENT,
     ]);
     return rows[0]?.ok === true;
   });
