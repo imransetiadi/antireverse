@@ -106,6 +106,12 @@ export const EventSignatureSchema = z
   .object({
     status: z.enum(SIGNATURE_STATUSES),
     body: z.enum(BODY_STATES).nullable(),
+    /**
+     * Whether the request's media type was one of Shield's `bodyVerified.types` (slice 25h): only for a request that
+     * has a body, absent for a request without one and from a Shield that does not record it. Where it is false, a
+     * Shield with an enforced requirement refuses a signed body at once; where it is true, the body hook decides.
+     */
+    body_listed: z.boolean().optional(),
   })
   .refine(
     ({ status, body }) => (status === "missing") === (body === null),
@@ -114,5 +120,10 @@ export const EventSignatureSchema = z
   .refine(
     ({ status, body }) => body !== "mismatch" || status === "invalid",
     "A body mismatch is recorded with status invalid.",
+  )
+  .refine(
+    ({ body, body_listed }) =>
+      body_listed === undefined || body === "checked" || body === "unchecked" || body === "mismatch",
+    "body_listed is recorded only for a request that has a body.",
   );
 export type EventSignature = z.infer<typeof EventSignatureSchema>;

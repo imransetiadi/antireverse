@@ -49,12 +49,14 @@ import { asciiLower, coveragePattern, methodApplies } from "../detect/coverage.t
 // `would_*` of that Rule alone (`matched` is counted for every Rule that covers it).
 //   - block Rule: `would_block`.
 //   - signature Rule: `would_fail_signature` for a recorded signature that is not valid (missing, invalid, stale,
-//     replayed). Only a valid signature of a request without a body (`body: "none"`) passes with certainty.
-//     Undecidable instead: no recorded signature (a Shield from before slice 04); a valid signature of a request with
-//     a body, whether the body was checked or not (F4 and the review's t3 B: an enforcing Shield refuses a signed body
-//     at once unless `bodyVerified` lists its content type, then defers to the body hook; the Event records neither
-//     whether the type was listed nor, when the hook never ran, what it would have said — `body_verification` of
-//     `SIMULATION_NOT_SIMULATED`); an OPTIONS request (Shield exempts a CORS preflight, and an Event does not say
+//     replayed). A valid signature of a request without a body (`body: "none"`) passes with certainty; so does one
+//     whose body was `checked` with its type listed in `bodyVerified` (`body_listed: true`). A valid signature of a
+//     body (`checked` or `unchecked`) whose type was not listed (`body_listed: false`) fails with certainty: an
+//     enforcing Shield refuses it at once (slice 25h; before it, the Event did not say).
+//     Undecidable instead: no recorded signature (a Shield from before slice 04); a valid signature of a body for which
+//     the Event does not say whether its type was listed (a Shield from before slice 25h), or whose type was listed
+//     but the hook never ran, so what it would have said is not recorded (F4 and the review's t3 B:
+//     `body_verification` of `SIMULATION_NOT_SIMULATED`); an OPTIONS request (Shield exempts a CORS preflight, and an Event does not say
 //     whether it was one).
 //   - limit Rules, as Shield's limiter: every covering Rule is looked at; if one is over (its count in the window
 //     plus this request passes `requests`) the first such Rule in order throttles and nothing is counted on any
@@ -152,7 +154,7 @@ export interface ReplayEvent {
   request: { method: string; route: string; status: number; latency_ms?: number };
   decision: { action: string; mode: string };
   actor: { ip_hash: string | null; ip_prefix?: string | null };
-  signature: { status: string; body: string | null } | null;
+  signature: { status: string; body: string | null; body_listed?: boolean } | null;
   /** The recorded attestation; absent or null (a Shield from before slice 03) is no valid token. */
   attestation?: { status: string } | null;
 }
@@ -619,7 +621,24 @@ function createReplay(rules: readonly ParsedPolicyRuleInput[], options: ReplayOp
         draft.row.matched += 1;
         if (refusedBy !== null) continue;
         const signature = event.signature;
-        if (signature === null || method === "OPTIONS" || (signature.status === "valid" && signature.body !== "none")) {
+        if (
+          signature !== null &&
+          method !== "OPTIONS" &&
+          signature.status === "valid" &&
+          (signature.body === "checked" || signature.body === "unchecked") &&
+          signature.body_listed === false
+        ) {
+          // Slice 25h: a signed body whose media type was not in `bodyVerified`: an enforcing Shield refuses it at
+          // once, whatever the body hook saw.
+          refusedBy = draft;
+          draft.row.would_fail_signature += 1;
+        } else if (
+          signature === null ||
+          method === "OPTIONS" ||
+          (signature.status === "valid" &&
+            signature.body !== "none" &&
+            !(signature.body === "checked" && signature.body_listed === true))
+        ) {
           draft.row.undecidable += 1;
           undecidable = true;
           uncertain = true;

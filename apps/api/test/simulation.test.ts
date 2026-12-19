@@ -130,6 +130,24 @@ describe("Policy simulation", () => {
     clock.perRead = 0;
   });
 
+  it("judges a signed body by whether its media type was listed in bodyVerified (slice 25h), and leaves the rest undecidable", async () => {
+    const appId = await freshApp();
+    await store(appId, [
+      // Not listed: an enforcing Shield refuses a signed body at once, checked or not: certain.
+      event(1_000, "POST", "/api/checkout", { signature: { status: "valid", body: "checked", body_listed: false } }),
+      event(2_000, "POST", "/api/checkout", { signature: { status: "valid", body: "unchecked", body_listed: false } }),
+      // Listed and the hook saw the signed bytes: certain pass.
+      event(3_000, "POST", "/api/checkout", { signature: { status: "valid", body: "checked", body_listed: true } }),
+      // Listed, the hook never ran: what it would have said is not recorded.
+      event(4_000, "POST", "/api/checkout", { signature: { status: "valid", body: "unchecked", body_listed: true } }),
+      // An older Shield does not say whether the type was listed.
+      event(5_000, "POST", "/api/checkout", { signature: { status: "valid", body: "checked" } }),
+    ]);
+    const simulation = await simulate(appId, [signedRule]);
+    expect(simulation.rules[0]).toMatchObject({ matched: 5, would_fail_signature: 2, undecidable: 2 });
+    expect(simulation.undecidable_events).toBe(2);
+  });
+
   it("replays the Events of the last 24 hours of the App and Environment against the draft, oldest first", async () => {
     const appId = await freshApp();
     await store(appId, [

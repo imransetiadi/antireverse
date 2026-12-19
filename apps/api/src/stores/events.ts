@@ -89,6 +89,7 @@ interface ReplayRow {
   ip_prefix: string | null;
   signature_status: string | null;
   signature_body: string | null;
+  signature_body_listed: boolean | null;
   attestation_status: string | null;
 }
 
@@ -108,6 +109,7 @@ export const REPLAY_EVENTS_SQL = `SELECT ts,
             payload->'actor'->>'ip_prefix' AS ip_prefix,
             payload->'signature'->>'status' AS signature_status,
             payload->'signature'->>'body' AS signature_body,
+            (payload->'signature'->>'body_listed')::boolean AS signature_body_listed,
             payload->'attestation'->>'status' AS attestation_status
      FROM events
      WHERE organization_id = $1 AND app_id = $2 AND environment = $3 AND type = 'request.decision'
@@ -156,7 +158,14 @@ export async function listReplayEvents(
     },
     decision: { action: row.action, mode: row.mode },
     actor: { ip_hash: row.ip_hash, ip_prefix: row.ip_prefix },
-    signature: row.signature_status === null ? null : { status: row.signature_status, body: row.signature_body },
+    signature:
+      row.signature_status === null
+        ? null
+        : {
+            status: row.signature_status,
+            body: row.signature_body,
+            ...(row.signature_body_listed === null ? {} : { body_listed: row.signature_body_listed }),
+          },
     attestation: row.attestation_status === null ? null : { status: row.attestation_status },
   }));
 }
