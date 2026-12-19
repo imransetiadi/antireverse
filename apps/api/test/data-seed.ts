@@ -441,6 +441,22 @@ export async function seedOrganization(api: TestApi, name: string, options: Seed
         new Date(now().getTime() + 7 * 86_400_000),
       ],
     );
+    // A Member with a grant on the App (slice 26a).
+    const memberId = newId("usr");
+    await q.query("INSERT INTO users (id, email, created_at) VALUES ($1, $2, $3)", [
+      memberId,
+      `member-${organizationId}@example.com`,
+      now(),
+    ]);
+    await q.query(
+      "INSERT INTO memberships (organization_id, user_id, role, created_at) VALUES ($1, $2, 'member', $3)",
+      [organizationId, memberId, now()],
+    );
+    await q.query(
+      `INSERT INTO app_grants (organization_id, user_id, app_id, role, granted_by, created_at)
+       VALUES ($1, $2, $3, 'viewer', $4, $5)`,
+      [organizationId, memberId, appId, ownerId, now()],
+    );
   });
 
   return {

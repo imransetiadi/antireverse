@@ -11,6 +11,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { createMiddleware } from "hono/factory";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
+import { grantRole } from "../stores/app-grants.ts";
 import { pendingDeletion } from "../stores/deletions.ts";
 import { findActiveKey } from "../stores/keys.ts";
 import { findSession, memberRole, type SessionUser, sessionSteppedUp } from "./sessions.ts";
@@ -141,8 +142,16 @@ export function requireKey<K extends KeyKind>(
       // Slice 24c1: a Viewer reads and changes nothing, on every admin route, by this one gate.
       if (outcome.role === "viewer" && c.req.method !== "GET" && c.req.method !== "HEAD")
         return problem(c, "forbidden");
+      // Slice 26a: a member without an Organization-wide role reaches one App at a time, by its grant.
+      let heldAdmin = false;
+      if (outcome.role === "member") {
+        const refused = await memberAppGate(db, outcome, c.req.param("appId"), c.req.method, c.req.path);
+        if (refused === "refused") return problem(c, "forbidden");
+        heldAdmin = refused === "admin";
+      }
       const requirePasskeys = (c.var as { requirePasskeys?: boolean }).requirePasskeys === true;
-      if (requirePasskeys && (outcome.role === "owner" || outcome.role === "admin")) outcome.passkeyOnly = true;
+      if (requirePasskeys && (outcome.role === "owner" || outcome.role === "admin" || heldAdmin))
+        outcome.passkeyOnly = true;
       c.set("principal", outcome as PrincipalOf<K>);
       return next();
     }
@@ -201,6 +210,29 @@ export async function authorizeMember(
 }
 
 /**
+ * Slice 26a: what a member whose Organization-wide role is `member` may do on this request. Closed unless the request
+ * is the list of Apps (the handler lists the granted ones) or is under `/v1/apps/:appId` with a grant on that App: a
+ * viewer grant reads (GET, HEAD), an admin grant also writes, and deleting the App itself stays with the Organization's
+ * Owner and Admin. `"viewer"` and `"admin"` are the grant that opened the request; `"refused"` is a 403.
+ */
+export async function memberAppGate(
+  db: Db,
+  principal: PrincipalOf<"admin">,
+  appId: string | undefined,
+  method: string,
+  path: string,
+): Promise<"refused" | "list" | "viewer" | "admin"> {
+  const reads = method === "GET" || method === "HEAD";
+  if (appId === undefined) return path === "/v1/apps" && reads ? "list" : "refused";
+  if (!ID_PATTERNS.app.test(appId)) return "refused";
+  const role = await db.tx({ organizationId: principal.organizationId }, (q) => grantRole(q, principal.actorId, appId));
+  if (role === null) return "refused";
+  if (role === "viewer" && !reads) return "refused";
+  if (method === "DELETE" && path === `/v1/apps/${appId}`) return "refused";
+  return role;
+}
+
+/**
  * Slice 24c1: behind `requireKey(db, "admin")`, requires an Owner acting as a signed-in member. Managing members is a
  * person's act: an admin key, an Admin and a Viewer are refused (403).
  */
@@ -253,18 +285,26 @@ async function memberStanding(
 /**
  * True while the credential of a long-lived response (a live stream) would still pass `requireKey(db, "admin")` for
  * its Organization: the admin key is not revoked, or the session has not ended and its user is still a member; and the
- * Organization's deletion is not pending.
+ * Organization's deletion is not pending. Slice 26a: for a member whose role is `member`, also that the App has a grant
+ * for them (`appId`; none given is not authorized).
  */
 export async function stillAuthorized(
   db: Db,
   credential: string,
   organizationId: string,
   at: Date = new Date(),
+  appId?: string,
 ): Promise<boolean> {
   if (SESSION_TOKEN_PATTERN.test(credential)) {
     // A re-check is not use: the session still ends twelve hours after the member's last request.
     const outcome = await authorizeMember(db, credential, organizationId, {}, at, false);
-    return typeof outcome !== "string";
+    if (typeof outcome === "string") return false;
+    // Slice 26a: a member without an Organization-wide role stays authorized only while the App is granted to them.
+    if (outcome.role === "member") {
+      if (appId === undefined) return false;
+      return (await db.tx({ organizationId }, (q) => grantRole(q, outcome.actorId, appId))) !== null;
+    }
+    return true;
   }
   return keyStillValid(db, hashKey(credential), at);
 }

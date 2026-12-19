@@ -15,7 +15,7 @@ import { type AppEnv, requireKey } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
-import { findApp, insertApp, listApps } from "../stores/apps.ts";
+import { findApp, insertApp, listApps, listGrantedApps } from "../stores/apps.ts";
 import { insertKey } from "../stores/keys.ts";
 import { appSetup, firstEnvironment } from "../stores/setup.ts";
 import { validateJson, validateQuery } from "../validate.ts";
@@ -61,8 +61,11 @@ export function appRoutes(deps: { db: Db; now?: (() => Date) | undefined }): Hon
   });
 
   routes.get("/v1/apps", admin, async (c) => {
-    const { organizationId } = c.var.principal;
-    const apps = await db.tx({ organizationId }, (q) => listApps(q));
+    const { organizationId, role, actorId } = c.var.principal;
+    // Slice 26a: a member without an Organization-wide role sees the Apps granted to them, and no other.
+    const apps = await db.tx({ organizationId }, (q) =>
+      role === "member" ? listGrantedApps(q, actorId) : listApps(q),
+    );
     return c.json({ apps } satisfies ListAppsResponse);
   });
 

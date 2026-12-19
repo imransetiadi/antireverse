@@ -929,6 +929,26 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
       );
     }
   },
+  // Roles per App (slice 26a): in each tenant a user who is a Member, with a viewer grant on the tenant's App.
+  "0060_app_grants.sql": async (db, ctx) => {
+    for (const [i, t] of [ctx.a, ctx.b].entries()) {
+      const userId = newId("usr");
+      await db.query("INSERT INTO users (id, email, created_at) VALUES ($1, $2, $3)", [
+        userId,
+        `scoped-${i}@example.com`,
+        new Date(ctx.at.getTime() + 600_000),
+      ]);
+      await db.query(
+        "INSERT INTO memberships (organization_id, user_id, role, created_at) VALUES ($1, $2, 'member', $3)",
+        [t.organizationId, userId, new Date(ctx.at.getTime() + 600_000)],
+      );
+      await db.query(
+        `INSERT INTO app_grants (organization_id, user_id, app_id, role, granted_by, created_at)
+         SELECT $1, $2, $3, 'viewer', m.user_id, $4 FROM memberships m WHERE m.organization_id = $1 AND m.role = 'owner' LIMIT 1`,
+        [t.organizationId, userId, t.appId, new Date(ctx.at.getTime() + 600_000)],
+      );
+    }
+  },
   // API key names and expiry (slice 24c2): the admin key of each tenant gets a name and an expiry.
   "0053_api_key_names_and_expiry.sql": async (db, ctx) => {
     for (const t of [ctx.a, ctx.b]) {

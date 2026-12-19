@@ -335,6 +335,8 @@ export const CONFLICT_DETAILS: Readonly<Record<ConflictReason, string>> = {
   "passkey-exists": "This passkey is already registered.",
   "member-in-other-organization":
     "This person is also a member of another Organization, and a passkey belongs to the person. They cannot be reset from here.",
+  "member-has-organization-access":
+    "This person already has a role in the whole Organization. Only a Member, who has none, is given access to one App at a time.",
   "member-is-self": "This is your own account. Change your passkeys on the Security page.",
   "key-limit": "This Organization already has the most active admin keys it may have. Revoke one first.",
 };

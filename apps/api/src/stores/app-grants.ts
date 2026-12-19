@@ -1,0 +1,66 @@
+import type { AppGrant, AppRole } from "@antireverse/protocol";
+import type { Queryable } from "../db/db.ts";
+
+// Slice 26a: a member's role on one App. Every read and write is a tenant transaction of the Organization.
+
+interface GrantRow {
+  app_id: string;
+  role: AppRole;
+  created_at: Date;
+}
+
+const toGrant = (row: GrantRow): AppGrant => ({
+  app_id: row.app_id,
+  role: row.role,
+  created_at: row.created_at.toISOString(),
+});
+
+/** The member's grants, oldest first. */
+export async function listGrants(q: Queryable, userId: string): Promise<AppGrant[]> {
+  const { rows } = await q.query<GrantRow>(
+    "SELECT app_id, role, created_at FROM app_grants WHERE user_id = $1 ORDER BY created_at, app_id",
+    [userId],
+  );
+  return rows.map(toGrant);
+}
+
+/** The member's role on one App, or null when there is no grant. */
+export async function grantRole(q: Queryable, userId: string, appId: string): Promise<AppRole | null> {
+  const { rows } = await q.query<{ role: AppRole }>("SELECT role FROM app_grants WHERE user_id = $1 AND app_id = $2", [
+    userId,
+    appId,
+  ]);
+  return rows[0]?.role ?? null;
+}
+
+/** Makes or replaces the grant. The caller has checked that the member is a `member` and the App is this Organization's. */
+export async function setGrant(
+  q: Queryable,
+  input: { organizationId: string; userId: string; appId: string; role: AppRole; grantedBy: string; at: Date },
+): Promise<AppGrant> {
+  const { rows } = await q.query<GrantRow>(
+    `INSERT INTO app_grants (organization_id, user_id, app_id, role, granted_by, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (organization_id, user_id, app_id)
+     DO UPDATE SET role = EXCLUDED.role, granted_by = EXCLUDED.granted_by
+     RETURNING app_id, role, created_at`,
+    [input.organizationId, input.userId, input.appId, input.role, input.grantedBy, input.at],
+  );
+  const row = rows[0];
+  if (row === undefined) throw new Error("The grant was not stored.");
+  return toGrant(row);
+}
+
+/** Removes one grant; false when there was none. */
+export async function deleteGrant(q: Queryable, userId: string, appId: string): Promise<boolean> {
+  const { rows } = await q.query("DELETE FROM app_grants WHERE user_id = $1 AND app_id = $2 RETURNING 1", [
+    userId,
+    appId,
+  ]);
+  return rows.length > 0;
+}
+
+/** Removes every grant of the member (their role is no longer `member`). */
+export async function clearGrants(q: Queryable, userId: string): Promise<void> {
+  await q.query("DELETE FROM app_grants WHERE user_id = $1", [userId]);
+}

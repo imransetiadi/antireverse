@@ -1,0 +1,39 @@
+---
+title: "Ticket 26 — roles per App (SC-IAM-03)"
+project: anti-reverse
+doc: TICKET
+slice: 26
+status: stage a in progress
+updated: 2026-12-20
+language: en
+---
+
+# 26: a member's role can be scoped to one App
+
+**Owner's decision (2026-12-20, "Peran per App, bukan per Organization. Ini yang paling besar. approve"):** build roles per App. Jev picked the staging below at confidence 1.0 (`grants_on_app_routes_first`) over all-resources-at-once, app-scoped keys first, and row-level security by App first.
+
+## Model
+
+- A new Organization role `member`: no access by itself. Owner, Admin and Viewer keep exactly what they have now, on every App.
+- A table of per-App grants: `(organization, user, app) → admin | viewer`. A grant is allowed only for a `member`; an Admin or Viewer already reaches every App.
+- Effective access of a `member` on an App route: the grant's role (viewer: read only; admin: as an Organization Admin on that App). No grant: 403. Everything that is not under `/v1/apps/:appId` is closed to a `member` (fail closed), except the list of Apps, which is filtered to the grants.
+- Who manages grants: an Owner, signed in, after a step-up, audited (`member.app_access.set`, `member.app_access.remove`), like changing a role. Deleting an App stays with the Organization's Owner and Admin.
+- Leaving `member` (to Owner, Admin or Viewer) removes the member's grants; so does removing the member; deleting an App removes its grants.
+- A live stream of an App ends when the grant is revoked.
+
+## Stages (each its own PR, test first, independent review)
+
+- **26a** API: migration, grants, the gate in `requireKey`, grant routes, filtered App list.
+- **26b** Console: the role `member` in the member list, a per-App access panel, the shell and App list for a scoped member.
+- **26c** App-keyed resources outside `/v1/apps/:appId` (incidents, findings, containments, Campaigns, alert channels, allowlist): filter and gate by App.
+- **26d** Invitations that carry grants.
+- Later, not decided: admin keys scoped to one App.
+
+## Acceptance of 26a
+
+1. Existing members: no test of Owner, Admin or Viewer changes outcome.
+2. A `member` with a viewer grant reads that App's routes and is refused a write; with an admin grant also writes there; on another App, or any route outside `/v1/apps/:appId`, is refused 403; `GET /v1/apps` lists only the granted Apps.
+3. Deleting the App itself is refused to a `member` even with an admin grant (no route deletes an App today: the gate refuses it for when one does, tested on the gate).
+4. Grant routes: Owner only, step-up, audited, an unknown App or member is 404, a target that is not a `member` is 409 `member-has-organization-access`, a bad role is 400.
+5. Changing a member's role away from `member`, removing the member, or a revoked grant ends the access at the next request, including a stream.
+6. Passkey-only operators (SC-IAM-01): a `member` with an admin grant is held to passkeys like an Admin.

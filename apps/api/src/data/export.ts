@@ -49,6 +49,7 @@ export const EXPORT_TABLES: readonly string[] = Object.freeze([
   "memberships",
   "invitations",
   "apps",
+  "app_grants",
   "builds",
   "build_beacons",
   "build_routes",

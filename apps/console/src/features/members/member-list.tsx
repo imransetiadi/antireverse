@@ -83,7 +83,8 @@ export function MemberList({
                           className={SELECT}
                           aria-label={t("members.role.change", { email: member.email })}
                         >
-                          {MEMBER_ROLES.map((role) => (
+                          {/* The Member role (slice 26a) is offered with the per-App access panel (26b), not before. */}
+                          {MEMBER_ROLES.filter((role) => role !== "member" || member.role === "member").map((role) => (
                             <option key={role} value={role}>
                               {roleLabel(role)}
                             </option>
