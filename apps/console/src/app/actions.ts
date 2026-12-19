@@ -57,6 +57,9 @@ import {
   PATCH_ID_PATTERN,
   PATH_PATTERN,
   type PasskeyRegistrationOptions,
+  type PasskeySignInOptions,
+  type PasskeySignInRequest,
+  PasskeySignInRequestSchema,
   POLICY_LIMITS,
   type PolicyRule,
   type PolicyRuleInput,
@@ -121,6 +124,7 @@ import {
   PasskeyRequiredError,
   type PatchModeRequest,
   passkeyRegistrationOptions,
+  passkeySignInOptions,
   publishPolicy,
   RateLimitedError,
   ReasonRequiredError,
@@ -153,6 +157,7 @@ import {
   ValidationError,
   verifyAudit,
   verifyEmailSignIn,
+  verifyPasskeySignIn,
   verifyTarget,
 } from "@/lib/api.ts";
 import { ROUTES } from "@/lib/routes.ts";
@@ -384,6 +389,42 @@ export async function signInAction(_previous: SignInState, formData: FormData): 
   } catch (error) {
     if (error instanceof UnauthorizedError) return { step: "code", email, message: t("signin.code.invalid") };
     if (error instanceof ApiError) return { step: "code", email, message: t("error.api.signin") };
+    throw error;
+  }
+  await writeSession(token);
+  const only = await soleOrganization(token);
+  if (only !== null) {
+    await writeChosenOrganization(only);
+    redirect(ROUTES.apps);
+  }
+  redirect(ROUTES.home);
+}
+
+export type PasskeySignInStart = { ok: true; options: PasskeySignInOptions } | { ok: false; message: string };
+
+/** Slice 24g: a challenge for signing in with a passkey. */
+export async function startPasskeySignInAction(): Promise<PasskeySignInStart> {
+  try {
+    return { ok: true, options: await passkeySignInOptions() };
+  } catch (error) {
+    if (error instanceof RateLimitedError) return { ok: false, message: t("signin.limited") };
+    if (error instanceof ApiError && error.status === 503)
+      return { ok: false, message: t("signin.passkey.unavailable") };
+    if (error instanceof ApiError) return { ok: false, message: t("signin.passkey.failed") };
+    throw error;
+  }
+}
+
+/** Slice 24g: the assertion for a session. Success redirects; a refusal comes back as a message. */
+export async function finishPasskeySignInAction(input: PasskeySignInRequest): Promise<{ ok: false; message: string }> {
+  const parsed = PasskeySignInRequestSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: t("signin.passkey.failed") };
+  let token: string;
+  try {
+    token = (await verifyPasskeySignIn(parsed.data)).session.token;
+  } catch (error) {
+    if (error instanceof UnauthorizedError) return { ok: false, message: t("signin.passkey.failed") };
+    if (error instanceof ApiError) return { ok: false, message: t("signin.passkey.failed") };
     throw error;
   }
   await writeSession(token);

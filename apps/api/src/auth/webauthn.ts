@@ -8,6 +8,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 const MAX_INPUT_BYTES = 8_192;
 const MAX_DEPTH = 8;
 const FLAG_USER_PRESENT = 0x01;
+const FLAG_USER_VERIFIED = 0x04;
 const FLAG_ATTESTED = 0x40;
 const COSE_ES256 = -7;
 
@@ -87,6 +88,8 @@ export interface Expectation {
   origin: string;
   /** The relying-party id: the domain the credential is bound to. */
   rpId: string;
+  /** Slice 24g: the authenticator must also have verified the person (a PIN, a biometric): sign-in by passkey alone. */
+  userVerification?: boolean;
 }
 
 function checkClientData(clientDataJSON: string, type: string, expected: Expectation): Failure | Buffer {
@@ -115,6 +118,7 @@ function checkAuthData(authData: Buffer, expected: Expectation): Failure | { fla
   if (!authData.subarray(0, 32).equals(rpIdHash(expected.rpId))) return fail("rp-id");
   const flags = authData[32] as number;
   if ((flags & FLAG_USER_PRESENT) === 0) return fail("user-presence");
+  if (expected.userVerification === true && (flags & FLAG_USER_VERIFIED) === 0) return fail("user-verification");
   return { flags, counter: authData.readUInt32BE(33) };
 }
 

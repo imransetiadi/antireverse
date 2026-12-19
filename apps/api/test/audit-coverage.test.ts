@@ -105,6 +105,8 @@ const EXCLUDED: Readonly<Record<string, string>> = {
   "DELETE /v1/members/:userId": "Owner: one member.remove entry (members.test.ts)",
   // Slice 24c2: admin keys; each writes one entry by the user (keys.test.ts checks them).
   // Slice 24b: a member's own passkeys and step-up, written into each of their Organizations' chains.
+  "POST /v1/auth/passkey/options": "public: issues a challenge for signing in; nothing changes",
+  "POST /v1/auth/passkey/verify": "public: a session is made and `user.sign_in` is audited in each organization",
   "POST /v1/me/passkeys/options": "session: issues a challenge; nothing changes",
   "POST /v1/me/passkeys": "session: one passkey.add entry per Organization of the member (passkeys.test.ts)",
   "DELETE /v1/me/passkeys/:id": "session: one passkey.remove entry per Organization of the member (passkeys.test.ts)",

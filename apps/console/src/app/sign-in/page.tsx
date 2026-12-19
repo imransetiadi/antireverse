@@ -1,5 +1,6 @@
 import { AppShell } from "@/components/app-shell.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
+import { PasskeySignIn } from "@/features/onboarding/passkey-sign-in.tsx";
 import { SignInForm } from "@/features/onboarding/sign-in-form.tsx";
 import { t } from "@/lib/t.ts";
 
@@ -18,6 +19,7 @@ export default async function SignInPage({ searchParams }: PageProps<"/sign-in">
       ) : null}
       <p className="text-fg-muted">{t("signin.lead")}</p>
       <SignInForm />
+      <PasskeySignIn />
     </AppShell>
   );
 }

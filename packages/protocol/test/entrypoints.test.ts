@@ -399,6 +399,8 @@ describe("entry points", () => {
       "PROTOCOL_VERSION",
       "PasskeyRegistrationOptionsSchema",
       "PasskeySchema",
+      "PasskeySignInOptionsSchema",
+      "PasskeySignInRequestSchema",
       "PasskeysResponseSchema",
       "PatchIdSchema",
       "PatchModeResponseSchema",

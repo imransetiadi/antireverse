@@ -136,3 +136,32 @@ export async function consumeChallenge(
     return rows[0]?.r === true;
   });
 }
+
+// --- Slice 24g: sign-in challenges (migration 0057), tied to no one ---------------------------------------------
+
+/** How many sign-in challenges may be open at once: the route is public, so the table must not grow without bound. */
+const LOGIN_CHALLENGES_MAX = 5_000;
+
+/** Stores a sign-in challenge; false when too many are open. */
+export async function issueLoginChallenge(db: Db, challenge: string, at: Date): Promise<boolean> {
+  return db.tx("none", async (q) => {
+    const { rows } = await q.query<{ ok: boolean }>("SELECT auth_login_challenge_issue($1, $2, $3, $4) AS ok", [
+      challenge,
+      at,
+      AUTH_LIMITS.challengeTtlSeconds,
+      LOGIN_CHALLENGES_MAX,
+    ]);
+    return rows[0]?.ok === true;
+  });
+}
+
+/** Spends a sign-in challenge if it is open and still good. */
+export async function consumeLoginChallenge(db: Db, challenge: string, at: Date): Promise<boolean> {
+  return db.tx("none", async (q) => {
+    const { rows } = await q.query<{ ok: boolean }>("SELECT auth_login_challenge_consume($1, $2) AS ok", [
+      challenge,
+      at,
+    ]);
+    return rows[0]?.ok === true;
+  });
+}

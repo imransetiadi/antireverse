@@ -309,6 +309,7 @@ describe("data directory", () => {
         { version: "0054_passkeys_and_step_up.sql" },
         { version: "0055_session_management.sql" },
         { version: "0056_step_up_method.sql" },
+        { version: "0057_passkey_sign_in.sql" },
       ]);
     } finally {
       await second.close();
