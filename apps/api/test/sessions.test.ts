@@ -172,6 +172,36 @@ describe("a member's sessions (slice 24d)", () => {
     expect(audit.entries.find((e) => e.action === "session.revoke")?.actor.kind).toBe("user");
   });
 
+  it("ends the session even if the audit write fails afterwards (slice 24h)", async () => {
+    const email = "s-i@example.com";
+    const first = await signIn(email);
+    const second = await signIn(email);
+    const third = await signIn(email);
+    const made = await api.app.request("/v1/me/organizations", json({ name: "Fault Co" }, bearer(first.token)));
+    const body = (await made.json()) as { admin_key: { key: string } };
+    api.issuedKeys.push(body.admin_key.key);
+    const real = api.db.tx.bind(api.db);
+    // The audit write is the only transaction the session routes open: it fails.
+    const spy = vi.spyOn(api.db, "tx").mockImplementation((async (scope: unknown, work: unknown) => {
+      if (typeof scope === "object" && scope !== null && "organizationId" in scope) throw new Error("audit down");
+      return real(scope as never, work as never);
+    }) as never);
+    try {
+      const ended = await api.app.request(`/v1/me/sessions/${second.sessionId}`, {
+        method: "DELETE",
+        headers: bearer(first.token),
+      });
+      expect(ended.status).toBe(204);
+      const others = await api.app.request("/v1/me/sessions/revoke-others", json({}, bearer(first.token)));
+      expect(others.status).toBe(200);
+      expect(RevokeOthersResponseSchema.parse(await others.json()).revoked).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    await expectProblem(await api.app.request("/v1/me/sessions", { headers: bearer(second.token) }), 401);
+    await expectProblem(await api.app.request("/v1/me/sessions", { headers: bearer(third.token) }), 401);
+  });
+
   it("lets one of two rotations with the same token win, and the winner's token works", async () => {
     const who = await signIn("s-h@example.com");
     const results = await Promise.all([
