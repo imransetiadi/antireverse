@@ -83,6 +83,8 @@ export function passkeyRoutes(deps: {
   webauthn?: WebAuthnConfig | undefined;
   signIn?: SignInDeps | undefined;
   clientAddress?: ClientAddress | undefined;
+  /** Slice 24e: see `AppDeps.requirePasskeys`. */
+  requirePasskeys?: boolean | undefined;
 }): Hono<AppEnv> {
   const { db, webauthn } = deps;
   const now = deps.now ?? (() => new Date());
@@ -100,12 +102,27 @@ export function passkeyRoutes(deps: {
 
   // Changing what proves a person is present must itself be proven: otherwise a stolen session token registers its own
   // passkey and steps up with it. A member with no passkey confirms by email code, which the thief cannot read.
-  const requireFreshStepUp = createMiddleware<SessionEnv>(async (c, next) => {
-    const { sessionId } = c.var.session;
-    if (!(await sessionSteppedUp(db, sessionId, now(), AUTH_LIMITS.stepUpSeconds)))
-      return problem(c, "step-up-required");
-    return next();
-  });
+  // Slice 24e: where passkeys are required, an Owner or Admin (of any Organization) confirms removing one with a
+  // passkey; adding the first one may be confirmed by a code, since there is nothing else to confirm with yet.
+  // Without a relying party there is no passkey to require: the flag is ignored rather than locking everyone out.
+  const requirePasskeys = deps.requirePasskeys === true && webauthn !== undefined;
+  const isPrivileged = async (userId: string): Promise<boolean> =>
+    requirePasskeys && (await userMemberships(db, userId)).some((m) => m.role === "owner" || m.role === "admin");
+
+  // `strict`: a passkey step-up whenever the member is privileged. `adding`: only once they already have a passkey, so
+  // that a code that was good for the first one cannot enrol a second (a thief's) within its ten minutes.
+  const freshStepUp = (mode: "any" | "adding" | "strict") =>
+    createMiddleware<SessionEnv>(async (c, next) => {
+      const { sessionId, userId } = c.var.session;
+      const privileged = mode !== "any" && (await isPrivileged(userId));
+      const needsPasskey = privileged && (mode === "strict" || (await listPasskeys(db, userId)).length > 0);
+      const method = needsPasskey ? "passkey" : undefined;
+      if (!(await sessionSteppedUp(db, sessionId, now(), AUTH_LIMITS.stepUpSeconds, method)))
+        return problem(c, "step-up-required");
+      return next();
+    });
+  const requireFreshStepUp = freshStepUp("adding");
+  const requireStrictStepUp = freshStepUp("strict");
 
   /** One entry in the chain of each Organization the user belongs to. */
   async function record(
@@ -128,8 +145,9 @@ export function passkeyRoutes(deps: {
   }
 
   routes.get("/v1/me/passkeys", requireSession, async (c) => {
-    const rows = await listPasskeys(db, c.var.session.userId);
-    return c.json({ passkeys: rows.map(wire) } satisfies PasskeysResponse);
+    const { userId } = c.var.session;
+    const rows = await listPasskeys(db, userId);
+    return c.json({ passkeys: rows.map(wire), required: await isPrivileged(userId) } satisfies PasskeysResponse);
   });
 
   routes.post("/v1/me/passkeys/options", requireSession, requireFreshStepUp, async (c) => {
@@ -190,7 +208,7 @@ export function passkeyRoutes(deps: {
     },
   );
 
-  routes.delete("/v1/me/passkeys/:id", requireSession, requireFreshStepUp, async (c) => {
+  routes.delete("/v1/me/passkeys/:id", requireSession, requireStrictStepUp, async (c) => {
     const id = c.req.param("id");
     if (!ID_PATTERNS.pk.test(id)) return problem(c, "not-found");
     const { userId } = c.var.session;
@@ -242,7 +260,7 @@ export function passkeyRoutes(deps: {
       at,
     });
     if (!used) return problem(c, "passkey-refused");
-    await markSteppedUp(db, sessionId, at);
+    await markSteppedUp(db, sessionId, at, "passkey");
     await record(
       c,
       "session.step_up",
@@ -253,9 +271,15 @@ export function passkeyRoutes(deps: {
     return c.body(null, 204);
   });
 
+  // Slice 24e: where passkeys are required, a code is for adding a first passkey only: once an Owner or Admin has one,
+  // the passkey is the step-up.
+  const codeRefused = async (userId: string): Promise<boolean> =>
+    (await isPrivileged(userId)) && (await listPasskeys(db, userId)).length > 0;
+
   // Step-up by email code, for a member with no passkey (or without one at hand).
   routes.post("/v1/me/step-up/code/start", requireSession, async (c) => {
     if (sink === undefined) return problem(c, "sign-in-unavailable");
+    if (await codeRefused(c.var.session.userId)) return problem(c, "passkey-required");
     const { email } = c.var.session;
     const code = generateEmailCode();
     const peer = deps.clientAddress?.(c);
@@ -282,10 +306,11 @@ export function passkeyRoutes(deps: {
 
   routes.post("/v1/me/step-up/code", requireSession, limitBody(), validateJson(StepUpCodeRequestSchema), async (c) => {
     const { userId, sessionId, email } = c.var.session;
+    if (await codeRefused(userId)) return problem(c, "passkey-required");
     const at = now();
     const spent = await consumeCode(db, { email, code: c.req.valid("json").code, at });
     if (spent === null || spent.userId !== userId) return problem(c, "sign-in-failed");
-    await markSteppedUp(db, sessionId, at);
+    await markSteppedUp(db, sessionId, at, "code");
     await record(
       c,
       "session.step_up",

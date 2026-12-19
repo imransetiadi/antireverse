@@ -57,6 +57,13 @@ const PROBLEMS = {
     detail:
       "Confirm that it is you: use a passkey or a fresh email code (POST /v1/me/step-up), then repeat this request.",
   },
+  // Slice 24e: the operator requires passkeys of Owners and Admins, and this member has one.
+  "passkey-required": {
+    status: 403,
+    title: "Passkey required",
+    detail:
+      "This Organization's operator requires a passkey for your role: confirm with your passkey, not an email code.",
+  },
   "passkeys-unavailable": {
     status: 503,
     title: "Passkeys unavailable",

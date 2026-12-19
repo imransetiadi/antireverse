@@ -207,6 +207,11 @@ export interface AppDeps {
    * answer 503 `passkeys-unavailable` and a step-up is by email code only.
    */
   webauthn?: WebAuthnConfig | undefined;
+  /**
+   * Slice 24e (SC-IAM-01): an Owner or Admin confirms sensitive acts with a passkey, not an email code. Default: off;
+   * `startApi` reads `AR_REQUIRE_PASSKEYS=1`.
+   */
+  requirePasskeys?: boolean | undefined;
 }
 
 /** The socket's peer address; undefined outside a Node server (e.g. `app.request` in tests). */
@@ -245,6 +250,13 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     );
   });
   // Slice 24a: the clock that judges session expiry, the app's own.
+  // Slice 24e: only where passkeys can be made; the flag without a relying party is ignored (nobody is locked out).
+  if (deps.requirePasskeys === true && deps.webauthn !== undefined) {
+    app.use("*", async (c, next) => {
+      c.set("requirePasskeys", true);
+      await next();
+    });
+  }
   if (deps.now !== undefined) {
     const clock = deps.now;
     app.use("*", async (c, next) => {

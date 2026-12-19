@@ -24,9 +24,12 @@ export default async function SecurityPage({ searchParams }: SecurityProps) {
   const token = await readSessionToken();
   if (!token) redirect(ROUTES.signIn);
   let passkeys: PasskeysResponse["passkeys"] | null = null;
+  let required = false;
   let sessions: SessionsResponse["sessions"] | null = null;
   try {
-    passkeys = (await listPasskeys(token)).passkeys;
+    const listed = await listPasskeys(token);
+    passkeys = listed.passkeys;
+    required = listed.required;
     sessions = (await listSessions(token)).sessions;
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
@@ -45,6 +48,11 @@ export default async function SecurityPage({ searchParams }: SecurityProps) {
           {t(`security.notice.${notice}` as const)}
         </p>
       )}
+      {required && passkeys !== null ? (
+        <p data-testid="passkeys-required" role="status">
+          {t(passkeys.length === 0 ? "security.required.missing" : "security.required.have")}
+        </p>
+      ) : null}
       <section aria-labelledby="passkeys" className="flex flex-col gap-3">
         <h2 id="passkeys" className="heading-6">
           {t("security.passkeys.title")}

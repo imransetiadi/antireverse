@@ -154,6 +154,8 @@ export interface StartApiOptions {
   publicOrganizations?: boolean;
   /** Slice 24b: the relying party for passkeys. Default: `AR_WEBAUTHN_RP_ID` and `AR_WEBAUTHN_ORIGIN`. */
   webauthn?: WebAuthnConfig | undefined;
+  /** Slice 24e: see `AppDeps.requirePasskeys`; default from `AR_REQUIRE_PASSKEYS=1`. */
+  requirePasskeys?: boolean | undefined;
   /** The Virtual patch catalog (slice 20). Default: `PATCH_CATALOG`; tests pass a fixture catalog. */
   patches?: PatchCatalog;
   /**
@@ -386,6 +388,10 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
   };
   deps.publicOrganizations = publicOrganizations;
   deps.webauthn = options.webauthn ?? readWebAuthnConfig(process.env);
+  deps.requirePasskeys = options.requirePasskeys ?? process.env.AR_REQUIRE_PASSKEYS === "1";
+  if (deps.requirePasskeys && deps.webauthn === undefined) {
+    logger.warn("AR_REQUIRE_PASSKEYS=1 is ignored: passkeys need AR_WEBAUTHN_RP_ID and AR_WEBAUTHN_ORIGIN");
+  }
   if (publicOrganizations) {
     logger.warn(
       "public sign-up is open (AR_PUBLIC_ORGANIZATIONS=1): anyone who can reach the API can make an Organization",

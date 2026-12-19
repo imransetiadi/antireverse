@@ -34,6 +34,11 @@ export type Principal =
       role?: MemberRole;
       /** Slice 24b: the session of a member, for the step-up gate; absent for an admin key. */
       sessionId?: string;
+      /**
+       * Slice 24e: the operator requires passkeys and this member is an Owner or Admin here, so that only a step-up by
+       * passkey counts for a sensitive act.
+       */
+      passkeyOnly?: boolean;
     }
   | { kind: "shield"; keyId: string; organizationId: string; appId: string; environment: Environment };
 
@@ -60,6 +65,8 @@ export type AppEnv = {
     reason?: string | undefined;
     /** Slice 24a: the app's clock (`AppDeps.now`), set for every request; session expiry is judged by it. */
     now?: (() => Date) | undefined;
+    /** Slice 24e: `AppDeps.requirePasskeys`, set for every request. */
+    requirePasskeys?: boolean | undefined;
     /**
      * Slice 18d: told by `limitBody` once the whole request body has been read, so that the SLIs time the server
      * from there (a slow client's upload is not server time). Set by the SLO middleware only.
@@ -134,6 +141,8 @@ export function requireKey<K extends KeyKind>(
       // Slice 24c1: a Viewer reads and changes nothing, on every admin route, by this one gate.
       if (outcome.role === "viewer" && c.req.method !== "GET" && c.req.method !== "HEAD")
         return problem(c, "forbidden");
+      const requirePasskeys = (c.var as { requirePasskeys?: boolean }).requirePasskeys === true;
+      if (requirePasskeys && (outcome.role === "owner" || outcome.role === "admin")) outcome.passkeyOnly = true;
       c.set("principal", outcome as PrincipalOf<K>);
       return next();
     }
@@ -219,7 +228,13 @@ export const requireStepUp = (db: Db) =>
 export async function steppedUp(db: Db, principal: PrincipalOf<"admin">, at: Date): Promise<boolean> {
   if (principal.actor.kind !== "user") return true;
   if (principal.sessionId === undefined) return false;
-  return sessionSteppedUp(db, principal.sessionId, at, AUTH_LIMITS.stepUpSeconds);
+  return sessionSteppedUp(
+    db,
+    principal.sessionId,
+    at,
+    AUTH_LIMITS.stepUpSeconds,
+    principal.passkeyOnly === true ? "passkey" : undefined,
+  );
 }
 
 /** Whether the user is a member of the Organization, and whether its deletion is pending; null when not a member. */

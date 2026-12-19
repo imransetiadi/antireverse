@@ -265,6 +265,14 @@ export class StepUpRequiredError extends ApiError {
   }
 }
 
+/** 403 `passkey-required` (slice 24e): the operator requires a passkey of this person; an email code is refused. */
+export class PasskeyRequiredError extends ApiError {
+  constructor(message: string) {
+    super(message, 403);
+    this.name = "PasskeyRequiredError";
+  }
+}
+
 /**
  * 400: the API refused the input. `errors` says where; `code` is the kind of refusal of a reason header
  * (`AUDIT_REASON_ERROR_CODES`, slice 18a), when the API named one.
@@ -413,6 +421,9 @@ async function failure(what: string, response: Response): Promise<ApiError> {
   }
   if (response.status === 403 && parsed.success && /step-up-required$/.test(parsed.data.type)) {
     return new StepUpRequiredError(message);
+  }
+  if (response.status === 403 && parsed.success && /passkey-required$/.test(parsed.data.type)) {
+    return new PasskeyRequiredError(message);
   }
   if (response.status === 403 && parsed.success) {
     const kind = CAMPAIGNS_UNAVAILABLE_TYPE.exec(parsed.data.type)?.[1];

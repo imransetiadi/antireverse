@@ -220,6 +220,11 @@ export const en = {
   "stepup.error.code": "That code is wrong or no longer valid. Ask for a new one.",
   "stepup.error.limited": "Too many codes were asked for. Wait a while, then try again.",
   "stepup.error.unavailable": "This server cannot send codes or check passkeys. Its operator needs to set them up.",
+  "stepup.error.passkeyRequired": "Your passkey is required here: an email code is not accepted. Use your passkey.",
+  "security.required.missing":
+    "This server requires a passkey of every Owner and Admin. Add one below: until you do, sensitive changes are refused.",
+  "security.required.have":
+    "This server requires a passkey of every Owner and Admin: sensitive changes are confirmed with your passkey, not an email code.",
   "stepup.error.failed": "That did not work. Try again in a moment.",
 
   // Apps (/apps, /apps/new)
