@@ -154,14 +154,6 @@ describe("when the inventory is sent", () => {
     expect(inventories()).toHaveLength(1);
   });
 
-  it("shortly after start when no Policy is fetched (observe only)", async () => {
-    const { inventories } = harness();
-    await sleep(INVENTORY_START_DELAY_MS / 2);
-    expect(inventories()).toHaveLength(0);
-    await until(() => inventories().length > 0, INVENTORY_START_DELAY_MS + 2_000);
-    expect(inventories()).toHaveLength(1);
-  });
-
   it("once only, however many Policy fetches follow", async () => {
     const { shield, inventories } = harness({ policyPublicKey: signer.publicKey, policyPollIntervalMs: 100 });
     await until(() => inventories().length > 0);
@@ -194,6 +186,18 @@ describe("the fallback when no Policy fetch succeeds", () => {
   async function settle(condition: () => boolean): Promise<void> {
     for (let i = 0; i < 5_000 && !condition(); i++) await new Promise<void>((resolve) => setImmediate(resolve));
   }
+
+  // On the fake clock: a real sleep of half the delay can overshoot the whole delay on a loaded host, which made the
+  // "nothing yet" check flaky. Here nothing moves until the test moves it.
+  it("shortly after start when no Policy is fetched (observe only)", async () => {
+    const { inventories } = harness();
+    await vi.advanceTimersByTimeAsync(INVENTORY_START_DELAY_MS - 1);
+    await settle(() => false);
+    expect(inventories()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    await settle(() => inventories().length > 0);
+    expect(inventories()).toHaveLength(1);
+  });
 
   it("sends the inventory 60 s after start when no fetch has succeeded", async () => {
     const { shield, inventories } = harness({ policyPublicKey: signer.publicKey }, { policyStatus: 503 });
