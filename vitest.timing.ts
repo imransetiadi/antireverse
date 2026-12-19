@@ -54,6 +54,24 @@ export const TIMING_FILES: readonly TimingFile[] = [
     why: "Three child processes must start, work and exit within 2 s. Alone 350 to 530 ms, in the full run up to 790 ms: most of it is starting Node.",
   },
   {
+    project: "shield-node",
+    file: "packages/shield-node/test/counter-store.test.ts",
+    kind: "cpu",
+    why: "Slice 25c: 600,000 hits on a full table must each cost under 0.01 ms (an eviction that steps over holes grows with the table). A mean of CPU work under a tight bound.",
+  },
+  {
+    project: "shield-node",
+    file: "packages/shield-node/test/match.test.ts",
+    kind: "cpu",
+    why: "Slice 25c: 50 patterns against a 16,000 character path take under 5 ms per Decision: CPU work under a bound.",
+  },
+  {
+    project: "shield-node",
+    file: "packages/shield-node/test/patches.test.ts",
+    kind: "cpu",
+    why: "Slice 25c: matching 16,000 character values against patch conditions stays under 500 ms, where a quadratic match costs seconds: CPU work under a bound.",
+  },
+  {
     project: "harden",
     file: "packages/harden/test/leaks.test.ts",
     kind: "ratio",
@@ -133,6 +151,12 @@ export const TIMING_FILES: readonly TimingFile[] = [
   },
   {
     project: "api",
+    file: "apps/api/test/campaign-redact.test.ts",
+    kind: "cpu",
+    why: "Slice 25c: redactText on hostile bodies under 500 ms each, the sibling of the two redaction files below: CPU work under a bound.",
+  },
+  {
+    project: "api",
     file: "apps/api/test/campaign-review-redact.test.ts",
     kind: "cpu",
     why: "redactText on hostile 64 KB bodies under 250 ms each (alone up to 87 ms), and a ratio of two measured times for linear growth.",
@@ -162,6 +186,73 @@ export const TIMING_FILES: readonly TimingFile[] = [
     kind: "start-up",
     bound: "test-timeout",
     why: "D-196: every test starts the model engine — the sandbox self-test, engine children and the broker child — within the 20 s test timeout. Timed out there in the release gate's full run at a load average of 40 to 50; alone, its 16 tests pass (47 of 47 with campaign-model and kill-switch-drill).",
+  },
+];
+
+export interface ClockClearance {
+  /** Relative to the repository root. */
+  file: string;
+  why: string;
+}
+
+/**
+ * Test files that measure time (`performance.now()` or `process.hrtime`) and still run in the ordinary parallel group,
+ * each with the reason (slice 25c; tools/gate/test/timing-list.test.ts). A file belongs here when its bound is a deliberate
+ * wait with slack, a lower bound, or no duration at all; a bound on CPU work, a ratio or a start-up belongs in
+ * TIMING_FILES. Sorted by path.
+ */
+export const CLOCK_CLEARED: readonly ClockClearance[] = [
+  {
+    file: "apps/api/test/assessment-engine.test.ts",
+    why: "A stop is acknowledged within 1 s and the engine has ended within 2 s: a deliberate wait with slack, not CPU work.",
+  },
+  {
+    file: "apps/api/test/campaign-review-runner.test.ts",
+    why: "Stamps the arrival of requests and asserts a gap of at least 500 ms: a lower bound, which a busy machine only widens.",
+  },
+  {
+    file: "apps/api/test/campaign-review2-runner.test.ts",
+    why: "Stamps the arrival of requests, but asserts counts and order, not a duration.",
+  },
+  {
+    file: "apps/api/test/campaign-review2-transport.test.ts",
+    why: "Answers 'at once' within 1.5 s against a 2.5 s deadline: tells an immediate answer from the deadline, a wait with slack.",
+  },
+  {
+    file: "apps/api/test/campaign-review6-runner.test.ts",
+    why: "A kill switch stops a running Campaign within 3 s: a deliberate wait with slack.",
+  },
+  {
+    file: "apps/api/test/integrity.test.ts",
+    why: "One handshake answers within 2 s while a forged slow one is pending: tells delayed from not delayed, a wait with slack.",
+  },
+  {
+    file: "apps/api/test/prove-assessor.test.ts",
+    why: "The caller's timers still run (300 ms) within 2 s and an abort ends the run within 3 s: deliberate waits with slack.",
+  },
+  {
+    file: "apps/api/test/safe-mode-shield.test.ts",
+    why: "Polls every 50 ms until Shield applies a mode, with a 30 s bound that only guards against hanging; the measured time is reported, not asserted tightly.",
+  },
+  {
+    file: "apps/range/test/main.test.ts",
+    why: "Shutdown ends within 3 s when ingest is unreachable: tells 'does not wait for ingest' from waiting, a wait with slack.",
+  },
+  {
+    file: "packages/protocol/test/patches.test.ts",
+    why: "Linear against quadratic matching: bounds of 500 ms and 1 s where a quadratic match costs seconds. CPU work, but the protocol project has no late twin; move it if it ever flakes.",
+  },
+  {
+    file: "packages/protocol/test/policy.test.ts",
+    why: "A pattern that fails at its last character answers within 50 ms, where backtracking would take far longer. CPU work, but the protocol project has no late twin; move it if it ever flakes.",
+  },
+  {
+    file: "packages/shield-node/test/block.test.ts",
+    why: "Forty requests through Shield within 2 s: a coarse end-to-end bound with slack.",
+  },
+  {
+    file: "packages/shield-node/test/transport.test.ts",
+    why: "A request times out after 150 ms (between 140 ms and 1 s) and a capped body ends the call within 2 s, not at the 5 s timeout: deliberate waits with slack.",
   },
 ];
 
