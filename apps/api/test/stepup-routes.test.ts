@@ -153,4 +153,28 @@ describe("step-up on the rest of the sensitive acts (slice 24b2)", () => {
     await stepUp(owner);
     expect((await api.app.request(path, json(enforce, as(owner.token, org)))).status).toBe(200);
   });
+
+  it("asks for a step-up before a containment block or lift and before an allowlist entry is added", async () => {
+    const { owner, org, adminKey } = await setUp("r-f@example.com");
+    const incident = `inc_${"0".repeat(24)}`;
+    const containment = `cnt_${"0".repeat(24)}`;
+    const calls: [string, Record<string, unknown>][] = [
+      [`/v1/incidents/${incident}/containments`, {}],
+      [`/v1/containments/${containment}/lift`, {}],
+      ["/v1/allowlist", { cidr: "203.0.113.0/24", note: "office" }],
+      // The review of 24b3: ignoring a Finding mutes it for up to 90 days.
+      [`/v1/findings/fnd_${"0".repeat(24)}/ignore`, { reason: "accepted", until: "2027-01-10T00:00:00.000Z" }],
+    ];
+    for (const [path, body] of calls) {
+      expect((await expectProblem(await api.app.request(path, json(body, as(owner.token, org))), 403)).type).toContain(
+        STEP_UP,
+      );
+      // An admin key is not asked: it reaches the route (here a refusal for the unknown id, not 403).
+      expect((await api.app.request(path, json(body, withReason(bearer(adminKey))))).status).not.toBe(403);
+    }
+    await stepUp(owner);
+    for (const [path, body] of calls) {
+      expect((await api.app.request(path, json(body, as(owner.token, org)))).status).not.toBe(403);
+    }
+  });
 });

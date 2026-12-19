@@ -10,7 +10,7 @@ import { type Component, FindingResponseSchema } from "@antireverse/protocol";
 import { componentsDigest, newId } from "@antireverse/protocol/server";
 import { expect, type Page, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
-import { signIn } from "./support/sign-in.ts";
+import { signIn, stepUpHere } from "./support/sign-in.ts";
 
 const webDir = fileURLToPath(new URL("../../apps/range/web", import.meta.url));
 const read = (rel: string) => readFileSync(`${webDir}/${rel}`, "utf8");
@@ -27,8 +27,11 @@ const COMPONENTS: Component[] = [
 const REASON = "Not reachable: only used by the offline export job";
 const DAY_MS = 86_400_000;
 
+/** The signed-in address: ignoring a Finding asks for a step-up by a code mailed to it (slice 24b3). */
+let address = "";
+
 async function createOrganizationAndApp(page: Page): Promise<{ adminKey: string; appId: string }> {
-  await signIn(page);
+  address = await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   const adminKey = (await page.getByTestId("admin-key").textContent()) ?? "";
@@ -116,6 +119,7 @@ test("a vulnerable component shows as a Critical Finding; it is ignored with a r
   await expect(page.getByTestId("finding-fixed-version")).toHaveText(["5.0.0"]);
 
   // 3. Ignore: never one click — the confirmation step holds the reason and the end date.
+  await stepUpHere(page, address);
   await page.getByTestId("finding-ignore").click();
   const confirm = page.getByTestId("finding-confirm");
   await expect(confirm).toBeVisible();

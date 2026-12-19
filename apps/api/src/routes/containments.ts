@@ -15,7 +15,7 @@ import { auditSubjectRef, newId } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import { z } from "zod";
 import { audit, auditActor, reasonMissing } from "../audit.ts";
-import { type AppEnv, requireKey } from "../auth/authenticate.ts";
+import { type AppEnv, requireKey, requireStepUp } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import type { PatchCatalog } from "../patches/catalog.ts";
@@ -60,12 +60,15 @@ export function containmentRoutes(deps: {
   const now = deps.now ?? (() => new Date());
   const routes = new Hono<AppEnv>();
   const admin = requireKey(db, "admin");
+  // Slice 24b3: a block and its lifting change who is let through; a member needs a recent step-up for either.
+  const stepUp = requireStepUp(db);
 
   // Blocks one Actor of the Incident, or the Incident's own network prefix, in the Incident's App and
   // Environment for `ttl_s`. The App, Environment and prefix come from the Incident, never from the body.
   routes.post(
     "/v1/incidents/:incidentId/containments",
     admin,
+    stepUp,
     limitBody(),
     validateJson(CreateContainmentRequestSchema),
     async (c) => {
@@ -164,7 +167,7 @@ export function containmentRoutes(deps: {
   );
 
   // Ends an active block now. An expired or already lifted block is a conflict; blocks are never deleted.
-  routes.post("/v1/containments/:containmentId/lift", admin, limitBody(), async (c) => {
+  routes.post("/v1/containments/:containmentId/lift", admin, stepUp, limitBody(), async (c) => {
     const { organizationId, actorId } = c.var.principal;
     const containmentId = c.req.param("containmentId");
     if (!ID_PATTERNS.cnt.test(containmentId)) return problem(c, "not-found");
