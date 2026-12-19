@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import net from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { UNMATCHED_ROUTE } from "@antireverse/protocol";
 import express from "express";
@@ -50,6 +51,13 @@ async function serve(app: express.Express, host?: string): Promise<Listening> {
   open.push(listening);
   return listening;
 }
+
+/** Whether this host can listen on the IPv6 loopback address. */
+const HAS_IPV6 = await new Promise<boolean>((resolve) => {
+  const probe = net.createServer();
+  probe.once("error", () => resolve(false));
+  probe.listen(0, "::1", () => probe.close(() => resolve(true)));
+});
 
 afterEach(async () => {
   for (const listening of open.splice(0)) await listening.stop();
@@ -266,7 +274,29 @@ describe("shield.express(): one Event per request, from the allowlist only", () 
     expect(captured.requests[0]?.body?.replace(/iph_[0-9a-f]{32}/g, "iph_")).not.toContain("beef");
   });
 
+  // What a dual-stack listener reports as the peer: the IPv4-mapped form of an IPv4 client, and the IPv6 address as it is.
+  // The peer is set on the socket by a middleware ahead of Shield, so that the check does not depend on the host having an
+  // IPv6 stack (a container often has none: the listener on "::" then never opens). Shield reads `socket.remoteAddress`
+  // as it does for a real peer.
   it("treats the IPv4-mapped address of a dual-stack listener as IPv4, and truncates IPv6 to /48", async () => {
+    const captured = captureShield();
+    const app = express();
+    app.use((req, _res, next) => {
+      const peer = req.header("x-test-peer");
+      if (peer !== undefined) Object.defineProperty(req.socket, "remoteAddress", { value: peer, configurable: true });
+      next();
+    });
+    app.use(captured.shield.express());
+    app.get("/api/products/:id", (req, res) => void res.json({ id: req.params.id }));
+    const { base } = await serve(app);
+    await exchange(`${base}/api/products/1`, { headers: { "x-test-peer": "::ffff:127.0.0.1" } });
+    await exchange(`${base}/api/products/1`, { headers: { "x-test-peer": "::1" } });
+    const events = await captured.events(2);
+    expect(events.map((event) => event.actor.ip_prefix)).toEqual(["127.0.0.0/24", "0:0:0::/48"]);
+  });
+
+  // The same, over a real dual-stack socket, where the host has IPv6 (CI does; a container may not).
+  it.runIf(HAS_IPV6)("reads the peer of a real dual-stack listener the same way", async () => {
     const captured = captureShield();
     const { port } = await serve(makeApp(captured.shield), "::");
     await exchange(`http://127.0.0.1:${port}/api/products/1`);
