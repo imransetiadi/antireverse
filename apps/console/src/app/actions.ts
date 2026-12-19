@@ -1176,6 +1176,7 @@ export async function createAlertChannelAction(
     created = await createAlertChannel(key, request);
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.alerts());
     const refusal = createRefusal(error);
     return { ok: false, errors: refusal ?? apiErrors(error, []), values };
   }
@@ -1201,6 +1202,7 @@ export async function deleteAlertChannelAction(
     await deleteAlertChannel(key, channelId);
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.alerts());
     // A channel that is already gone is what was asked for.
     if (!(error instanceof NotFoundError)) return { ok: false, errors: apiErrors(error, []) };
   }
@@ -2383,6 +2385,7 @@ async function eraseSubjectChange(_previous: EraseSubjectState, formData: FormDa
     return { ok: true, report };
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.dataControls());
     const refusal = reasonRefusal(error);
     if (refusal) return { ok: false, errors: refusal };
     return { ok: false, errors: apiErrors(error, []) };
@@ -2434,6 +2437,7 @@ async function updateRetentionChange(
     return { ok: true, days, eventsRemovedBefore: answer.events_removed_before };
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.dataControls());
     if (error instanceof ReasonRequiredError && !fromStep) {
       // A shortening after all: the page shows the period the API holds, and the step for this one.
       revalidatePath(ROUTES.dataControls());

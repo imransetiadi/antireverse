@@ -5,14 +5,14 @@
 import { ListAuditResponseSchema, RetentionResponseSchema, UpdateRetentionResponseSchema } from "@antireverse/protocol";
 import { expect, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
-import { signIn } from "./support/sign-in.ts";
+import { signIn, stepUpHere } from "./support/sign-in.ts";
 
 const REASON = "Storage policy: keep request metadata one week";
 
 const utcTime = (iso: string): string => `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
 
 test("retention: see what is kept, lengthen without a reason, shorten with one", async ({ page }) => {
-  await signIn(page);
+  const address = await signIn(page);
   await page.getByLabel("Organization name").fill("Retention e2e");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();
@@ -27,6 +27,8 @@ test("retention: see what is kept, lengthen without a reason, shorten with one",
   // 1. The table, the choice (30 days for a new Organization) and the last run.
   await page.goto("/settings/data");
   await expect(page.getByRole("heading", { level: 2, name: "Retention" })).toBeVisible();
+  // Shortening the retention asks for a step-up (slice 24b4); lengthening does not.
+  await stepUpHere(page, address);
   const table = page.getByTestId("retention-table");
   const rows = table.getByTestId("retention-row");
   await expect(rows.first()).toContainText("Events (request metadata)");

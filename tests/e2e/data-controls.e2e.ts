@@ -39,6 +39,8 @@ test("data controls: export, erase a subject with a reason, request and cancel t
   await expect(page.getByTestId("nav-data")).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { level: 1, name: "Data controls" })).toBeVisible();
   await expect(page.getByTestId("deletion-banner")).toHaveCount(0);
+  // Erasing a subject asks for a step-up (slice 24b4): a fresh email code confirms it is the person.
+  await stepUp(page, address, "/settings/data");
 
   // 2. Export: a manifest first, a signed end line last, through the Console.
   const [orgExport] = await Promise.all([page.waitForEvent("download"), page.getByTestId("data-export").click()]);

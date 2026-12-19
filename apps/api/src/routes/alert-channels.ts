@@ -17,7 +17,7 @@ import { generateSigningSecret, newId } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import { createWindowLimiter } from "../attestation/limiter.ts";
 import { audit, auditActor, quoted } from "../audit.ts";
-import { type AppEnv, requireKey } from "../auth/authenticate.ts";
+import { type AppEnv, requireKey, requireStepUp } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db, Queryable } from "../db/db.ts";
 import type { AddressHasher } from "../mail/address-key.ts";
@@ -152,111 +152,119 @@ export function alertChannelRoutes(deps: {
 
   // The URL and a webhook's signing secret go in here; only the secret comes back, in this response only. An email
   // channel's recipients each get a confirmation mail (after the commit), within the daily limit per address.
-  routes.post("/v1/alert-channels", admin, limitBody(), validateJson(CreateAlertChannelRequestSchema), async (c) => {
-    const { organizationId } = c.var.principal;
-    const request = c.req.valid("json");
-    const actor = auditActor(c);
+  // Slice 24b4: making or removing a channel changes who hears of an attack: a member needs a step-up.
+  routes.post(
+    "/v1/alert-channels",
+    admin,
+    requireStepUp(db),
+    limitBody(),
+    validateJson(CreateAlertChannelRequestSchema),
+    async (c) => {
+      const { organizationId } = c.var.principal;
+      const request = c.req.valid("json");
+      const actor = auditActor(c);
 
-    if (request.kind === "email") {
-      if (!smtpConfigured) return problem(c, "conflict", undefined, "smtp-not-configured");
-      const created = await db.tx<
-        { channel: AlertChannel; mails: ConfirmationMail[] } | "conflict" | "too-many-email-channels"
-      >({ organizationId }, async (q) => {
-        await lockOrganization(q, organizationId);
-        if ((await countChannels(q)) >= INCIDENT_LIMITS.channelsMax) return "conflict";
-        // At most 20 email channels a day, deletions notwithstanding: each brings confirmation mails.
-        const createdToday = await takeMailCaps(q, {
-          at: now(),
-          counters: [
-            {
-              hash: addressHasher.hash(`org-email-channels:${organizationId}`),
-              max: ALERT_EMAIL_LIMITS.emailChannelsPerOrganizationPerDay,
-            },
-          ],
+      if (request.kind === "email") {
+        if (!smtpConfigured) return problem(c, "conflict", undefined, "smtp-not-configured");
+        const created = await db.tx<
+          { channel: AlertChannel; mails: ConfirmationMail[] } | "conflict" | "too-many-email-channels"
+        >({ organizationId }, async (q) => {
+          await lockOrganization(q, organizationId);
+          if ((await countChannels(q)) >= INCIDENT_LIMITS.channelsMax) return "conflict";
+          // At most 20 email channels a day, deletions notwithstanding: each brings confirmation mails.
+          const createdToday = await takeMailCaps(q, {
+            at: now(),
+            counters: [
+              {
+                hash: addressHasher.hash(`org-email-channels:${organizationId}`),
+                max: ALERT_EMAIL_LIMITS.emailChannelsPerOrganizationPerDay,
+              },
+            ],
+          });
+          if (createdToday !== 0) return "too-many-email-channels";
+          const id = newId("chn");
+          await insertChannel(q, {
+            id,
+            organizationId,
+            kind: "email",
+            name: request.name,
+            url: null,
+            signingSecret: null,
+            createdAt: now(),
+          });
+          const recipients = await insertRecipients(q, {
+            organizationId,
+            channelId: id,
+            addresses: request.recipients,
+          });
+          const mails: ConfirmationMail[] = [];
+          for (const recipient of recipients) {
+            // A recipient over any cap stays pending without a link; a resend later may send one.
+            const issued = await issueToken(q, organizationId, recipient);
+            if (issued.kind === "sent") mails.push(issued.mail);
+          }
+          // The addresses stay out of the entry: it counts them.
+          await audit(q, actor, {
+            action: "alert_channel.create",
+            target: { kind: "alert_channel", id },
+            summary: `Created the email alert channel ${quoted(request.name)} with ${recipients.length} recipients.`,
+            at: now(),
+          });
+          const channel = await findChannel(q, id);
+          return channel === null ? "conflict" : { channel, mails };
         });
-        if (createdToday !== 0) return "too-many-email-channels";
-        const id = newId("chn");
-        await insertChannel(q, {
-          id,
-          organizationId,
-          kind: "email",
-          name: request.name,
-          url: null,
-          signingSecret: null,
-          createdAt: now(),
-        });
-        const recipients = await insertRecipients(q, {
-          organizationId,
-          channelId: id,
-          addresses: request.recipients,
-        });
-        const mails: ConfirmationMail[] = [];
-        for (const recipient of recipients) {
-          // A recipient over any cap stays pending without a link; a resend later may send one.
-          const issued = await issueToken(q, organizationId, recipient);
-          if (issued.kind === "sent") mails.push(issued.mail);
+        if (created === "conflict") return problem(c, "conflict");
+        if (created === "too-many-email-channels") {
+          c.header("Retry-After", String(untilNextUtcDay(now())));
+          return problem(c, "too-many-email-channels");
         }
-        // The addresses stay out of the entry: it counts them.
+        notifier.confirmations(organizationId, created.mails);
+        return c.json({ channel: created.channel } satisfies CreateAlertChannelResponse, 201);
+      }
+
+      const { kind, name, url } = request;
+      // Fast feedback: the same check runs again before every delivery (DNS can change). The message is fixed
+      // text: it never echoes the URL, which may itself be a secret.
+      // The lookup is bounded: a host that does not answer in time is "could not be resolved".
+      const lookupBound = AbortSignal.timeout(deps.alertLookupTimeoutMs ?? LOOKUP_TIMEOUT_MS);
+      const destination = await checkDestination(url, {
+        resolve: resolveWithin(resolve, lookupBound),
+        allowPrivate: deps.allowPrivateAlertUrls,
+      });
+      if (!destination.ok) return problem(c, "validation", [{ path: "url", message: destination.reason }]);
+
+      const signingSecret = kind === "webhook" ? generateSigningSecret() : null;
+      const channel = await db.tx<AlertChannel | null>({ organizationId }, async (q) => {
+        // Serialises creations per Organization, so that the limit holds under concurrent requests.
+        await lockOrganization(q, organizationId);
+        if ((await countChannels(q)) >= INCIDENT_LIMITS.channelsMax) return null;
+        const at = now();
+        const created = await insertChannel(q, {
+          id: newId("chn"),
+          organizationId,
+          kind,
+          name,
+          url,
+          signingSecret,
+          createdAt: at,
+        });
+        // The URL and the signing secret stay out of the entry: a URL can itself be a secret.
         await audit(q, actor, {
           action: "alert_channel.create",
-          target: { kind: "alert_channel", id },
-          summary: `Created the email alert channel ${quoted(request.name)} with ${recipients.length} recipients.`,
-          at: now(),
+          target: { kind: "alert_channel", id: created.id },
+          summary: `Created the ${kind} alert channel ${quoted(name)}.`,
+          at,
         });
-        const channel = await findChannel(q, id);
-        return channel === null ? "conflict" : { channel, mails };
+        return created;
       });
-      if (created === "conflict") return problem(c, "conflict");
-      if (created === "too-many-email-channels") {
-        c.header("Retry-After", String(untilNextUtcDay(now())));
-        return problem(c, "too-many-email-channels");
-      }
-      notifier.confirmations(organizationId, created.mails);
-      return c.json({ channel: created.channel } satisfies CreateAlertChannelResponse, 201);
-    }
+      if (channel === null) return problem(c, "conflict");
+      const body: CreateAlertChannelResponse =
+        signingSecret === null ? { channel } : { channel, signing_secret: signingSecret };
+      return c.json(body, 201);
+    },
+  );
 
-    const { kind, name, url } = request;
-    // Fast feedback: the same check runs again before every delivery (DNS can change). The message is fixed
-    // text: it never echoes the URL, which may itself be a secret.
-    // The lookup is bounded: a host that does not answer in time is "could not be resolved".
-    const lookupBound = AbortSignal.timeout(deps.alertLookupTimeoutMs ?? LOOKUP_TIMEOUT_MS);
-    const destination = await checkDestination(url, {
-      resolve: resolveWithin(resolve, lookupBound),
-      allowPrivate: deps.allowPrivateAlertUrls,
-    });
-    if (!destination.ok) return problem(c, "validation", [{ path: "url", message: destination.reason }]);
-
-    const signingSecret = kind === "webhook" ? generateSigningSecret() : null;
-    const channel = await db.tx<AlertChannel | null>({ organizationId }, async (q) => {
-      // Serialises creations per Organization, so that the limit holds under concurrent requests.
-      await lockOrganization(q, organizationId);
-      if ((await countChannels(q)) >= INCIDENT_LIMITS.channelsMax) return null;
-      const at = now();
-      const created = await insertChannel(q, {
-        id: newId("chn"),
-        organizationId,
-        kind,
-        name,
-        url,
-        signingSecret,
-        createdAt: at,
-      });
-      // The URL and the signing secret stay out of the entry: a URL can itself be a secret.
-      await audit(q, actor, {
-        action: "alert_channel.create",
-        target: { kind: "alert_channel", id: created.id },
-        summary: `Created the ${kind} alert channel ${quoted(name)}.`,
-        at,
-      });
-      return created;
-    });
-    if (channel === null) return problem(c, "conflict");
-    const body: CreateAlertChannelResponse =
-      signingSecret === null ? { channel } : { channel, signing_secret: signingSecret };
-    return c.json(body, 201);
-  });
-
-  routes.delete("/v1/alert-channels/:channelId", admin, async (c) => {
+  routes.delete("/v1/alert-channels/:channelId", admin, requireStepUp(db), async (c) => {
     const { organizationId } = c.var.principal;
     const channelId = c.req.param("channelId");
     const actor = auditActor(c);
