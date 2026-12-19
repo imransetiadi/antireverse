@@ -43,6 +43,8 @@ test("a member adds a passkey and confirms a sensitive act with it, or with an e
 
   // A new session starts without a step-up.
   await page.getByRole("button", { name: "Sign out" }).click();
+  // Wait for the sign-out to finish before signing in again, so that it cannot land after the new sign-in.
+  await expect(page).toHaveURL(/\/sign-in/);
   await signInAgain(page, address);
 
   // A sensitive act asks for a step-up first: the page goes to /step-up and back.
@@ -65,6 +67,7 @@ test("a member adds a passkey and confirms a sensitive act with it, or with an e
   await page.getByRole("button", { name: "Remove the passkey Test device" }).click();
   await expect(page.getByTestId("security-notice")).toHaveText("Passkey removed.");
   await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in/);
   await signInAgain(page, address);
   await page.goto("/settings/keys");
   await page.getByLabel("Name", { exact: true }).fill("Second key");
