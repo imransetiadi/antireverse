@@ -65,6 +65,10 @@ export const RETENTION_CLASSES: Readonly<Record<string, RetentionClass>> = Objec
     reason: "configuration (slice 24c1): pending invitations; each ends after seven days or when answered",
   },
   apps: { reason: "configuration: the Organization's Apps" },
+  app_grants: {
+    reason:
+      "configuration (slice 26a): a Member's role on one App; ends with the membership, the App or an Owner's change",
+  },
   builds: { reason: "a Build has no end of life yet; old Builds still serve clone beacons and Canary lookups" },
   build_beacons: { reason: "with its Build (Builds are not pruned)" },
   build_routes: { reason: "with its Build (Builds are not pruned)" },

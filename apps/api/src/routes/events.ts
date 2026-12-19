@@ -110,7 +110,7 @@ export function eventRoutes(deps: {
       const heartbeat = setInterval(() => {
         if (checking) return;
         checking = true;
-        stillAuthorized(db, credential, organizationId, clock())
+        stillAuthorized(db, credential, organizationId, clock(), appId)
           .then((valid) => {
             if (valid) send(16, () => stream.write(": heartbeat\n\n"));
             else end();

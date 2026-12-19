@@ -79,6 +79,9 @@ export const AUDIT_ACTIONS = deepFreeze([
   "member.decline",
   "member.role_change",
   "member.remove",
+  // Slice 26a: an Owner gave a Member a role on one App, or took it away; summaries name ids and the role.
+  "member.app_access.set",
+  "member.app_access.remove",
   // Slice 24c2: an admin key made or revoked by an Owner; summaries name the key's id, name and expiry, never the key.
   "key.create",
   "key.revoke",

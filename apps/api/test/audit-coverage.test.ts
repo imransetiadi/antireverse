@@ -104,6 +104,9 @@ const EXCLUDED: Readonly<Record<string, string>> = {
   "PATCH /v1/members/:userId": "Owner: one member.role_change entry when the role changed (members.test.ts)",
   "POST /v1/members/:userId/passkeys/reset": "Owner: one passkey.reset entry (passkey-recovery.test.ts)",
   "DELETE /v1/members/:userId": "Owner: one member.remove entry (members.test.ts)",
+  // Slice 26a: roles per App.
+  "PUT /v1/members/:userId/apps/:appId": "Owner: one member.app_access.set entry (app-grants.test.ts)",
+  "DELETE /v1/members/:userId/apps/:appId": "Owner: one member.app_access.remove entry (app-grants.test.ts)",
   // Slice 24c2: admin keys; each writes one entry by the user (keys.test.ts checks them).
   // Slice 24b: a member's own passkeys and step-up, written into each of their Organizations' chains.
   "POST /v1/auth/passkey/options": "public: issues a challenge for signing in; nothing changes",

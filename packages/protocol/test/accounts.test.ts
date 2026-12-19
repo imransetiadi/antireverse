@@ -62,7 +62,7 @@ describe("identifiers and secrets of user accounts", () => {
       invitationsPerOrganization: 50,
     });
     expect(ORGANIZATION_HEADER).toBe("X-Airverse-Organization");
-    expect(MEMBER_ROLES).toEqual(["owner", "admin", "viewer"]);
+    expect(MEMBER_ROLES).toEqual(["owner", "admin", "viewer", "member"]);
   });
 });
 

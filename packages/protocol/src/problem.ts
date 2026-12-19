@@ -63,6 +63,8 @@ export const CONFLICT_REASONS = deepFreeze([
   "passkey-exists",
   "member-is-self",
   "member-in-other-organization",
+  // Slice 26a: a grant is for a member with no Organization-wide access.
+  "member-has-organization-access",
 ] as const);
 export type ConflictReason = (typeof CONFLICT_REASONS)[number];
 

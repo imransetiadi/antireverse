@@ -60,13 +60,18 @@ export const EMAIL_CODE_PATTERN = /^[0-9]{6}$/;
 
 /**
  * The roles of a member (slice 24c1). The Owner may do everything and manages the members; the Admin may do everything
- * else an admin key may; the Viewer reads and changes nothing.
+ * else an admin key may; the Viewer reads and changes nothing. The Member (slice 26a) has no access by itself: an Owner
+ * grants one App at a time, as `admin` or `viewer` (`APP_ROLES`), and nothing outside those Apps is open to them.
  */
-export const MEMBER_ROLES = Object.freeze(["owner", "admin", "viewer"] as const);
+export const MEMBER_ROLES = Object.freeze(["owner", "admin", "viewer", "member"] as const);
 export type MemberRole = (typeof MEMBER_ROLES)[number];
 /** The roles an invitation can give: nobody is invited as an Owner, an Owner promotes a member. */
 export const INVITABLE_ROLES = Object.freeze(["admin", "viewer"] as const);
 export type InvitableRole = (typeof INVITABLE_ROLES)[number];
+
+/** The roles an Owner can grant a Member on one App (slice 26a): `viewer` reads, `admin` reads and writes there. */
+export const APP_ROLES = Object.freeze(["admin", "viewer"] as const);
+export type AppRole = (typeof APP_ROLES)[number];
 
 /** An address as a person types it to sign in: trimmed and lower-cased, then the rule of `EmailAddressSchema`. */
 export const SignInEmailSchema = z.string().trim().toLowerCase().pipe(EmailAddressSchema);
@@ -170,6 +175,28 @@ export type InvitationsResponse = z.infer<typeof InvitationsResponseSchema>;
 /** Body of `PATCH /v1/members/:userId`. */
 export const ChangeRoleRequestSchema = z.object({ role: z.enum(MEMBER_ROLES) }).strict();
 export type ChangeRoleRequest = z.infer<typeof ChangeRoleRequestSchema>;
+
+// --- Slice 26a: roles per App -------------------------------------------------------------------------------------
+
+/** Body of `PUT /v1/members/:userId/apps/:appId`. */
+export const SetAppGrantRequestSchema = z.object({ role: z.enum(APP_ROLES) }).strict();
+export type SetAppGrantRequest = z.infer<typeof SetAppGrantRequestSchema>;
+
+/** One grant: the Member's role on one App. */
+export const AppGrantSchema = z.object({
+  app_id: z.string().regex(ID_PATTERNS.app),
+  role: z.enum(APP_ROLES),
+  created_at: isoDateTime(),
+});
+export type AppGrant = z.infer<typeof AppGrantSchema>;
+
+/** 200 of `PUT /v1/members/:userId/apps/:appId`. */
+export const AppGrantResponseSchema = z.object({ grant: AppGrantSchema });
+export type AppGrantResponse = z.infer<typeof AppGrantResponseSchema>;
+
+/** 200 of `GET /v1/members/:userId/apps`: the Member's grants, oldest first. */
+export const AppGrantsResponseSchema = z.object({ grants: z.array(AppGrantSchema) });
+export type AppGrantsResponse = z.infer<typeof AppGrantsResponseSchema>;
 
 /** 200 of `POST /v1/me/invitations/:id/accept`: the Organization joined and the role held in it. */
 export const AcceptInvitationResponseSchema = z.object({ organization: MembershipSchema });

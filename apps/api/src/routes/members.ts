@@ -1,4 +1,6 @@
 import {
+  type AppGrantResponse,
+  type AppGrantsResponse,
   AUTH_LIMITS,
   ChangeRoleRequestSchema,
   CreateInvitationRequestSchema,
@@ -7,6 +9,7 @@ import {
   type InvitationsResponse,
   type MemberRole,
   type ResetPasskeysResponse,
+  SetAppGrantRequestSchema,
 } from "@antireverse/protocol";
 import { Hono } from "hono";
 import { audit, requestIdOf } from "../audit.ts";
@@ -24,6 +27,8 @@ import {
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
+import { clearGrants, deleteGrant, listGrants, setGrant } from "../stores/app-grants.ts";
+import { findApp } from "../stores/apps.ts";
 import { validateJson } from "../validate.ts";
 
 // Slice 24c1: who is in an Organization and as what. Any admin principal reads; only an Owner (a signed-in member, not
@@ -39,7 +44,7 @@ const wire = (row: InvitationRow): InvitationsResponse["invitations"][number] =>
   expires_at: row.expiresAt.toISOString(),
 });
 
-const ROLE_WORDS: Record<MemberRole, string> = { owner: "Owner", admin: "Admin", viewer: "Viewer" };
+const ROLE_WORDS: Record<MemberRole, string> = { owner: "Owner", admin: "Admin", viewer: "Viewer", member: "Member" };
 
 export function memberRoutes(deps: { db: Db; now?: (() => Date) | undefined }): Hono<AppEnv> {
   const { db } = deps;
@@ -138,6 +143,9 @@ export function memberRoutes(deps: { db: Db; now?: (() => Date) | undefined }): 
           return "last-owner" as const;
         }
         await setMemberRole(q, userId, role);
+        // Slice 26a: grants belong to a Member and start from nothing: whoever has a role in the whole Organization needs
+        // none, and one made in a race with this change never survives to be there when the role becomes `member`.
+        await clearGrants(q, userId);
         await audit(
           q,
           { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
@@ -184,6 +192,83 @@ export function memberRoutes(deps: { db: Db; now?: (() => Date) | undefined }): 
     if (outcome === "not-found") return problem(c, "not-found");
     if (outcome === "last-owner") return problem(c, "conflict", undefined, "last-owner");
     return c.body(null, 204);
+  });
+
+  // Slice 26a: roles per App. An Owner, after a step-up, grants a Member (a member with no Organization-wide role) one
+  // App at a time, as admin or viewer. Another role in the Organization needs no grant, so it is refused (409).
+  routes.get("/v1/members/:userId/apps", admin, requireOwner, async (c) => {
+    const { organizationId } = c.var.principal;
+    const userId = c.req.param("userId");
+    if (!ID_PATTERNS.usr.test(userId)) return problem(c, "not-found");
+    const grants = await db.tx({ organizationId }, async (q) => {
+      const target = (await organizationMembers(q)).find((member) => member.user_id === userId);
+      return target === undefined ? null : listGrants(q, userId);
+    });
+    if (grants === null) return problem(c, "not-found");
+    return c.json({ grants } satisfies AppGrantsResponse);
+  });
+
+  routes.put(
+    "/v1/members/:userId/apps/:appId",
+    admin,
+    requireOwner,
+    stepUp,
+    limitBody(),
+    validateJson(SetAppGrantRequestSchema),
+    async (c) => {
+      const { organizationId, actorId } = c.var.principal;
+      const userId = c.req.param("userId");
+      const appId = c.req.param("appId");
+      if (!ID_PATTERNS.usr.test(userId) || !ID_PATTERNS.app.test(appId)) return problem(c, "not-found");
+      const { role } = c.req.valid("json");
+      const at = now();
+      const outcome = await db.tx({ organizationId }, async (q) => {
+        const target = (await organizationMembers(q)).find((member) => member.user_id === userId);
+        if (target === undefined || (await findApp(q, appId)) === null) return "not-found" as const;
+        if (target.role !== "member") return "has-access" as const;
+        const grant = await setGrant(q, { organizationId, userId, appId, role, grantedBy: actorId, at });
+        if (grant === null) return "has-access" as const;
+        await audit(
+          q,
+          { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
+          {
+            action: "member.app_access.set",
+            appId,
+            target: { kind: "member", id: userId },
+            summary: `The user ${actorId} gave the member ${userId} the role ${role} on the App ${appId}.`,
+            at,
+          },
+        );
+        return grant;
+      });
+      if (outcome === "not-found") return problem(c, "not-found");
+      if (outcome === "has-access") return problem(c, "conflict", undefined, "member-has-organization-access");
+      return c.json({ grant: outcome } satisfies AppGrantResponse);
+    },
+  );
+
+  routes.delete("/v1/members/:userId/apps/:appId", admin, requireOwner, stepUp, async (c) => {
+    const { organizationId, actorId } = c.var.principal;
+    const userId = c.req.param("userId");
+    const appId = c.req.param("appId");
+    if (!ID_PATTERNS.usr.test(userId) || !ID_PATTERNS.app.test(appId)) return problem(c, "not-found");
+    const at = now();
+    const removed = await db.tx({ organizationId }, async (q) => {
+      if (!(await deleteGrant(q, userId, appId))) return false;
+      await audit(
+        q,
+        { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
+        {
+          action: "member.app_access.remove",
+          appId,
+          target: { kind: "member", id: userId },
+          summary: `The user ${actorId} removed the access of the member ${userId} to the App ${appId}.`,
+          at,
+        },
+      );
+      return true;
+    });
+    return removed ? c.body(null, 204) : problem(c, "not-found");
   });
 
   // Slice 24k: a member lost their device. An Owner removes the member's passkeys and ends their sessions; the member
