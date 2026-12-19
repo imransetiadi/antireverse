@@ -1379,6 +1379,7 @@ async function createContainmentChange(
     } = await createContainment(key, incidentId, request, withReason(read.reason)));
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.incident(incidentId));
     const refusal = reasonRefusal(error);
     if (refusal) return { ok: false, errors: refusal };
     if (error instanceof ConflictError) return failed("", containmentConflict(error, environment));
@@ -1420,6 +1421,7 @@ export async function liftContainmentAction(
     ({ containment: lifted } = await liftContainment(key, containmentId));
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, back);
     if (error instanceof ConflictError || error instanceof NotFoundError) return containmentEnded();
     return { ok: false, errors: apiErrors(error, []) };
   }
@@ -1474,6 +1476,7 @@ export async function ignoreFindingAction(
     } = await ignoreFinding(key, findingId, { reason, until }));
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.finding(findingId));
     if (error instanceof ConflictError || error instanceof NotFoundError) {
       return { ok: false, errors: findingStale(), values };
     }
@@ -1624,6 +1627,7 @@ export async function createAllowlistEntryAction(
     ({ entry } = await createAllowlistEntry(key, { cidr, note }));
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.allowlist());
     if (error instanceof ConflictError) return { ok: false, errors: [allowlistConflict(error)], values };
     if (error instanceof ValidationError) {
       const errors: FieldError[] = [];

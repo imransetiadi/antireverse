@@ -194,6 +194,8 @@ test("a range is added to the never-block list and removed with a confirmation",
   await page.getByTestId("nav-allowlist").click();
   await expect(page).toHaveURL(/\/settings\/allowlist$/);
   await expect(page.getByTestId("allowlist-empty")).toBeVisible();
+  // Adding an entry asks for a step-up (slice 24b3).
+  await stepUpHere(page, address);
 
   await page.getByTestId("allowlist-cidr-input").fill("203.0.113.0/24");
   await page.getByTestId("allowlist-note-input").fill("Office");

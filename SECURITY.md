@@ -148,6 +148,8 @@ Prove contains a reverse-engineering toolbelt and an autonomous pentest engine. 
 > **As built (slice 24b2, 2026-12-18).** The same gate now guards the rest of the sensitive acts of a signed-in member: throwing or lifting App safe mode, setting the Guard switch, starting a Campaign, enforcing a virtual patch, and publishing or rolling back a Policy when that promotes a Rule to Enforce (adding or editing Monitor Rules is not gated; nothing is stored when the step-up is missing). The check runs before the reason and the body are read, so a refusal reveals nothing. An admin key is still never asked. Operator routes are not a member's session and are unchanged.
 >
 > **As built (slice 24d, 2026-12-19).** SC-IAM-05 is met in part: a member lists their live sessions (times only, never a token), ends one or all the others, and the token of the session in use is replaced after every step-up (the old token stops working at once; the absolute seven-day limit and the twelve-hour idle limit are unchanged). Each change is audited by the user in each of their Organizations. Not done: re-authentication on an unusual location or device, and rotation without a step-up.
+>
+> **As built (slice 24b3, 2026-12-19).** The step-up gate also guards ignoring a Finding, a containment block, lifting one, and adding an allowlist entry (which exempts addresses from every Rule). Removing an allowlist entry only tightens and is not gated. An admin key is still never asked.
 
 ### Tenant isolation
 

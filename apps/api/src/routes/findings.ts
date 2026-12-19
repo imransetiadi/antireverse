@@ -14,7 +14,7 @@ import {
 import { Hono } from "hono";
 import { z } from "zod";
 import { audit, auditActor } from "../audit.ts";
-import { type AppEnv, requireKey } from "../auth/authenticate.ts";
+import { type AppEnv, requireKey, requireStepUp } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
@@ -83,6 +83,8 @@ export function findingRoutes(deps: { db: Db; now?: (() => Date) | undefined }):
   routes.post(
     "/v1/findings/:findingId/ignore",
     admin,
+    // Slice 24b3: muting a Finding is a sensitive act of a member.
+    requireStepUp(db),
     limitBody(),
     validateJson(IgnoreFindingRequestSchema),
     async (c) => {
