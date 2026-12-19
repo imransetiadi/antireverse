@@ -67,8 +67,11 @@ function decideWithShield(rules: (ParsedPolicyRuleInput & { id: string })[], tra
   const refusedClients = new Set<string>();
   const add = (counts: Map<string, number>, id: string) => counts.set(id, (counts.get(id) ?? 0) + 1);
   for (const sent of traffic) {
+    // Shield's rule for a signed body (D-058): met only for a body of a type listed in `bodyVerified` that the hook
+    // checked; a body of a type not listed is refused at decision time, checked or not (slice 25h).
     const signed =
-      sent.signature.status === "valid" && (sent.signature.body === "checked" || sent.signature.body === "none");
+      sent.signature.status === "valid" &&
+      (sent.signature.body === "none" || (sent.signature.body === "checked" && sent.signature.body_listed === true));
     const decision = decide(policy, { method: sent.method, path: sent.path, signed });
     if (decision.action === "block" && decision.mode === "enforce") {
       add(blocked, decision.ruleId ?? "");
@@ -125,6 +128,9 @@ const SIGNATURES: Sent["signature"][] = [
   { status: "missing", body: null },
   { status: "invalid", body: "mismatch" },
   { status: "stale", body: "checked" },
+  { status: "valid", body: "checked", body_listed: true },
+  { status: "valid", body: "checked", body_listed: false },
+  { status: "valid", body: "unchecked", body_listed: false },
 ];
 
 /** 3,000 requests over 5 minutes from 6 addresses, over the routes the Rules below name and some they do not. */

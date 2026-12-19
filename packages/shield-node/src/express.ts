@@ -126,9 +126,22 @@ function isPreflight(request: IncomingMessage, method: string): boolean {
   return method === "OPTIONS" && request.headers?.["access-control-request-method"] !== undefined;
 }
 
-/** What an Event records of a state, at the time the response closes. */
-function signatureOf(state: SignatureState): { status: SignatureState["status"]; body: SignatureState["body"] } {
-  return { status: state.status, body: state.body };
+/**
+ * What an Event records of a state, at the time the response closes. `body_listed` (slice 25h) is whether the
+ * request's media type is one of `bodyVerified.types`, recorded only for a request that has a body: it is what an
+ * enforced requirement would have decided on at once (not listed: refused; listed: the body hook decides).
+ */
+function signatureOf(
+  state: SignatureState,
+  request: IncomingMessage,
+  types: ReadonlySet<string> | undefined,
+): { status: SignatureState["status"]; body: SignatureState["body"]; body_listed?: boolean } {
+  const hasBody = state.body === "checked" || state.body === "unchecked" || state.body === "mismatch";
+  return {
+    status: state.status,
+    body: state.body,
+    ...(hasBody ? { body_listed: types?.has(mediaTypeOf(request)) === true } : {}),
+  };
 }
 
 function methodOf(request: IncomingMessage): string {
@@ -338,7 +351,7 @@ export function createExpressMiddleware(deps: AdapterDeps): ShieldMiddleware {
             attestation === null
               ? null
               : { status: attestation.status, verdict: attestation.verdict, risk: attestation.risk },
-          signature: signature === null ? null : signatureOf(signature),
+          signature: signature === null ? null : signatureOf(signature, request, deps.bodyTypes),
           ...(deps.instanceId === undefined ? {} : { instance_id: deps.instanceId }),
         });
       } catch {

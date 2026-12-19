@@ -298,7 +298,7 @@ describe("the body through express.json({ verify: shield.verifyBody })", () => {
     expect(response.status).toBe(201);
     expect(s.calls).toEqual(['orders {"item":"book","qty":2}']);
     const [event] = await s.events(1);
-    expect(event?.signature).toEqual({ status: "valid", body: "checked" });
+    expect(event?.signature).toEqual({ status: "valid", body: "checked", body_listed: false });
   });
 
   it("mismatch on a route without a requirement: the handler runs; recorded mismatch and invalid", async () => {
@@ -314,7 +314,7 @@ describe("the body through express.json({ verify: shield.verifyBody })", () => {
     expect(response.status).toBe(201);
     expect(s.calls).toEqual(['orders {"qty":9}']);
     const [event] = await s.events(1);
-    expect(event?.signature).toEqual({ status: "invalid", body: "mismatch" });
+    expect(event?.signature).toEqual({ status: "invalid", body: "mismatch", body_listed: false });
     expect(event?.decision).toMatchObject({ action: "allow", rule_id: null });
   });
 
@@ -331,7 +331,7 @@ describe("the body through express.json({ verify: shield.verifyBody })", () => {
     });
     expect(response.status).toBe(200);
     const [event] = await s.events(1);
-    expect(event?.signature).toEqual({ status: "valid", body: "unchecked" });
+    expect(event?.signature).toEqual({ status: "valid", body: "unchecked", body_listed: false });
   });
 
   it("an unsigned body passes the hook untouched", async () => {
@@ -441,7 +441,7 @@ describe("requirement Rules (signature_rules)", () => {
     expect(s.calls).toEqual([]);
     const [event] = await s.events(1);
     expect(event?.decision).toMatchObject({ action: "block", mode: "enforce", rule_id: ENFORCE_ORDERS.id });
-    expect(event?.signature).toEqual({ status: "valid", body: "unchecked" });
+    expect(event?.signature).toEqual({ status: "valid", body: "unchecked", body_listed: false });
   });
 
   it("enforce on a route with a body, with bodyVerified: defers to the hook — checked proceeds", async () => {
@@ -458,7 +458,7 @@ describe("requirement Rules (signature_rules)", () => {
     expect(response.status).toBe(201);
     const [event] = await s.events(1);
     expect(event?.decision).toMatchObject({ action: "allow", rule_id: null });
-    expect(event?.signature).toEqual({ status: "valid", body: "checked" });
+    expect(event?.signature).toEqual({ status: "valid", body: "checked", body_listed: true });
   });
 
   it("enforce with bodyVerified: a mismatch is refused by the hook and the Event names the Rule", async () => {
@@ -476,7 +476,7 @@ describe("requirement Rules (signature_rules)", () => {
     const [event] = await s.events(1);
     expect(event?.decision).toMatchObject({ action: "block", mode: "enforce", rule_id: ENFORCE_ORDERS.id });
     expect(event?.request.route).toBe("/api/orders");
-    expect(event?.signature).toEqual({ status: "invalid", body: "mismatch" });
+    expect(event?.signature).toEqual({ status: "invalid", body: "mismatch", body_listed: true });
   });
 
   it("monitor with bodyVerified: a mismatch lets the handler run; the Event names the Rule in Monitor mode", async () => {
@@ -494,7 +494,7 @@ describe("requirement Rules (signature_rules)", () => {
     expect(s.calls).toEqual(['orders {"qty":5}']);
     const [event] = await s.events(1);
     expect(event?.decision).toMatchObject({ action: "block", mode: "monitor", rule_id: monitorOrders.id });
-    expect(event?.signature).toEqual({ status: "invalid", body: "mismatch" });
+    expect(event?.signature).toEqual({ status: "invalid", body: "mismatch", body_listed: true });
   });
 
   it("monitor without bodyVerified: a mismatch lets the handler run, Monitor decision recorded", async () => {
@@ -511,7 +511,7 @@ describe("requirement Rules (signature_rules)", () => {
     expect(response.status).toBe(201);
     const [event] = await s.events(1);
     expect(event?.decision).toMatchObject({ action: "block", mode: "monitor", rule_id: monitorOrders.id });
-    expect(event?.signature).toEqual({ status: "invalid", body: "mismatch" });
+    expect(event?.signature).toEqual({ status: "invalid", body: "mismatch", body_listed: false });
   });
 
   it("enforce with bodyVerified: an unsigned request with a body is still blocked at once", async () => {
@@ -591,7 +591,7 @@ describe("review F1: bodyVerified lists media types; other bodies under an enfor
     expect(response.status).toBe(201);
     const [event] = await s.events(1);
     expect(event?.decision).toMatchObject({ action: "allow", rule_id: null });
-    expect(event?.signature).toEqual({ status: "valid", body: "checked" });
+    expect(event?.signature).toEqual({ status: "valid", body: "checked", body_listed: true });
   });
 
   it("a validly signed body of a type not listed is blocked at decision time", async () => {
@@ -611,7 +611,7 @@ describe("review F1: bodyVerified lists media types; other bodies under an enfor
     expect(s.calls).toEqual([]);
     const [event] = await s.events(1);
     expect(event?.decision).toMatchObject({ action: "block", mode: "enforce", rule_id: ENFORCE_ORDERS.id });
-    expect(event?.signature).toEqual({ status: "valid", body: "unchecked" });
+    expect(event?.signature).toEqual({ status: "valid", body: "unchecked", body_listed: false });
   });
 
   it("a validly signed body without a content type is blocked at decision time", async () => {
@@ -624,7 +624,7 @@ describe("review F1: bodyVerified lists media types; other bodies under an enfor
     });
     expect(response.status).toBe(403);
     const [event] = await s.events(1);
-    expect(event?.signature).toEqual({ status: "valid", body: "unchecked" });
+    expect(event?.signature).toEqual({ status: "valid", body: "unchecked", body_listed: false });
   });
 
   it("a deferred enforced requirement whose hook never ran is recorded as the Rule's block when the response closes", async () => {
@@ -650,7 +650,7 @@ describe("review F1: bodyVerified lists media types; other bodies under an enfor
     const [event] = await s.events(1);
     expect(event?.decision).toMatchObject({ action: "block", mode: "enforce", rule_id: enforceRaw.id });
     expect(event?.request.route).toBe("/api/raw");
-    expect(event?.signature).toEqual({ status: "valid", body: "unchecked" });
+    expect(event?.signature).toEqual({ status: "valid", body: "unchecked", body_listed: true });
   });
 
   it("a request throttled while its requirement was deferred to the body hook records the throttle (slice 08)", async () => {
@@ -682,7 +682,7 @@ describe("review F1: bodyVerified lists media types; other bodies under an enfor
     expect(s.calls).toHaveLength(1);
     const [first, second] = await s.events(2);
     expect(first?.decision).toMatchObject({ action: "allow" });
-    expect(first?.signature).toEqual({ status: "valid", body: "checked" });
+    expect(first?.signature).toEqual({ status: "valid", body: "checked", body_listed: true });
     expect(second?.decision).toEqual({
       action: "throttle",
       mode: "enforce",
@@ -694,7 +694,7 @@ describe("review F1: bodyVerified lists media types; other bodies under an enfor
       limit_rule_id: null,
     });
     expect(second?.request).toMatchObject({ status: 429, route: "/api/orders" });
-    expect(second?.signature).toEqual({ status: "valid", body: "unchecked" });
+    expect(second?.signature).toEqual({ status: "valid", body: "unchecked", body_listed: true });
   });
 
   it("the content type is bound: a body sent with another type than the signed one is invalid and blocked", async () => {
@@ -710,7 +710,7 @@ describe("review F1: bodyVerified lists media types; other bodies under an enfor
     });
     expect(response.status).toBe(403);
     const [event] = await s.events(1);
-    expect(event?.signature).toEqual({ status: "invalid", body: "unchecked" });
+    expect(event?.signature).toEqual({ status: "invalid", body: "unchecked", body_listed: true });
   });
 });
 
@@ -928,5 +928,56 @@ describe("an internal error in the signature check (owner: fail closed only unde
     expect(s.events[0]?.decision).toMatchObject({ action: "allow" });
     expect(s.events[0]?.signature?.status).toBe("invalid");
     expect(m.events[0]?.decision).toMatchObject({ action: "block", mode: "monitor", rule_id: MONITOR_SECURE.id });
+  });
+});
+
+describe("slice 25h: the Event records whether the body's media type was listed in bodyVerified", () => {
+  async function post(s: Awaited<ReturnType<typeof setup>>, type: string, body: string) {
+    return exchange(`${s.base}/api/orders`, {
+      method: "POST",
+      headers: {
+        "content-type": type,
+        ...signedHeaders({ method: "POST", target: "/api/orders", body, contentType: type }),
+      },
+      body,
+    });
+  }
+
+  it("true for a listed type, with the parameters and case of the header ignored", async () => {
+    const s = await setup({}, JSON_ONLY);
+    await post(s, "Application/JSON; charset=utf-8", '{"qty":1}');
+    const [event] = await s.events(1);
+    expect(event?.signature).toEqual({ status: "valid", body: "checked", body_listed: true });
+  });
+
+  it("false for a type that is not listed, and for every body when the option is absent", async () => {
+    const listed = await setup({}, JSON_ONLY);
+    await post(listed, "text/plain", "qty=1");
+    expect((await listed.events(1))[0]?.signature).toEqual({ status: "valid", body: "unchecked", body_listed: false });
+    const absent = await setup();
+    await post(absent, "application/json", '{"qty":1}');
+    expect((await absent.events(1))[0]?.signature).toEqual({ status: "valid", body: "checked", body_listed: false });
+  });
+
+  it("true with a mismatch of a listed type; absent for a request without a body and for a missing signature", async () => {
+    const s = await setup({ signature_rules: [ENFORCE_ORDERS] }, JSON_ONLY);
+    const signed = '{"qty":1}';
+    await exchange(`${s.base}/api/orders`, {
+      method: "POST",
+      headers: {
+        ...JSON_TYPE,
+        ...signedHeaders({ method: "POST", target: "/api/orders", body: signed, contentType: "application/json" }),
+      },
+      body: '{"qty":2}',
+    });
+    expect((await s.events(1))[0]?.signature).toEqual({ status: "invalid", body: "mismatch", body_listed: true });
+    const bare = await setup({}, JSON_ONLY);
+    await exchange(`${bare.base}/api/products/1`, {
+      headers: signedHeaders({ method: "GET", target: "/api/products/1", body: "", contentType: "" }),
+    });
+    await exchange(`${bare.base}/api/orders`, { method: "POST", headers: JSON_TYPE, body: '{"qty":1}' });
+    const events = await bare.events(2);
+    expect(events[0]?.signature).toEqual({ status: "valid", body: "none" });
+    expect(events[1]?.signature).toEqual({ status: "missing", body: null });
   });
 });

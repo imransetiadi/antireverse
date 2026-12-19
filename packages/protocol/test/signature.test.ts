@@ -258,6 +258,25 @@ describe("EventSignatureSchema", () => {
     expect(accepts("valid")).toBe(false);
   });
 
+  it("may record whether the body's media type was listed in bodyVerified, only for a request that has a body (slice 25h)", () => {
+    for (const body_listed of [true, false]) {
+      for (const body of ["checked", "unchecked", "mismatch"] as const) {
+        const status = body === "mismatch" ? "invalid" : "valid";
+        const value = { status, body, body_listed } as const;
+        expect(EventSignatureSchema.parse(JSON.parse(JSON.stringify(value)))).toEqual(value);
+      }
+      expect(accepts({ status: "valid", body: "none", body_listed }), "no body").toBe(false);
+      expect(accepts({ status: "missing", body: null, body_listed }), "missing").toBe(false);
+    }
+    expect(accepts({ status: "valid", body: "checked", body_listed: null })).toBe(false);
+    expect(accepts({ status: "valid", body: "checked", body_listed: "yes" })).toBe(false);
+    // An older Shield sends none: it stays absent, never a default that older readers would not expect.
+    expect(EventSignatureSchema.parse({ status: "valid", body: "checked" })).toEqual({
+      status: "valid",
+      body: "checked",
+    });
+  });
+
   it("never carries the signature, the nonce or the hash (privacy allowlist)", () => {
     expect(
       EventSignatureSchema.parse({ status: "valid", body: "checked", s: SIG, n: NONCE, content_sha256: BODY_SHA256 }),

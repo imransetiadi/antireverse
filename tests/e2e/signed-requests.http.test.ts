@@ -329,14 +329,14 @@ describe("slice 04 signed requests over HTTP", () => {
     expect(first.status).toBe(200);
     expect(first.handlerRan).toBe(true);
     expect(received).toEqual([{ sku: "lantern", quantity: 2 }]);
-    expect(first.event.signature).toEqual({ status: "valid", body: "checked" });
+    expect(first.event.signature).toEqual({ status: "valid", body: "checked", body_listed: true });
     expect(first.event.decision).toMatchObject({ action: "allow", rule_id: null });
 
     // Byte for byte the same request again: the nonce was used.
     const replay = await through(request);
     expect([replay.status, replay.body]).toEqual([403, BLOCK_RESPONSE_BODY]);
     expect(replay.handlerRan).toBe(false);
-    expect(replay.event.signature).toEqual({ status: "replayed", body: "unchecked" });
+    expect(replay.event.signature).toEqual({ status: "replayed", body: "unchecked", body_listed: true });
     expect(replay.event.decision).toMatchObject({ action: "block", mode: "enforce", rule_id: ruleIds.Orders });
     expect(replay.event.request).toMatchObject({ method: "POST", route: "/api/orders", status: 403 });
   });
@@ -357,7 +357,7 @@ describe("slice 04 signed requests over HTTP", () => {
     const result = await through(tampered);
     expect(result.status).toBe(403);
     expect(result.handlerRan).toBe(false);
-    expect(result.event.signature).toEqual({ status: "invalid", body: "mismatch" });
+    expect(result.event.signature).toEqual({ status: "invalid", body: "mismatch", body_listed: true });
     expect(result.event.decision).toMatchObject({ action: "block", mode: "enforce", rule_id: ruleIds.Orders });
     expect(result.event.request).toMatchObject({ method: "POST", route: "/api/orders", status: 403 });
   });
@@ -399,7 +399,7 @@ describe("slice 04 signed requests over HTTP", () => {
     const result = await through({ ...request, body: JSON.stringify({ sku: "tarp", quantity: 9 }) });
     expect(result.status).toBe(200);
     expect(result.handlerRan).toBe(true);
-    expect(result.event.signature).toEqual({ status: "invalid", body: "mismatch" });
+    expect(result.event.signature).toEqual({ status: "invalid", body: "mismatch", body_listed: true });
     expect(result.event.decision).toMatchObject({ mode: "monitor", rule_id: ruleIds.Cart });
   });
 
@@ -409,7 +409,7 @@ describe("slice 04 signed requests over HTTP", () => {
     const result = await through({ ...request, body: JSON.stringify({ text: "awful" }) });
     expect(result.status).toBe(200);
     expect(result.handlerRan).toBe(true);
-    expect(result.event.signature).toEqual({ status: "invalid", body: "mismatch" });
+    expect(result.event.signature).toEqual({ status: "invalid", body: "mismatch", body_listed: true });
     expect(result.event.decision).toMatchObject({ action: "allow", rule_id: null });
   });
 
