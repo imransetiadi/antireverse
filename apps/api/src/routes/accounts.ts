@@ -37,8 +37,10 @@ import {
   userMemberships,
 } from "../auth/sessions.ts";
 import type { SignInDeps } from "../auth/sign-in.ts";
+import { logSignInRefused } from "../auth/sign-in-failure.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
+import { consoleLogger, type Logger, redacting } from "../log.ts";
 import { addressPrefix } from "../prefix.ts";
 import { problem } from "../problem.ts";
 import { findOrganization } from "../stores/organizations.ts";
@@ -69,7 +71,7 @@ function isLoopback(address: string | undefined): boolean {
  * on loopback is the Console (the API listens on localhost only, D-018), which forwards its visitor's address in
  * `X-Airverse-Client-Address`; from any other peer, or when that value is not one address, the peer's own counts.
  */
-function signInClient(c: Context, clientAddress: ClientAddress): string {
+export function signInClient(c: Context, clientAddress: ClientAddress): string {
   const peer = clientAddress(c);
   let address = peer;
   if (isLoopback(peer)) {
@@ -85,9 +87,11 @@ export function accountRoutes(deps: {
   signIn?: SignInDeps | undefined;
   /** The socket's peer address of a request. Default: none known (every request counts as the client "unknown"). */
   clientAddress?: ClientAddress | undefined;
+  logger?: Logger | undefined;
 }): Hono<AppEnv> {
   const { db } = deps;
   const now = deps.now ?? (() => new Date());
+  const logger = redacting(deps.logger ?? consoleLogger);
   const sink = deps.signIn?.sink;
   const codesPerDay = deps.signIn?.codesPerDay ?? AUTH_LIMITS.codesPerDayDefault;
   const codesPerAddressPerDay = deps.signIn?.codesPerAddressPerDay ?? AUTH_LIMITS.codesPerAddressPerDayDefault;
@@ -140,7 +144,10 @@ export function accountRoutes(deps: {
     const { email, code } = c.req.valid("json");
     const at = now();
     const signedIn = await consumeCode(db, { email, code, at });
-    if (signedIn === null) return problem(c, "sign-in-failed");
+    if (signedIn === null) {
+      logSignInRefused(logger, "code", signInClient(c, clientAddress));
+      return problem(c, "sign-in-failed");
+    }
     const session = await createSession(db, signedIn.userId, at);
     // A sign-in is written into the chain of each Organization the user is a member of (SC-LOG-02): by the user,
     // naming the Organization, never the address.

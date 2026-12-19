@@ -153,6 +153,8 @@ Prove contains a reverse-engineering toolbelt and an autonomous pentest engine. 
 >
 > **As built (slice 24e, 2026-12-19).** SC-IAM-01 is met when the operator sets `AR_REQUIRE_PASSKEYS=1`: an Owner or Admin then confirms every sensitive act with a passkey (the session remembers how it was stepped up), and an email code is accepted for them only while they have no passkey, to add the first. Off by default so that an upgrade locks nobody out. Sign-in itself is still by email code, so the first factor is not phishing-resistant yet; there is no grace period or per-Organization setting.
 >
+> **As built (slice 24i, 2026-12-19).** A refused email code or passkey assertion writes one warning line with the kind and an 8-character keyed hash of the client network (the key lives in memory for one run), so an operator can see a run of refusals; the line carries no address, prefix or email. The passkey challenge limit now counts the visitor the Console forwards instead of the Console's loopback address (a defect of 24g: every visitor shared one bucket). It is a log line, not a stored count.
+
 > **As built (slice 24h, 2026-12-19).** Ending a session, ending all the others and rotating a token answer success even if the audit entry cannot be written afterwards, because the change has already happened; the failure is logged as a warning. The cost: in that rare case the change has no audit entry, only a log line.
 
 > **As built (slice 24b5, 2026-12-19).** Acknowledging or resolving an Incident now needs a recent step-up for a member (an admin key is never asked). With this, every sensitive write named so far is gated.

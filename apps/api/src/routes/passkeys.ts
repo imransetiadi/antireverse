@@ -46,12 +46,15 @@ import {
   userMemberships,
 } from "../auth/sessions.ts";
 import type { SignInDeps } from "../auth/sign-in.ts";
+import { logSignInRefused } from "../auth/sign-in-failure.ts";
 import { clientChallenge, verifyAssertion, verifyRegistration } from "../auth/webauthn.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
+import { consoleLogger, type Logger, redacting } from "../log.ts";
 import { addressPrefix } from "../prefix.ts";
 import { problem } from "../problem.ts";
 import { validateJson } from "../validate.ts";
+import { signInClient } from "./accounts.ts";
 import type { ClientAddress } from "./beacon.ts";
 
 /** Slice 24g: challenges one client network may ask for in the window (the challenge lives as long). */
@@ -94,12 +97,15 @@ export function passkeyRoutes(deps: {
   webauthn?: WebAuthnConfig | undefined;
   signIn?: SignInDeps | undefined;
   clientAddress?: ClientAddress | undefined;
+  logger?: Logger | undefined;
   /** Slice 24e: see `AppDeps.requirePasskeys`. */
   requirePasskeys?: boolean | undefined;
 }): Hono<AppEnv> {
   const { db, webauthn } = deps;
   const now = deps.now ?? (() => new Date());
   const sink = deps.signIn?.sink;
+  const logger = redacting(deps.logger ?? consoleLogger);
+  const clientAddress = deps.clientAddress ?? (() => undefined);
   const routes = new Hono<AppEnv>();
 
   const requireSession = createMiddleware<SessionEnv>(async (c, next) => {
@@ -234,7 +240,7 @@ export function passkeyRoutes(deps: {
   // One client network gets few challenges per window, so that one client cannot fill the table for everyone.
   const asked = new Map<string, number[]>();
   const clientAsked = (c: Context, at: Date): boolean => {
-    const key = addressPrefix(deps.clientAddress?.(c)) ?? "unknown";
+    const key = signInClient(c, clientAddress);
     const since = at.getTime() - LOGIN_CHALLENGE_WINDOW_MS;
     if (asked.size > 10_000) {
       for (const [k, times] of asked) if ((times.at(-1) ?? 0) <= since) asked.delete(k);
@@ -266,14 +272,18 @@ export function passkeyRoutes(deps: {
 
   routes.post("/v1/auth/passkey/verify", limitBody(), validateJson(PasskeySignInRequestSchema), async (c) => {
     if (webauthn === undefined) return problem(c, "passkeys-unavailable");
+    const refused = (context: Context) => {
+      logSignInRefused(logger, "passkey", signInClient(context, clientAddress));
+      return problem(context, "sign-in-failed");
+    };
     const body = c.req.valid("json");
     const at = now();
     const challenge = clientChallenge(body.client_data_json);
-    if (challenge === null || !(await consumeLoginChallenge(db, challenge, at))) return problem(c, "sign-in-failed");
+    if (challenge === null || !(await consumeLoginChallenge(db, challenge, at))) return refused(c);
     const userId = Buffer.from(body.user_handle, "base64url").toString("utf8");
-    if (!ID_PATTERNS.usr.test(userId)) return problem(c, "sign-in-failed");
+    if (!ID_PATTERNS.usr.test(userId)) return refused(c);
     const credential = await findCredential(db, userId, body.id);
-    if (credential === null) return problem(c, "sign-in-failed");
+    if (credential === null) return refused(c);
     const verified = verifyAssertion(
       { clientDataJSON: body.client_data_json, authenticatorData: body.authenticator_data, signature: body.signature },
       {
@@ -285,7 +295,7 @@ export function passkeyRoutes(deps: {
         userVerification: true,
       },
     );
-    if (!verified.ok) return problem(c, "sign-in-failed");
+    if (!verified.ok) return refused(c);
     const used = await useCredential(db, {
       userId,
       id: credential.id,
@@ -293,9 +303,9 @@ export function passkeyRoutes(deps: {
       newCount: verified.signCount,
       at,
     });
-    if (!used) return problem(c, "sign-in-failed");
+    if (!used) return refused(c);
     const user = await findUser(db, userId);
-    if (user === null) return problem(c, "sign-in-failed");
+    if (user === null) return refused(c);
     const session = await createSession(db, userId, at);
     for (const membership of await userMemberships(db, userId)) {
       await db.tx({ organizationId: membership.id }, (q) =>
