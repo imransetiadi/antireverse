@@ -182,9 +182,17 @@ describe("the fallback when no Policy fetch succeeds", () => {
     vi.useRealTimers();
   });
 
-  /** Lets real I/O finish without moving the fake clock. */
+  // Real I/O (the lockfile is read from disk) finishes on the host's own time, so the wait is real time, never a count
+  // of turns of the event loop: a count ran out first on a loaded host. `sleep` is from node:timers/promises and is
+  // not faked; the fake clock does not move.
+  /** Waits, in real time, until `condition` holds (at most 5 s); the fake clock does not move. */
   async function settle(condition: () => boolean): Promise<void> {
-    for (let i = 0; i < 5_000 && !condition(); i++) await new Promise<void>((resolve) => setImmediate(resolve));
+    for (let waited = 0; waited < 5_000 && !condition(); waited += 5) await sleep(5);
+  }
+
+  /** Gives real I/O a moment to finish where nothing is expected to happen, without moving the fake clock. */
+  async function idle(): Promise<void> {
+    await sleep(50);
   }
 
   // On the fake clock: a real sleep of half the delay can overshoot the whole delay on a loaded host, which made the
@@ -192,7 +200,7 @@ describe("the fallback when no Policy fetch succeeds", () => {
   it("shortly after start when no Policy is fetched (observe only)", async () => {
     const { inventories } = harness();
     await vi.advanceTimersByTimeAsync(INVENTORY_START_DELAY_MS - 1);
-    await settle(() => false);
+    await idle();
     expect(inventories()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
     await settle(() => inventories().length > 0);
@@ -203,7 +211,7 @@ describe("the fallback when no Policy fetch succeeds", () => {
     const { shield, inventories } = harness({ policyPublicKey: signer.publicKey }, { policyStatus: 503 });
     expect(INVENTORY_FALLBACK_MS).toBe(60_000);
     await vi.advanceTimersByTimeAsync(INVENTORY_FALLBACK_MS - 1);
-    await settle(() => false);
+    await idle();
     expect(inventories()).toHaveLength(0);
     expect(shield.stats().inventory).toBe("pending");
     await vi.advanceTimersByTimeAsync(1);
@@ -213,7 +221,7 @@ describe("the fallback when no Policy fetch succeeds", () => {
     await settle(() => shield.stats().inventory === "sent");
     expect(shield.stats().inventory).toBe("sent");
     await vi.advanceTimersByTimeAsync(600_000);
-    await settle(() => false);
+    await idle();
     expect(inventories()).toHaveLength(1);
   });
 
@@ -229,7 +237,7 @@ describe("the fallback when no Policy fetch succeeds", () => {
     await settle(() => inventories().length > 0);
     expect(inventories()).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(INVENTORY_FALLBACK_MS * 2);
-    await settle(() => false);
+    await idle();
     expect(inventories()).toHaveLength(1);
   });
 
@@ -239,7 +247,7 @@ describe("the fallback when no Policy fetch succeeds", () => {
     await shield.close();
     expect(vi.getTimerCount()).toBe(0);
     await vi.advanceTimersByTimeAsync(INVENTORY_FALLBACK_MS * 2);
-    await settle(() => false);
+    await idle();
     expect(inventories()).toHaveLength(0);
   });
 });
