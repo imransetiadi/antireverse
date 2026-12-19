@@ -1,7 +1,7 @@
 // The CI split (vitest.macos.ts): most files run on Linux, the files that need macOS run there, and every file runs
 // in exactly one of the two jobs. The last test asks Vitest itself, for the three ways to run it.
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { allProjects } from "../../../vitest.config.ts";
@@ -29,6 +29,29 @@ describe("the list of files that need macOS", () => {
     const all = names(allProjects as unknown as Array<{ test: { name: string } }>);
     for (const name of MACOS_PROJECTS) expect(all).toContain(name);
     for (const entry of MACOS_FILES) expect(entry.file.startsWith("packages/prove/"), entry.file).toBe(false);
+  });
+});
+
+// Since 2026-12-19 no CI job runs the files of this list (the owner dropped the macOS job). That loss of coverage is
+// written down in QASUITE.md, file by file, so that adding a file here, or a project, cannot go unnoticed: the document
+// must name it in the same change.
+describe("the files that no CI job runs are written down", () => {
+  const text = readFileSync(join(REPO_ROOT, "QASUITE.md"), "utf8");
+  const section = text.slice(text.indexOf("## Tests that no CI job runs"));
+
+  it("has the section", () => {
+    expect(text).toContain("## Tests that no CI job runs");
+  });
+
+  it("names every macOS file and every macOS project", () => {
+    for (const entry of MACOS_FILES) expect(section, entry.file).toContain(`\`${entry.file}\``);
+    for (const name of MACOS_PROJECTS) expect(section, name).toContain(`\`${name}\``);
+  });
+
+  it("names no file that is not on the list", () => {
+    const named = [...section.matchAll(/`((?:apps|packages|tools|tests)\/[^`]+\.test\.ts)`/g)].map((m) => m[1]);
+    const listed = MACOS_FILES.map((entry) => entry.file);
+    for (const file of named) expect(listed, file).toContain(file);
   });
 });
 
