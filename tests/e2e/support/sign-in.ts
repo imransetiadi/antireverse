@@ -66,7 +66,17 @@ export async function stepUp(page: Page, address: string, next: string): Promise
   await page.goto(`/step-up?next=${encodeURIComponent(next)}`);
   await page.getByRole("button", { name: "Email me a code" }).click();
   await expect(page.getByText("A code was sent to your address.")).toBeVisible();
-  await expect.poll(() => codeMailedTo(address), { timeout: MAIL_BUDGET_MS }).not.toBe(earlier);
+  // A code that is not the earlier one. Not just "not the earlier one": an unreadable mail file (another worker is
+  // writing it) answers undefined, which is also "not the earlier one", and the test then typed an empty code.
+  await expect
+    .poll(
+      () => {
+        const code = codeMailedTo(address);
+        return code === earlier ? undefined : code;
+      },
+      { timeout: MAIL_BUDGET_MS },
+    )
+    .toMatch(/^[0-9]{6}$/);
   await page.getByLabel("Code of six digits").fill(codeMailedTo(address) ?? "");
   await page.getByRole("button", { name: "Confirm" }).click();
   await expect(page).toHaveURL(new RegExp(`${next.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}$`));
