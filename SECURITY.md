@@ -153,6 +153,8 @@ Prove contains a reverse-engineering toolbelt and an autonomous pentest engine. 
 >
 > **As built (slice 24e, 2026-12-19).** SC-IAM-01 is met when the operator sets `AR_REQUIRE_PASSKEYS=1`: an Owner or Admin then confirms every sensitive act with a passkey (the session remembers how it was stepped up), and an email code is accepted for them only while they have no passkey, to add the first. Off by default so that an upgrade locks nobody out. Sign-in itself is still by email code, so the first factor is not phishing-resistant yet; there is no grace period or per-Organization setting.
 >
+> **As built (slice 24h, 2026-12-19).** Ending a session, ending all the others and rotating a token answer success even if the audit entry cannot be written afterwards, because the change has already happened; the failure is logged as a warning. The cost: in that rare case the change has no audit entry, only a log line.
+
 > **As built (slice 24b5, 2026-12-19).** Acknowledging or resolving an Incident now needs a recent step-up for a member (an admin key is never asked). With this, every sensitive write named so far is gated.
 
 > **As built (slice 24g, 2026-12-19).** A member signs in with a passkey alone: the first factor is no longer only an email code. The server issues a single-use challenge (5 minutes, capped at 5000 open, and 30 per client network in 5 minutes so one client cannot fill the table; found by review) and checks the assertion: signature, counter, relying-party id, origin and the user-verified flag; every refusal is the same `sign-in-failed`. New passkeys are discoverable and need user verification. Email-code sign-in stays, and there is no way yet to forbid it per Organization.

@@ -22,6 +22,7 @@ import {
   userMemberships,
 } from "../auth/sessions.ts";
 import type { Db } from "../db/db.ts";
+import { consoleLogger, redacting } from "../log.ts";
 import { problem } from "../problem.ts";
 
 // Slice 24d: a member's own sessions (SC-IAM-05). The routes act for the signed-in person and take the session token
@@ -35,6 +36,7 @@ export function sessionRoutes(deps: { db: Db; now?: (() => Date) | undefined }):
   const { db } = deps;
   const now = deps.now ?? (() => new Date());
   const routes = new Hono<AppEnv>();
+  const logger = redacting(consoleLogger);
 
   const requireSession = createMiddleware<SessionEnv>(async (c, next) => {
     const token = presentedKey(c);
@@ -58,6 +60,24 @@ export function sessionRoutes(deps: { db: Db; now?: (() => Date) | undefined }):
     }
   }
 
+  /**
+   * Slice 24h: the session is already ended (or its token replaced) when the audit is written, so a failed write must
+   * not turn the answer into an error: the person would see a failure for something that happened. The failure is logged.
+   */
+  async function recordBestEffort(
+    c: Context<SessionEnv>,
+    action: AuditAction,
+    sessionId: string,
+    summary: string,
+    at: Date,
+  ) {
+    try {
+      await record(c, action, sessionId, summary, at);
+    } catch (error) {
+      logger.warn(`session audit write failed action=${action} ${(error as Error)?.name ?? "Error"}`);
+    }
+  }
+
   routes.get("/v1/me/sessions", requireSession, async (c) => {
     const { userId, sessionId } = c.var.session;
     const rows = await listSessions(db, userId, now());
@@ -77,7 +97,13 @@ export function sessionRoutes(deps: { db: Db; now?: (() => Date) | undefined }):
     const at = now();
     const revoked = await endOtherSessions(db, userId, sessionId, at);
     if (revoked > 0) {
-      await record(c, "session.revoke_others", sessionId, `The user ${userId} ended ${revoked} other session(s).`, at);
+      await recordBestEffort(
+        c,
+        "session.revoke_others",
+        sessionId,
+        `The user ${userId} ended ${revoked} other session(s).`,
+        at,
+      );
     }
     return c.json({ revoked } satisfies RevokeOthersResponse);
   });
@@ -88,7 +114,7 @@ export function sessionRoutes(deps: { db: Db; now?: (() => Date) | undefined }):
     if (!ID_PATTERNS.ses.test(id)) return problem(c, "not-found");
     const at = now();
     if (!(await endSession(db, userId, id, at))) return problem(c, "not-found");
-    await record(c, "session.revoke", id, `The user ${userId} ended the session ${id}.`, at);
+    await recordBestEffort(c, "session.revoke", id, `The user ${userId} ended the session ${id}.`, at);
     return c.body(null, 204);
   });
 
@@ -98,17 +124,13 @@ export function sessionRoutes(deps: { db: Db; now?: (() => Date) | undefined }):
     const rotated = await rotateSession(db, userId, sessionId, presentedKey(c) ?? "", at);
     if (rotated === null) return problem(c, "unauthorized");
     // The new token must reach the person whatever happens to the audit write: the old one is already dead.
-    try {
-      await record(
-        c,
-        "session.rotate",
-        sessionId,
-        `The user ${userId} replaced the token of the session ${sessionId}.`,
-        at,
-      );
-    } catch {
-      // Best effort by design, see above.
-    }
+    await recordBestEffort(
+      c,
+      "session.rotate",
+      sessionId,
+      `The user ${userId} replaced the token of the session ${sessionId}.`,
+      at,
+    );
     return c.json({
       session: { token: rotated.token, expires_at: rotated.expiresAt.toISOString() },
     } satisfies RotateSessionResponse);
