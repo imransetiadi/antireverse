@@ -956,6 +956,11 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
       userId,
     ]);
   },
+  "0057_passkey_sign_in.sql": async (db, ctx) => {
+    await db.query(`INSERT INTO webauthn_login_challenges (challenge, expires_at) VALUES ('seeded', $1)`, [
+      new Date(ctx.at.getTime() + 900_000),
+    ]);
+  },
 };
 
 /**
