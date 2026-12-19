@@ -177,4 +177,29 @@ describe("step-up on the rest of the sensitive acts (slice 24b2)", () => {
       expect((await api.app.request(path, json(body, as(owner.token, org)))).status).not.toBe(403);
     }
   });
+
+  it("asks for a step-up before retention changes, a subject erasure and alert channels are made or removed", async () => {
+    const { owner, org, adminKey } = await setUp("r-g@example.com");
+    const calls: ["POST" | "PUT" | "DELETE", string, Record<string, unknown>][] = [
+      ["PUT", "/v1/organization/retention", { event_retention_days: 7 }],
+      ["POST", "/v1/subjects/erase", {}],
+      ["POST", "/v1/alert-channels", {}],
+      ["DELETE", `/v1/alert-channels/alc_${"0".repeat(24)}`, {}],
+    ];
+    const send = (method: string, path: string, body: Record<string, unknown>, headers: Record<string, string>) =>
+      api.app.request(path, method === "DELETE" ? { method, headers } : { ...json(body, headers), method });
+    for (const [method, path, body] of calls) {
+      expect((await expectProblem(await send(method, path, body, as(owner.token, org)), 403)).type).toContain(STEP_UP);
+      // An admin key is not asked: it reaches the route (a refusal of the empty body or the unknown id, not 403).
+      expect((await send(method, path, body, withReason(bearer(adminKey)))).status).not.toBe(403);
+    }
+    // Lengthening the retention is not asked for a step-up.
+    expect(
+      (await send("PUT", "/v1/organization/retention", { event_retention_days: 90 }, as(owner.token, org))).status,
+    ).toBe(200);
+    await stepUp(owner);
+    for (const [method, path, body] of calls) {
+      expect((await send(method, path, body, as(owner.token, org))).status).not.toBe(403);
+    }
+  });
 });

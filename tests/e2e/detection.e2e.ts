@@ -9,13 +9,16 @@ import { verifyWebhookSignature } from "@antireverse/protocol/server";
 import { SDK_NAME, SDK_VERSION } from "@antireverse/shield-node";
 import { expect, type Page, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
-import { signIn } from "./support/sign-in.ts";
+import { signIn, stepUpHere } from "./support/sign-in.ts";
 
 /** PB-14: a Detection is recorded within 10 s of the Event that completes it. */
 const DETECTION_BUDGET_MS = 10_000;
 
+/** The signed-in address: making or removing an alert channel asks for a step-up (slice 24b4). */
+let address = "";
+
 async function createOrganizationAndApp(page: Page): Promise<{ shieldKey: string }> {
-  await signIn(page);
+  address = await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();
@@ -135,6 +138,7 @@ test("a webhook channel is added with its secret shown once, test-sent to a rece
     await createOrganizationAndApp(page);
     await page.getByTestId("nav-alerts").click();
     await expect(page).toHaveURL(/\/settings\/alerts$/);
+    await stepUpHere(page, address);
     await expect(page.getByTestId("channels-empty")).toBeVisible();
 
     await page.locator("#channel-kind").selectOption("webhook");

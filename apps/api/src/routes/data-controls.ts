@@ -19,7 +19,7 @@ import { auditSubjectRef, newId } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import type { WindowLimiter } from "../attestation/limiter.ts";
 import { audit, auditActor, auditActorId, reasonMissing } from "../audit.ts";
-import { type AppEnv, requireKey, requireStepUp } from "../auth/authenticate.ts";
+import { type AppEnv, requireKey, requireStepUp, steppedUp } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { CampaignService } from "../campaign/runner.ts";
 import { EXPORT_TABLES, type ExportSource, exportStream } from "../data/export.ts";
@@ -227,10 +227,13 @@ export function dataControlRoutes(deps: {
       const { organizationId } = c.var.principal;
       const { event_retention_days: days } = c.req.valid("json");
       const at = now();
+      // Slice 24b4: a shorter retention destroys evidence, so a member needs a step-up for it (lengthening is not asked).
+      const mayShorten = await steppedUp(db, c.var.principal, at);
       const outcome = await db.tx({ organizationId }, async (q) => {
         // Locked: a concurrent change waits, so the reason check and the audit use the value replaced here.
         const before = await lockedRetention(q, organizationId);
         if (before === null) return "not-found" as const;
+        if (days < before.event_retention_days && !mayShorten) return "step-up-required" as const;
         if (days < before.event_retention_days && reasonMissing(c) !== null) return "reason-required" as const;
         await setEventRetention(q, organizationId, days);
         await audit(q, auditActor(c), {
@@ -246,6 +249,7 @@ export function dataControlRoutes(deps: {
         } satisfies UpdateRetentionResponse;
       });
       if (outcome === "not-found") return problem(c, "not-found");
+      if (outcome === "step-up-required") return problem(c, "step-up-required");
       if (outcome === "reason-required") return problem(c, "reason-required");
       return c.json(outcome);
     },
@@ -299,40 +303,47 @@ export function dataControlRoutes(deps: {
   });
 
   // Erases the Events and ended blocks of one actor hash; active blocks are kept until they end and listed.
-  routes.post("/v1/subjects/erase", admin, limitBody(), validateJson(SubjectRequestSchema), async (c) => {
-    const { organizationId } = c.var.principal;
-    const missing = reasonMissing(c);
-    if (missing !== null) return missing;
-    const { ip_hash } = c.req.valid("json");
-    const actor = auditActor(c);
-    const at = now();
-    const report = await db.tx({ organizationId }, async (q) => {
-      const erased = await q.query<{ events_erased: number; containments_erased: number }>(
-        "SELECT * FROM subject_erase($1, $2)",
-        [ip_hash, at.toISOString()],
-      );
-      const active = await q.query<{ id: string; expires_at: Date }>(
-        `SELECT id, expires_at FROM containments
+  routes.post(
+    "/v1/subjects/erase",
+    admin,
+    requireStepUp(db),
+    limitBody(),
+    validateJson(SubjectRequestSchema),
+    async (c) => {
+      const { organizationId } = c.var.principal;
+      const missing = reasonMissing(c);
+      if (missing !== null) return missing;
+      const { ip_hash } = c.req.valid("json");
+      const actor = auditActor(c);
+      const at = now();
+      const report = await db.tx({ organizationId }, async (q) => {
+        const erased = await q.query<{ events_erased: number; containments_erased: number }>(
+          "SELECT * FROM subject_erase($1, $2)",
+          [ip_hash, at.toISOString()],
+        );
+        const active = await q.query<{ id: string; expires_at: Date }>(
+          `SELECT id, expires_at FROM containments
          WHERE ip_hash = $1 AND lifted_at IS NULL AND expires_at > $2 ORDER BY expires_at, id`,
-        [ip_hash, at.toISOString()],
-      );
-      const counts = erased.rows[0] ?? { events_erased: 0, containments_erased: 0 };
-      const result: SubjectEraseResponse["report"] = {
-        ip_hash,
-        events_erased: counts.events_erased,
-        containments_erased: counts.containments_erased,
-        active_containments: active.rows.map((row) => ({ id: row.id, expires_at: row.expires_at.toISOString() })),
-      };
-      await audit(q, actor, {
-        action: "subject.erase",
-        target: { kind: "subject", id: auditSubjectRef(organizationId, ip_hash) },
-        summary: `Erased the subject's data: ${result.events_erased} Events, ${result.containments_erased} ended blocks; ${result.active_containments.length} active blocks kept until they end.`,
-        at,
+          [ip_hash, at.toISOString()],
+        );
+        const counts = erased.rows[0] ?? { events_erased: 0, containments_erased: 0 };
+        const result: SubjectEraseResponse["report"] = {
+          ip_hash,
+          events_erased: counts.events_erased,
+          containments_erased: counts.containments_erased,
+          active_containments: active.rows.map((row) => ({ id: row.id, expires_at: row.expires_at.toISOString() })),
+        };
+        await audit(q, actor, {
+          action: "subject.erase",
+          target: { kind: "subject", id: auditSubjectRef(organizationId, ip_hash) },
+          summary: `Erased the subject's data: ${result.events_erased} Events, ${result.containments_erased} ended blocks; ${result.active_containments.length} active blocks kept until they end.`,
+          at,
+        });
+        return result;
       });
-      return result;
-    });
-    return c.json({ report } satisfies SubjectEraseResponse);
-  });
+      return c.json({ report } satisfies SubjectEraseResponse);
+    },
+  );
 
   return routes;
 }

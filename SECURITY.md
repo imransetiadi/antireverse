@@ -152,6 +152,8 @@ Prove contains a reverse-engineering toolbelt and an autonomous pentest engine. 
 > **As built (slice 24b3, 2026-12-19).** The step-up gate also guards ignoring a Finding, a containment block, lifting one, and adding an allowlist entry (which exempts addresses from every Rule). Removing an allowlist entry only tightens and is not gated. An admin key is still never asked.
 >
 > **As built (slice 24e, 2026-12-19).** SC-IAM-01 is met when the operator sets `AR_REQUIRE_PASSKEYS=1`: an Owner or Admin then confirms every sensitive act with a passkey (the session remembers how it was stepped up), and an email code is accepted for them only while they have no passkey, to add the first. Off by default so that an upgrade locks nobody out. Sign-in itself is still by email code, so the first factor is not phishing-resistant yet; there is no grace period or per-Organization setting.
+>
+> **As built (slice 24b4, 2026-12-19).** The step-up gate also guards shortening the Event retention (lengthening is not asked), erasing a subject, and making or removing an alert channel. Testing a channel, exporting data and cancelling a deletion stay ungated.
 
 ### Tenant isolation
 

@@ -8,7 +8,7 @@ import { decodeQuotedPrintable } from "@antireverse/api";
 import { ListAlertChannelsResponseSchema } from "@antireverse/protocol";
 import { expect, test } from "@playwright/test";
 import { API_URL, CONSOLE_URL, FAKE_MAIL_FILE } from "./playwright.config.ts";
-import { signIn } from "./support/sign-in.ts";
+import { signIn, stepUpHere } from "./support/sign-in.ts";
 
 const MAIL_BUDGET_MS = 15_000;
 const RECIPIENT = "ivy@example.com";
@@ -40,7 +40,7 @@ async function recipientStatus(adminKey: string): Promise<string | undefined> {
 }
 
 test("an email recipient confirms by the mailed link and shows as Confirmed", async ({ page, browser }) => {
-  await signIn(page);
+  const address = await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();
@@ -50,6 +50,7 @@ test("an email recipient confirms by the mailed link and shows as Confirmed", as
 
   await page.getByTestId("nav-alerts").click();
   await expect(page).toHaveURL(/\/settings\/alerts$/);
+  await stepUpHere(page, address);
   await expect(page.getByTestId("channels-empty")).toBeVisible();
 
   await page.locator("#channel-kind").selectOption("email");
