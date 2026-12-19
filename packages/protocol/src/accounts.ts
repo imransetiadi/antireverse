@@ -239,7 +239,11 @@ export const PasskeySchema = z.object({
 export type Passkey = z.infer<typeof PasskeySchema>;
 
 /** 200 of `GET /v1/me/passkeys`. */
-export const PasskeysResponseSchema = z.object({ passkeys: z.array(PasskeySchema) });
+export const PasskeysResponseSchema = z.object({
+  passkeys: z.array(PasskeySchema),
+  /** Slice 24e: the operator requires passkeys and this person is an Owner or Admin somewhere. */
+  required: z.boolean(),
+});
 export type PasskeysResponse = z.infer<typeof PasskeysResponseSchema>;
 
 /** 200 of `POST /v1/me/passkeys/options`: what the browser's `navigator.credentials.create` needs. */

@@ -118,6 +118,7 @@ import {
   liftContainment,
   listAudit,
   NotFoundError,
+  PasskeyRequiredError,
   type PatchModeRequest,
   passkeyRegistrationOptions,
   publishPolicy,
@@ -2760,6 +2761,7 @@ function passkeyFailure(error: unknown): Done & { ok: false } {
     if (error.reason === "passkey-exists") return { ok: false, message: t("security.error.exists") };
     return { ok: false, message: t("security.error.failed") };
   }
+  if (error instanceof PasskeyRequiredError) return { ok: false, message: t("stepup.error.passkeyRequired") };
   if (error instanceof ValidationError) return { ok: false, message: t("security.error.refused") };
   if (error instanceof RateLimitedError) return { ok: false, message: t("stepup.error.limited") };
   if (error instanceof ApiError && error.status === 503) return { ok: false, message: t("security.error.unavailable") };

@@ -150,6 +150,8 @@ Prove contains a reverse-engineering toolbelt and an autonomous pentest engine. 
 > **As built (slice 24d, 2026-12-19).** SC-IAM-05 is met in part: a member lists their live sessions (times only, never a token), ends one or all the others, and the token of the session in use is replaced after every step-up (the old token stops working at once; the absolute seven-day limit and the twelve-hour idle limit are unchanged). Each change is audited by the user in each of their Organizations. Not done: re-authentication on an unusual location or device, and rotation without a step-up.
 >
 > **As built (slice 24b3, 2026-12-19).** The step-up gate also guards ignoring a Finding, a containment block, lifting one, and adding an allowlist entry (which exempts addresses from every Rule). Removing an allowlist entry only tightens and is not gated. An admin key is still never asked.
+>
+> **As built (slice 24e, 2026-12-19).** SC-IAM-01 is met when the operator sets `AR_REQUIRE_PASSKEYS=1`: an Owner or Admin then confirms every sensitive act with a passkey (the session remembers how it was stepped up), and an email code is accepted for them only while they have no passkey, to add the first. Off by default so that an upgrade locks nobody out. Sign-in itself is still by email code, so the first factor is not phishing-resistant yet; there is no grace period or per-Organization setting.
 
 ### Tenant isolation
 

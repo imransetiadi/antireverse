@@ -323,18 +323,28 @@ export async function respondToInvitation(
 
 // --- Slice 24b: step-up --------------------------------------------------------------------------------------------
 
-/** Marks the session as stepped up at `at`. */
-export async function markSteppedUp(db: Db, sessionId: string, at: Date): Promise<void> {
-  await db.tx("none", (q) => q.query("SELECT auth_session_step_up($1, $2)", [sessionId, at]));
+/** How a step-up was made (migration 0056). */
+export type StepUpMethod = "code" | "passkey";
+
+/** Marks the session as stepped up at `at`, by `method`. */
+export async function markSteppedUp(db: Db, sessionId: string, at: Date, method: StepUpMethod): Promise<void> {
+  await db.tx("none", (q) => q.query("SELECT auth_session_step_up_by($1, $2, $3)", [sessionId, at, method]));
 }
 
-/** True while the live session stepped up within the last `windowSeconds`. */
-export async function sessionSteppedUp(db: Db, sessionId: string, at: Date, windowSeconds: number): Promise<boolean> {
+/** True while the live session stepped up within the last `windowSeconds`, by `method` when one is given. */
+export async function sessionSteppedUp(
+  db: Db,
+  sessionId: string,
+  at: Date,
+  windowSeconds: number,
+  method?: StepUpMethod,
+): Promise<boolean> {
   return db.tx("none", async (q) => {
-    const { rows } = await q.query<{ ok: boolean }>("SELECT auth_session_stepped_up($1, $2, $3) AS ok", [
+    const { rows } = await q.query<{ ok: boolean }>("SELECT auth_session_stepped_up_by($1, $2, $3, $4) AS ok", [
       sessionId,
       at,
       windowSeconds,
+      method ?? null,
     ]);
     return rows[0]?.ok === true;
   });
