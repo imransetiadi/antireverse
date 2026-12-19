@@ -73,6 +73,11 @@ export async function writeSession(token: string): Promise<void> {
   jar.delete(ORGANIZATION_COOKIE);
 }
 
+/** Replaces the session token after a rotation, keeping the Organization chosen. Only a Server Action may call this. */
+export async function replaceSessionToken(token: string): Promise<void> {
+  (await cookies()).set(SESSION_COOKIE, token, OPTIONS());
+}
+
 /** Stores the Organization the member acts in. Only a Server Action may call this. */
 export async function writeChosenOrganization(organizationId: string): Promise<void> {
   (await cookies()).set(ORGANIZATION_COOKIE, organizationId, OPTIONS());

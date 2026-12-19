@@ -154,11 +154,17 @@ import {
   ResendConfirmationResponseSchema,
   type RetentionResponse,
   RetentionResponseSchema,
+  type RevokeOthersResponse,
+  RevokeOthersResponseSchema,
   type RollbackPolicyRequest,
+  type RotateSessionResponse,
+  RotateSessionResponseSchema,
   type RulesOfEngagementResponse,
   RulesOfEngagementResponseSchema,
   type SessionResponse,
   SessionResponseSchema,
+  type SessionsResponse,
+  SessionsResponseSchema,
   type SetPatchModeRequest,
   type SigningKeyResponse,
   SigningKeyResponseSchema,
@@ -1475,4 +1481,26 @@ export function startStepUpCode(token: string): Promise<void> {
 /** `POST /v1/me/step-up/code` — the code, for a step-up. A wrong code: 401. */
 export function stepUpWithCode(token: string, code: string): Promise<void> {
   return callNoContent("/v1/me/step-up/code", { method: "POST", key: token, body: { code } });
+}
+
+// --- Slice 24d: a member's own sessions (the session token alone) -------------------------------------------------
+
+/** `GET /v1/me/sessions` — the live sessions of the signed-in person. */
+export function listSessions(token: string): Promise<SessionsResponse> {
+  return call("/v1/me/sessions", SessionsResponseSchema, { key: token });
+}
+
+/** `DELETE /v1/me/sessions/:id` — ends one of the person's sessions. */
+export function endSessionById(token: string, id: string): Promise<void> {
+  return callNoContent(`/v1/me/sessions/${id}`, { method: "DELETE", key: token });
+}
+
+/** `POST /v1/me/sessions/revoke-others` — ends every session but the one in use. */
+export function endOtherSessions(token: string): Promise<RevokeOthersResponse> {
+  return call("/v1/me/sessions/revoke-others", RevokeOthersResponseSchema, { method: "POST", key: token, body: {} });
+}
+
+/** `POST /v1/me/session/rotate` — the session in use under a new token; the old one is dead. */
+export function rotateSessionToken(token: string): Promise<RotateSessionResponse> {
+  return call("/v1/me/session/rotate", RotateSessionResponseSchema, { method: "POST", key: token, body: {} });
 }

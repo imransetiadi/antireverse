@@ -112,6 +112,10 @@ const EXCLUDED: Readonly<Record<string, string>> = {
   "POST /v1/me/step-up": "session: one session.step_up entry per Organization of the member (passkeys.test.ts)",
   "POST /v1/me/step-up/code/start": "session: mails a code; nothing changes",
   "POST /v1/me/step-up/code": "session: one session.step_up entry per Organization of the member (passkeys.test.ts)",
+  // Slice 24d: a member's own sessions, written into each of their Organizations' chains.
+  "POST /v1/me/sessions/revoke-others": "session: one session.revoke_others entry per Organization (sessions.test.ts)",
+  "DELETE /v1/me/sessions/:id": "session: one session.revoke entry per Organization (sessions.test.ts)",
+  "POST /v1/me/session/rotate": "session: one session.rotate entry per Organization (sessions.test.ts)",
   "POST /v1/keys": "Owner: one key.create entry (keys.test.ts)",
   "DELETE /v1/keys/:id": "Owner: one key.revoke entry (keys.test.ts)",
   "POST /v1/me/invitations/:id/accept": "session: one member.join entry in the Organization joined (members.test.ts)",

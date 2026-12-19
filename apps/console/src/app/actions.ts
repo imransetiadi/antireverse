@@ -108,6 +108,8 @@ import {
   deleteAllowlistEntry,
   deletePasskey,
   deleteTarget,
+  endOtherSessions,
+  endSessionById,
   eraseSubject,
   getMe,
   getPolicy,
@@ -129,6 +131,7 @@ import {
   revokeAdminKey,
   revokeInvitation,
   rollbackPolicy,
+  rotateSessionToken,
   StepUpRequiredError,
   setAppSafeMode,
   setGuardSwitch,
@@ -152,7 +155,14 @@ import {
   verifyTarget,
 } from "@/lib/api.ts";
 import { ROUTES } from "@/lib/routes.ts";
-import { clearSession, readSession, readSessionToken, writeChosenOrganization, writeSession } from "@/lib/session.ts";
+import {
+  clearSession,
+  readSession,
+  readSessionToken,
+  replaceSessionToken,
+  writeChosenOrganization,
+  writeSession,
+} from "@/lib/session.ts";
 import { type MessageKey, t } from "@/lib/t.ts";
 import { visitorAddress } from "@/lib/visitor.ts";
 
@@ -2815,6 +2825,51 @@ export async function removePasskeyAction(formData: FormData): Promise<never> {
   return redirect(`${ROUTES.security}?notice=removed`);
 }
 
+/** Ends one other session of the member, and says so on the Security page. */
+export async function endSessionAction(formData: FormData): Promise<never> {
+  const token = await requireToken();
+  const id = text(formData, "session");
+  if (!ID_PATTERNS.ses.test(id)) return redirect(`${ROUTES.security}?notice=failed`);
+  try {
+    await endSessionById(token, id);
+  } catch (error) {
+    if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    if (!(error instanceof NotFoundError)) {
+      if (error instanceof ApiError) return redirect(`${ROUTES.security}?notice=failed`);
+      throw error;
+    }
+  }
+  revalidatePath(ROUTES.security);
+  return redirect(`${ROUTES.security}?notice=ended`);
+}
+
+/** Ends every session of the member but this one. */
+export async function endOtherSessionsAction(): Promise<never> {
+  const token = await requireToken();
+  try {
+    await endOtherSessions(token);
+  } catch (error) {
+    if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    if (error instanceof ApiError) return redirect(`${ROUTES.security}?notice=failed`);
+    throw error;
+  }
+  revalidatePath(ROUTES.security);
+  return redirect(`${ROUTES.security}?notice=endedOthers`);
+}
+
+/**
+ * Slice 24d: after a step-up the session gets a new token (SC-IAM-05), so that a token seen before it is worth nothing.
+ * Best effort: a failure leaves the old token, which still works.
+ */
+async function rotateAfterStepUp(token: string): Promise<void> {
+  try {
+    const { session } = await rotateSessionToken(token);
+    await replaceSessionToken(session.token);
+  } catch {
+    // The step-up itself succeeded; keep the session as it is.
+  }
+}
+
 export async function startStepUpAction(): Promise<
   { ok: true; options: StepUpOptions } | { ok: false; message: string }
 > {
@@ -2847,6 +2902,7 @@ export async function finishStepUpAction(input: FinishStepUpInput): Promise<Done
     const failure = passkeyFailure(error);
     return error instanceof ValidationError ? { ok: false, message: t("stepup.error.refused") } : failure;
   }
+  await rotateAfterStepUp(token);
   return { ok: true, next: safeNext(String(input.next)) };
 }
 
@@ -2872,5 +2928,6 @@ export async function finishStepUpCodeAction(input: { code: string; next: string
     if (error instanceof UnauthorizedError) return { ok: false, message: t("stepup.error.code") };
     return passkeyFailure(error);
   }
+  await rotateAfterStepUp(token);
   return { ok: true, next: safeNext(String(input.next)) };
 }

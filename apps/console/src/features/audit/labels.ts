@@ -61,6 +61,9 @@ export const ACTION_LABEL: Readonly<Record<AuditAction, MessageKey>> = {
   "passkey.add": "audit.action.passkey.add",
   "passkey.remove": "audit.action.passkey.remove",
   "session.step_up": "audit.action.session.step_up",
+  "session.revoke": "audit.action.session.revoke",
+  "session.revoke_others": "audit.action.session.revoke_others",
+  "session.rotate": "audit.action.session.rotate",
 };
 
 /** What an entry's target is, in readable words. */

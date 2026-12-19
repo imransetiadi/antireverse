@@ -54,6 +54,11 @@ const SESSION_ROUTES = new Set([
   "POST /v1/me/step-up",
   "POST /v1/me/step-up/code/start",
   "POST /v1/me/step-up/code",
+  // Slice 24d: a member's own sessions.
+  "GET /v1/me/sessions",
+  "POST /v1/me/sessions/revoke-others",
+  "DELETE /v1/me/sessions/:id",
+  "POST /v1/me/session/rotate",
 ]);
 
 describe("organization deletion", () => {

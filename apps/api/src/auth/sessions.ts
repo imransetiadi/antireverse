@@ -339,3 +339,73 @@ export async function sessionSteppedUp(db: Db, sessionId: string, at: Date, wind
     return rows[0]?.ok === true;
   });
 }
+
+/** A live session of a user, as the list shows it. */
+export interface SessionRow {
+  id: string;
+  createdAt: Date;
+  lastUsedAt: Date;
+  expiresAt: Date;
+}
+
+/** The user's live sessions, most recently used first (slice 24d). */
+export async function listSessions(db: Db, userId: string, at: Date): Promise<SessionRow[]> {
+  return db.tx("none", async (q) => {
+    const { rows } = await q.query<{ id: string; created_at: Date; last_used_at: Date; expires_at: Date }>(
+      "SELECT * FROM auth_session_list($1, $2, $3)",
+      [userId, at, AUTH_LIMITS.sessionIdleSeconds],
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      createdAt: row.created_at,
+      lastUsedAt: row.last_used_at,
+      expiresAt: row.expires_at,
+    }));
+  });
+}
+
+/** Ends one live session of the user. True when it was theirs and live. */
+export async function endSession(db: Db, userId: string, sessionId: string, at: Date): Promise<boolean> {
+  return db.tx("none", async (q) => {
+    const { rows } = await q.query<{ ended: boolean }>("SELECT auth_session_end($1, $2, $3) AS ended", [
+      userId,
+      sessionId,
+      at,
+    ]);
+    return rows[0]?.ended === true;
+  });
+}
+
+/** Ends every live session of the user but `keepSessionId`. How many ended. */
+export async function endOtherSessions(db: Db, userId: string, keepSessionId: string, at: Date): Promise<number> {
+  return db.tx("none", async (q) => {
+    const { rows } = await q.query<{ ended: number }>("SELECT auth_session_end_others($1, $2, $3) AS ended", [
+      userId,
+      keepSessionId,
+      at,
+    ]);
+    return rows[0]?.ended ?? 0;
+  });
+}
+
+/**
+ * Gives the live session a new token, only while it still holds `oldToken`; the old one stops working at once. The new
+ * token leaves here once. Null when nothing was rotated (ended meanwhile, or another rotation won).
+ */
+export async function rotateSession(
+  db: Db,
+  userId: string,
+  sessionId: string,
+  oldToken: string,
+  at: Date,
+): Promise<{ token: string; expiresAt: Date } | null> {
+  const token = generateSessionToken();
+  const expiresAt = await db.tx("none", async (q) => {
+    const { rows } = await q.query<{ expires_at: Date | null }>(
+      "SELECT auth_session_rotate($1, $2, $3, $4, $5) AS expires_at",
+      [userId, sessionId, hashKey(oldToken), hashKey(token), at],
+    );
+    return rows[0]?.expires_at ?? null;
+  });
+  return expiresAt === null ? null : { token, expiresAt };
+}
