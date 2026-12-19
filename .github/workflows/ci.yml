@@ -1,9 +1,8 @@
-# CI: lint, type-check and most of the Vitest suite on Linux; only the tests that need macOS on macOS.
+# CI: lint, type-check and the Vitest suite on Linux, and the Playwright journeys.
 #
-# The Campaign engine's sandbox is proven only with macOS sandbox-exec (D-173, D-175), and on Linux an unwrapped engine
-# child can signal its launcher. A few other tests expect a case-insensitive file system or the layout of a Mac's paths.
-# vitest.macos.ts lists those files (the `prove` project, the end-to-end files that start an engine child, and a few
-# more, each with its reason); VITEST_HOST picks the half a job runs, so each file runs in exactly one job.
+# The owner dropped the macOS job on 2026-12-19. The files that need macOS (listed in vitest.macos.ts: the Campaign
+# engine's sandbox proven with sandbox-exec, D-173 and D-175, and a few tests that expect a Mac's file system) are
+# therefore NOT run by CI any more; they still run on a developer's Mac with `VITEST_HOST=macos`.
 # Vitest is started with node, not through npm, for the same reason operators start the API with node (D-175).
 # The Playwright browser journeys (`npm run e2e`) run in their own job on Linux, with Chromium only.
 name: CI
@@ -53,29 +52,6 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Vitest (every file but those listed in vitest.macos.ts, timing twins last)
-        run: node node_modules/vitest/vitest.mjs run
-
-  test-macos:
-    name: Tests that need macOS
-    runs-on: macos-latest
-    timeout-minutes: 45
-    env:
-      VITEST_HOST: macos
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci --no-audit --no-fund
-      # prove's sandbox test (campaign-child.test.ts, "second review L-3") expects ~/.npmrc to exist, as it does on a
-      # developer's Mac, and asserts the sandboxed child gets EPERM on it. The runner's home has none, so the child
-      # gets ENOENT and the test fails. An empty file gives the test the home it was written for.
-      - name: Give the runner's home an .npmrc
-        run: touch "$HOME/.npmrc"
-      - name: Vitest (the files listed in vitest.macos.ts, timing twins last)
         run: node node_modules/vitest/vitest.mjs run
 
   e2e:
