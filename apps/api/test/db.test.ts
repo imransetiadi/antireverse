@@ -307,6 +307,7 @@ describe("data directory", () => {
         { version: "0052_roles_and_invitations.sql" },
         { version: "0053_api_key_names_and_expiry.sql" },
         { version: "0054_passkeys_and_step_up.sql" },
+        { version: "0055_session_management.sql" },
       ]);
     } finally {
       await second.close();

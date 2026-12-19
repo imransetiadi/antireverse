@@ -86,6 +86,10 @@ export const AUDIT_ACTIONS = deepFreeze([
   "passkey.add",
   "passkey.remove",
   "session.step_up",
+  // Slice 24d: a member ends one of their sessions or all the others, or rotates the token of the one in use.
+  "session.revoke",
+  "session.revoke_others",
+  "session.rotate",
 ] as const);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

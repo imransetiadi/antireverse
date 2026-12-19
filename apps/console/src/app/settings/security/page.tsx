@@ -1,16 +1,17 @@
-import type { PasskeysResponse } from "@antireverse/protocol";
+import type { PasskeysResponse, SessionsResponse } from "@antireverse/protocol";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
 import { AddPasskey } from "@/features/security/add-passkey.tsx";
 import { PasskeyList } from "@/features/security/passkey-list.tsx";
-import { ApiError, DeletionPendingError, listPasskeys, UnauthorizedError } from "@/lib/api.ts";
+import { SessionList } from "@/features/security/session-list.tsx";
+import { ApiError, DeletionPendingError, listPasskeys, listSessions, UnauthorizedError } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { readSessionToken } from "@/lib/session.ts";
 import { t } from "@/lib/t.ts";
 
-const NOTICES = ["removed", "failed"] as const;
+const NOTICES = ["removed", "ended", "endedOthers", "failed"] as const;
 
 interface SecurityProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -23,8 +24,10 @@ export default async function SecurityPage({ searchParams }: SecurityProps) {
   const token = await readSessionToken();
   if (!token) redirect(ROUTES.signIn);
   let passkeys: PasskeysResponse["passkeys"] | null = null;
+  let sessions: SessionsResponse["sessions"] | null = null;
   try {
     passkeys = (await listPasskeys(token)).passkeys;
+    sessions = (await listSessions(token)).sessions;
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
     if (error instanceof DeletionPendingError) redirect(ROUTES.dataControls({ blocked: true }));
@@ -55,6 +58,18 @@ export default async function SecurityPage({ searchParams }: SecurityProps) {
         )}
       </section>
       <AddPasskey />
+      <section aria-labelledby="sessions" className="flex flex-col gap-3">
+        <h2 id="sessions" className="heading-6">
+          {t("security.sessions.title")}
+        </h2>
+        {sessions === null ? (
+          <p data-testid="sessions-unavailable" role="status">
+            {t("security.error.failed")}
+          </p>
+        ) : (
+          <SessionList sessions={sessions} />
+        )}
+      </section>
     </AppShell>
   );
 }

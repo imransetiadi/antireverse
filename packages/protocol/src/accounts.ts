@@ -265,6 +265,30 @@ export type RegisterPasskeyRequest = z.infer<typeof RegisterPasskeyRequestSchema
 export const RegisterPasskeyResponseSchema = z.object({ passkey: PasskeySchema });
 export type RegisterPasskeyResponse = z.infer<typeof RegisterPasskeyResponseSchema>;
 
+/** A live session of the member as their list shows it: never the token. `current` marks the one asking. */
+export const SessionInfoSchema = z.object({
+  id: z.string().regex(ID_PATTERNS.ses),
+  created_at: isoDateTime(),
+  last_used_at: isoDateTime(),
+  expires_at: isoDateTime(),
+  current: z.boolean(),
+});
+export type SessionInfo = z.infer<typeof SessionInfoSchema>;
+
+/** 200 of `GET /v1/me/sessions`. */
+export const SessionsResponseSchema = z.object({ sessions: z.array(SessionInfoSchema) });
+export type SessionsResponse = z.infer<typeof SessionsResponseSchema>;
+
+/** 200 of `POST /v1/me/sessions/revoke-others`: how many other sessions ended. */
+export const RevokeOthersResponseSchema = z.object({ revoked: z.number().int().min(0) });
+export type RevokeOthersResponse = z.infer<typeof RevokeOthersResponseSchema>;
+
+/** 200 of `POST /v1/me/session/rotate`: the same session under a new token (shown once); the old token is dead. */
+export const RotateSessionResponseSchema = z.object({
+  session: z.object({ token: z.string().regex(SESSION_TOKEN_PATTERN), expires_at: isoDateTime() }),
+});
+export type RotateSessionResponse = z.infer<typeof RotateSessionResponseSchema>;
+
 /** 200 of `POST /v1/me/step-up/options`: what `navigator.credentials.get` needs. Empty list: no passkey, use a code. */
 export const StepUpOptionsSchema = z.object({
   challenge: Base64UrlSchema,
