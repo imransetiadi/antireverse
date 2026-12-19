@@ -293,6 +293,22 @@ export const RotateSessionResponseSchema = z.object({
 });
 export type RotateSessionResponse = z.infer<typeof RotateSessionResponseSchema>;
 
+/** 200 of `POST /v1/auth/passkey/options` (slice 24g): what a discoverable `navigator.credentials.get` needs. */
+export const PasskeySignInOptionsSchema = z.object({ challenge: Base64UrlSchema, rp_id: z.string() });
+export type PasskeySignInOptions = z.infer<typeof PasskeySignInOptionsSchema>;
+
+/** Body of `POST /v1/auth/passkey/verify`: an assertion and the user handle the authenticator holds. 200: a session. */
+export const PasskeySignInRequestSchema = z
+  .object({
+    id: Base64UrlSchema,
+    client_data_json: Base64UrlSchema,
+    authenticator_data: Base64UrlSchema,
+    signature: Base64UrlSchema,
+    user_handle: Base64UrlSchema,
+  })
+  .strict();
+export type PasskeySignInRequest = z.infer<typeof PasskeySignInRequestSchema>;
+
 /** 200 of `POST /v1/me/step-up/options`: what `navigator.credentials.get` needs. Empty list: no passkey, use a code. */
 export const StepUpOptionsSchema = z.object({
   challenge: Base64UrlSchema,

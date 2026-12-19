@@ -136,6 +136,9 @@ import {
   OrganizationResponseSchema,
   type PasskeyRegistrationOptions,
   PasskeyRegistrationOptionsSchema,
+  type PasskeySignInOptions,
+  PasskeySignInOptionsSchema,
+  type PasskeySignInRequest,
   type PasskeysResponse,
   PasskeysResponseSchema,
   type PolicyResponse,
@@ -493,6 +496,16 @@ export function startEmailSignIn(email: string, visitorAddress?: string): Promis
 /** `POST /v1/auth/email/verify` — the code for a session; the token comes back once. A refused code: 401. */
 export function verifyEmailSignIn(email: string, code: string): Promise<SessionResponse> {
   return call("/v1/auth/email/verify", SessionResponseSchema, { method: "POST", body: { email, code } });
+}
+
+/** `POST /v1/auth/passkey/options` — a challenge for signing in with a passkey (slice 24g). 503 without WebAuthn set up. */
+export function passkeySignInOptions(): Promise<PasskeySignInOptions> {
+  return call("/v1/auth/passkey/options", PasskeySignInOptionsSchema, { method: "POST", body: {} });
+}
+
+/** `POST /v1/auth/passkey/verify` — the assertion for a session; the token comes back once. A refusal: 401. */
+export function verifyPasskeySignIn(input: PasskeySignInRequest): Promise<SessionResponse> {
+  return call("/v1/auth/passkey/verify", SessionResponseSchema, { method: "POST", body: input });
 }
 
 /** `POST /v1/auth/sign-out` — revokes the session. */

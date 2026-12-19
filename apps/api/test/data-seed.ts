@@ -115,6 +115,8 @@ export const GLOBAL_TABLES: Readonly<Record<string, string>> = {
     "the passkeys of people who sign in (slice 24b): a user id, the credential's id and public key, a name and a counter; nothing secret; unreadable by the request role",
   webauthn_challenges:
     "the open passkey ceremony challenge of a user, one per purpose (slice 24b): a random value good for five minutes; unreadable by the request role",
+  webauthn_login_challenges:
+    "the open challenges for signing in with a passkey (slice 24g): a random value good for five minutes, used once, tied to no one; unreadable by the request role",
   slo_minutes:
     "the operator's per-minute SLI buckets (slice 18d): SLO, counts and a latency histogram, no tenant identifier; swept after 35 days",
 };

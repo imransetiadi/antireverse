@@ -43,7 +43,7 @@ export function AddPasskey() {
               type: "public-key" as const,
               id: fromBase64Url(id),
             })),
-            authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
+            authenticatorSelection: { residentKey: "required", userVerification: "required" },
             attestation: "none",
             timeout: 60_000,
           },

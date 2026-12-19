@@ -98,6 +98,12 @@ const PROBLEMS = {
     detail:
       "This network has asked for as many sign-in codes as one network gets in a day. Try again after the time in Retry-After.",
   },
+  "too-many-passkey-challenges": {
+    status: 429,
+    type: "too-many-requests",
+    title: "Too many requests",
+    detail: "This network asked for many passkey sign-in challenges in a short time. Try again in a few minutes.",
+  },
   "too-many-sign-in-codes-today": {
     status: 429,
     type: "too-many-requests",

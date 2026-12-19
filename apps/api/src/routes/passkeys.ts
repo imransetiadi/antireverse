@@ -5,10 +5,13 @@ import {
   type AuditTargetKind,
   ID_PATTERNS,
   type PasskeyRegistrationOptions,
+  type PasskeySignInOptions,
+  PasskeySignInRequestSchema,
   type PasskeysResponse,
   RegisterPasskeyRequestSchema,
   type RegisterPasskeyResponse,
   SESSION_TOKEN_PATTERN,
+  type SessionResponse,
   StepUpAssertionRequestSchema,
   StepUpCodeRequestSchema,
   type StepUpOptions,
@@ -22,8 +25,10 @@ import { type AppEnv, presentedKey } from "../auth/authenticate.ts";
 import {
   addPasskey,
   consumeChallenge,
+  consumeLoginChallenge,
   findCredential,
   issueChallenge,
+  issueLoginChallenge,
   listPasskeys,
   type PasskeyRow,
   removePasskey,
@@ -31,7 +36,9 @@ import {
 } from "../auth/passkeys.ts";
 import {
   consumeCode,
+  createSession,
   findSession,
+  findUser,
   issueCode,
   markSteppedUp,
   type SessionUser,
@@ -46,6 +53,10 @@ import { addressPrefix } from "../prefix.ts";
 import { problem } from "../problem.ts";
 import { validateJson } from "../validate.ts";
 import type { ClientAddress } from "./beacon.ts";
+
+/** Slice 24g: challenges one client network may ask for in the window (the challenge lives as long). */
+const LOGIN_CHALLENGES_PER_CLIENT = 30;
+const LOGIN_CHALLENGE_WINDOW_MS = 5 * 60_000;
 
 // Slice 24b: a member's passkeys and step-up. These routes act for the signed-in person, not for an Organization: they
 // take the session token alone. Each change is written into the chain of every Organization the member belongs to, by
@@ -215,6 +226,95 @@ export function passkeyRoutes(deps: {
     if (!(await removePasskey(db, userId, id))) return problem(c, "not-found");
     await record(c, "passkey.remove", { kind: "passkey", id }, `The user ${userId} removed the passkey ${id}.`, now());
     return c.body(null, 204);
+  });
+
+  // Slice 24g: signing in with a discoverable passkey. The person is not known yet: the challenge is anyone's, single
+  // use; the assertion must carry user verification and the user handle that names the credential's owner. Every
+  // failure is one answer.
+  // One client network gets few challenges per window, so that one client cannot fill the table for everyone.
+  const asked = new Map<string, number[]>();
+  const clientAsked = (c: Context, at: Date): boolean => {
+    const key = addressPrefix(deps.clientAddress?.(c)) ?? "unknown";
+    const since = at.getTime() - LOGIN_CHALLENGE_WINDOW_MS;
+    if (asked.size > 10_000) {
+      for (const [k, times] of asked) if ((times.at(-1) ?? 0) <= since) asked.delete(k);
+      if (asked.size > 10_000) asked.clear();
+    }
+    const recent = (asked.get(key) ?? []).filter((time) => time > since);
+    if (recent.length >= LOGIN_CHALLENGES_PER_CLIENT) {
+      asked.set(key, recent);
+      return false;
+    }
+    recent.push(at.getTime());
+    asked.set(key, recent);
+    return true;
+  };
+
+  routes.post("/v1/auth/passkey/options", async (c) => {
+    if (webauthn === undefined) return problem(c, "passkeys-unavailable");
+    if (!clientAsked(c, now())) {
+      c.header("Retry-After", "300");
+      return problem(c, "too-many-passkey-challenges");
+    }
+    const challenge = newChallenge();
+    if (!(await issueLoginChallenge(db, challenge, now()))) {
+      c.header("Retry-After", "60");
+      return problem(c, "too-many-sign-in-codes-today");
+    }
+    return c.json({ challenge, rp_id: webauthn.rpId } satisfies PasskeySignInOptions);
+  });
+
+  routes.post("/v1/auth/passkey/verify", limitBody(), validateJson(PasskeySignInRequestSchema), async (c) => {
+    if (webauthn === undefined) return problem(c, "passkeys-unavailable");
+    const body = c.req.valid("json");
+    const at = now();
+    const challenge = clientChallenge(body.client_data_json);
+    if (challenge === null || !(await consumeLoginChallenge(db, challenge, at))) return problem(c, "sign-in-failed");
+    const userId = Buffer.from(body.user_handle, "base64url").toString("utf8");
+    if (!ID_PATTERNS.usr.test(userId)) return problem(c, "sign-in-failed");
+    const credential = await findCredential(db, userId, body.id);
+    if (credential === null) return problem(c, "sign-in-failed");
+    const verified = verifyAssertion(
+      { clientDataJSON: body.client_data_json, authenticatorData: body.authenticator_data, signature: body.signature },
+      {
+        challenge,
+        origin: webauthn.origin,
+        rpId: webauthn.rpId,
+        publicKey: credential.publicKey,
+        signCount: credential.signCount,
+        userVerification: true,
+      },
+    );
+    if (!verified.ok) return problem(c, "sign-in-failed");
+    const used = await useCredential(db, {
+      userId,
+      id: credential.id,
+      oldCount: credential.signCount,
+      newCount: verified.signCount,
+      at,
+    });
+    if (!used) return problem(c, "sign-in-failed");
+    const user = await findUser(db, userId);
+    if (user === null) return problem(c, "sign-in-failed");
+    const session = await createSession(db, userId, at);
+    for (const membership of await userMemberships(db, userId)) {
+      await db.tx({ organizationId: membership.id }, (q) =>
+        audit(
+          q,
+          { organizationId: membership.id, kind: "user", userId, requestId: requestIdOf(c), reason: undefined },
+          {
+            action: "user.sign_in",
+            target: { kind: "organization", id: membership.id },
+            summary: `The user ${userId} signed in with a passkey (${credential.id}).`,
+            at,
+          },
+        ),
+      );
+    }
+    return c.json({
+      session: { token: session.token, expires_at: session.expiresAt.toISOString() },
+      user: { id: userId, email: user.email },
+    } satisfies SessionResponse);
   });
 
   // Step-up by passkey: options, then the assertion.
