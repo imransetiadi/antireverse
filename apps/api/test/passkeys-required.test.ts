@@ -1,4 +1,5 @@
 import {
+  MeResponseSchema,
   ORGANIZATION_HEADER,
   PasskeyRegistrationOptionsSchema,
   SessionResponseSchema,
@@ -174,6 +175,53 @@ describe("passkeys required for Owner and Admin (slice 24e)", () => {
     await register(owner);
     const options = await api.app.request("/v1/me/passkeys/options", json({}, bearer(owner.token)));
     await expectProblem(options, 403);
+  });
+
+  // Slice 26a: a Member with an admin grant on an App is held to passkeys like an Admin, everywhere that is enforced.
+  it("holds a Member with an admin grant to passkeys, also for adding one, and leaves a viewer grant to codes", async () => {
+    const { owner, org, adminKey } = await setUp("k-h@example.com");
+    const { app } = await createAppFor(api, adminKey, { name: "Shop" });
+    expect((await codeStepUp(owner)).status).toBe(204);
+    const ownerDevice = await register(owner);
+    const again = await signIn("k-h@example.com");
+    expect((await passkeyStepUp(again.token, ownerDevice)).status).toBe(204);
+
+    async function scoped(email: string, role: "admin" | "viewer") {
+      await api.app.request("/v1/members/invitations", json({ email, role: "viewer" }, as(again.token, org)));
+      const session = await signIn(email);
+      const me = MeResponseSchema.parse(
+        await (await api.app.request("/v1/me", { headers: bearer(session.token) })).json(),
+      );
+      const invitation = me.invitations.find((item) => item.organization.id === org);
+      await api.app.request(`/v1/me/invitations/${invitation?.id}/accept`, json({}, bearer(session.token)));
+      const userId = me.user.id;
+      const changed = await api.app.request(`/v1/members/${userId}`, {
+        ...json({ role: "member" }, as(again.token, org)),
+        method: "PATCH",
+      });
+      expect(changed.status).toBe(200);
+      const granted = await api.app.request(
+        `/v1/members/${userId}/apps/${app.id}`,
+        put({ role }, as(again.token, org)),
+      );
+      expect(granted.status).toBe(200);
+      return session;
+    }
+
+    const adminGrant = await scoped("k-h-admin@example.com", "admin");
+    expect((await codeStepUp(adminGrant)).status).toBe(204);
+    await register(adminGrant);
+    // The first passkey is in: a code no longer confirms anything, nor lets a second (a thief's) passkey in.
+    const refused = await expectProblem(
+      await api.app.request("/v1/me/step-up/code/start", json({}, bearer(adminGrant.token))),
+      403,
+    );
+    expect(refused.type).toContain("passkey-required");
+
+    const viewerGrant = await scoped("k-h-viewer@example.com", "viewer");
+    expect((await codeStepUp(viewerGrant)).status).toBe(204);
+    await register(viewerGrant);
+    expect((await api.app.request("/v1/me/step-up/code/start", json({}, bearer(viewerGrant.token)))).status).toBe(202);
   });
 
   it("ignores the requirement where passkeys are not set up, so that nobody is locked out", async () => {

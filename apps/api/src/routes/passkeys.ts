@@ -53,6 +53,7 @@ import type { Db } from "../db/db.ts";
 import { consoleLogger, type Logger, redacting } from "../log.ts";
 import { addressPrefix } from "../prefix.ts";
 import { problem } from "../problem.ts";
+import { hasAdminGrant } from "../stores/app-grants.ts";
 import { validateJson } from "../validate.ts";
 import { signInClient } from "./accounts.ts";
 import type { ClientAddress } from "./beacon.ts";
@@ -119,8 +120,16 @@ export function passkeyRoutes(deps: {
   // passkey; adding the first one may be confirmed by a code, since there is nothing else to confirm with yet.
   // Without a relying party there is no passkey to require: the flag is ignored rather than locking everyone out.
   const requirePasskeys = deps.requirePasskeys === true && webauthn !== undefined;
-  const isPrivileged = async (userId: string): Promise<boolean> =>
-    requirePasskeys && (await userMemberships(db, userId)).some((m) => m.role === "owner" || m.role === "admin");
+  // Slice 26a: a Member with an admin grant on any App is held to passkeys like an Admin (the gate of `requireKey` does the same).
+  const isPrivileged = async (userId: string): Promise<boolean> => {
+    if (!requirePasskeys) return false;
+    const memberships = await userMemberships(db, userId);
+    if (memberships.some((m) => m.role === "owner" || m.role === "admin")) return true;
+    for (const m of memberships) {
+      if (m.role === "member" && (await db.tx({ organizationId: m.id }, (q) => hasAdminGrant(q, userId)))) return true;
+    }
+    return false;
+  };
 
   // `strict`: a passkey step-up whenever the member is privileged. `adding`: only once they already have a passkey, so
   // that a code that was good for the first one cannot enrol a second (a thief's) within its ten minutes.

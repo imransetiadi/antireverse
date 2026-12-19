@@ -18,7 +18,7 @@ language: en
 - A table of per-App grants: `(organization, user, app) → admin | viewer`. A grant is allowed only for a `member`; an Admin or Viewer already reaches every App.
 - Effective access of a `member` on an App route: the grant's role (viewer: read only; admin: as an Organization Admin on that App). No grant: 403. Everything that is not under `/v1/apps/:appId` is closed to a `member` (fail closed), except the list of Apps, which is filtered to the grants.
 - Who manages grants: an Owner, signed in, after a step-up, audited (`member.app_access.set`, `member.app_access.remove`), like changing a role. Deleting an App stays with the Organization's Owner and Admin.
-- Leaving `member` (to Owner, Admin or Viewer) removes the member's grants; so does removing the member; deleting an App removes its grants.
+- Any change of role removes the member's grants (a Member starts from nothing); so does removing the member; deleting an App removes its grants.
 - A live stream of an App ends when the grant is revoked.
 
 ## Stages (each its own PR, test first, independent review)
@@ -36,4 +36,5 @@ language: en
 3. Deleting the App itself is refused to a `member` even with an admin grant (no route deletes an App today: the gate refuses it for when one does, tested on the gate).
 4. Grant routes: Owner only, step-up, audited, an unknown App or member is 404, a target that is not a `member` is 409 `member-has-organization-access`, a bad role is 400.
 5. Changing a member's role away from `member`, removing the member, or a revoked grant ends the access at the next request, including a stream.
-6. Passkey-only operators (SC-IAM-01): a `member` with an admin grant is held to passkeys like an Admin.
+6. Passkey-only operators (SC-IAM-01): a `member` with an admin grant is held to passkeys like an Admin, in the gate and in the passkey routes (the independent review found the second half missing; fixed test first).
+7. A grant is inserted by one statement that holds only for a `member` (the review's race suspicion); every role change clears the grants.

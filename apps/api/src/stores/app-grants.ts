@@ -33,22 +33,33 @@ export async function grantRole(q: Queryable, userId: string, appId: string): Pr
   return rows[0]?.role ?? null;
 }
 
-/** Makes or replaces the grant. The caller has checked that the member is a `member` and the App is this Organization's. */
+/**
+ * Makes or replaces the grant, only while the member's role is `member` (one statement: a role change that commits
+ * meanwhile cannot leave a grant on someone who has a role in the whole Organization). False when it was not made.
+ * The caller has checked that the App is this Organization's.
+ */
 export async function setGrant(
   q: Queryable,
   input: { organizationId: string; userId: string; appId: string; role: AppRole; grantedBy: string; at: Date },
-): Promise<AppGrant> {
+): Promise<AppGrant | null> {
   const { rows } = await q.query<GrantRow>(
     `INSERT INTO app_grants (organization_id, user_id, app_id, role, granted_by, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6)
+     SELECT m.organization_id, m.user_id, $3, $4, $5, $6
+     FROM memberships m
+     WHERE m.organization_id = $1 AND m.user_id = $2 AND m.role = 'member'
      ON CONFLICT (organization_id, user_id, app_id)
      DO UPDATE SET role = EXCLUDED.role, granted_by = EXCLUDED.granted_by
      RETURNING app_id, role, created_at`,
     [input.organizationId, input.userId, input.appId, input.role, input.grantedBy, input.at],
   );
   const row = rows[0];
-  if (row === undefined) throw new Error("The grant was not stored.");
-  return toGrant(row);
+  return row === undefined ? null : toGrant(row);
+}
+
+/** Whether the member holds an `admin` grant on any App of the transaction's Organization. */
+export async function hasAdminGrant(q: Queryable, userId: string): Promise<boolean> {
+  const { rows } = await q.query("SELECT 1 FROM app_grants WHERE user_id = $1 AND role = 'admin' LIMIT 1", [userId]);
+  return rows.length > 0;
 }
 
 /** Removes one grant; false when there was none. */

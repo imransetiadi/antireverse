@@ -143,8 +143,9 @@ export function memberRoutes(deps: { db: Db; now?: (() => Date) | undefined }): 
           return "last-owner" as const;
         }
         await setMemberRole(q, userId, role);
-        // Slice 26a: grants belong to a Member; whoever has a role in the whole Organization needs none.
-        if (role !== "member") await clearGrants(q, userId);
+        // Slice 26a: grants belong to a Member and start from nothing: whoever has a role in the whole Organization needs
+        // none, and one made in a race with this change never survives to be there when the role becomes `member`.
+        await clearGrants(q, userId);
         await audit(
           q,
           { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
@@ -226,6 +227,7 @@ export function memberRoutes(deps: { db: Db; now?: (() => Date) | undefined }): 
         if (target === undefined || (await findApp(q, appId)) === null) return "not-found" as const;
         if (target.role !== "member") return "has-access" as const;
         const grant = await setGrant(q, { organizationId, userId, appId, role, grantedBy: actorId, at });
+        if (grant === null) return "has-access" as const;
         await audit(
           q,
           { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
