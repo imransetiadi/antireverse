@@ -8,7 +8,7 @@ import {
 } from "@antireverse/protocol";
 import { Hono } from "hono";
 import { audit, auditActor, reasonMissing } from "../audit.ts";
-import { type AppEnv, requireKey } from "../auth/authenticate.ts";
+import { type AppEnv, requireKey, requireStepUp } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db, Queryable } from "../db/db.ts";
 import { problem } from "../problem.ts";
@@ -110,10 +110,12 @@ export function safeModeRoutes(deps: { db: Db; now?: (() => Date) | undefined })
   const now = deps.now ?? (() => new Date());
   const routes = new Hono<AppEnv>();
   const admin = requireKey(db, "admin");
+  const stepUp = requireStepUp(db);
 
   routes.put(
     "/v1/apps/:appId/environments/:environment/safe-mode",
     admin,
+    stepUp,
     limitBody(),
     validateJson(SetSafeModeRequestSchema),
     async (c) => {

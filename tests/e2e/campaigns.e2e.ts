@@ -36,7 +36,7 @@ import {
 } from "@antireverse/protocol";
 import { expect, type Page, test } from "@playwright/test";
 import { API_URL, FAKE_DNS_FILE, OPS_TOKEN } from "./playwright.config.ts";
-import { signIn } from "./support/sign-in.ts";
+import { signIn, stepUpHere } from "./support/sign-in.ts";
 
 const HOST = "staging.campaign-e2e.io";
 const SLOW_HOST = "slow-staging.campaign-e2e.io";
@@ -100,7 +100,7 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   expect(FAKE_DNS_FILE).toBeTruthy();
 
   // 1. A new Organization; its admin key.
-  await signIn(page);
+  const address = await signIn(page);
   await page.getByLabel("Organization name").fill("Acme Campaigns");
   await page.getByRole("button", { name: "Create organization" }).click();
   const adminKey = (await page.getByTestId("admin-key").textContent()) ?? "";
@@ -120,6 +120,8 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   // 3. New Campaign says why nothing qualifies: no targets, then (two verified targets later) no Rules of Engagement.
   await page.getByTestId("campaign-new").click();
   await expect(page).toHaveURL(/\/prove\/campaigns\/new$/);
+  // Launching a Campaign asks for a step-up (slice 24b2): a fresh code mailed to the address.
+  await stepUpHere(page, address);
   await expect(page.getByTestId("campaign-none")).toContainText("There are no targets yet.");
   await expect(page.getByTestId("campaign-launch")).toHaveCount(0);
   const targetId = await verifiedTarget(adminKey, HOST);

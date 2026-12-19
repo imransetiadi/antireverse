@@ -23,7 +23,7 @@ import { createShield, type Shield } from "@antireverse/shield-node";
 import { expect, type Page, test } from "@playwright/test";
 import express from "express";
 import { API_URL } from "./playwright.config.ts";
-import { signIn } from "./support/sign-in.ts";
+import { signIn, stepUpHere } from "./support/sign-in.ts";
 
 const webDir = fileURLToPath(new URL("../../apps/range/web", import.meta.url));
 const read = (rel: string) => readFileSync(`${webDir}/${rel}`, "utf8");
@@ -41,8 +41,11 @@ const BENIGN = "/search?q=__proto__";
 /** PB-13: an Event is visible within five seconds. */
 const VISIBLE_BUDGET_MS = 5_000;
 
+/** The signed-in address: enforcing a patch asks for a step-up by a code mailed to it (slice 24b2). */
+let address = "";
+
 async function createOrganizationAndApp(page: Page): Promise<{ adminKey: string; appId: string; shieldKey: string }> {
-  await signIn(page);
+  address = await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   const adminKey = (await page.getByTestId("admin-key").textContent()) ?? "";
@@ -160,6 +163,7 @@ test("a Finding's virtual patch: monitor with hits, enforce through the typed co
     await expect(section.getByTestId("patch-not-shipped")).toHaveCount(0);
 
     // 2. Enforce is never one click: the confirmation step asks for the patch id, typed.
+    await stepUpHere(page, address);
     await section.getByTestId("patch-enforce").click();
     await expect(page).toHaveURL(new RegExp(`/findings/${findingId}\\?confirm=enforce$`));
     const confirm = page.getByTestId("patch-confirm");

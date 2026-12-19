@@ -16,7 +16,7 @@ import { createRangeServer } from "@antireverse/range";
 import { createShield, type Shield } from "@antireverse/shield-node";
 import { expect, type Page, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
-import { signIn } from "./support/sign-in.ts";
+import { signIn, stepUpHere } from "./support/sign-in.ts";
 
 /** PB-14: a Detection is recorded within 10 s of the Event that completes it. */
 const DETECTION_BUDGET_MS = 10_000;
@@ -34,8 +34,11 @@ function forwardedFor(req: unknown): string | undefined {
   return typeof forwarded === "string" && forwarded !== "" ? forwarded : request.socket?.remoteAddress;
 }
 
+/** The signed-in address: sensitive acts ask for a step-up by a code mailed to it (slice 24b2). */
+let address = "";
+
 async function createOrganizationAndApp(page: Page): Promise<{ shieldKey: string; publicKey: string }> {
-  await signIn(page);
+  address = await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();
@@ -54,6 +57,8 @@ async function createOrganizationAndApp(page: Page): Promise<{ shieldKey: string
 /** Adds the Rule for the admin area and promotes it to Enforce, as the slice 02 journey does. */
 async function enforceAdminRule(page: Page): Promise<void> {
   await page.getByTestId("policy-link").click();
+  await expect(page).toHaveURL(/\/policy/);
+  await stepUpHere(page, address);
   await expect(page).toHaveURL(/\/policy\?environment=development$/);
   await page.getByLabel("Rule name").fill("Admin area");
   await page.getByLabel("Path pattern").fill("/api/admin/**");

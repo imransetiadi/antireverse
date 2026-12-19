@@ -17,7 +17,7 @@ import { createShield, type Shield } from "@antireverse/shield-node";
 import { expect, type Page, test } from "@playwright/test";
 import express from "express";
 import { API_URL } from "./playwright.config.ts";
-import { signIn } from "./support/sign-in.ts";
+import { signIn, stepUpHere } from "./support/sign-in.ts";
 
 /** PB-13: an Event is visible within five seconds. */
 const VISIBLE_BUDGET_MS = 5_000;
@@ -33,8 +33,11 @@ interface RunResult {
   sentAt: number;
 }
 
+/** The signed-in address: promoting a Rule asks for a step-up by a code mailed to it (slice 24b2). */
+let address = "";
+
 async function createOrganizationAndApp(page: Page): Promise<{ shieldKey: string; publicKey: string }> {
-  await signIn(page);
+  address = await signIn(page);
   await page.getByLabel("Organization name").fill("Acme");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByTestId("organization-created")).toBeVisible();
@@ -142,6 +145,7 @@ test("Guard's signed request passes an enforced requirement; the same request re
   // 1. A Rule that requires a signed request on POST /api/orders: it starts in Monitor mode (version 1).
   await page.getByTestId("app-nav-policy").click();
   await expect(page).toHaveURL(/\/apps\/app_[0-9a-f]{24}\/policy/);
+  await stepUpHere(page, address);
   await page.getByLabel("Rule name").fill("Orders");
   await page.getByLabel("Path pattern").fill("/api/orders");
   await page.locator("#rule-methods-POST").check();

@@ -207,15 +207,20 @@ export const requireOwner = createMiddleware<{ Variables: { principal: Principal
  */
 export const requireStepUp = (db: Db) =>
   createMiddleware<{ Variables: { principal: PrincipalOf<"admin"> } }>(async (c, next) => {
-    const { actor, sessionId } = c.var.principal;
-    if (actor.kind === "user") {
-      if (sessionId === undefined) return problem(c, "step-up-required");
-      if (!(await sessionSteppedUp(db, sessionId, now(c), AUTH_LIMITS.stepUpSeconds))) {
-        return problem(c, "step-up-required");
-      }
-    }
+    if (!(await steppedUp(db, c.var.principal, now(c)))) return problem(c, "step-up-required");
     return next();
   });
+
+/**
+ * Slice 24b2: whether the principal may do a sensitive act now: an admin key always (a machine credential), a member
+ * only within ten minutes of their session's last step-up. For a route that asks only for some of its requests (a
+ * Policy publish asks when it promotes a Rule to enforce).
+ */
+export async function steppedUp(db: Db, principal: PrincipalOf<"admin">, at: Date): Promise<boolean> {
+  if (principal.actor.kind !== "user") return true;
+  if (principal.sessionId === undefined) return false;
+  return sessionSteppedUp(db, principal.sessionId, at, AUTH_LIMITS.stepUpSeconds);
+}
 
 /** Whether the user is a member of the Organization, and whether its deletion is pending; null when not a member. */
 async function memberStanding(

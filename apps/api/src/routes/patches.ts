@@ -11,7 +11,7 @@ import {
 import { Hono } from "hono";
 import { z } from "zod";
 import { audit, auditActor, reasonMissing } from "../audit.ts";
-import { type AppEnv, requireKey } from "../auth/authenticate.ts";
+import { type AppEnv, requireKey, steppedUp } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db, Queryable } from "../db/db.ts";
 import { type PatchState, patchHits, patchStates, setPatchMode } from "../patches/activation.ts";
@@ -89,7 +89,8 @@ export function patchRoutes(deps: { db: Db; patches: PatchCatalog; now?: (() => 
         return problem(c, "not-found");
       }
       if (mode === "enforce" && confirm !== patchId) return problem(c, "validation", CONFIRM_MISMATCH);
-      // Slice 18a: promoting a virtual patch to enforce needs a reason.
+      // Slice 24b2: enforcing needs a step-up of a member; slice 18a: and a reason.
+      if (mode === "enforce" && !(await steppedUp(db, c.var.principal, now()))) return problem(c, "step-up-required");
       if (mode === "enforce") {
         const missing = reasonMissing(c);
         if (missing !== null) return missing;

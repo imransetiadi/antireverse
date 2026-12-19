@@ -13,7 +13,7 @@ import {
 } from "@antireverse/protocol";
 import { Hono } from "hono";
 import { audit, auditActor, auditActorId, type TenantAuditActor } from "../audit.ts";
-import { type AppEnv, requireKey } from "../auth/authenticate.ts";
+import { type AppEnv, requireKey, steppedUp } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db, Queryable } from "../db/db.ts";
 import type { PolicyPublished } from "../detect/detector.ts";
@@ -41,7 +41,13 @@ const UNIQUE_VIOLATION = "23505";
  * longer current; a refusal because it promotes a Rule to enforce without a reason (slice 18a); or null when the App
  * or the version does not exist.
  */
-type Published = { policy: Policy } | { errors: ProblemError[] } | { conflict: true } | { reasonRequired: true } | null;
+type Published =
+  | { policy: Policy }
+  | { errors: ProblemError[] }
+  | { conflict: true }
+  | { reasonRequired: true }
+  | { stepUpRequired: true }
+  | null;
 
 /**
  * What an enforced Rule does, as text that compares: its path, methods (as a set), action, requirement and limit. Its
@@ -106,6 +112,8 @@ export function policyRoutes(deps: {
     kind: PublishKind,
     expectedVersion: number | undefined,
     allowBroad: boolean,
+    /** Slice 24b2: whether the actor may promote a Rule to enforce now (see `steppedUp`). */
+    mayPromote: boolean,
     rulesOf: (q: Queryable, target: PolicyTarget) => Promise<PolicyRule[] | null>,
   ): Promise<Published> {
     if (target === null) return null;
@@ -129,6 +137,8 @@ export function policyRoutes(deps: {
           const promoted = rules.filter(
             (rule) => rule.mode === "enforce" && enforcedBefore.get(rule.id) !== enforcement(rule),
           );
+          // Slice 24b2: promoting a Rule to enforce is a sensitive act of a member: it needs a step-up first.
+          if (promoted.length > 0 && !mayPromote) return { stepUpRequired: true };
           if (promoted.length > 0 && actor.reason === undefined) return { reasonRequired: true };
           const at = now();
           const policy = await insertPolicyVersion(q, target, {
@@ -200,10 +210,12 @@ export function policyRoutes(deps: {
         { kind: "publish" },
         body.expected_version,
         body.allow_broad === true,
+        await steppedUp(db, c.var.principal, now()),
         () => Promise.resolve(prepared.rules),
       );
       if (published === null) return problem(c, "not-found");
       if ("conflict" in published) return problem(c, "conflict");
+      if ("stepUpRequired" in published) return problem(c, "step-up-required");
       if ("reasonRequired" in published) return problem(c, "reason-required");
       if ("errors" in published) return problem(c, "validation", published.errors);
       return c.json({ policy: published.policy } satisfies PolicyResponse, 201);
@@ -245,10 +257,12 @@ export function policyRoutes(deps: {
         { kind: "rollback", version },
         expectedVersion,
         allowBroad === true,
+        await steppedUp(db, c.var.principal, now()),
         (q, policy) => findPolicyRules(q, policy, version),
       );
       if (published === null) return problem(c, "not-found");
       if ("conflict" in published) return problem(c, "conflict");
+      if ("stepUpRequired" in published) return problem(c, "step-up-required");
       if ("reasonRequired" in published) return problem(c, "reason-required");
       if ("errors" in published) return problem(c, "validation", published.errors);
       return c.json({ policy: published.policy } satisfies PolicyResponse, 201);
