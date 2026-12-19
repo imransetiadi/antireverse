@@ -127,6 +127,8 @@ describe("conflict reasons", () => {
       "key-limit",
       "passkey-limit",
       "passkey-exists",
+      "member-is-self",
+      "member-in-other-organization",
     ]);
     expect(Object.isFrozen(CONFLICT_REASONS)).toBe(true);
   });

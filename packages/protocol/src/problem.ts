@@ -61,6 +61,8 @@ export const CONFLICT_REASONS = deepFreeze([
   "key-limit",
   "passkey-limit",
   "passkey-exists",
+  "member-is-self",
+  "member-in-other-organization",
 ] as const);
 export type ConflictReason = (typeof CONFLICT_REASONS)[number];
 

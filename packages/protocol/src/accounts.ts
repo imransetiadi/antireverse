@@ -331,3 +331,9 @@ export type StepUpAssertionRequest = z.infer<typeof StepUpAssertionRequestSchema
 /** Body of `POST /v1/me/step-up/code`: the code mailed by `POST /v1/me/step-up/code/start`. 204. */
 export const StepUpCodeRequestSchema = z.object({ code: z.string().regex(/^[0-9]{6}$/) }).strict();
 export type StepUpCodeRequest = z.infer<typeof StepUpCodeRequestSchema>;
+
+/** `POST /v1/members/:userId/passkeys/reset` (slice 24k): what was removed. */
+export const ResetPasskeysResponseSchema = z
+  .object({ passkeys_removed: z.number().int().min(0), sessions_ended: z.number().int().min(0) })
+  .strict();
+export type ResetPasskeysResponse = z.infer<typeof ResetPasskeysResponseSchema>;

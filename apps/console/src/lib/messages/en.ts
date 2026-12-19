@@ -87,6 +87,8 @@ export const en = {
   "members.role.change": "Change role of {email}",
   "members.role.save": "Save role",
   "members.remove": "Remove",
+  "members.passkeys.reset": "Reset passkeys",
+  "members.passkeys.reset.label": "Reset the passkeys of {email} and end their sessions",
   "members.remove.label": "Remove {email} from this Organization",
   "members.invite.title": "Invite someone",
   "members.invite.lead":
@@ -104,6 +106,8 @@ export const en = {
   "members.notice.revoked": "Invitation revoked.",
   "members.notice.role": "Role changed.",
   "members.notice.removed": "Member removed. Their access has ended.",
+  "members.notice.passkeys-reset":
+    "Passkeys reset. The member's sessions ended; they can sign in with an email code and add a new passkey.",
   "members.notice.already-member": "That address is already a member of this Organization.",
   "members.notice.limit": "This Organization has as many pending invitations as it can hold. Revoke one first.",
   "members.notice.last-owner": "An Organization keeps at least one Owner. Make another member an Owner first.",
@@ -1491,6 +1495,7 @@ export const en = {
   "audit.action.member.decline": "Invitation declined",
   "audit.action.member.role_change": "Member role changed",
   "audit.action.member.remove": "Member removed",
+  "audit.action.passkey.reset": "Member's passkeys reset",
   "audit.action.key.create": "Admin key made",
   "audit.action.key.revoke": "Admin key revoked",
   "audit.action.passkey.add": "Passkey added",

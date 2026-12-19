@@ -56,6 +56,7 @@ export const ACTION_LABEL: Readonly<Record<AuditAction, MessageKey>> = {
   "member.decline": "audit.action.member.decline",
   "member.role_change": "audit.action.member.role_change",
   "member.remove": "audit.action.member.remove",
+  "passkey.reset": "audit.action.passkey.reset",
   "key.create": "audit.action.key.create",
   "key.revoke": "audit.action.key.revoke",
   "passkey.add": "audit.action.passkey.add",

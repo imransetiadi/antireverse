@@ -85,6 +85,8 @@ export const AUDIT_ACTIONS = deepFreeze([
   // Slice 24b: a member's passkeys and step-up; summaries name ids and the method, never credential material.
   "passkey.add",
   "passkey.remove",
+  // Slice 24k: an Owner reset a member's passkeys (a lost device); the summary names the member and the counts.
+  "passkey.reset",
   "session.step_up",
   // Slice 24d: a member ends one of their sessions or all the others, or rotates the token of the one in use.
   "session.revoke",
