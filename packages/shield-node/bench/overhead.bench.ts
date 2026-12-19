@@ -42,6 +42,7 @@
 // (300,000 counters wanted in a table of 100,000: every hit inserts a key and drops the idlest one).
 import { createHash, createHmac, generateKeyPairSync, type KeyObject, randomBytes, sign } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { PerformanceObserver, constants as perfConstants } from "node:perf_hooks";
 import { setImmediate as tick } from "node:timers/promises";
 import { decide } from "../src/decide.ts";
 import { createExpressMiddleware } from "../src/express.ts";
@@ -838,6 +839,17 @@ for (const run of ["built-in", "rules", "canaries", "containment", "attestation"
   const headers = { "content-type": "application/json", "content-length": String(buffer.length) };
   const middleware = shield.express();
   const ROUNDS = 2_000;
+  // The garbage collections of the run, so that a failure of this scenario says whether it is Shield's work or the
+  // collector's: a 100 KB body is several 100 KB strings per call, and a call that overlaps a young-generation
+  // collection (1 to 3 ms on a small host) is in the tail (PB-01 investigation, 2026-12-19).
+  const collections: { minor: boolean; ms: number }[] = [];
+  const observer = new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) {
+      const kind = (entry as unknown as { detail?: { kind?: number } }).detail?.kind;
+      collections.push({ minor: kind === perfConstants.NODE_PERFORMANCE_GC_MINOR, ms: entry.duration });
+    }
+  });
+  observer.observe({ entryTypes: ["gc"] });
   const nanos = new Float64Array(ROUNDS);
   for (let i = -200; i < ROUNDS; i++) {
     const req = { ...requestDouble("/api/items", headers), method: "POST" } as unknown as Routed;
@@ -865,6 +877,10 @@ for (const run of ["built-in", "rules", "canaries", "containment", "attestation"
     console.error("FAIL: the catalog patches were not applied to the body.");
     process.exit(1);
   }
+  // The observer delivers its entries on a later turn of the loop.
+  await tick();
+  await tick();
+  observer.disconnect();
   nanos.sort();
   const at = (quantile: number): number =>
     (nanos[Math.min(ROUNDS - 1, Math.floor(ROUNDS * quantile))] as number) / 1_000;
@@ -875,6 +891,14 @@ for (const run of ["built-in", "rules", "canaries", "containment", "attestation"
   );
   console.log(
     `  p50 ${at(0.5).toFixed(2)} µs   p99 ${at(0.99).toFixed(2)} µs   mean ${(sum / ROUNDS / 1_000).toFixed(2)} µs   max ${at(1).toFixed(2)} µs`,
+  );
+  const over = (nanos as Float64Array).reduce(
+    (count, value) => count + (value > ATTESTED_BUDGET_P99_US * 1_000 ? 1 : 0),
+    0,
+  );
+  const collected = collections.reduce((sum, each) => sum + each.ms, 0);
+  console.log(
+    `  Garbage collections during the run: ${collections.filter((each) => each.minor).length} minor, ${collections.filter((each) => !each.minor).length} major, ${collected.toFixed(1)} ms in all, the longest ${Math.max(0, ...collections.map((each) => each.ms)).toFixed(1)} ms; ${over} of ${ROUNDS} calls took more than ${ATTESTED_BUDGET_P99_US} µs (a call that overlaps a collection is one of them)`,
   );
   worstAttested = Math.max(worstAttested, at(0.99));
   await shield.close();
