@@ -178,6 +178,18 @@ describe("step-up on the rest of the sensitive acts (slice 24b2)", () => {
     }
   });
 
+  it("asks for a step-up before an Incident's status is changed (slice 24b5)", async () => {
+    const { owner, org, adminKey } = await setUp("r-h@example.com");
+    const path = `/v1/incidents/inc_${"0".repeat(24)}`;
+    const patch = (headers: Record<string, string>) =>
+      api.app.request(path, { ...json({ status: "resolved" }, headers), method: "PATCH" });
+    expect((await expectProblem(await patch(as(owner.token, org)), 403)).type).toContain(STEP_UP);
+    // An admin key is not asked: it reaches the route (a refusal for the unknown id, not 403).
+    expect((await patch(withReason(bearer(adminKey)))).status).toBe(404);
+    await stepUp(owner);
+    expect((await patch(as(owner.token, org))).status).toBe(404);
+  });
+
   it("asks for a step-up before retention changes, a subject erasure and alert channels are made or removed", async () => {
     const { owner, org, adminKey } = await setUp("r-g@example.com");
     const calls: ["POST" | "PUT" | "DELETE", string, Record<string, unknown>][] = [

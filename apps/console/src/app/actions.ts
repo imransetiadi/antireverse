@@ -1076,6 +1076,7 @@ export async function updateIncidentAction(
     await updateIncident(key, incidentId, status);
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    stepUpRedirect(error, ROUTES.incident(incidentId));
     if (error instanceof ConflictError || error instanceof NotFoundError) return incidentStale();
     return { ok: false, errors: apiErrors(error, []) };
   }

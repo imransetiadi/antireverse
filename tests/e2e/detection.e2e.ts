@@ -92,6 +92,9 @@ test("a burst of enforced blocks opens a High Incident that is acknowledged and 
   await expect(page.getByTestId("incident-timeline")).toBeVisible();
   await expect(page.getByTestId("incident-evidence")).toContainText("/api/admin/**");
 
+  // Changing the status is a step-up act (slice 24b5): confirm first, back on this page.
+  await stepUpHere(page, address);
+
   // Acknowledge: sent at once.
   await page.getByTestId("incident-acknowledge").click();
   await expect(page.getByTestId("incident-status")).toHaveAttribute("data-status", "acknowledged");

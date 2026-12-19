@@ -12,7 +12,7 @@ import {
 import { Hono } from "hono";
 import { z } from "zod";
 import { audit, auditActor } from "../audit.ts";
-import { type AppEnv, requireKey } from "../auth/authenticate.ts";
+import { type AppEnv, requireKey, requireStepUp } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import type { PatchCatalog } from "../patches/catalog.ts";
@@ -90,6 +90,8 @@ export function incidentRoutes(deps: {
   routes.patch(
     "/v1/incidents/:incidentId",
     admin,
+    // Slice 24b5: acknowledging or resolving an Incident is a sensitive act of a member.
+    requireStepUp(db),
     limitBody(),
     validateJson(UpdateIncidentRequestSchema),
     async (c) => {
