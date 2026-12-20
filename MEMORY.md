@@ -787,6 +787,10 @@ Next step for whoever continues:
 
 - Done: migration 0066 (drops the `staging_declared = true` check); protocol `staging` boolean, `production_confirm`, `campaignProductionPhrase`, `CAMPAIGN_PRODUCTION_LIMIT`; API validates the second phrase and swaps the report sentence; Console form is now a two-way declaration (staging or production, with the production phrase field); `createCampaign` in `lib/api.ts` also forwards `model_processing` (it was dropped before); stub, README, PRD C5. Tests: `campaign-routes.test.ts`, protocol, Console actions and components, e2e `campaigns.e2e.ts`. Left: nothing for D-264; the real engine, VM and egress proxy remain 15b.
 
+**2026-12-20 — slice 26h3, Console shell for a scoped Member (cloud session)**
+
+- Done: `requireSession` reads the signed-in person's role from `/v1/me` and adds it to `organization.role` (a hint only; undefined when unreadable, for example with a legacy admin key; the API still decides). For a `member` the top bar leaves out Rules of Engagement, Members, API keys, Security, Audit log, Usage and Data controls, and the three add forms (allowlist, alert channel, target) drop "The whole Organization" and require an App. Tests in `containment-components.test.tsx`. Slice 26 Console work is complete; remaining 26 items: none. Cost: one extra `/v1/me` call per page; cache it if it shows in latency.
+
 **2026-12-20 — slice 26h2, App select on allowlist, alert channels and targets (cloud session)**
 
 - Done: shared `features/apps/app-scope.tsx` (`AppSelect`, `appScopeText`) and `lib/app-choices.ts` (`loadAppChoices`); the three add forms have an "Applies to" select (the whole Organization, or one App) and the three lists an "Applies to" column; the actions send `app_id` and refuse a malformed id; `createTarget` takes `app_id`. Tests in Console components and actions; e2e detection, prove-targets, email-alerts, containment pass. Left of the Console for slice 26: 26h3, a shell for a scoped Member (the select still offers "The whole Organization" to a Member, which the API refuses; nav shows Organization pages a Member cannot open).

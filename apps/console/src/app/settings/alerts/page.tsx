@@ -51,7 +51,7 @@ export default async function AlertSettingsPage({ searchParams }: PageProps<"/se
         <h2 id="alerts-add-title" className={SECTION_TITLE}>
           {t("alerts.add.title")}
         </h2>
-        <AddChannelForm smtpConfigured={smtpConfigured} apps={apps} />
+        <AddChannelForm smtpConfigured={smtpConfigured} apps={apps} scoped={organization.role === "member"} />
       </section>
     </AppShell>
   );

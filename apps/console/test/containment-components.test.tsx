@@ -668,6 +668,39 @@ describe("never block list", () => {
 describe("navigation", () => {
   const organization = { id: "org_0123456789abcdef01234567", name: "Acme", created_at: "2026-11-10T08:00:00.000Z" };
 
+  it("leaves the Organization's own pages out of a Member's bar, and keeps the App pages (slice 26h3)", () => {
+    render(
+      <AppShell organization={{ ...organization, role: "member" }} current="allowlist">
+        <p>content</p>
+      </AppShell>,
+    );
+    const settings = screen.getByRole("navigation", { name: "Settings" });
+    expect(
+      within(settings)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual(["Alerts", "Never block"]);
+    expect(screen.queryByRole("navigation", { name: "Prove" })?.textContent).not.toContain("Rules");
+    expect(screen.getByTestId("nav-apps")).toBeTruthy();
+    expect(screen.getByTestId("nav-incidents")).toBeTruthy();
+    cleanup();
+    render(
+      <AppShell organization={{ ...organization, role: "admin" }} current="allowlist">
+        <p>content</p>
+      </AppShell>,
+    );
+    expect(screen.getByTestId("nav-members")).toBeTruthy();
+    expect(screen.getByTestId("nav-rules")).toBeTruthy();
+  });
+
+  it("offers a Member only their Apps, never the whole Organization (slice 26h3)", () => {
+    const apps = [{ id: "app_89abcdef0123456789abcdef", name: "Storefront" }];
+    render(<AddRangeForm apps={apps} scoped />);
+    const select = screen.getByLabelText("Applies to") as HTMLSelectElement;
+    expect([...select.options].map((option) => option.textContent)).toEqual(["Storefront"]);
+    expect(select.required).toBe(true);
+  });
+
   it("has Never block in the settings navigation, marked on its page", () => {
     render(
       <AppShell organization={organization} current="allowlist">

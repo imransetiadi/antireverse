@@ -17,7 +17,7 @@ const NOTE_ID = "allowlist-note";
  * for a range in another spelling or with host bits set, with the canonical form to use. A success is
  * announced politely and the form starts empty again; the list above shows the new range.
  */
-export function AddRangeForm({ apps = [] }: { apps?: readonly AppChoice[] }) {
+export function AddRangeForm({ apps = [], scoped = false }: { apps?: readonly AppChoice[]; scoped?: boolean }) {
   const [state, formAction, pending] = useActionState(createAllowlistEntryAction, null);
   const errors = state && !state.ok ? state.errors : [];
   const values = state && !state.ok ? state.values : undefined;
@@ -68,7 +68,7 @@ export function AddRangeForm({ apps = [] }: { apps?: readonly AppChoice[] }) {
           autoComplete="off"
           data-testid="allowlist-note-input"
         />
-        <AppSelect id="allowlist-app" apps={apps} help={t("allowlist.add.app.help")} />
+        <AppSelect id="allowlist-app" apps={apps} help={t("allowlist.add.app.help")} orgOption={!scoped} />
         <div>
           <Button type="submit" disabled={pending} data-testid="allowlist-add">
             {pending ? t("allowlist.add.submitting") : t("allowlist.add.submit")}

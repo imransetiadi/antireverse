@@ -23,6 +23,7 @@ interface ChannelFieldsProps {
   values: RefusedValues | undefined;
   smtpConfigured: boolean;
   apps: readonly AppChoice[];
+  scoped: boolean;
   pending: boolean;
 }
 
@@ -30,7 +31,7 @@ interface ChannelFieldsProps {
  * The fields of the form. The kind decides the rest: a URL for a webhook or Slack channel, recipients one per line
  * for an email channel. Email cannot be chosen when the service has no SMTP settings, and the kind says why.
  */
-function ChannelFields({ errors, values, smtpConfigured, apps, pending }: ChannelFieldsProps) {
+function ChannelFields({ errors, values, smtpConfigured, apps, scoped, pending }: ChannelFieldsProps) {
   const [kind, setKind] = useState(values?.kind ?? "webhook");
   const email = kind === "email";
   return (
@@ -100,7 +101,7 @@ function ChannelFields({ errors, values, smtpConfigured, apps, pending }: Channe
           mono
         />
       )}
-      <AppSelect id="channel-app" apps={apps} help={t("alerts.add.app.help")} />
+      <AppSelect id="channel-app" apps={apps} help={t("alerts.add.app.help")} orgOption={!scoped} />
       <div>
         <Button type="submit" disabled={pending} data-testid="channel-add">
           {pending ? t("alerts.add.submitting") : t("alerts.add.submit")}
@@ -119,9 +120,11 @@ function ChannelFields({ errors, values, smtpConfigured, apps, pending }: Channe
 export function AddChannelForm({
   smtpConfigured,
   apps = [],
+  scoped = false,
 }: {
   smtpConfigured: boolean;
   apps?: readonly AppChoice[];
+  scoped?: boolean;
 }) {
   const [state, formAction, pending] = useActionState(createAlertChannelAction, null);
   const [dismissed, setDismissed] = useState<CreateAlertChannelState>(null);
@@ -165,7 +168,14 @@ export function AddChannelForm({
       noValidate
       className="flex max-w-xl flex-col gap-4"
     >
-      <ChannelFields errors={errors} values={values} smtpConfigured={smtpConfigured} apps={apps} pending={pending} />
+      <ChannelFields
+        errors={errors}
+        values={values}
+        smtpConfigured={smtpConfigured}
+        apps={apps}
+        scoped={scoped}
+        pending={pending}
+      />
     </form>
   );
 }

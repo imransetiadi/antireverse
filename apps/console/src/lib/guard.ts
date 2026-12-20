@@ -1,10 +1,13 @@
 import "server-only";
-import type { Organization, OrganizationDeletion } from "@antireverse/protocol";
+import type { MemberRole, Organization, OrganizationDeletion } from "@antireverse/protocol";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { ApiError, DeletionPendingError, getDeletionStatus, getOrganization, UnauthorizedError } from "./api.ts";
+import { ApiError, DeletionPendingError, getDeletionStatus, getMe, getOrganization, UnauthorizedError } from "./api.ts";
 import { ROUTES } from "./routes.ts";
 import { readSession, readSessionToken } from "./session.ts";
+
+/** The Organization of a session with the role the signed-in person holds in it, when it could be read (slice 26h3). */
+export type SessionOrganization = Organization & { role?: MemberRole };
 
 export interface Session {
   /**
@@ -12,7 +15,7 @@ export interface Session {
    * Server-only: never pass it to a Client Component.
    */
   key: string;
-  organization: Organization;
+  organization: SessionOrganization;
 }
 
 /**
@@ -34,6 +37,21 @@ function leftOrganization(error: unknown): boolean {
 }
 
 /**
+ * The role of the signed-in person in the Organization, to shape the navigation (slice 26h3). Only a hint for the
+ * screen: the API decides what is allowed. Undefined when it cannot be read (a legacy admin key has no session token).
+ */
+async function roleIn(organizationId: string): Promise<MemberRole | undefined> {
+  const token = await readSessionToken();
+  if (!token) return undefined;
+  try {
+    const me = await getMe(token);
+    return me?.organizations.find((entry) => entry.id === organizationId)?.role;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The session guard of every signed-in page. Call it first in an async Server Component with no Suspense
  * boundary and no loading.tsx above it, so that the redirect is a real 307.
  * No session → sign-in; no Organization chosen, or one the member left → `/`. A session the API no longer accepts →
@@ -44,7 +62,8 @@ export async function requireSession(): Promise<Session> {
   const key = await requireCredential();
   try {
     const { organization } = await getOrganization(key);
-    return { key, organization };
+    const role = await roleIn(organization.id);
+    return { key, organization: role === undefined ? organization : { ...organization, role } };
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
     if (leftOrganization(error)) redirect(ROUTES.chooseOrganization);

@@ -1,4 +1,4 @@
-import type { Organization, OrganizationDeletion, SwitchesResponse } from "@antireverse/protocol";
+import type { MemberRole, Organization, OrganizationDeletion, SwitchesResponse } from "@antireverse/protocol";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { signOutAction } from "@/app/actions.ts";
@@ -59,7 +59,7 @@ interface AppShellProps {
    * The Organization of the session; without it (and without a pending deletion) the bar shows the brand only. Null
    * while its deletion is pending: the API no longer names it.
    */
-  organization?: Organization | null | undefined;
+  organization?: (Organization & { role?: MemberRole }) | null | undefined;
   /**
    * The pending deletion of the session's Organization (slice 18b): a banner above the bar says when the data is
    * erased and links to Data controls. The navigation and sign-out stay.
@@ -80,6 +80,9 @@ interface AppShellProps {
 /** The top bar (48 px: brand, Organization, navigation, settings, sign-out) and the main region. */
 export function AppShell({ organization, deletion, switches, width = "wide", current, children }: AppShellProps) {
   const signedIn = Boolean(organization) || Boolean(deletion);
+  // A Member reaches only what their App grants open (slice 26); the pages of the Organization itself stay out of
+  // their bar. The API refuses them anyway.
+  const scoped = organization?.role === "member";
   return (
     <>
       <DeletionBanner deletion={deletion} />
@@ -110,18 +113,24 @@ export function AppShell({ organization, deletion, switches, width = "wide", cur
             </nav>
             <nav aria-label={t("nav.prove")} className="flex flex-wrap items-center gap-3">
               <NavLink section="targets" current={current} href={ROUTES.targets} label={t("nav.targets")} />
-              <NavLink section="rules" current={current} href={ROUTES.rulesOfEngagement} label={t("nav.rules")} />
+              {scoped ? null : (
+                <NavLink section="rules" current={current} href={ROUTES.rulesOfEngagement} label={t("nav.rules")} />
+              )}
               <NavLink section="campaigns" current={current} href={ROUTES.campaigns} label={t("nav.campaigns")} />
             </nav>
             <nav aria-label={t("nav.settings")} className="flex flex-wrap items-center gap-3">
               <NavLink section="alerts" current={current} href={ROUTES.alerts()} label={t("nav.alerts")} />
               <NavLink section="allowlist" current={current} href={ROUTES.allowlist()} label={t("nav.allowlist")} />
-              <NavLink section="members" current={current} href={ROUTES.members} label={t("nav.members")} />
-              <NavLink section="keys" current={current} href={ROUTES.keys} label={t("nav.keys")} />
-              <NavLink section="security" current={current} href={ROUTES.security} label={t("nav.security")} />
-              <NavLink section="audit" current={current} href={ROUTES.audit()} label={t("nav.audit")} />
-              <NavLink section="usage" current={current} href={ROUTES.usage()} label={t("nav.usage")} />
-              <NavLink section="data" current={current} href={ROUTES.dataControls()} label={t("nav.data")} />
+              {scoped ? null : (
+                <>
+                  <NavLink section="members" current={current} href={ROUTES.members} label={t("nav.members")} />
+                  <NavLink section="keys" current={current} href={ROUTES.keys} label={t("nav.keys")} />
+                  <NavLink section="security" current={current} href={ROUTES.security} label={t("nav.security")} />
+                  <NavLink section="audit" current={current} href={ROUTES.audit()} label={t("nav.audit")} />
+                  <NavLink section="usage" current={current} href={ROUTES.usage()} label={t("nav.usage")} />
+                  <NavLink section="data" current={current} href={ROUTES.dataControls()} label={t("nav.data")} />
+                </>
+              )}
             </nav>
             <form action={signOutAction}>
               <Button type="submit" variant="quiet">
