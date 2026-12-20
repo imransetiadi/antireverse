@@ -170,7 +170,7 @@ export function restoreServer(options: {
     [
       "--no-psqlrc",
       "--command",
-      `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ar_app') THEN CREATE ROLE ar_app NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE; END IF; END $$`,
+      `DO $$ BEGIN CREATE ROLE ar_app NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$`,
     ],
     url,
   );

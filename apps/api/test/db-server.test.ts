@@ -115,3 +115,30 @@ describe.skipIf(!ADMIN_URL)("PostgreSQL server backend", () => {
     }
   });
 });
+
+describe.skipIf(!ADMIN_URL)("PostgreSQL server backend, first start of several databases at once", () => {
+  it("migrates four fresh databases concurrently on one server, whoever creates ar_app first", async () => {
+    const stem = `ar_race_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    const names = [1, 2, 3, 4].map((n) => `${stem}_${n}`);
+    const admin = new pg.Client({ connectionString: ADMIN_URL });
+    await admin.connect();
+    try {
+      // The role may exist already (another test file): the race is real only on a cluster that has none yet.
+      for (const name of names) await admin.query(`CREATE DATABASE ${name}`);
+      const urls = names.map((name) => {
+        const url = new URL(ADMIN_URL as string);
+        url.pathname = `/${name}`;
+        return url.toString();
+      });
+      const dbs = await Promise.all(urls.map((url) => openDb({ databaseUrl: url })));
+      for (const db of dbs) {
+        const { rows } = await db.tx("none", (q) => q.query<{ u: string }>("SELECT current_user AS u"));
+        expect(rows[0]?.u).toBe("ar_app");
+        await db.close();
+      }
+    } finally {
+      for (const name of names) await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+      await admin.end();
+    }
+  });
+});

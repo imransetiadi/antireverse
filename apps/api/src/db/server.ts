@@ -19,7 +19,9 @@ import { migrate } from "./migrate.ts";
 export function tolerateExistingRole(sql: string): string {
   return sql.replace(
     /^CREATE ROLE ar_app ([^;]*);/m,
-    "DO $role$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ar_app') THEN CREATE ROLE ar_app $1; END IF; END $role$;",
+    // Not a bare IF NOT EXISTS: two databases on one server may migrate at the same moment (an advisory lock is per
+    // database, a role is per cluster), and the loser of the race gets duplicate_object or unique_violation.
+    "DO $role$ BEGIN CREATE ROLE ar_app $1; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $role$;",
   );
 }
 
