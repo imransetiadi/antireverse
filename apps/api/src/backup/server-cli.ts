@@ -12,7 +12,7 @@ npm run data:restore-server -- --from <directory> --key-dir <directory> [--force
 
 Backs up, or restores, the PostgreSQL database named by AR_DATABASE_URL, with the key files in --key-dir (the folder
 that holds signing-key.json and its siblings: the parent of AR_DATA_DIR). Needs pg_dump, pg_restore and psql (version
-of the server or newer) on PATH. restore goes into an empty database; --force replaces tables and key files that exist.
+of the same major version as the server: a dump of a newer pg_dump may not restore on an older server) on PATH. restore goes into an empty database; --force replaces tables and key files that exist.
 Exit: 0 done · 1 refused or failed · 2 usage.`;
 
 export function runServerBackupCli(

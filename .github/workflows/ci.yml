@@ -80,6 +80,13 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci --no-audit --no-fund
+      # The runner's own client tools may be newer than the server: a dump of a newer pg_dump may not restore on an
+      # older server (it sets parameters the server lacks). Use the server's major version.
+      - name: PostgreSQL 16 client tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-16
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
       - name: Vitest, the server backend's tests
         run: node node_modules/vitest/vitest.mjs run apps/api/test/db-server.test.ts apps/api/test/server-backup.test.ts
 
