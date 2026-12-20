@@ -30,7 +30,6 @@ describe.skipIf(!ADMIN_URL)("PostgreSQL server backend", () => {
     const admin = new pg.Client({ connectionString: ADMIN_URL });
     await admin.connect();
     await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-    await admin.query("DROP ROLE IF EXISTS ar_app").catch(() => {});
     await admin.end();
   });
 
@@ -96,5 +95,23 @@ describe.skipIf(!ADMIN_URL)("PostgreSQL server backend", () => {
     );
     expect(Number(rows[0]?.n)).toBeGreaterThan(40);
     await second.close();
+  });
+
+  it("migrates a second database on the same server, where ar_app already exists", async () => {
+    const second = `${name}_2`;
+    const admin = new pg.Client({ connectionString: ADMIN_URL });
+    await admin.connect();
+    await admin.query(`CREATE DATABASE ${second}`);
+    const target = new URL(ADMIN_URL as string);
+    target.pathname = `/${second}`;
+    try {
+      const other = await openDb({ databaseUrl: target.toString() });
+      const { rows } = await other.tx("none", (q) => q.query<{ u: string }>("SELECT current_user AS u"));
+      expect(rows[0]?.u).toBe("ar_app");
+      await other.close();
+    } finally {
+      await admin.query(`DROP DATABASE IF EXISTS ${second} WITH (FORCE)`);
+      await admin.end();
+    }
   });
 });

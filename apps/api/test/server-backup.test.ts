@@ -85,7 +85,8 @@ describe.skipIf(!ADMIN_URL)("backup and restore of a server database (slice 28c)
   });
 
   it("refuses a backup whose file changed", () => {
-    const to = join(dir, "backup");
+    const to = join(dir, "backup-tampered");
+    backupServer({ url: urlOf(names[0] as string), keyDir: join(dir, "keys-a"), to });
     writeFileSync(join(to, "db.dump"), "tampered");
     expect(() =>
       restoreServer({ url: urlOf(names[1] as string), keyDir: join(dir, "keys-c"), from: to, force: true }),

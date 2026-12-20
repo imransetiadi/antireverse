@@ -11,6 +11,18 @@ import type { Db, OwnedDb, Queryable } from "./db.ts";
 import type { SqlEngine, SqlRunner } from "./engine.ts";
 import { migrate } from "./migrate.ts";
 
+/**
+ * A server is shared: a role is global to the cluster, so it may exist already (a second database on the server, or a
+ * role the operator made because the migration user may not create roles). The first migration creates `ar_app`
+ * unconditionally; on a server that statement only runs when the role is missing.
+ */
+export function tolerateExistingRole(sql: string): string {
+  return sql.replace(
+    /^CREATE ROLE ar_app ([^;]*);/m,
+    "DO $role$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ar_app') THEN CREATE ROLE ar_app $1; END IF; END $role$;",
+  );
+}
+
 const MIGRATION_LOCK_KEY = 7_283_001_001; // arbitrary, fixed: "Airverse migrations"
 const REQUEST_ROLE = "ar_app";
 
@@ -57,7 +69,7 @@ export async function openServerDb(options: ServerDbOptions): Promise<OwnedDb> {
     try {
       await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK_KEY]);
       try {
-        await migrate(singleConnection(client), options.migrationsDirectory);
+        await migrate(singleConnection(client), options.migrationsDirectory, tolerateExistingRole);
       } finally {
         await client.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]).catch(() => {});
       }
