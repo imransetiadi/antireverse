@@ -22,11 +22,14 @@ function statusOf(key: ApiKeysResponse["keys"][number], at: number): Status {
 export function KeyList({
   organization,
   keys,
+  apps = [],
   canManage,
   at,
 }: {
   organization: string;
   keys: ApiKeysResponse["keys"];
+  /** The Organization's Apps, to name the App of a key made for one (slice 26h1). */
+  apps?: { id: string; name: string }[];
   canManage: boolean;
   /** The time the page is rendered at, in milliseconds. */
   at: number;
@@ -87,7 +90,9 @@ export function KeyList({
                 </th>
                 <td className={CELL}>
                   {key.kind === "admin"
-                    ? t("keys.kind.admin")
+                    ? key.app_id === null
+                      ? t("keys.kind.admin")
+                      : t("keys.kind.admin.app", { app: apps.find((app) => app.id === key.app_id)?.name ?? key.app_id })
                     : t("keys.kind.shield", { environment: key.environment ?? "" })}
                 </td>
                 <td className={`${CELL} code-3 whitespace-nowrap`}>

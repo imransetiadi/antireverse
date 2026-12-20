@@ -2783,7 +2783,7 @@ async function setGuardSwitchChange(_previous: SwitchChangeState, formData: Form
 /** The make-a-key form's state: the form again with a message, or the key, once. */
 export type MakeKeyState =
   | null
-  | { ok: false; message: string; values: { name: string; days: string } }
+  | { ok: false; message: string; values: { name: string; days: string; app: string } }
   | { ok: true; name: string; adminKey: string };
 
 const EXPIRY_DAYS = ["30", "90", "365"] as const;
@@ -2793,14 +2793,18 @@ export async function makeKeyAction(_previous: MakeKeyState, formData: FormData)
   if (!key) redirect(ROUTES.home);
   const name = text(formData, "name");
   const days = text(formData, "expiry");
-  const values = { name, days };
+  const app = text(formData, "app");
+  const values = { name, days, app };
   if (name.length === 0) return { ok: false, message: t("keys.error.name.required"), values };
   if (name.length > AUTH_LIMITS.keyNameMax) return { ok: false, message: t("keys.error.name.long"), values };
   const expiryDays = days === "" ? undefined : (EXPIRY_DAYS as readonly string[]).includes(days) ? Number(days) : null;
   if (expiryDays === null) return { ok: false, message: t("keys.error.failed"), values };
+  // Slice 26g: a key for one App, or none for the whole Organization.
+  if (app !== "" && !ID_PATTERNS.app.test(app)) return { ok: false, message: t("keys.error.failed"), values };
   try {
     const made = await createAdminKey(key, {
       name,
+      ...(app === "" ? {} : { app_id: app }),
       ...(expiryDays === undefined ? {} : { expires_in_days: expiryDays }),
     });
     revalidatePath(ROUTES.keys);

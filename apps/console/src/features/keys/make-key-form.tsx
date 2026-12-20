@@ -13,7 +13,7 @@ const DAYS = [30, 90, 365] as const;
  * An Owner makes an admin key (slice 24c2). On success the form gives way to the key, which exists only in this
  * component's action state: gone after a reload or a navigation, never in a URL, and not in the list below it.
  */
-export function MakeKeyForm() {
+export function MakeKeyForm({ apps = [] }: { apps?: { id: string; name: string }[] }) {
   const [state, formAction, pending] = useActionState<MakeKeyState, FormData>(makeKeyAction, null);
 
   return (
@@ -52,6 +52,28 @@ export function MakeKeyForm() {
           maxLength={64}
           required
         />
+        <div className="flex flex-col gap-1">
+          <label htmlFor="key-app" className="title-4 text-fg">
+            {t("keys.make.app")}
+          </label>
+          <select
+            id="key-app"
+            name="app"
+            defaultValue={state?.ok === false ? state.values.app : ""}
+            aria-describedby="key-app-help"
+            className="rounded-control border border-border-strong bg-bg px-3 py-2 text-fg"
+          >
+            <option value="">{t("keys.make.app.org")}</option>
+            {apps.map((app) => (
+              <option key={app.id} value={app.id}>
+                {app.name}
+              </option>
+            ))}
+          </select>
+          <p id="key-app-help" className="body-5 text-fg-muted">
+            {t("keys.make.app.help")}
+          </p>
+        </div>
         <div className="flex flex-col gap-1">
           <label htmlFor="key-expiry" className="title-4 text-fg">
             {t("keys.make.expiry")}

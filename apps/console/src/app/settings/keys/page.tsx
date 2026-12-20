@@ -4,7 +4,7 @@ import { AppShell } from "@/components/app-shell.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
 import { KeyList } from "@/features/keys/key-list.tsx";
 import { MakeKeyForm } from "@/features/keys/make-key-form.tsx";
-import { ApiError, DeletionPendingError, getMe, listKeys, UnauthorizedError } from "@/lib/api.ts";
+import { ApiError, DeletionPendingError, getMe, listApps, listKeys, UnauthorizedError } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { readSessionToken } from "@/lib/session.ts";
@@ -47,6 +47,12 @@ export default async function KeysPage({ searchParams }: KeysProps) {
   const { key, organization } = await requireSession();
   const keys = await load(key);
   const owner = await isOwner(organization.id);
+  const apps = await listApps(key)
+    .then((listed) => listed.apps.map((app) => ({ id: app.id, name: app.name })))
+    .catch((error: unknown) => {
+      if (error instanceof ApiError) return [];
+      throw error;
+    });
   const asked = (await searchParams).notice;
   const notice = NOTICES.find((name) => name === asked);
 
@@ -64,9 +70,9 @@ export default async function KeysPage({ searchParams }: KeysProps) {
           {t("keys.unavailable")}
         </p>
       ) : (
-        <KeyList organization={organization.name} keys={keys} canManage={owner} at={Date.now()} />
+        <KeyList organization={organization.name} keys={keys} apps={apps} canManage={owner} at={Date.now()} />
       )}
-      {owner ? <MakeKeyForm /> : null}
+      {owner ? <MakeKeyForm apps={apps} /> : null}
     </AppShell>
   );
 }

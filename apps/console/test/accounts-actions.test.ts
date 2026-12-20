@@ -441,6 +441,16 @@ describe("API key actions", () => {
     expect(api.createAdminKey).toHaveBeenCalledWith(credential, { name: "CI", expires_in_days: 90 });
   });
 
+  it("makes a key for one App (slice 26g), and refuses an App id that is not one without asking the API", async () => {
+    const made = generateKey("admin");
+    vi.mocked(api.createAdminKey).mockResolvedValueOnce({ admin_key: { name: "CI", key: made.key } } as never);
+    await makeKeyAction(null, form({ name: "CI", expiry: "", app: "app_0123456789abcdef01234567" }));
+    expect(api.createAdminKey).toHaveBeenCalledWith(credential, { name: "CI", app_id: "app_0123456789abcdef01234567" });
+    vi.mocked(api.createAdminKey).mockClear();
+    expect(await makeKeyAction(null, form({ name: "CI", expiry: "", app: "nope" }))).toMatchObject({ ok: false });
+    expect(api.createAdminKey).not.toHaveBeenCalled();
+  });
+
   it("sends no expiry for 'Never', and refuses an empty name, a long name and an unknown expiry without asking the API", async () => {
     vi.mocked(api.createAdminKey).mockResolvedValueOnce({ admin_key: { name: "CI", key: "k" } } as never);
     await makeKeyAction(null, form({ name: "CI", expiry: "" }));
@@ -461,7 +471,7 @@ describe("API key actions", () => {
     expect(await makeKeyAction(null, form({ name: "CI", expiry: "30" }))).toEqual({
       ok: false,
       message: "This Organization has as many active admin keys as it can hold. Revoke one first.",
-      values: { name: "CI", days: "30" },
+      values: { name: "CI", days: "30", app: "" },
     });
     vi.mocked(api.createAdminKey).mockRejectedValueOnce(new api.ApiError("x", 403));
     expect(await makeKeyAction(null, form({ name: "CI", expiry: "" }))).toMatchObject({
