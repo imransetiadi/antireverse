@@ -1,6 +1,6 @@
 # 27 — Release the SDK packages from CI
 
-**Status:** built 2026-12-20 (workflow only; not yet run). Decision: Jev `a_dispatch`, confidence 0.94 (a manual workflow, not a tag; a reviewed environment, not an open job).
+**Status:** built and run 2026-12-20: 0.2.0 of Shield, Guard and Harden published from CI with npm provenance (run 50591144813), recorded in `releases/0.2.0` (record-check --online: the registry holds the same bytes). Decision: Jev `a_dispatch`, confidence 0.94 (a manual workflow, not a tag; a reviewed environment, not an open job).
 
 **Why:** MEMORY.md §11 (slice 23): "no protected pipeline in CI builds a release, nothing attests provenance and no two people approve one". Guard and Shield 0.2.0 are built and unpublished; a full release needs them on npm with provenance.
 

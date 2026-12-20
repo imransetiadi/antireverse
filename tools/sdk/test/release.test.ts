@@ -969,7 +969,7 @@ describe("the guides after the first release", () => {
   ];
 
   it("each guide installs from npm by the exact version of the last recorded release", () => {
-    expect(latest).toBe("0.1.0");
+    expect(latest).toBe("0.2.0");
     for (const [file, pattern] of installs) {
       const version = pattern.exec(read(file))?.[1]?.replace(/[`.,;:)]+$/, "");
       expect(version, file).toBe(latest);
@@ -997,8 +997,8 @@ describe("the guides after the first release", () => {
     expect(readme).toMatch(/0\.0\.0-stage/);
     expect(readme).toMatch(/Staged Packages/);
     expect(readme).toMatch(/409 Conflict/);
-    expect(readme).toMatch(/npm view @antireverse\/shield-node@0\.1\.0 dist\.integrity/);
-    expect(readme).toMatch(/npm run sdk:record-check -- releases\/0\.1\.0/);
+    expect(readme).toMatch(/npm view @antireverse\/shield-node@0\.2\.0 dist\.integrity/);
+    expect(readme).toMatch(/npm run sdk:record-check -- releases\/0\.2\.0/);
     expect(readme).toMatch(/`integrity\.json` is derived[^.]*\*\*not signed\*\*/);
     expect(JSON.parse(read("package.json")).scripts["sdk:record-check"]).toBeDefined();
   });

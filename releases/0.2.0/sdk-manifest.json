@@ -1,0 +1,81 @@
+{
+  "schema": "airverse.sdk-artifacts/1",
+  "kind": "release",
+  "repository": "https://github.com/imransetiadi/antireverse",
+  "statement": "Built and signed locally by the publisher, from a clean working tree at the commit named here, for publication to npm. The signature says that the holder of the signing key signed these files on their own machine; it is not provenance from a trusted builder, and nobody else approved the release. Whether a package is on the registry, and with these bytes, is what `npm run sdk:published-check` asks.",
+  "created_at": "2026-12-20T06:27:48.989Z",
+  "source": {
+    "commit": "8876f5c462f3be29270018d774eac3d58c4775e7",
+    "dirty": false
+  },
+  "toolchain": {
+    "node": "22.24.0",
+    "npm": "10.9.9",
+    "typescript": "7.0.2"
+  },
+  "packages": [
+    {
+      "name": "@antireverse/shield-node",
+      "version": "0.2.0",
+      "tarball": {
+        "file": "antireverse-shield-node-0.2.0.tgz",
+        "size": 88082,
+        "sha256": "32e6f03d3a9398a4d7b541f0be2746d8eab16c2438fddc8c2a64f222dfba09df"
+      },
+      "sbom": {
+        "file": "antireverse-shield-node-0.2.0.cdx.json",
+        "size": 1040,
+        "sha256": "7528cbcf6b498f6aa56fb14b1c644f65aed92cc0b5250f02235df76dfb08e627"
+      },
+      "dependencies": {},
+      "vendored": []
+    },
+    {
+      "name": "@antireverse/guard",
+      "version": "0.2.0",
+      "tarball": {
+        "file": "antireverse-guard-0.2.0.tgz",
+        "size": 37988,
+        "sha256": "d8c9a54b4b59c9c0c5c06cb372abaec7709fc9cfd2afe5181c11b7b1ea76a722"
+      },
+      "sbom": {
+        "file": "antireverse-guard-0.2.0.cdx.json",
+        "size": 1016,
+        "sha256": "1804ca571f44fcb46cfee9dc2c29b33541d8570ab3960d830807ba2ff8442742"
+      },
+      "dependencies": {},
+      "vendored": []
+    },
+    {
+      "name": "@antireverse/harden",
+      "version": "0.2.0",
+      "tarball": {
+        "file": "antireverse-harden-0.2.0.tgz",
+        "size": 302362,
+        "sha256": "8ab737d9c249333cb25468d1592bae72f3638e5730689b27321ae7826b6f0bb1"
+      },
+      "sbom": {
+        "file": "antireverse-harden-0.2.0.cdx.json",
+        "size": 17920,
+        "sha256": "5fca55e2558d1fead48d36f1309a289927ff5ce2fbb81d927e1dc24da8cfaf12"
+      },
+      "dependencies": {
+        "@babel/generator": "8.1.0",
+        "@babel/parser": "8.1.0",
+        "@babel/traverse": "8.1.0",
+        "@babel/types": "8.1.0",
+        "zod": "4.6.7"
+      },
+      "vendored": [
+        "@antireverse/protocol"
+      ]
+    }
+  ],
+  "signature": {
+    "algorithm": "Ed25519",
+    "public_key": "s1wzyu13dlXLDN2wRisPZ5t96somJpSYzevSWqu--TA",
+    "fingerprint": "5680fba28eb5ec16e8836e73641b3600de607a0f899feaee7fc531d2b5ecb59e",
+    "payload": "canonical JSON of the report without `signature`",
+    "value": "_xh2cYnnrIvaDlprC1HW-E5POZLJS9S4ILG4saR50fRTH5ZJpmbJsQLfnkL2z1C8Vwzsv_EcvRhZrnTOR3PkBg"
+  }
+}
