@@ -1,6 +1,6 @@
 # 28 — PostgreSQL server backend
 
-**Status:** 28a built 2026-12-20 (pool backend, per-transaction role, migrate under an advisory lock, `AR_DATABASE_URL`; tested on a local Postgres 16 with `AR_TEST_DATABASE_URL`, skipped without it). 28b and 28c open. Owner (Imran, 2026-12-20): "untuk penyimpanan pakai postgresql". Decision by Jev: `driver_pg`, confidence 0.99 (a node-postgres pool beside PGlite, chosen by one URL; not a replacement of PGlite in tests, not PGlite over a socket).
+**Status:** 28a built 2026-12-20 (pool backend, per-transaction role, migrate under an advisory lock, `AR_DATABASE_URL`; tested on a local Postgres 16 with `AR_TEST_DATABASE_URL`, skipped without it). 28b (CI job "Tests (PostgreSQL server)" on a postgres:16 service) built; it runs only db-server.test.ts: the wider db, authorization and privacy tests still run on PGlite only, and moving them to the server is open. 28c open. Owner (Imran, 2026-12-20): "untuk penyimpanan pakai postgresql". Decision by Jev: `driver_pg`, confidence 0.99 (a node-postgres pool beside PGlite, chosen by one URL; not a replacement of PGlite in tests, not PGlite over a socket).
 
 **Today:** `openDb` embeds PGlite (a data directory, one process owner, a pid lock). Request code sees only `Db.tx(scope, fn)` and `owner(fn)`; migrations are plain SQL files applied as the owner; the request role `ar_app` is set once per session with `SET ROLE`.
 
