@@ -1,0 +1,91 @@
+# Release of the SDK packages (Shield, Guard, Harden) from CI, with npm provenance. Started by hand (Actions → Release SDK →
+# Run workflow), never by a push or a tag (Jev a_dispatch 0.94, 2026-12-20).
+#
+#   build    a clean checkout of main; `npm run sdk:release` (the same reproducible tarballs the owner built by hand);
+#            `sdk:release-check` (read-only: no version is on the registry yet); the tarballs are kept as an artifact.
+#   publish  waits for a human: the job uses the GitHub environment `npm-release`, whose required reviewers approve it
+#            (the owner sets the reviewers; two people make a two-person release). Then `npm publish --provenance`
+#            of exactly the built tarballs, and `sdk:published-check` (the registry holds the same bytes).
+#
+# Needed once, by the owner: the environment `npm-release` with its reviewers, and its secret NPM_TOKEN (an npm
+# automation token that may publish @antireverse/*). Nothing here writes a secret to the repository or to a log.
+# The manifest of a CI release is signed with a key made for that run only: what consumers verify is the npm
+# provenance (the workflow, the commit), not that signature.
+name: Release SDK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-sdk
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the release tarballs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Only main is released
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "A release is built from main only (this run is on ${GITHUB_REF})." >&2
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Build the tarballs
+        env:
+          AR_GATE_KEY_FILE: ${{ runner.temp }}/release-key.json
+        run: npm run sdk:release
+      - name: Check them against the registry (read-only)
+        env:
+          AR_GATE_KEY_FILE: ${{ runner.temp }}/release-key.json
+        run: npm run sdk:release-check -- dist/sdk-release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-release
+          path: dist/sdk-release
+          if-no-files-found: error
+
+  publish:
+    name: Publish with provenance (needs approval)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-release
+          path: dist/sdk-release
+      - name: Publish exactly the built tarballs
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          for tarball in dist/sdk-release/*.tgz; do
+            npm publish "$tarball" --access public --provenance
+          done
+      - name: The registry holds the same bytes
+        run: npm run sdk:published-check -- dist/sdk-release
