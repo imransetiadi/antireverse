@@ -98,6 +98,8 @@ export interface StartApiOptions {
   port?: number;
   /** The PGlite data directory. Without it the database lives in memory and is gone on close. */
   dataDir?: string;
+  /** A PostgreSQL server instead of PGlite (slice 28a). `dataDir` then only locates the secret key files. */
+  databaseUrl?: string;
   /**
    * Signs Policy Bundles. Default: the key of `signing-key.json` beside the data directory, created on
    * the first start; without a data directory, a key in memory that is gone on close.
@@ -305,7 +307,10 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
           ...(smtp.confirmationsPerDay === undefined ? {} : { confirmationsPerDay: smtp.confirmationsPerDay }),
         });
   if (smtp !== null && options.email === undefined) logger.info(`email alerts on: ${smtpSummary(smtp)}`);
-  const db = await openDb(dataDir === undefined ? {} : { dataDir });
+  const db = await openDb({
+    ...(dataDir === undefined || options.databaseUrl !== undefined ? {} : { dataDir }),
+    ...(options.databaseUrl === undefined ? {} : { databaseUrl: options.databaseUrl }),
+  });
   let signer: Signer;
   let auditSigner: Signer;
   let guardConfigSigner: Signer;

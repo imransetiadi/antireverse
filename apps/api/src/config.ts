@@ -5,6 +5,8 @@ export interface Config {
   port: number;
   /** The PGlite data directory. Exactly one process may have it open. */
   dataDir: string;
+  /** A PostgreSQL server (AR_DATABASE_URL, slice 28a). Set: the data lives there, and the data directory holds only the secret key files. */
+  databaseUrl?: string;
 }
 
 export const DEFAULT_HOST = "127.0.0.1";
@@ -13,7 +15,7 @@ export const DEFAULT_PORT = 8787;
 export const DEFAULT_DATA_DIR = fileURLToPath(new URL("../.data/pg", import.meta.url));
 
 /**
- * Reads `HOST`, `PORT` and `AR_DATA_DIR`; an unset or empty variable takes its default.
+ * Reads `HOST`, `PORT`, `AR_DATA_DIR` and `AR_DATABASE_URL`; an unset or empty variable takes its default.
  * `PORT=0` asks the operating system for a free port.
  */
 export function readConfig(env: Record<string, string | undefined>): Config {
@@ -22,5 +24,12 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   if (!(port >= 0 && port <= 65_535)) {
     throw new Error(`PORT must be an integer from 0 to 65535, got "${portText}".`);
   }
-  return { host: env.HOST || DEFAULT_HOST, port, dataDir: env.AR_DATA_DIR || DEFAULT_DATA_DIR };
+  const config: Config = { host: env.HOST || DEFAULT_HOST, port, dataDir: env.AR_DATA_DIR || DEFAULT_DATA_DIR };
+  if (env.AR_DATABASE_URL) {
+    if (!/^postgres(ql)?:\/\//.test(env.AR_DATABASE_URL)) {
+      throw new Error("AR_DATABASE_URL must be a postgres:// or postgresql:// URL.");
+    }
+    config.databaseUrl = env.AR_DATABASE_URL;
+  }
+  return config;
 }
