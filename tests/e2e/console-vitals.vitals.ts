@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 // PB-19 in a lab: Largest Contentful Paint, Cumulative Layout Shift and interaction latency of the Console's key
 // routes, in Chromium against the production build, each route loaded several times and judged at the 75th percentile
 // as PB-19 is (LCP ≤ 2.0 s, INP ≤ 200 ms, CLS ≤ 0.1).
@@ -25,7 +26,11 @@ async function observe(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const w = window as unknown as { __v: { lcp: number; cls: number; inp: number } };
     w.__v = { lcp: 0, cls: 0, inp: 0 };
-    const watch = (type: string, handle: (entry: PerformanceEntry) => void, extra: object = {}) => {
+    const watch = (
+      type: PerformanceEntry["entryType"],
+      handle: (entry: PerformanceEntry) => void,
+      extra: object = {},
+    ) => {
       try {
         new PerformanceObserver((list) => {
           for (const entry of list.getEntries()) handle(entry);

@@ -20,7 +20,7 @@ export default defineConfig({
     {
       name: "console-production",
       command: "npm run build -w @antireverse/console && npm run start -w @antireverse/console",
-      cwd: api.cwd,
+      ...(api.cwd === undefined ? {} : { cwd: api.cwd }),
       env: {
         PORT: String(CONSOLE_PORT),
         AR_API_URL: apiEnv.AR_API_URL ?? `http://127.0.0.1:${apiEnv.PORT}`,
