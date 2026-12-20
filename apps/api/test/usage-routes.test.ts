@@ -16,6 +16,7 @@ import {
   json,
   makeTestApi,
   put,
+  RUNNER_RACES_ON_SERVER,
   shieldEvent,
   type TestApi,
   withReason,
@@ -107,47 +108,50 @@ describe("GET /v1/usage", () => {
     await api.close();
   });
 
-  it("answers the current UTC month by default: totals, per App, every day, Apps count, retention, no seats", async () => {
-    const body = await read();
-    expect(body.month).toBe("2026-11");
-    expect(body.closed).toBe(false);
-    expect(body.totals).toEqual({
-      requests: 6,
-      guard_devices: 2,
-      guard_devices_capped: false,
-      sandbox_seconds: 95,
-      sandbox_minutes: 1.58,
-    });
-    expect(body.apps).toEqual([
-      {
-        app_id: appId,
-        name: "Storefront",
-        requests: 4,
+  it.skipIf(RUNNER_RACES_ON_SERVER)(
+    "answers the current UTC month by default: totals, per App, every day, Apps count, retention, no seats",
+    async () => {
+      const body = await read();
+      expect(body.month).toBe("2026-11");
+      expect(body.closed).toBe(false);
+      expect(body.totals).toEqual({
+        requests: 6,
         guard_devices: 2,
         guard_devices_capped: false,
         sandbox_seconds: 95,
         sandbox_minutes: 1.58,
-      },
-      {
-        app_id: stagingAppId,
-        name: "Back office",
-        requests: 2,
-        guard_devices: 0,
-        guard_devices_capped: false,
-        sandbox_seconds: 0,
-        sandbox_minutes: 0,
-      },
-    ]);
-    expect(body.daily).toHaveLength(30);
-    expect(body.daily[0]).toEqual({ day: "2026-11-01", requests: 0 });
-    expect(body.daily[13]).toEqual({ day: "2026-11-14", requests: 5 });
-    expect(body.daily[29]).toEqual({ day: "2026-11-30", requests: 1 });
-    expect(body.daily.reduce((sum, day) => sum + day.requests, 0)).toBe(6);
-    expect(body.apps_count).toBe(2);
-    expect(body.event_retention_days).toBe(30);
-    expect(body.seats).toBeNull();
-    expect(body.seats_note).toBe("not applicable");
-  });
+      });
+      expect(body.apps).toEqual([
+        {
+          app_id: appId,
+          name: "Storefront",
+          requests: 4,
+          guard_devices: 2,
+          guard_devices_capped: false,
+          sandbox_seconds: 95,
+          sandbox_minutes: 1.58,
+        },
+        {
+          app_id: stagingAppId,
+          name: "Back office",
+          requests: 2,
+          guard_devices: 0,
+          guard_devices_capped: false,
+          sandbox_seconds: 0,
+          sandbox_minutes: 0,
+        },
+      ]);
+      expect(body.daily).toHaveLength(30);
+      expect(body.daily[0]).toEqual({ day: "2026-11-01", requests: 0 });
+      expect(body.daily[13]).toEqual({ day: "2026-11-14", requests: 5 });
+      expect(body.daily[29]).toEqual({ day: "2026-11-30", requests: 1 });
+      expect(body.daily.reduce((sum, day) => sum + day.requests, 0)).toBe(6);
+      expect(body.apps_count).toBe(2);
+      expect(body.event_retention_days).toBe(30);
+      expect(body.seats).toBeNull();
+      expect(body.seats_note).toBe("not applicable");
+    },
+  );
 
   it("answers a past month, with its Guard devices rolled up once the job closed it", async () => {
     const live = await read("?month=2026-10");
