@@ -5,7 +5,8 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "vitals": "playwright test -c playwright.vitals.config.ts"
   },
   "devDependencies": {
     "@antireverse/api": "*",

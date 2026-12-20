@@ -112,6 +112,9 @@ jobs:
         run: npx playwright install --with-deps --only-shell chromium
       - name: Playwright journeys
         run: npm run e2e
+      # PB-19 in a lab: the production Console's LCP, CLS and interaction latency on its key routes (PERFORMANCE.md §15).
+      - name: Console Core Web Vitals (lab)
+        run: npm run vitals -w @antireverse/e2e
       - name: Keep the traces of failed journeys
         if: failure()
         uses: actions/upload-artifact@v4
