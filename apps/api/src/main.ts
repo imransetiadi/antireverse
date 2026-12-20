@@ -24,7 +24,9 @@ import { type RunningApi, startApi } from "./server.ts";
 async function main(): Promise<void> {
   const config = readConfig(process.env);
   const api: RunningApi = await startApi({ ...config, logger: consoleLogger });
-  consoleLogger.info(`api listening on ${api.url} (data directory: ${config.dataDir})`);
+  consoleLogger.info(
+    `api listening on ${api.url} (${config.databaseUrl === undefined ? `data directory: ${config.dataDir}` : `PostgreSQL server, key files in ${config.dataDir}`})`,
+  );
 
   let stopping = false;
   const stop = (signal: NodeJS.Signals) => {

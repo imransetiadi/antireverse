@@ -1,7 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
+import type { SqlEngine } from "./engine.ts";
 import { acquireDataDirLock } from "./lock.ts";
 import { migrate } from "./migrate.ts";
+import { openServerDb } from "./server.ts";
 
 /** The only database capability request code ever holds: SQL inside one transaction. */
 export interface Queryable {
@@ -34,14 +36,16 @@ export interface OwnedDb extends Db {
 
 /** The role every request runs as. Created by the first migration. */
 const REQUEST_ROLE = "ar_app";
-const MIGRATIONS_DIRECTORY = fileURLToPath(new URL("../../migrations", import.meta.url));
+export const MIGRATIONS_DIRECTORY = fileURLToPath(new URL("../../migrations", import.meta.url));
 
 /**
  * Opens the database and applies pending migrations. Without `dataDir` the database lives in memory.
  * With it, this process becomes the directory's single owner until `close()` (pid lock `<dataDir>.lock`).
  */
-export async function openDb(options: { dataDir?: string } = {}): Promise<OwnedDb> {
-  const { dataDir } = options;
+export async function openDb(options: { dataDir?: string; databaseUrl?: string } = {}): Promise<OwnedDb> {
+  const { dataDir, databaseUrl } = options;
+  // A PostgreSQL server (slice 28a) when a URL is given; otherwise PGlite, as always.
+  if (databaseUrl) return openServerDb({ url: databaseUrl, migrationsDirectory: MIGRATIONS_DIRECTORY });
   const releaseLock = dataDir === undefined ? () => {} : acquireDataDirLock(dataDir);
 
   let pg: PGlite;
@@ -64,7 +68,7 @@ export async function attachDb(pg: PGlite, releaseLock: () => void = () => {}): 
   try {
     // Migrations need the owner. Everything after this line is fail-closed: the session role is switched
     // once and stays switched through errors and rollbacks, so no query can run as the superuser.
-    await migrate(pg, MIGRATIONS_DIRECTORY);
+    await migrate(pg as unknown as SqlEngine, MIGRATIONS_DIRECTORY);
     await pg.exec(`SET ROLE ${REQUEST_ROLE}`);
   } catch (error) {
     await pg.close().catch(() => {});
