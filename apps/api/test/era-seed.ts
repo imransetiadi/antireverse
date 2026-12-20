@@ -929,6 +929,12 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
       );
     }
   },
+  // A target and a Campaign tagged to the tenant's App (slice 26f3).
+  "0064_target_campaign_app_scope.sql": async (db, ctx) => {
+    for (const t of [ctx.a, ctx.b]) {
+      await db.query("UPDATE targets SET app_id = $1 WHERE id = $2", [t.appId, t.targetId]);
+    }
+  },
   // A webhook channel tagged to the tenant's App (slice 26f2).
   "0063_alert_channel_app_scope.sql": async (db, ctx) => {
     for (const t of [ctx.a, ctx.b]) {

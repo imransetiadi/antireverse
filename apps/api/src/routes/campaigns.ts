@@ -28,10 +28,10 @@ import {
 import { newId } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import { audit, auditActor, reasonMissing, systemActor } from "../audit.ts";
-import { type AppEnv, requireKey, requireStepUp } from "../auth/authenticate.ts";
+import { type AppEnv, appAccess, appScope, type PrincipalOf, requireKey, requireStepUp } from "../auth/authenticate.ts";
 import { NO_MODEL_ENGINE } from "../campaign/model-engine.ts";
 import type { CampaignService } from "../campaign/runner.ts";
-import type { Db } from "../db/db.ts";
+import type { Db, Queryable } from "../db/db.ts";
 import { problem } from "../problem.ts";
 import { freshlyVerified } from "../prove/authorize.ts";
 import {
@@ -59,6 +59,8 @@ import { validateJson } from "../validate.ts";
 // sentence that says what it is not.
 
 const DAY_MS = 86_400_000;
+
+const scopeOptions = (scope: string[] | null): { appIds?: string[] } => (scope === null ? {} : { appIds: scope });
 /** How long a stop waits for the run to write its end before it answers anyway (the stop itself is already durable). */
 const STOP_WAIT_MS = 10_000;
 
@@ -72,6 +74,28 @@ export function campaignRoutes(deps: {
   const routes = new Hono<AppEnv>();
   const admin = requireKey(db, "admin");
   const stepUp = requireStepUp(db);
+
+  /**
+   * Slice 26f3: whether the caller may act on a row tagged to `appId`. Everyone with an Organization-wide role may; a
+   * Member only on a row of an App they have the grant for (`write` needs an admin grant). An untagged row does not
+   * exist for a Member.
+   */
+  async function access(
+    q: Queryable,
+    principal: PrincipalOf<"admin">,
+    appId: string | null,
+    need: "read" | "write",
+  ): Promise<"ok" | "hidden" | "forbidden"> {
+    if (principal.role !== "member") return "ok";
+    if (appId === null) return "hidden";
+    return appAccess(q, principal, appId, need);
+  }
+  /** The Campaign if the caller may read it, else null (a 404). */
+  async function readable(q: Queryable, principal: PrincipalOf<"admin">, id: string) {
+    const campaign = await findCampaign(q, id);
+    if (campaign === null) return null;
+    return (await access(q, principal, campaign.app_id, "read")) === "ok" ? campaign : null;
+  }
 
   routes.post("/v1/campaigns", admin, stepUp, validateJson(CreateCampaignRequestSchema), async (c) => {
     const missing = reasonMissing(c);
@@ -104,7 +128,12 @@ export function campaignRoutes(deps: {
       if (control.killed) return { refused: "campaigns-stopped" as const };
       if (control.suspended) return { refused: "campaigns-suspended" as const };
       const found = await findTarget(q, body.target_id);
-      if (found === null) return { invalid: { path: "target_id", message: "Must be a target of the Organization." } };
+      const targetAccess = found === null ? "hidden" : await access(q, c.var.principal, found.target.app_id, "write");
+      // A target a Member cannot see is answered like one that does not exist.
+      if (found === null || targetAccess === "hidden") {
+        return { invalid: { path: "target_id", message: "Must be a target of the Organization." } };
+      }
+      if (targetAccess === "forbidden") return { forbidden: true as const };
       const { target } = found;
       if (body.confirm !== campaignAuthorisationPhrase(target.host)) {
         return {
@@ -145,6 +174,7 @@ export function campaignRoutes(deps: {
         intensity: body.intensity,
         engine,
         ...(modelEngine.selected ? { modelProcessing: true } : {}),
+        appId: target.app_id,
         createdBy: c.var.principal.actorId,
         createdAt: at,
       });
@@ -160,6 +190,7 @@ export function campaignRoutes(deps: {
       });
       return { campaign };
     });
+    if ("forbidden" in result) return problem(c, "forbidden");
     if ("refused" in result) return problem(c, result.refused);
     if ("invalid" in result) return problem(c, "validation", [result.invalid]);
     if ("conflict" in result) return problem(c, "conflict", undefined, result.conflict);
@@ -174,7 +205,8 @@ export function campaignRoutes(deps: {
   routes.get("/v1/campaigns", admin, async (c) => {
     const { organizationId } = c.var.principal;
     const { list, control } = await db.tx({ organizationId }, async (q) => ({
-      list: await listCampaigns(q, CAMPAIGN_LIMITS.listed),
+      // A Member sees the Campaigns of their Apps only.
+      list: await listCampaigns(q, CAMPAIGN_LIMITS.listed, scopeOptions(await appScope(q, c.var.principal))),
       control: await campaignControl(q, ""),
     }));
     return c.json({
@@ -195,7 +227,9 @@ export function campaignRoutes(deps: {
   routes.get("/v1/campaigns/:id", admin, async (c) => {
     const { organizationId } = c.var.principal;
     const id = c.req.param("id");
-    const campaign = ID_PATTERNS.cmp.test(id) ? await db.tx({ organizationId }, (q) => findCampaign(q, id)) : null;
+    const campaign = ID_PATTERNS.cmp.test(id)
+      ? await db.tx({ organizationId }, (q) => readable(q, c.var.principal, id))
+      : null;
     if (campaign === null) return problem(c, "not-found");
     return c.json({ campaign } satisfies CampaignResponse);
   });
@@ -205,7 +239,7 @@ export function campaignRoutes(deps: {
     const id = c.req.param("id");
     const requests = ID_PATTERNS.cmp.test(id)
       ? await db.tx({ organizationId }, async (q) =>
-          (await findCampaign(q, id)) === null ? null : listCampaignRequests(q, id),
+          (await readable(q, c.var.principal, id)) === null ? null : listCampaignRequests(q, id),
         )
       : null;
     if (requests === null) return problem(c, "not-found");
@@ -217,7 +251,7 @@ export function campaignRoutes(deps: {
     const id = c.req.param("id");
     const found = ID_PATTERNS.cmp.test(id)
       ? await db.tx({ organizationId }, async (q) => {
-          const campaign = await findCampaign(q, id);
+          const campaign = await readable(q, c.var.principal, id);
           return campaign === null ? null : { campaign, findings: await listCampaignFindings(q, id) };
         })
       : null;
@@ -235,7 +269,7 @@ export function campaignRoutes(deps: {
     const id = c.req.param("id");
     const found = ID_PATTERNS.cmp.test(id)
       ? await db.tx({ organizationId }, async (q) => {
-          const campaign = await findCampaign(q, id);
+          const campaign = await readable(q, c.var.principal, id);
           return campaign === null
             ? null
             : {
@@ -294,8 +328,14 @@ export function campaignRoutes(deps: {
     const { organizationId, actorId } = c.var.principal;
     const id = c.req.param("id");
     if (!ID_PATTERNS.cmp.test(id)) return problem(c, "not-found");
-    const known = await db.tx({ organizationId }, (q) => findCampaign(q, id));
-    if (known === null) return problem(c, "not-found");
+    const known = await db.tx({ organizationId }, async (q) => {
+      const campaign = await findCampaign(q, id);
+      return campaign === null
+        ? null
+        : { campaign, access: await access(q, c.var.principal, campaign.app_id, "write") };
+    });
+    if (known === null || known.access === "hidden") return problem(c, "not-found");
+    if (known.access === "forbidden") return problem(c, "forbidden");
     const missing = reasonMissing(c);
     if (missing !== null) return missing;
     const actor = auditActor(c);

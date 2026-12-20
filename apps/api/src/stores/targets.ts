@@ -12,10 +12,11 @@ interface TargetRow {
   verified_at: Date | null;
   last_checked_at: Date | null;
   lapsed_reason: string | null;
+  app_id: string | null;
   created_at: Date;
 }
 
-const COLUMNS = "id, host, status, method, verified_at, last_checked_at, lapsed_reason, created_at";
+const COLUMNS = "id, host, status, method, verified_at, last_checked_at, lapsed_reason, app_id, created_at";
 
 const iso = (value: Date | null): string | null => (value === null ? null : value.toISOString());
 
@@ -28,15 +29,22 @@ function toTarget(row: TargetRow): Target {
     verified_at: iso(row.verified_at),
     last_checked_at: iso(row.last_checked_at),
     lapsed_reason: row.lapsed_reason,
+    app_id: row.app_id,
     created_at: row.created_at.toISOString(),
   };
 }
 
-/** Every target of the Organization, oldest first (at most `targetsPerOrganization`, which is all). */
-export async function listTargets(q: Queryable): Promise<Target[]> {
-  const { rows } = await q.query<TargetRow>(`SELECT ${COLUMNS} FROM targets ORDER BY created_at, id LIMIT $1`, [
-    TARGET_LIMITS.targetsPerOrganization,
-  ]);
+/**
+ * Every target of the Organization, oldest first (at most `targetsPerOrganization`, which is all). With `appIds`
+ * (slice 26f3): those tagged to one of these Apps only.
+ */
+export async function listTargets(q: Queryable, options: { appIds?: string[] } = {}): Promise<Target[]> {
+  const { rows } = await q.query<TargetRow>(
+    `SELECT ${COLUMNS} FROM targets
+      WHERE ($2::text[] IS NULL OR app_id = ANY($2))
+      ORDER BY created_at, id LIMIT $1`,
+    [TARGET_LIMITS.targetsPerOrganization, options.appIds ?? null],
+  );
   return rows.map(toTarget);
 }
 
@@ -67,13 +75,13 @@ export async function hostTaken(q: Queryable, host: string): Promise<boolean> {
 /** Stores a new pending target. A host already taken raises a unique violation (23505). */
 export async function insertTarget(
   q: Queryable,
-  input: { organizationId: string; id: string; host: string; token: string; createdAt: Date },
+  input: { organizationId: string; id: string; host: string; token: string; createdAt: Date; appId?: string | null },
 ): Promise<Target> {
   const { rows } = await q.query<TargetRow>(
-    `INSERT INTO targets (organization_id, id, host, token, status, created_at)
-     VALUES ($1, $2, $3, $4, 'pending', $5::timestamptz)
+    `INSERT INTO targets (organization_id, id, host, token, status, created_at, app_id)
+     VALUES ($1, $2, $3, $4, 'pending', $5::timestamptz, $6)
      RETURNING ${COLUMNS}`,
-    [input.organizationId, input.id, input.host, input.token, input.createdAt.toISOString()],
+    [input.organizationId, input.id, input.host, input.token, input.createdAt.toISOString(), input.appId ?? null],
   );
   const row = rows[0];
   if (row === undefined) throw new Error("The target was not stored.");

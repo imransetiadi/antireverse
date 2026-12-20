@@ -384,6 +384,7 @@ export function createCampaignStore({
         status: "queued",
         end_reason: null,
         staging_declared: true,
+        app_id: null,
         created_by: keyId,
         requests_sent: 0,
         requests_refused: 0,

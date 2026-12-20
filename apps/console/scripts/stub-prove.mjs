@@ -219,6 +219,7 @@ export function createProveStore({ keyId, now = () => Date.now() }) {
         verified_at: null,
         last_checked_at: null,
         lapsed_reason: null,
+        app_id: null,
         created_at: iso(start - 6 * 24 * HOUR_MS),
         ...extra,
       },
@@ -244,6 +245,7 @@ export function createProveStore({ keyId, now = () => Date.now() }) {
     verified_at: iso(start - 50 * HOUR_MS),
     last_checked_at: iso(start - 26 * HOUR_MS),
     lapsed_reason: "The daily check found no TXT record and the file answered with status 404.",
+    app_id: null,
   });
   seedTarget("staging.acme-shop.io", "pending", { created_at: iso(start - HOUR_MS) });
 
@@ -310,6 +312,7 @@ export function createProveStore({ keyId, now = () => Date.now() }) {
         method: result.method,
         verified_at: checkedAt,
         lapsed_reason: null,
+        app_id: null,
       });
     }
     // A failed check leaves a pending target pending and a verified or lapsed one as it was: only the daily
@@ -362,6 +365,7 @@ export function createProveStore({ keyId, now = () => Date.now() }) {
         verified_at: null,
         last_checked_at: null,
         lapsed_reason: null,
+        app_id: null,
         created_at: iso(now()),
       };
       targets.push(entry);

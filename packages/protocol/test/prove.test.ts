@@ -358,6 +358,7 @@ describe("Target schemas", () => {
     verified_at: null,
     last_checked_at: null,
     lapsed_reason: null,
+    app_id: null,
     created_at: "2026-11-12T08:00:00.000Z",
   };
   const verified: Target = {

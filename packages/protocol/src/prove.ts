@@ -3,6 +3,8 @@ import { z } from "zod";
 import { CHANGED_BY_PATTERN, ID_PATTERNS } from "./constants.ts";
 import { deepFreeze, isoDateTime, text } from "./shared.ts";
 
+const AppIdSchema = z.string().regex(ID_PATTERNS.app);
+
 // The Prove contract (slice 14, D-069): Verified Targets, signed Rules of Engagement and the authorization
 // check every future test must pass. An Organization proves it controls a host by a DNS TXT record or a
 // well-known HTTPS file holding a random token; it then signs immutable Rules of Engagement versions (scope,
@@ -263,6 +265,8 @@ export const TargetSchema = z
     last_checked_at: z.iso.datetime().nullable(),
     /** Why the last re-check failed; set only while lapsed. */
     lapsed_reason: text(TARGET_LIMITS.lapsedReasonMax).min(1).nullable(),
+    /** The App it is tagged to (slice 26f3); null: the Organization's. */
+    app_id: AppIdSchema.nullable(),
     created_at: z.iso.datetime(),
   })
   .refine(
@@ -281,7 +285,11 @@ export const TargetSchema = z
 export type Target = z.infer<typeof TargetSchema>;
 
 /** Body of `POST /v1/targets`. The host is normalised. */
-export const CreateTargetRequestSchema = z.object({ host: HostSchema });
+export const CreateTargetRequestSchema = z.object({
+  host: HostSchema,
+  /** Tag the target to an App of the Organization; a Member must (slice 26f3). */
+  app_id: AppIdSchema.optional(),
+});
 export type CreateTargetRequest = z.infer<typeof CreateTargetRequestSchema>;
 
 /** 201 of `POST /v1/targets` and 200 of `GET /v1/targets/:id`: the target and how to verify it (admins only). */
@@ -742,6 +750,7 @@ export const EXAMPLE_TARGET: Target = deepFreeze({
   verified_at: "2026-11-12T08:05:00.000Z",
   last_checked_at: "2026-11-12T08:05:00.000Z",
   lapsed_reason: null,
+  app_id: null,
   created_at: "2026-11-12T08:00:00.000Z",
 });
 
