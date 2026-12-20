@@ -11,7 +11,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { createMiddleware } from "hono/factory";
 import type { Db, Queryable } from "../db/db.ts";
 import { problem } from "../problem.ts";
-import { grantedAppIds, grantRole } from "../stores/app-grants.ts";
+import { grantedAppIds, grantRole, hasAdminGrant } from "../stores/app-grants.ts";
 import { pendingDeletion } from "../stores/deletions.ts";
 import { findActiveKey } from "../stores/keys.ts";
 import { findSession, memberRole, type SessionUser, sessionSteppedUp } from "./sessions.ts";
@@ -213,6 +213,16 @@ export async function authorizeMember(
 const SCOPED_READ_PATHS = /^\/v1\/(?:(?:incidents|findings)(?:\/[a-z0-9_]+)?|containments)\/?$/;
 
 /**
+ * Slice 26e: the writes on those resources a Member with an admin grant may make: acknowledge or resolve an Incident,
+ * reopen a Finding, lift a Containment. The handler then checks the grant on the row's own App (`appAccess`).
+ */
+const SCOPED_WRITE_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
+  ["PATCH", /^\/v1\/incidents\/[a-z0-9_]+\/?$/],
+  ["POST", /^\/v1\/findings\/[a-z0-9_]+\/reopen\/?$/],
+  ["POST", /^\/v1\/containments\/[a-z0-9_]+\/lift\/?$/],
+];
+
+/**
  * Slice 26a: what a member whose Organization-wide role is `member` may do on this request. Closed unless the request
  * is the list of Apps (the handler lists the granted ones) or is under `/v1/apps/:appId` with a grant on that App: a
  * viewer grant reads (GET, HEAD), an admin grant also writes, and deleting the App itself stays with the Organization's
@@ -227,7 +237,14 @@ export async function memberAppGate(
 ): Promise<"refused" | "list" | "viewer" | "admin"> {
   const reads = method === "GET" || method === "HEAD";
   if (appId === undefined) {
-    if (!reads) return "refused";
+    if (!reads) {
+      // Slice 26e: a write of the list above needs an admin grant somewhere; the row's own App is checked by the handler.
+      if (!SCOPED_WRITE_ROUTES.some(([verb, pattern]) => verb === method && pattern.test(path))) return "refused";
+      const admin = await db.tx({ organizationId: principal.organizationId }, (q) =>
+        hasAdminGrant(q, principal.actorId),
+      );
+      return admin ? "admin" : "refused";
+    }
     if (path === "/v1/apps") return "list";
     // Slice 26c: the read routes of Incidents, Findings and Containments open to a Member with any grant. The handlers
     // filter to the granted Apps (`grantedAppIds`); every write and every other route stays closed.
@@ -333,4 +350,21 @@ export async function appScope(q: Queryable, principal: PrincipalOf<"admin">): P
 /** `appScope`'s answer as a filter to spread into a list query: nothing for no restriction, `appIds` otherwise. */
 export function scopeOf(scope: string[] | null): { appIds?: string[] } {
   return scope === null ? {} : { appIds: scope };
+}
+
+/**
+ * Slice 26e: whether this principal may act on a row of `appId` that its transaction can see: "ok" for everyone with an
+ * Organization-wide role and for a Member with a grant that allows it (`write` needs an admin grant), "forbidden" for a
+ * Member who may read the App but not write, "hidden" for a Member with no grant on it (the row does not exist for them).
+ */
+export async function appAccess(
+  q: Queryable,
+  principal: PrincipalOf<"admin">,
+  appId: string,
+  need: "read" | "write",
+): Promise<"ok" | "forbidden" | "hidden"> {
+  if (principal.role !== "member") return "ok";
+  const role = await grantRole(q, principal.actorId, appId);
+  if (role === null) return "hidden";
+  return need === "write" && role !== "admin" ? "forbidden" : "ok";
 }

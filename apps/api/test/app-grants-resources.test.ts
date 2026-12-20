@@ -186,15 +186,14 @@ describe("App-keyed resources for a Member (slice 26c)", () => {
     expect((await idsOf(await get(w.owner.token, w.org, "/v1/incidents"), "incidents")).length).toBe(2);
   });
 
-  it("keeps writes and the Organization-level resources closed to a Member, whatever the grant", async () => {
+  it("keeps ignoring a Finding, blocking, and the Organization-level resources closed to a Member, whatever the grant", async () => {
     const w = await world();
     const seeded = await seed(w);
     const member = await scopedMember(w);
     expect((await grant(w, member.userId, w.a, "admin")).status).toBe(200);
     const closed: [string, string][] = [
-      ["PATCH", `/v1/incidents/${seeded.a.incident}`],
-      ["POST", `/v1/findings/${seeded.a.finding}/reopen`],
-      ["POST", `/v1/containments/${seeded.a.containment}/lift`],
+      ["POST", `/v1/findings/${seeded.a.finding}/ignore`],
+      ["POST", `/v1/incidents/${seeded.a.incident}/containments`],
       ["GET", "/v1/campaigns"],
       ["GET", "/v1/alert-channels"],
       ["GET", "/v1/allowlist"],
@@ -217,5 +216,55 @@ describe("App-keyed resources for a Member (slice 26c)", () => {
     });
     expect(res.status).toBe(204);
     await expectProblem(await get(member.token, w.org, "/v1/incidents"), 403);
+  });
+
+  // Slice 26e: the three writes Imran approved (acknowledge an Incident, reopen a Finding, lift a Containment) open to a
+  // Member with an admin grant on the resource's own App.
+  const send = (token: string, org: string, method: string, path: string, body: unknown = {}) =>
+    api.app.request(path, { ...json(body, as(token, org)), method });
+
+  it("lets a Member with an admin grant act on that App's Incident, Finding and Containment, and on nothing else", async () => {
+    const w = await world();
+    const seeded = await seed(w);
+    const member = await scopedMember(w);
+    await stepUp(member);
+    expect((await grant(w, member.userId, w.a, "admin")).status).toBe(200);
+    expect((await grant(w, member.userId, w.b, "viewer")).status).toBe(200);
+
+    const ack = await send(member.token, w.org, "PATCH", `/v1/incidents/${seeded.a.incident}`, {
+      status: "acknowledged",
+    });
+    expect(ack.status).toBe(200);
+    expect((await send(member.token, w.org, "POST", `/v1/findings/${seeded.a.finding}/reopen`)).status).toBe(200);
+    expect((await send(member.token, w.org, "POST", `/v1/containments/${seeded.a.containment}/lift`)).status).toBe(200);
+
+    // The App where the Member only reads: visible, so 403.
+    await expectProblem(
+      await send(member.token, w.org, "PATCH", `/v1/incidents/${seeded.b.incident}`, { status: "acknowledged" }),
+      403,
+    );
+    await expectProblem(await send(member.token, w.org, "POST", `/v1/findings/${seeded.b.finding}/reopen`), 403);
+    await expectProblem(await send(member.token, w.org, "POST", `/v1/containments/${seeded.b.containment}/lift`), 403);
+  });
+
+  it("answers 404 for another App's rows, and 403 to a Member whose grants are all viewer", async () => {
+    const w = await world();
+    const seeded = await seed(w);
+    const member = await scopedMember(w);
+    await stepUp(member);
+    expect((await grant(w, member.userId, w.a, "admin")).status).toBe(200);
+    // No grant on B: its rows do not exist for this Member.
+    await expectProblem(
+      await send(member.token, w.org, "PATCH", `/v1/incidents/${seeded.b.incident}`, { status: "acknowledged" }),
+      404,
+    );
+    await expectProblem(await send(member.token, w.org, "POST", `/v1/findings/${seeded.b.finding}/reopen`), 404);
+    await expectProblem(await send(member.token, w.org, "POST", `/v1/containments/${seeded.b.containment}/lift`), 404);
+    // Only viewer grants: refused before any row is looked at.
+    expect((await grant(w, member.userId, w.a, "viewer")).status).toBe(200);
+    await expectProblem(
+      await send(member.token, w.org, "PATCH", `/v1/incidents/${seeded.a.incident}`, { status: "acknowledged" }),
+      403,
+    );
   });
 });

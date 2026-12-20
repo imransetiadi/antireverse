@@ -27,7 +27,9 @@ language: en
 - **26b** Console: the role `member` in the member list, a per-App access panel (done, inline panel per Member row; the shell for a scoped Member stays open).
 - **26c** App-keyed reads outside `/v1/apps/:appId` (done: lists and details of Incidents, Findings and Containments, filtered by grants; writes, Campaigns, alert channels and allowlist stay closed to a Member).
 - **26d** Invitations that carry grants (done: `member` is invitable with a list of grants, copied on accepting).
-- Later, not decided: admin keys scoped to one App.
+- **26e** Member writes (done): acknowledge an Incident, reopen a Finding, lift a Containment, with an admin grant on the row's App.
+- **26f** Member manages Campaigns, alert channels and the allowlist (owner approved 2026-12-20; the scope of Organization-level resources is decided in the slice).
+- **26g** Admin keys scoped to one App (owner approved 2026-12-20).
 
 ## Acceptance of 26a
 

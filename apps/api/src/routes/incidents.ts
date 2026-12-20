@@ -12,7 +12,7 @@ import {
 import { Hono } from "hono";
 import { z } from "zod";
 import { audit, auditActor } from "../audit.ts";
-import { type AppEnv, appScope, requireKey, requireStepUp, scopeOf } from "../auth/authenticate.ts";
+import { type AppEnv, appAccess, appScope, requireKey, requireStepUp, scopeOf } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import type { PatchCatalog } from "../patches/catalog.ts";
@@ -104,25 +104,31 @@ export function incidentRoutes(deps: {
       const { status } = c.req.valid("json");
       if (!ID_PATTERNS.inc.test(incidentId)) return problem(c, "not-found");
       const actor = auditActor(c);
-      const result = await db.tx<{ incident: Incident } | "not-found" | "conflict">({ organizationId }, async (q) => {
-        // Locked: a Detection joining the Incident and this change never interleave.
-        const incident = await findIncident(q, incidentId, true);
-        if (incident === null) return "not-found";
-        if (!TRANSITIONS[incident.status].includes(status)) return "conflict";
-        const at = now();
-        const updated = await setIncidentStatus(q, incidentId, status, at);
-        if (updated === null) return "not-found";
-        // TRANSITIONS allows no other target status: open is never a destination.
-        await audit(q, actor, {
-          action: status === "resolved" ? "incident.resolve" : "incident.acknowledge",
-          appId: incident.app_id,
-          target: { kind: "incident", id: incidentId },
-          summary: `Changed the ${incident.rule} Incident ${incidentId} from ${incident.status} to ${status}.`,
-          at,
-        });
-        return { incident: updated };
-      });
-      if (result === "not-found" || result === "conflict") return problem(c, result);
+      const result = await db.tx<{ incident: Incident } | "not-found" | "conflict" | "forbidden">(
+        { organizationId },
+        async (q) => {
+          // Locked: a Detection joining the Incident and this change never interleave.
+          const incident = await findIncident(q, incidentId, true);
+          if (incident === null) return "not-found";
+          // Slice 26e: a Member writes only where they hold an admin grant; another App's Incident is not found.
+          const access = await appAccess(q, c.var.principal, incident.app_id, "write");
+          if (access !== "ok") return access === "hidden" ? "not-found" : "forbidden";
+          if (!TRANSITIONS[incident.status].includes(status)) return "conflict";
+          const at = now();
+          const updated = await setIncidentStatus(q, incidentId, status, at);
+          if (updated === null) return "not-found";
+          // TRANSITIONS allows no other target status: open is never a destination.
+          await audit(q, actor, {
+            action: status === "resolved" ? "incident.resolve" : "incident.acknowledge",
+            appId: incident.app_id,
+            target: { kind: "incident", id: incidentId },
+            summary: `Changed the ${incident.rule} Incident ${incidentId} from ${incident.status} to ${status}.`,
+            at,
+          });
+          return { incident: updated };
+        },
+      );
+      if (result === "not-found" || result === "conflict" || result === "forbidden") return problem(c, result);
       return c.json(result);
     },
   );
