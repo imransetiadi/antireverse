@@ -33,6 +33,8 @@ import {
   type AuthorizeRequest,
   type AuthorizeResult,
   AuthorizeResultSchema,
+  type BillingResponse,
+  BillingResponseSchema,
   type BuildResponse,
   BuildResponseSchema,
   type CampaignReportResponse,
@@ -1344,6 +1346,13 @@ export function updateRetention(
 export function getUsage(key: string, month?: string): Promise<UsageResponse> {
   const query = month === undefined ? "" : `?month=${encodeURIComponent(month)}`;
   return call(`/v1/usage${query}`, UsageResponseSchema, { key });
+}
+
+// ── Billing (slice 29a) ────────────────────────────────────────────────────────────────────────────
+
+/** `GET /v1/billing` — the plan, the plans on offer and this month's usage against the included amounts. */
+export function getBilling(key: string): Promise<BillingResponse> {
+  return call("/v1/billing", BillingResponseSchema, { key });
 }
 
 // ── Operator SLOs (slice 18d) ─────────────────────────────────────────────────────────────────────────

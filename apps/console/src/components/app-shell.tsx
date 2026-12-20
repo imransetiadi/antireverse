@@ -24,6 +24,7 @@ export type ShellSection =
   | "allowlist"
   | "audit"
   | "usage"
+  | "billing"
   | "data";
 
 // The current entry is carried by `aria-current`, its weight and a solid underline — not by colour alone.
@@ -128,6 +129,7 @@ export function AppShell({ organization, deletion, switches, width = "wide", cur
                   <NavLink section="security" current={current} href={ROUTES.security} label={t("nav.security")} />
                   <NavLink section="audit" current={current} href={ROUTES.audit()} label={t("nav.audit")} />
                   <NavLink section="usage" current={current} href={ROUTES.usage()} label={t("nav.usage")} />
+                  <NavLink section="billing" current={current} href={ROUTES.billing} label={t("nav.billing")} />
                   <NavLink section="data" current={current} href={ROUTES.dataControls()} label={t("nav.data")} />
                 </>
               )}

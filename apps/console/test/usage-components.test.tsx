@@ -110,7 +110,7 @@ describe("the address and the months", () => {
 });
 
 describe("the shell", () => {
-  it("has a Usage entry in the Settings navigation, before Data controls", () => {
+  it("has a Usage entry in the Settings navigation, before Billing and Data controls", () => {
     render(
       <AppShell organization={organization} current="usage">
         <p>body</p>
@@ -125,7 +125,17 @@ describe("the shell", () => {
       within(settings)
         .getAllByRole("link")
         .map((item) => item.textContent),
-    ).toEqual(["Alerts", "Never block", "Members", "API keys", "Security", "Audit log", "Usage", "Data controls"]);
+    ).toEqual([
+      "Alerts",
+      "Never block",
+      "Members",
+      "API keys",
+      "Security",
+      "Audit log",
+      "Usage",
+      "Billing",
+      "Data controls",
+    ]);
   });
 });
 

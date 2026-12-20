@@ -1683,6 +1683,36 @@ export const en = {
   "incident.evidence.retention.link": "Settings → Data controls",
   // Settings → Usage (slice 17a)
   "nav.usage": "Usage",
+  "nav.billing": "Billing",
+  // ── Billing (slice 29a) ──
+  "billing.title": "Billing",
+  "billing.lead":
+    "Your plan and this month's usage against what it includes. Usage is counted in UTC months, as on the Usage page.",
+  "billing.plan.label": "Current plan",
+  "billing.plan.free": "{name}: no subscription yet.",
+  "billing.plan.subscribed": "{name}: {status}, period {start} to {end}.",
+  "billing.status.active": "active",
+  "billing.status.grace": "payment overdue, grace period",
+  "billing.price": "{price} per month",
+  "billing.price.free": "Free",
+  "billing.placeholder":
+    "These figures are placeholders: the plans are not final and no limit is enforced because of them yet.",
+  "billing.confirmed": "These figures are final. A limit on Apps is enforced.",
+  "billing.usage.title": "{month} so far",
+  "billing.usage.requests": "Protected requests",
+  "billing.usage.apps": "Apps",
+  "billing.usage.devices": "Guard devices (monthly active)",
+  "billing.usage.devices.atLeast": "at least {count}",
+  "billing.usage.minutes": "Sandbox minutes",
+  "billing.usage.of": "{used} of {included} included",
+  "billing.usage.over": "{used} of {included} included, {over} over",
+  "billing.plans.title": "Plans",
+  "billing.plans.included":
+    "Includes {requests} requests, {apps} Apps, {devices} Guard devices and {minutes} sandbox minutes a month.",
+  "billing.plans.overage": "Beyond that: {perRequests} per 1,000 requests and {perMinute} per sandbox minute.",
+  "billing.plans.current": "Current plan",
+  "billing.limited": "Billing was read too often just now. Try again in a moment.",
+  "billing.unavailable": "Billing cannot be shown right now.",
   "usage.title": "Usage",
   "usage.lead":
     "What your Organization used each month: protected requests, Guard devices and Prove sandbox time, per App. Months are UTC calendar months; the current month and the 13 before it are kept.",

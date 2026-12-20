@@ -725,6 +725,8 @@ describe("navigation", () => {
       ["Audit log", "/settings/audit"],
       // Slice 17a.
       ["Usage", "/settings/usage"],
+      // Slice 29a.
+      ["Billing", "/settings/billing"],
       // Slice 18b.
       ["Data controls", "/settings/data"],
     ]);

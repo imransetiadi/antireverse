@@ -15,4 +15,8 @@
 
 ## 29a1 built (2026-12-20): API side
 
-Migration 0067 (`plans`: global, three placeholder plans with `figures_confirmed = false`; `subscriptions`: tenant-scoped, read-only for the request role; an Organization without a row is on Free). `GET /v1/billing` (admin key): the plan, the plans on offer, this month's usage against the included amounts (it measures what 17a meters: requests, Apps, monthly active Guard devices, sandbox minutes; the sandbox minute replaces "assessment runs" of the first sketch). `POST /v1/apps` answers 402 `plan-limit` only where the plan's figures are confirmed; placeholders gate nobody. Event ingest is never refused. Not yet: gating of Assessments and Campaigns at a limit (29c, with overage), the operator's or payment path's way to set a plan (29b), the Console page (29a2).
+Migration 0067 (`plans`: global, three placeholder plans with `figures_confirmed = false`; `subscriptions`: tenant-scoped, read-only for the request role; an Organization without a row is on Free). `GET /v1/billing` (admin key): the plan, the plans on offer, this month's usage against the included amounts (it measures what 17a meters: requests, Apps, monthly active Guard devices, sandbox minutes; the sandbox minute replaces "assessment runs" of the first sketch). `POST /v1/apps` answers 402 `plan-limit` only where the plan's figures are confirmed; placeholders gate nobody. Event ingest is never refused. Not yet: gating of Assessments and Campaigns at a limit (29c, with overage), the operator's or payment path's way to set a plan (29b).
+
+## 29a2 built (2026-12-20): the Console page
+
+Settings → Billing (`/settings/billing`, nav entry before Data controls): the plan (Free without a subscription), whether the figures are placeholders or final, four meters against what the plan includes (the excess in words), the plans on offer. Read-only. The stand-in API of the Console's development scripts does not answer `/v1/billing` yet.
