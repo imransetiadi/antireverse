@@ -18,6 +18,7 @@ import {
   type SignedBundle,
   SignedBundleSchema,
 } from "@antireverse/protocol";
+import pg from "pg";
 import { expect, vi } from "vitest";
 import { type AppDeps, createApp } from "../src/app.ts";
 import { createEventBus, type EventBus } from "../src/bus.ts";
@@ -56,9 +57,45 @@ export interface TestApi {
   close(): Promise<void>;
 }
 
-/** One in-memory database and one app: build it once per test file. */
+/**
+ * With `AR_TEST_ALL_ON_SERVER=1` and `AR_TEST_DATABASE_URL` (an administrator connection to a PostgreSQL server), the
+ * database of a test that does not bring its own is a fresh one on that server, dropped when the test closes it
+ * (slice 28b: the API's route tests run against the real server).
+ */
+async function openTestDb(): Promise<{ db: OwnedDb; drop: () => Promise<void> }> {
+  const admin = process.env.AR_TEST_DATABASE_URL;
+  if (process.env.AR_TEST_ALL_ON_SERVER !== "1" || admin === undefined || admin === "") {
+    return { db: await openDb(), drop: async () => {} };
+  }
+  const name = `ar_t_${Date.now()}_${Math.floor(Math.random() * 1e9)}`;
+  const run = async (sql: string) => {
+    const client = new pg.Client({ connectionString: admin });
+    await client.connect();
+    try {
+      await client.query(sql);
+    } finally {
+      await client.end();
+    }
+  };
+  await run(`CREATE DATABASE ${name}`);
+  const url = new URL(admin);
+  url.pathname = `/${name}`;
+  const db = await openDb({ databaseUrl: url.toString() });
+  return { db, drop: () => run(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`) };
+}
+
+/**
+ * True when the run is against a server (see `openTestDb`). A few tests claim a queued Assessment by hand, which only
+ * works while the app's own runner has not claimed it first; PGlite's one lock makes them win, a server does not.
+ * They are skipped there and still run on PGlite.
+ */
+export const RUNNER_RACES_ON_SERVER = process.env.AR_TEST_ALL_ON_SERVER === "1";
+
+/** One database and one app: build it once per test file. In memory, unless the test run is on a server. */
 export async function makeTestApi(overrides: Partial<AppDeps> = {}): Promise<TestApi> {
-  const db = (overrides.db as OwnedDb | undefined) ?? (await openDb());
+  const given = overrides.db as OwnedDb | undefined;
+  const opened = given === undefined ? await openTestDb() : undefined;
+  const db = given ?? (opened as { db: OwnedDb }).db;
   const bus = overrides.bus ?? createEventBus();
   const signer = overrides.signer ?? createSigner();
   const logger = captureLogger();
@@ -83,6 +120,7 @@ export async function makeTestApi(overrides: Partial<AppDeps> = {}): Promise<Tes
     close: async () => {
       await exposureIncidents.flush();
       await db.close();
+      await opened?.drop();
     },
   };
 }

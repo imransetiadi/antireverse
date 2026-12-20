@@ -8,7 +8,16 @@ import { claimAssessment, finishAssessment, interruptRunning } from "../src/stor
 import { addRequests, deviceRef, recordDevice, rollupUsage } from "../src/stores/usage.ts";
 import { createUsageSalts } from "../src/usage/salts.ts";
 import { artifactFor } from "./fake-assessor.ts";
-import { bearer, captureLogger, createAppFor, createOrganization, json, makeTestApi, type TestApi } from "./helpers.ts";
+import {
+  bearer,
+  captureLogger,
+  createAppFor,
+  createOrganization,
+  json,
+  makeTestApi,
+  RUNNER_RACES_ON_SERVER,
+  type TestApi,
+} from "./helpers.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 
@@ -244,26 +253,29 @@ describe("migration 0036: usage", () => {
       }
     });
 
-    it("records the run time from start to finish once, at the finish, on the finish's UTC day", async () => {
-      await owner("DELETE FROM usage_daily");
-      const id = await queuedAssessment();
-      const scope = { organizationId };
-      expect(
-        await api.db.tx(scope, (q) => claimAssessment(q, id, new Date("2026-11-14T23:59:00.000Z"))),
-      ).not.toBeNull();
-      // 61.2 seconds: rounded up to 62.
-      expect(await api.db.tx(scope, (q) => finishAssessment(q, id, failed, new Date("2026-11-15T00:00:01.200Z")))).toBe(
-        true,
-      );
-      expect(await api.db.tx(scope, (q) => finishAssessment(q, id, failed, new Date("2026-11-15T01:00:00.000Z")))).toBe(
-        false,
-      );
-      expect(await daily()).toEqual([
-        { app_id: appId, environment: "development", day: "2026-11-15", requests: 0, sandbox_seconds: 62 },
-      ]);
-    });
+    it.skipIf(RUNNER_RACES_ON_SERVER)(
+      "records the run time from start to finish once, at the finish, on the finish's UTC day",
+      async () => {
+        await owner("DELETE FROM usage_daily");
+        const id = await queuedAssessment();
+        const scope = { organizationId };
+        expect(
+          await api.db.tx(scope, (q) => claimAssessment(q, id, new Date("2026-11-14T23:59:00.000Z"))),
+        ).not.toBeNull();
+        // 61.2 seconds: rounded up to 62.
+        expect(
+          await api.db.tx(scope, (q) => finishAssessment(q, id, failed, new Date("2026-11-15T00:00:01.200Z"))),
+        ).toBe(true);
+        expect(
+          await api.db.tx(scope, (q) => finishAssessment(q, id, failed, new Date("2026-11-15T01:00:00.000Z"))),
+        ).toBe(false);
+        expect(await daily()).toEqual([
+          { app_id: appId, environment: "development", day: "2026-11-15", requests: 0, sandbox_seconds: 62 },
+        ]);
+      },
+    );
 
-    it("records an interrupted run at its interruption", async () => {
+    it.skipIf(RUNNER_RACES_ON_SERVER)("records an interrupted run at its interruption", async () => {
       await owner("DELETE FROM usage_daily");
       const id = await queuedAssessment();
       await api.db.tx({ organizationId }, (q) => claimAssessment(q, id, new Date(T0)));
@@ -273,25 +285,31 @@ describe("migration 0036: usage", () => {
       ]);
     });
 
-    it("does not bill an outage: a run interrupted a day later counts at most the tier's seconds plus the grace", async () => {
-      await owner("DELETE FROM usage_daily");
-      const id = await queuedAssessment();
-      await api.db.tx({ organizationId }, (q) => claimAssessment(q, id, new Date(T0)));
-      expect(await api.db.tx("none", (q) => interruptRunning(q, new Date(T0 + DAY), "Interrupted."))).toBe(1);
-      const [row] = await daily();
-      expect(row?.sandbox_seconds).toBeLessThanOrEqual(TIERS.T1.seconds + graceS);
-      expect(row?.sandbox_seconds).toBe(TIERS.T1.seconds + graceS);
-    });
+    it.skipIf(RUNNER_RACES_ON_SERVER)(
+      "does not bill an outage: a run interrupted a day later counts at most the tier's seconds plus the grace",
+      async () => {
+        await owner("DELETE FROM usage_daily");
+        const id = await queuedAssessment();
+        await api.db.tx({ organizationId }, (q) => claimAssessment(q, id, new Date(T0)));
+        expect(await api.db.tx("none", (q) => interruptRunning(q, new Date(T0 + DAY), "Interrupted."))).toBe(1);
+        const [row] = await daily();
+        expect(row?.sandbox_seconds).toBeLessThanOrEqual(TIERS.T1.seconds + graceS);
+        expect(row?.sandbox_seconds).toBe(TIERS.T1.seconds + graceS);
+      },
+    );
 
-    it("prefers the call log's seconds for a failed run that has one, capped as well", async () => {
-      await owner("DELETE FROM usage_daily");
-      const id = await queuedAssessment();
-      const scope = { organizationId };
-      await api.db.tx(scope, (q) => claimAssessment(q, id, new Date(T0)));
-      const log = { calls: [], totals: { count: 3, calls: 3, seconds: 40.5 } };
-      await api.db.tx(scope, (q) => finishAssessment(q, id, { ...failed, log }, new Date(T0 + 5 * DAY)));
-      expect((await daily())[0]?.sandbox_seconds).toBe(41);
-    });
+    it.skipIf(RUNNER_RACES_ON_SERVER)(
+      "prefers the call log's seconds for a failed run that has one, capped as well",
+      async () => {
+        await owner("DELETE FROM usage_daily");
+        const id = await queuedAssessment();
+        const scope = { organizationId };
+        await api.db.tx(scope, (q) => claimAssessment(q, id, new Date(T0)));
+        const log = { calls: [], totals: { count: 3, calls: 3, seconds: 40.5 } };
+        await api.db.tx(scope, (q) => finishAssessment(q, id, { ...failed, log }, new Date(T0 + 5 * DAY)));
+        expect((await daily())[0]?.sandbox_seconds).toBe(41);
+      },
+    );
 
     it("without a start, takes the call log's seconds; without either, records nothing", async () => {
       await owner("DELETE FROM usage_daily");

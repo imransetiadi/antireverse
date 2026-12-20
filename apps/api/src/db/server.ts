@@ -28,6 +28,15 @@ export function tolerateExistingRole(sql: string): string {
 const MIGRATION_LOCK_KEY = 7_283_001_001; // arbitrary, fixed: "Airverse migrations"
 const REQUEST_ROLE = "ar_app";
 
+/** `AR_DATABASE_POOL_SIZE`: connections per API process, 1 to 100; default 10. A wrong value fails the start. */
+function poolSizeFromEnvironment(): number {
+  const text = process.env.AR_DATABASE_POOL_SIZE;
+  if (text === undefined || text === "") return 10;
+  const size = /^[0-9]{1,3}$/.test(text) ? Number(text) : Number.NaN;
+  if (!(size >= 1 && size <= 100)) throw new Error("AR_DATABASE_POOL_SIZE must be an integer from 1 to 100.");
+  return size;
+}
+
 export interface ServerDbOptions {
   /** postgres://user:password@host:port/database (never logged). */
   url: string;
@@ -63,7 +72,7 @@ export function singleConnection(client: pg.PoolClient): SqlEngine {
 }
 
 export async function openServerDb(options: ServerDbOptions): Promise<OwnedDb> {
-  const pool = new pg.Pool({ connectionString: options.url, max: options.poolSize ?? 10 });
+  const pool = new pg.Pool({ connectionString: options.url, max: options.poolSize ?? poolSizeFromEnvironment() });
   // An idle connection that the server drops must not crash the process; the next query reports it.
   pool.on("error", () => {});
   try {
@@ -89,6 +98,11 @@ export async function openServerDb(options: ServerDbOptions): Promise<OwnedDb> {
       await client.query("BEGIN");
       try {
         if (role) await client.query(`SET LOCAL ROLE ${REQUEST_ROLE}`);
+        // The code was written for PGlite, where one lock makes every transaction run alone. On a server, the
+        // transactions of one Organization still run one at a time (the audit chain, "one active Campaign" and the
+        // counters read before they write), and those of different Organizations run in parallel (Jev
+        // org_advisory_lock, 0.98). Without a tenant (key lookup, jobs of the owner) nothing is locked.
+        if (tenant !== "") await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [tenant]);
         await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant]);
         const value = await fn({ query: (sql, params) => client.query(sql, params as unknown[]) as never });
         await client.query("COMMIT");
