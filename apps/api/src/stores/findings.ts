@@ -83,6 +83,8 @@ export interface FindingFilter {
   buildId?: string | undefined;
   /** The advisory's id or any of its aliases, exactly. */
   advisoryId?: string | undefined;
+  /** Only Findings of these Apps (slice 26c: a Member's grants); none listed means none. */
+  appIds?: readonly string[] | undefined;
   limit: number;
 }
 
@@ -95,6 +97,7 @@ export async function listFindings(q: Queryable, filter: FindingFilter): Promise
        AND ($5::text IS NULL OR f.source = $5::text)
        AND ($6::text IS NULL OR (f.source = 'build' AND f.build_id = $6::text))
        AND ($8::text IS NULL OR f.advisory_id = $8::text OR $8::text = ANY(a.aliases))
+       AND ($9::text[] IS NULL OR f.app_id = ANY($9::text[]))
      ORDER BY f.last_seen DESC, f.id DESC
      LIMIT $7`,
     [
@@ -106,6 +109,7 @@ export async function listFindings(q: Queryable, filter: FindingFilter): Promise
       filter.buildId ?? null,
       filter.limit,
       filter.advisoryId ?? null,
+      filter.appIds ?? null,
     ],
   );
   return rows.map(toFinding);

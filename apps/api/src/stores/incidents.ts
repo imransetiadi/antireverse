@@ -296,14 +296,15 @@ export async function recordDetection(
 /** The Incidents of the transaction's Organization, newest first by `last_seen`, then by id; optionally filtered. */
 export async function listIncidents(
   q: Queryable,
-  filter: { appId?: string; status?: IncidentStatus; limit: number },
+  filter: { appId?: string; status?: IncidentStatus; limit: number; appIds?: readonly string[] },
 ): Promise<Incident[]> {
   const { rows } = await q.query<IncidentRow>(
     `SELECT ${INCIDENT_COLUMNS} FROM incidents
      WHERE ($1::text IS NULL OR app_id = $1::text) AND ($2::text IS NULL OR status = $2::text)
+       AND ($4::text[] IS NULL OR app_id = ANY($4::text[]))
      ORDER BY last_seen DESC, id DESC
      LIMIT $3`,
-    [filter.appId ?? null, filter.status ?? null, filter.limit],
+    [filter.appId ?? null, filter.status ?? null, filter.limit, filter.appIds ?? null],
   );
   return rows.map(toIncident);
 }

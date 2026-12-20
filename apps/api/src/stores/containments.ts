@@ -176,7 +176,13 @@ export async function liftContainment(
 /** The blocks of the transaction's Organization, newest first (by `created_at`, then id), optionally filtered. */
 export async function listContainments(
   q: Queryable,
-  filter: { appId?: string; environment?: Environment; status?: ContainmentStatus; limit: number },
+  filter: {
+    appId?: string;
+    environment?: Environment;
+    status?: ContainmentStatus;
+    limit: number;
+    appIds?: readonly string[];
+  },
   at: Date,
 ): Promise<Containment[]> {
   const { rows } = await q.query<ContainmentRow>(
@@ -185,9 +191,10 @@ export async function listContainments(
        AND ${filter.status === undefined ? "TRUE" : statusSql(filter.status, "$3")}
        -- Typed in every variant: a parameter no condition mentions has no type, and the statement fails.
        AND $3::timestamptz IS NOT NULL
+       AND ($5::text[] IS NULL OR app_id = ANY($5::text[]))
      ORDER BY created_at DESC, id DESC
      LIMIT $4`,
-    [filter.appId ?? null, filter.environment ?? null, at.toISOString(), filter.limit],
+    [filter.appId ?? null, filter.environment ?? null, at.toISOString(), filter.limit, filter.appIds ?? null],
   );
   return rows.map((row) => toContainment(row, at));
 }
