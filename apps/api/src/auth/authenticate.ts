@@ -9,9 +9,9 @@ import {
 import { hashKey, type KeyKind, parseKey } from "@antireverse/protocol/server";
 import type { Context, MiddlewareHandler } from "hono";
 import { createMiddleware } from "hono/factory";
-import type { Db } from "../db/db.ts";
+import type { Db, Queryable } from "../db/db.ts";
 import { problem } from "../problem.ts";
-import { grantRole } from "../stores/app-grants.ts";
+import { grantedAppIds, grantRole } from "../stores/app-grants.ts";
 import { pendingDeletion } from "../stores/deletions.ts";
 import { findActiveKey } from "../stores/keys.ts";
 import { findSession, memberRole, type SessionUser, sessionSteppedUp } from "./sessions.ts";
@@ -209,6 +209,9 @@ export async function authorizeMember(
   };
 }
 
+/** The App-keyed read routes a Member reaches by grants (slice 26c): lists and details of these three resources. */
+const SCOPED_READ_PATHS = /^\/v1\/(?:(?:incidents|findings)(?:\/[a-z0-9_]+)?|containments)\/?$/;
+
 /**
  * Slice 26a: what a member whose Organization-wide role is `member` may do on this request. Closed unless the request
  * is the list of Apps (the handler lists the granted ones) or is under `/v1/apps/:appId` with a grant on that App: a
@@ -223,7 +226,17 @@ export async function memberAppGate(
   path: string,
 ): Promise<"refused" | "list" | "viewer" | "admin"> {
   const reads = method === "GET" || method === "HEAD";
-  if (appId === undefined) return path === "/v1/apps" && reads ? "list" : "refused";
+  if (appId === undefined) {
+    if (!reads) return "refused";
+    if (path === "/v1/apps") return "list";
+    // Slice 26c: the read routes of Incidents, Findings and Containments open to a Member with any grant. The handlers
+    // filter to the granted Apps (`grantedAppIds`); every write and every other route stays closed.
+    if (!SCOPED_READ_PATHS.test(path)) return "refused";
+    const granted = await db.tx({ organizationId: principal.organizationId }, (q) =>
+      grantedAppIds(q, principal.actorId),
+    );
+    return granted.length === 0 ? "refused" : "viewer";
+  }
   if (!ID_PATTERNS.app.test(appId)) return "refused";
   const role = await db.tx({ organizationId: principal.organizationId }, (q) => grantRole(q, principal.actorId, appId));
   if (role === null) return "refused";
@@ -307,4 +320,17 @@ export async function stillAuthorized(
     return true;
   }
   return keyStillValid(db, hashKey(credential), at);
+}
+
+/**
+ * Slice 26c: the Apps whose rows this principal may read on the App-keyed routes: `null` for everyone with an
+ * Organization-wide role (no restriction), the granted App ids (possibly none) for a `member`.
+ */
+export async function appScope(q: Queryable, principal: PrincipalOf<"admin">): Promise<string[] | null> {
+  return principal.role === "member" ? grantedAppIds(q, principal.actorId) : null;
+}
+
+/** `appScope`'s answer as a filter to spread into a list query: nothing for no restriction, `appIds` otherwise. */
+export function scopeOf(scope: string[] | null): { appIds?: string[] } {
+  return scope === null ? {} : { appIds: scope };
 }

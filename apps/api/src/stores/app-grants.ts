@@ -75,3 +75,9 @@ export async function deleteGrant(q: Queryable, userId: string, appId: string): 
 export async function clearGrants(q: Queryable, userId: string): Promise<void> {
   await q.query("DELETE FROM app_grants WHERE user_id = $1", [userId]);
 }
+
+/** The ids of the Apps a member holds a grant on, in any role (slice 26c: the scope of the App-keyed read routes). */
+export async function grantedAppIds(q: Queryable, userId: string): Promise<string[]> {
+  const { rows } = await q.query<{ app_id: string }>("SELECT app_id FROM app_grants WHERE user_id = $1", [userId]);
+  return rows.map((row) => row.app_id);
+}

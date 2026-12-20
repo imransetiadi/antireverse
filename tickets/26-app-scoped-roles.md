@@ -25,7 +25,7 @@ language: en
 
 - **26a** API: migration, grants, the gate in `requireKey`, grant routes, filtered App list.
 - **26b** Console: the role `member` in the member list, a per-App access panel (done, inline panel per Member row; the shell for a scoped Member stays open).
-- **26c** App-keyed resources outside `/v1/apps/:appId` (incidents, findings, containments, Campaigns, alert channels, allowlist): filter and gate by App.
+- **26c** App-keyed reads outside `/v1/apps/:appId` (done: lists and details of Incidents, Findings and Containments, filtered by grants; writes, Campaigns, alert channels and allowlist stay closed to a Member).
 - **26d** Invitations that carry grants.
 - Later, not decided: admin keys scoped to one App.
 

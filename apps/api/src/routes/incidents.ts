@@ -12,7 +12,7 @@ import {
 import { Hono } from "hono";
 import { z } from "zod";
 import { audit, auditActor } from "../audit.ts";
-import { type AppEnv, requireKey, requireStepUp } from "../auth/authenticate.ts";
+import { type AppEnv, appScope, requireKey, requireStepUp, scopeOf } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import type { PatchCatalog } from "../patches/catalog.ts";
@@ -55,8 +55,9 @@ export function incidentRoutes(deps: {
   routes.get("/v1/incidents", admin, validateQuery(ListIncidentsQuerySchema), async (c) => {
     const { organizationId } = c.var.principal;
     const { app_id: appId, status } = c.req.valid("query");
-    const incidents = await db.tx({ organizationId }, (q) =>
+    const incidents = await db.tx({ organizationId }, async (q) =>
       listIncidents(q, {
+        ...scopeOf(await appScope(q, c.var.principal)),
         ...(appId === undefined ? {} : { appId }),
         ...(status === undefined ? {} : { status }),
         limit: INCIDENT_LIMITS.listed,
@@ -73,6 +74,9 @@ export function incidentRoutes(deps: {
       ? await db.tx({ organizationId }, async (q) => {
           const incident = await findIncident(q, incidentId);
           if (incident === null) return null;
+          // Slice 26c: another App's Incident is not found for a Member, the same as one that does not exist.
+          const scope = await appScope(q, c.var.principal);
+          if (scope !== null && !scope.includes(incident.app_id)) return null;
           return {
             incident,
             detections: await listDetections(q, incident.id, INCIDENT_LIMITS.detectionsListed),

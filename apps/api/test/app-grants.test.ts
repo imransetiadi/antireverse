@@ -136,7 +136,7 @@ describe("roles per App (slice 26a)", () => {
     expect(await appsSeenBy(member.token, w.org)).toEqual([w.a]);
     expect((await get(member.token, w.org, `/v1/apps/${w.a}`)).status).toBe(200);
     await expectProblem(await get(member.token, w.org, `/v1/apps/${w.b}`), 403);
-    for (const path of ["/v1/keys", "/v1/audit", "/v1/members", "/v1/incidents", "/v1/organization"]) {
+    for (const path of ["/v1/keys", "/v1/audit", "/v1/campaigns", "/v1/members", "/v1/organization"]) {
       await expectProblem(await get(member.token, w.org, path), 403);
     }
     // A viewer grant changes nothing.

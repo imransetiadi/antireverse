@@ -14,7 +14,7 @@ import {
 import { Hono } from "hono";
 import { z } from "zod";
 import { audit, auditActor } from "../audit.ts";
-import { type AppEnv, requireKey, requireStepUp } from "../auth/authenticate.ts";
+import { type AppEnv, appScope, requireKey, requireStepUp, scopeOf } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
@@ -52,6 +52,7 @@ export function findingRoutes(deps: { db: Db; now?: (() => Date) | undefined }):
     const findings = await db.tx({ organizationId }, async (q) => {
       await reviveExpired(q, now());
       return listFindings(q, {
+        ...scopeOf(await appScope(q, c.var.principal)),
         appId: query.app_id,
         environment: query.environment,
         status: query.status,
@@ -73,6 +74,9 @@ export function findingRoutes(deps: { db: Db; now?: (() => Date) | undefined }):
       await reviveExpired(q, now());
       const finding = await findFinding(q, id);
       if (finding === null) return null;
+      // Slice 26c: another App's Finding is not found for a Member.
+      const scope = await appScope(q, c.var.principal);
+      if (scope !== null && !scope.includes(finding.app_id)) return null;
       const stored = await findAdvisory(q, finding.advisory_id);
       return stored === null ? null : { finding, advisory: stored.advisory };
     });

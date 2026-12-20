@@ -15,7 +15,7 @@ import { auditSubjectRef, newId } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import { z } from "zod";
 import { audit, auditActor, reasonMissing } from "../audit.ts";
-import { type AppEnv, requireKey, requireStepUp } from "../auth/authenticate.ts";
+import { type AppEnv, appScope, requireKey, requireStepUp, scopeOf } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import type { PatchCatalog } from "../patches/catalog.ts";
@@ -199,10 +199,11 @@ export function containmentRoutes(deps: {
     const { organizationId } = c.var.principal;
     const { app_id: appId, environment, status } = c.req.valid("query");
     const at = now();
-    const containments = await db.tx({ organizationId }, (q) =>
+    const containments = await db.tx({ organizationId }, async (q) =>
       listContainments(
         q,
         {
+          ...scopeOf(await appScope(q, c.var.principal)),
           ...(appId === undefined ? {} : { appId }),
           ...(environment === undefined ? {} : { environment }),
           ...(status === undefined ? {} : { status }),
