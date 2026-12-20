@@ -34,7 +34,7 @@ const good = {
   target: completed.target_id,
   intensity: "safe-active",
   confirm: `I authorise a test of ${completed.host}`,
-  staging: "on",
+  declaration: "staging",
   reason: "Quarterly test",
 };
 function form(fields: Record<string, string>): FormData {

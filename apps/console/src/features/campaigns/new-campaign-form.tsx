@@ -6,6 +6,7 @@ import {
   type CampaignEngine,
   type CampaignIntensity,
   campaignAuthorisationPhrase,
+  campaignProductionPhrase,
   type RulesOfEngagementVersion,
   STAND_IN_ENGINE,
   type Target,
@@ -27,6 +28,7 @@ const IDS = {
   intensity: "campaign-intensity",
   confirm: "campaign-confirm",
   staging: "campaign-staging",
+  productionConfirm: "campaign-production-confirm",
   modelProcessing: "campaign-model-processing",
   reason: "campaign-reason",
 } as const;
@@ -92,6 +94,8 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
   const [intensity, setIntensity] = useState<CampaignIntensity>(
     intensities.find((level) => level === values.intensity) ?? intensities[0] ?? "passive",
   );
+  // Slice 27: what the creator declares the target to be; nothing is preselected.
+  const [declaration, setDeclaration] = useState<"" | "staging" | "production">("");
   const error = (path: string) => fieldError(errors, path);
   const chosen = targets.find((target) => target.id === targetId);
   const signedAt = formatDateTime(rules.signed_at);
@@ -246,26 +250,69 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
             mono
           />
         </div>
-        <div className="flex flex-col gap-1">
-          <label className={`${CHOICE} title-4 text-fg`}>
-            <input
-              id={IDS.staging}
-              type="checkbox"
-              name="staging"
-              value="on"
-              required
-              aria-required="true"
-              aria-invalid={error("staging") ? true : undefined}
-              aria-describedby={described(IDS.staging, error("staging"))}
-              className={BOX}
-            />
-            {t("campaign.new.staging")}
-          </label>
+        <fieldset
+          id={IDS.staging}
+          aria-describedby={described(IDS.staging, error("staging"))}
+          className="flex flex-col gap-2"
+        >
+          <legend className={LEGEND}>{t("campaign.new.declaration")}</legend>
+          <div className="flex flex-wrap gap-x-4">
+            <label className={`${CHOICE} text-fg`}>
+              <input
+                type="radio"
+                name="declaration"
+                value="staging"
+                required
+                checked={declaration === "staging"}
+                onChange={() => setDeclaration("staging")}
+                className={BOX}
+              />
+              {t("campaign.new.declaration.staging")}
+            </label>
+            <label className={`${CHOICE} text-fg`}>
+              <input
+                type="radio"
+                name="declaration"
+                value="production"
+                required
+                checked={declaration === "production"}
+                onChange={() => setDeclaration("production")}
+                className={BOX}
+              />
+              {t("campaign.new.declaration.production")}
+            </label>
+          </div>
           <p id={`${IDS.staging}-help`} className={HELP}>
             {t("campaign.new.staging.help")}
           </p>
           <FieldsetError id={IDS.staging} message={error("staging")} />
-        </div>
+        </fieldset>
+        {declaration === "production" ? (
+          <div className="flex max-w-md flex-col gap-2" data-testid="campaign-production">
+            <p className="body-4 text-fg">
+              {t("campaign.new.production.lead")}{" "}
+              {chosen ? (
+                <code data-testid="campaign-production-phrase" className="code-2 text-fg">
+                  {campaignProductionPhrase(chosen.host)}
+                </code>
+              ) : null}
+            </p>
+            <Input
+              id={IDS.productionConfirm}
+              name="production_confirm"
+              label={t("campaign.new.production.confirm")}
+              error={error("production_confirm")}
+              required
+              aria-required="true"
+              maxLength={300}
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              mono
+            />
+          </div>
+        ) : null}
         {model === null ? null : (
           <div className="flex flex-col gap-1">
             <label className={`${CHOICE} title-4 text-fg`}>
@@ -326,7 +373,8 @@ export function NewCampaignForm({ targets, rules, engine, provider }: FormProps)
     target: { id: IDS.target, label: t("campaign.new.target") },
     intensity: { id: IDS.intensity, label: t("campaign.new.intensity") },
     confirm: { id: IDS.confirm, label: t("campaign.new.confirm") },
-    staging: { id: IDS.staging, label: t("campaign.new.staging") },
+    staging: { id: IDS.staging, label: t("campaign.new.declaration") },
+    production_confirm: { id: IDS.productionConfirm, label: t("campaign.new.production.confirm") },
     model_processing: {
       id: IDS.modelProcessing,
       label: t("campaign.new.modelProcessing", { provider: provider ?? "" }),

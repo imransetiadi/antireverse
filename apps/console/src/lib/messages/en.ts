@@ -2071,6 +2071,8 @@ export const en = {
   "campaign.fact.rules": "Rules of Engagement",
   "campaign.fact.staging": "Staging declaration",
   "campaign.fact.staging.value": "Declared a staging or test system by {key}. Not verified.",
+  "campaign.fact.production.value":
+    "Declared a production system by {key}, who typed the second phrase to accept the test. Not verified.",
   "campaign.fact.created": "Created",
   "campaign.fact.started": "Started",
   "campaign.fact.finished": "Ended",
@@ -2158,7 +2160,7 @@ export const en = {
   "campaign.report.limits": "What this report does not say",
   "campaign.new.title": "New Campaign",
   "campaign.new.lead":
-    "Launch a test against one of your own staging or test systems. Every request is checked against the Rules of Engagement before it is sent.",
+    "Launch a test against one of your own verified hosts: a staging or test system, or production. Every request is checked against the Rules of Engagement before it is sent.",
   "campaign.new.target": "Target",
   "campaign.new.target.help":
     "Only verified targets in the scope of the current Rules of Engagement are offered. Each has its own phrase.",
@@ -2176,8 +2178,13 @@ export const en = {
   "campaign.new.authorise.title": "Authorise",
   "campaign.new.authorise.lead": "To launch, type the phrase of the chosen target exactly:",
   "campaign.new.confirm": "Type the phrase to authorise",
-  "campaign.new.staging": "This target is a staging or test system",
-  "campaign.new.staging.help": "Your declaration is stored with the Campaign and its audit entry. It is not verified.",
+  "campaign.new.declaration": "What is this target?",
+  "campaign.new.declaration.staging": "A staging or test system",
+  "campaign.new.declaration.production": "A production system",
+  "campaign.new.staging.help":
+    "Your declaration is stored with the Campaign and its audit entry. It is not verified. A production system needs a second typed phrase.",
+  "campaign.new.production.lead": "To accept a test against production, type this phrase exactly:",
+  "campaign.new.production.confirm": "Production phrase",
   "campaign.new.submit": "Launch Campaign",
   "campaign.new.submitting": "Launching…",
   "campaign.new.none.no-targets": "There are no targets yet. Add a host you own and verify it first.",
@@ -2202,7 +2209,9 @@ export const en = {
   "error.campaign.intensity.exceeds":
     "Nothing was launched. The current Rules of Engagement allow less than this intensity.",
   "error.campaign.confirm": "Nothing was launched. Type the phrase of the chosen target exactly as it is shown.",
-  "error.campaign.staging": "Nothing was launched. Declare that the target is a staging or test system.",
+  "error.campaign.staging":
+    "Nothing was launched. Declare whether the target is a staging or test system or a production system.",
+  "error.campaign.production": "Nothing was launched. Type the exact production phrase shown for this target.",
   "error.campaign.active":
     "Nothing was launched. This Organization already has a queued or running Campaign. Wait for it to end, or stop it.",
   "error.campaign.noRules": "Nothing was launched. There are no signed Rules of Engagement.",

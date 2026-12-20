@@ -567,16 +567,30 @@ export function campaignAuthorisationPhrase(host: string): string {
 }
 
 /**
+ * The second phrase an admin types to launch a Campaign against a production system (slice 27):
+ * `I accept a test against production at <host>`.
+ */
+export function campaignProductionPhrase(host: string): string {
+  if (normaliseHost(host) !== host) throw new TypeError("A target host must be a normalised public DNS name.");
+  return `I accept a test against production at ${host}`;
+}
+
+/**
  * Body of `POST /v1/campaigns`. `confirm` must be `campaignAuthorisationPhrase(<the target's host>)` (the API checks
- * it against the target). `staging` is the declaration that the target is a staging system, not production: it must
- * be `true`; it is stored with the Campaign and its audit entry and is not verified technically. The request also
+ * it against the target). `staging` is the declaration of what the target is: `true`, a staging or test system;
+ * `false`, a production system, which also needs `production_confirm` to be `campaignProductionPhrase(<host>)` (slice
+ * 27). The declaration is stored with the Campaign and its audit entry and is not verified technically. The request also
  * needs a reason (`X-Airverse-Reason`).
  */
 export const CreateCampaignRequestSchema = z.object({
   target_id: z.string().regex(ID_PATTERNS.tgt, "Expected a target id."),
   intensity: z.enum(CAMPAIGN_INTENSITIES, "Must be passive or safe-active: full is not available."),
   confirm: z.string().max(300),
-  staging: z.literal(true, "Declare that the target is a staging system: staging must be true."),
+  staging: z.boolean(
+    "Declare what the target is: staging must be true (staging or test system) or false (production).",
+  ),
+  /** Only with `staging: false`: the exact phrase `campaignProductionPhrase(<the target's host>)`. */
+  production_confirm: z.string().max(300).optional(),
   /**
    * A model Campaign only (slice 15b, the owner's O-6): the consent that the target's responses — cut to 3,000 bytes
    * each — are sent to the model provider. Required where the service runs the model engine; stored and audited.
@@ -634,8 +648,8 @@ export const CampaignSchema = z.object({
   status: z.enum(CAMPAIGN_STATUSES),
   /** Null while queued or running. */
   end_reason: z.enum(CAMPAIGN_END_REASONS).nullable(),
-  /** The creator's declaration that the target is a staging system. Not verified technically. */
-  staging_declared: z.literal(true),
+  /** The creator's declaration: true, a staging or test system; false, a production system (slice 27). Not verified. */
+  staging_declared: z.boolean(),
   /** The App of the target when the Campaign was created (slice 26f3); null: the Organization's. */
   app_id: AppIdSchema.nullable(),
   /** The id of the admin key that created the Campaign. */
@@ -836,6 +850,18 @@ export const CAMPAIGN_REPORT_LIMITS = deepFreeze([
   "The request gate is application code in the API: there is no separate machine or egress proxy between the engine and the network.",
   "That the target is a staging system is a declaration by the admin key that created the Campaign. It was not verified.",
 ] as const);
+
+/** What a report says in place of the staging sentence when the creator declared a production system (slice 27). */
+export const CAMPAIGN_PRODUCTION_LIMIT =
+  "The admin key that created the Campaign declared the target a production system and typed a second phrase to accept the test. The declaration was not verified.";
+
+/** The limits of a report for a Campaign: the staging sentence is swapped for the production one when declared. */
+export function campaignReportLimits(limits: readonly string[], stagingDeclared: boolean): string[] {
+  if (stagingDeclared) return [...limits];
+  return limits.map((limit) =>
+    limit.startsWith("That the target is a staging system") ? CAMPAIGN_PRODUCTION_LIMIT : limit,
+  );
+}
 
 /** 200 of `GET /v1/campaigns/:id/report`. */
 export const CampaignReportSchema = z.object({

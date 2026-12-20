@@ -83,7 +83,7 @@ async function verifiedTarget(key: string, host: string): Promise<string> {
 async function launch(page: Page, host: string, phrase: string, reason: string): Promise<void> {
   await page.getByRole("radio", { name: host, exact: true }).check();
   await page.getByLabel("Type the phrase to authorise").fill(phrase);
-  await page.getByRole("checkbox", { name: "This target is a staging or test system" }).check();
+  await page.getByRole("radio", { name: "A staging or test system" }).check();
   await page.getByLabel("Reason").fill(reason);
   await page.getByTestId("campaign-launch").click();
 }

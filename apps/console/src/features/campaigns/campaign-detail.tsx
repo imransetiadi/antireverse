@@ -126,7 +126,9 @@ function Facts({ campaign }: { campaign: Campaign }) {
         <div className="md:col-span-2 lg:col-span-3">
           <Fact term={t("campaign.fact.staging")}>
             <span data-testid="campaign-staging" className="body-5 break-words text-fg">
-              {t("campaign.fact.staging.value", { key: campaign.created_by })}
+              {t(campaign.staging_declared ? "campaign.fact.staging.value" : "campaign.fact.production.value", {
+                key: campaign.created_by,
+              })}
             </span>
           </Fact>
         </div>

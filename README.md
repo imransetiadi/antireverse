@@ -398,7 +398,7 @@ A Campaign is a scoped test that Airverse runs against a host **you own**, under
 
 1. Choose the Target and an intensity: `passive` or `safe-active`, never above the signed one.
 2. Type the phrase `I authorise a test of <host>`.
-3. Tick "This target is a staging or test system".
+3. Declare what the target is: "A staging or test system", or "A production system" (slice 27), which also needs a second typed phrase, `I accept a test against production at <host>`. The declaration is stored with the Campaign and its audit entry; nothing verifies it. A Campaign sends only GET and HEAD requests either way.
 4. Give a reason. It is written to the audit log.
 
 **What a Campaign sends.** These limits are fixed in code:
@@ -478,7 +478,7 @@ Each takes a JSON body `{ "reason": "…" }`. A kill or a suspension may be sent
 - **The stand-in is not a penetration test.** It runs six fixed checks written against the reference target's seeded weaknesses. Its results say nothing about your real exposure.
 - **There is no VM or egress proxy yet.** The request gate is code inside the API, and requests leave from the API host's own address.
 - **A GET can change state on a careless application.** Exclude such paths in the Rules.
-- **"Staging" and "signed by an Owner" are declarations made by a member or with an admin key.** Nothing verifies them.
+- **"Staging", "production" and "signed by an Owner" are declarations made by a member or with an admin key.** Nothing verifies them.
 - **Text is put into one form before anything reads it.** Zero-width characters are deleted, control characters become a space or a line break, and the text is NFKC-normalised (a fullwidth digit is a digit, a ligature its letters). The engine's checks, the redaction patterns and the stored evidence all read that form, so evidence may differ from the raw response in exactly these ways.
 - **Evidence is redacted by patterns, over a window of at most 200 characters.** Keys, tokens, passwords, emails, card numbers and cookies are removed where they are recognised. The patterns miss many shapes of secret; what protects you is that so little is kept. A secret that stands within those 200 characters of a match, in a shape the patterns do not know, is stored. Treat evidence as sensitive.
 - **A refused request shows no text.** If the engine asks for something that is not one of its declared probes, the request log shows the reason, the method as GET, HEAD or "Another method", and roughly how much was asked for (nothing, at most 256 characters, at most 1,024, or more — never the exact count). What was asked for is not stored: it is text the engine chose, possibly out of a response.

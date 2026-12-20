@@ -58,12 +58,13 @@ interface CampaignRow {
   model_processing: boolean;
   model_turns: number | null;
   app_id: string | null;
+  staging_declared: boolean;
 }
 
 const COLUMNS = `c.id, c.target_id, c.host, c.roe_id, c.roe_sha256, c.intensity, c.engine, c.status, c.end_reason,
   c.created_by, c.pinned_address, c.checks_ran, c.checks_reported, c.checks_skipped, c.checks_inconclusive,
   c.findings_dropped, c.stop_requested_at,
-  c.stop_requested_by, c.stop_reason, c.created_at, c.started_at, c.finished_at, c.model_processing, c.model_turns, c.app_id,
+  c.stop_requested_by, c.stop_reason, c.created_at, c.started_at, c.finished_at, c.model_processing, c.model_turns, c.app_id, c.staging_declared,
   (SELECT count(*)::int FROM campaign_requests r WHERE r.campaign_id = c.id AND r.outcome IN ('sending', 'sent'))
     AS requests_sent,
   (SELECT count(*)::int FROM campaign_requests r WHERE r.campaign_id = c.id AND r.outcome = 'refused')
@@ -84,7 +85,7 @@ function toCampaign(row: CampaignRow): Campaign {
     notice: campaignNotice(row.engine),
     status: row.status,
     end_reason: row.end_reason,
-    staging_declared: true,
+    staging_declared: row.staging_declared,
     app_id: row.app_id,
     created_by: row.created_by,
     requests_sent: row.requests_sent,
@@ -132,6 +133,8 @@ export interface NewCampaign {
   modelProcessing?: boolean;
   /** The App of the target, if tagged (slice 26f3). */
   appId?: string | null;
+  /** The creator's declaration: true, staging or test; false, production (slice 27). Default true. */
+  stagingDeclared?: boolean;
 }
 
 /** Stores a queued Campaign. A second queued or running one of the Organization raises a unique violation (23505). */
@@ -139,7 +142,7 @@ export async function insertCampaign(q: Queryable, input: NewCampaign): Promise<
   await q.query(
     `INSERT INTO campaigns (organization_id, id, target_id, host, roe_id, roe_sha256, intensity, engine, status,
        staging_declared, created_by, created_at, model_processing, app_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'queued', true, $9, $10::timestamptz, $11, $12)`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'queued', $13, $9, $10::timestamptz, $11, $12)`,
     [
       input.organizationId,
       input.id,
@@ -153,6 +156,7 @@ export async function insertCampaign(q: Queryable, input: NewCampaign): Promise<
       input.createdAt.toISOString(),
       input.modelProcessing === true,
       input.appId ?? null,
+      input.stagingDeclared ?? true,
     ],
   );
   const stored = await findCampaign(q, input.id);

@@ -2085,6 +2085,7 @@ const CAMPAIGN_FIELD_REFUSAL: Readonly<Record<string, FieldError>> = {
   intensity: { path: "intensity", message: t("error.campaign.intensity") },
   confirm: { path: "confirm", message: t("error.campaign.confirm") },
   staging: { path: "staging", message: t("error.campaign.staging") },
+  production_confirm: { path: "production_confirm", message: t("error.campaign.production") },
   model_processing: { path: "model_processing", message: t("error.campaign.modelProcessing") },
 };
 
@@ -2150,8 +2151,14 @@ async function createCampaignChange(_previous: CreateCampaignState, formData: Fo
     errors.push({ path: "intensity", message: t("error.campaign.intensity") });
   if (confirm.length === 0 || confirm.length > 300)
     errors.push({ path: "confirm", message: t("error.campaign.confirm") });
-  // The declaration is the checkbox itself, ticked for this attempt.
-  if (formData.get("staging") !== "on") errors.push({ path: "staging", message: t("error.campaign.staging") });
+  // Slice 27: the declaration is chosen for this attempt: a staging or test system, or a production one, which also
+  // needs its own typed phrase.
+  const declaration = text(formData, "declaration");
+  const productionConfirm = text(formData, "production_confirm");
+  if (declaration !== "staging" && declaration !== "production")
+    errors.push({ path: "staging", message: t("error.campaign.staging") });
+  if (declaration === "production" && (productionConfirm.length === 0 || productionConfirm.length > 300))
+    errors.push({ path: "production_confirm", message: t("error.campaign.production") });
   if ("error" in read) errors.push(read.error);
   if (errors.length > 0 || "error" in read || !isCampaignIntensity(values.intensity)) return refused(errors);
 
@@ -2165,7 +2172,8 @@ async function createCampaignChange(_previous: CreateCampaignState, formData: Fo
         target_id: values.target,
         intensity: values.intensity,
         confirm,
-        staging: true,
+        staging: declaration === "staging",
+        ...(declaration === "production" ? { production_confirm: productionConfirm } : {}),
         // The consent of a model Campaign (slice 15b): the checkbox itself, ticked for this attempt. A stand-in
         // service's form has no such box, and nothing is sent.
         ...(formData.get("model_processing") === "on" ? { model_processing: true as const } : {}),

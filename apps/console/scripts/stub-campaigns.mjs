@@ -29,6 +29,7 @@ import {
   CreateCampaignRequestSchema,
   campaignAuthorisationPhrase,
   campaignChecksSentence,
+  campaignProductionPhrase,
   ID_PATTERNS,
   isPathExcluded,
   ProveOperatorRequestSchema,
@@ -369,7 +370,7 @@ export function createCampaignStore({
     return entries.filter(({ campaign }) => campaign.status === "queued" || campaign.status === "running");
   };
 
-  function insert(target, rules, intensity, createdAt) {
+  function insert(target, rules, intensity, createdAt, stagingDeclared = true) {
     const first = target.host.split(".")[0];
     const entry = {
       campaign: {
@@ -383,7 +384,7 @@ export function createCampaignStore({
         notice: CAMPAIGN_STAND_IN_NOTICE,
         status: "queued",
         end_reason: null,
-        staging_declared: true,
+        staging_declared: stagingDeclared,
         app_id: null,
         created_by: keyId,
         requests_sent: 0,
@@ -489,6 +490,19 @@ export function createCampaignStore({
         { path: "confirm", message: "Type the exact phrase: I authorise a test of <the target's host>." },
       ]);
     }
+    // Slice 27: a production declaration needs the second phrase; the phrase means nothing for a staging one.
+    if (request.staging === false) {
+      if (request.production_confirm !== campaignProductionPhrase(target.host)) {
+        return invalid([
+          {
+            path: "production_confirm",
+            message: "Type the exact phrase: I accept a test against production at <the target's host>.",
+          },
+        ]);
+      }
+    } else if (request.production_confirm !== undefined) {
+      return invalid([{ path: "production_confirm", message: "Only with staging set to false." }]);
+    }
     const verifiedAt = target.verified_at === null ? Number.NaN : Date.parse(target.verified_at);
     if (target.status !== "verified" || !(verifiedAt <= at + SKEW_MS && at - verifiedAt <= FRESHNESS_MS)) {
       return conflict("campaign-target-not-verified");
@@ -518,13 +532,13 @@ export function createCampaignStore({
       waits.push(Math.min(...ofTarget.map(({ created }) => created)) + DAY_MS - at);
     }
     if (waits.length > 0) return tooMany(Math.max(1, Math.ceil(Math.max(...waits) / 1000)));
-    const { campaign } = insert(target, rules, request.intensity, at);
+    const { campaign } = insert(target, rules, request.intensity, at, request.staging);
     write({
       actor: "admin_key",
       action: "campaign.create",
       target: { kind: "campaign", id: campaign.id },
       reason,
-      summary: `Queued a ${request.intensity} Campaign against the target ${target.id} under the Rules of Engagement ${rules.id}. The creator declared the target a staging system and typed the authorisation phrase. Engine: stand-in 1.`,
+      summary: `Queued a ${request.intensity} Campaign against the target ${target.id} under the Rules of Engagement ${rules.id}. The creator declared the target a ${request.staging ? "staging" : "production"} system and typed the authorisation phrase. Engine: stand-in 1.`,
     });
     return ok({ campaign: { ...campaign } }, 202);
   }
