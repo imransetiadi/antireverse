@@ -28,7 +28,7 @@ language: en
 - **26c** App-keyed reads outside `/v1/apps/:appId` (done: lists and details of Incidents, Findings and Containments, filtered by grants; writes, Campaigns, alert channels and allowlist stay closed to a Member).
 - **26d** Invitations that carry grants (done: `member` is invitable with a list of grants, copied on accepting).
 - **26e** Member writes (done): acknowledge an Incident, reopen a Finding, lift a Containment, with an admin grant on the row's App.
-- **26f** Member manages Campaigns, alert channels and the allowlist (owner approved 2026-12-20). Jev 0.9 (D-261): tag each resource to an App so a Member never reaches another App. 26f1 allowlist (done), 26f2 alert channels, 26f3 Campaigns.
+- **26f** Member manages Campaigns, alert channels and the allowlist (owner approved 2026-12-20). Jev 0.9 (D-261): tag each resource to an App so a Member never reaches another App. 26f1 allowlist (done), 26f2 alert channels (done), 26f3 Campaigns.
 - **26g** Admin keys scoped to one App (owner approved 2026-12-20).
 
 ## Acceptance of 26a

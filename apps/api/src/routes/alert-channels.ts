@@ -17,7 +17,7 @@ import { generateSigningSecret, newId } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import { createWindowLimiter } from "../attestation/limiter.ts";
 import { audit, auditActor, quoted } from "../audit.ts";
-import { type AppEnv, requireKey, requireStepUp } from "../auth/authenticate.ts";
+import { type AppEnv, appAccess, appScope, type PrincipalOf, requireKey, requireStepUp } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db, Queryable } from "../db/db.ts";
 import type { AddressHasher } from "../mail/address-key.ts";
@@ -38,6 +38,7 @@ import {
   setRecipientToken,
   takeMailCaps,
 } from "../stores/alert-channels.ts";
+import { findApp } from "../stores/apps.ts";
 import { validateJson } from "../validate.ts";
 
 /**
@@ -144,9 +145,28 @@ export function alertChannelRoutes(deps: {
     return { kind: "sent", mail: { recipientId: recipient.id, address: recipient.address, token } };
   }
 
+  /**
+   * Slice 26f2: whether the caller may act on this channel. Everyone with an Organization-wide role may; a Member only on
+   * a channel tagged to an App they administer (an untagged channel does not exist for them; a viewer grant is refused).
+   */
+  async function channelAccess(
+    q: Queryable,
+    principal: PrincipalOf<"admin">,
+    channelId: string,
+  ): Promise<"ok" | "hidden" | "forbidden"> {
+    if (principal.role !== "member") return "ok";
+    const channel = await findChannel(q, channelId);
+    if (channel === null || channel.app_id === null) return "hidden";
+    return appAccess(q, principal, channel.app_id, "write");
+  }
+
   routes.get("/v1/alert-channels", admin, async (c) => {
     const { organizationId } = c.var.principal;
-    const channels = await db.tx({ organizationId }, (q) => listChannels(q));
+    // A Member sees the channels of their Apps only, never the Organization's own.
+    const channels = await db.tx({ organizationId }, async (q) => {
+      const scope = await appScope(q, c.var.principal);
+      return listChannels(q, scope ?? undefined);
+    });
     return c.json({ channels, smtp_configured: smtpConfigured } satisfies ListAlertChannelsResponse);
   });
 
@@ -163,6 +183,18 @@ export function alertChannelRoutes(deps: {
       const { organizationId } = c.var.principal;
       const request = c.req.valid("json");
       const actor = auditActor(c);
+      const appId = request.app_id;
+
+      // Slice 26f2: a channel can be tagged to an App of the Organization; a Member makes only tagged channels, for an
+      // App they administer.
+      if (c.var.principal.role === "member" && appId === undefined) return problem(c, "forbidden");
+      if (appId !== undefined) {
+        const access = await db.tx({ organizationId }, async (q) =>
+          (await findApp(q, appId)) === null ? ("hidden" as const) : appAccess(q, c.var.principal, appId, "write"),
+        );
+        if (access === "hidden") return problem(c, "not-found");
+        if (access === "forbidden") return problem(c, "forbidden");
+      }
 
       if (request.kind === "email") {
         if (!smtpConfigured) return problem(c, "conflict", undefined, "smtp-not-configured");
@@ -191,6 +223,7 @@ export function alertChannelRoutes(deps: {
             url: null,
             signingSecret: null,
             createdAt: now(),
+            appId: appId ?? null,
           });
           const recipients = await insertRecipients(q, {
             organizationId,
@@ -247,6 +280,7 @@ export function alertChannelRoutes(deps: {
           url,
           signingSecret,
           createdAt: at,
+          appId: appId ?? null,
         });
         // The URL and the signing secret stay out of the entry: a URL can itself be a secret.
         await audit(q, actor, {
@@ -269,9 +303,12 @@ export function alertChannelRoutes(deps: {
     const channelId = c.req.param("channelId");
     const actor = auditActor(c);
     const deleted = ID_PATTERNS.chn.test(channelId)
-      ? await db.tx({ organizationId }, async (q) => {
+      ? await db.tx<boolean | "forbidden">({ organizationId }, async (q) => {
           const channel = await findChannel(q, channelId);
-          if (channel === null || !(await deleteChannel(q, channelId))) return false;
+          if (channel === null) return false;
+          const access = await channelAccess(q, c.var.principal, channelId);
+          if (access !== "ok") return access === "hidden" ? false : "forbidden";
+          if (!(await deleteChannel(q, channelId))) return false;
           await audit(q, actor, {
             action: "alert_channel.delete",
             target: { kind: "alert_channel", id: channelId },
@@ -281,6 +318,7 @@ export function alertChannelRoutes(deps: {
           return true;
         })
       : false;
+    if (deleted === "forbidden") return problem(c, "forbidden");
     if (!deleted) return problem(c, "not-found");
     return c.body(null, 204);
   });
@@ -296,6 +334,8 @@ export function alertChannelRoutes(deps: {
       ? await db.tx({ organizationId }, async (q) => {
           const channel = await findChannel(q, channelId);
           if (channel === null) return "not-found" as const;
+          const access = await channelAccess(q, c.var.principal, channelId);
+          if (access !== "ok") return access === "hidden" ? ("not-found" as const) : ("forbidden" as const);
           if (channel.kind === "email") {
             if (!smtpConfigured) return "smtp-not-configured" as const;
             if (!channel.recipients.some((recipient) => recipient.status === "confirmed")) {
@@ -312,6 +352,7 @@ export function alertChannelRoutes(deps: {
         })
       : ("not-found" as const);
     if (checked === "not-found") return problem(c, "not-found");
+    if (checked === "forbidden") return problem(c, "forbidden");
     if (checked !== "ok") return problem(c, "conflict", undefined, checked);
     const delivery = await notifier.test(channelId, organizationId);
     // Deleted in the meantime.
@@ -328,6 +369,9 @@ export function alertChannelRoutes(deps: {
     if (!ID_PATTERNS.chn.test(channelId) || !ID_PATTERNS.rcp.test(recipientId)) return problem(c, "not-found");
     const actor = auditActor(c);
     const result = await db.tx({ organizationId }, async (q) => {
+      const access = await channelAccess(q, c.var.principal, channelId);
+      if (access === "hidden") return { kind: "not-found" as const };
+      if (access === "forbidden") return { kind: "forbidden" as const };
       const recipient = await findRecipient(q, channelId, recipientId);
       if (recipient === null) return { kind: "not-found" as const };
       if (recipient.status === "confirmed") return { kind: "confirmed" as const };
@@ -347,6 +391,8 @@ export function alertChannelRoutes(deps: {
     switch (result.kind) {
       case "not-found":
         return problem(c, "not-found");
+      case "forbidden":
+        return problem(c, "forbidden");
       case "confirmed":
         return problem(c, "conflict", undefined, "recipient-confirmed");
       case "no-smtp":

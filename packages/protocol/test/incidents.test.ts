@@ -486,7 +486,16 @@ describe("AlertChannelSchema", () => {
   it("has no url field: a parsed channel never carries the URL", () => {
     const parsed = AlertChannelSchema.parse(channel({ url: "https://hooks.example.com/secret-path" }));
     expect(parsed).not.toHaveProperty("url");
-    expect(Object.keys(parsed).sort()).toEqual(["active", "created_at", "host", "id", "kind", "name", "url_last4"]);
+    expect(Object.keys(parsed).sort()).toEqual([
+      "active",
+      "app_id",
+      "created_at",
+      "host",
+      "id",
+      "kind",
+      "name",
+      "url_last4",
+    ]);
   });
 
   it("never carries the signing secret", () => {

@@ -289,6 +289,8 @@ const ChannelCommon = {
   name: text(INCIDENT_LIMITS.nameMax).min(1),
   active: z.boolean(),
   created_at: z.iso.datetime(),
+  /** The App whose Incidents it hears of; null: every App of the Organization (slice 26f2). */
+  app_id: AppIdSchema.nullable(),
 };
 
 /** A webhook or Slack channel: its URL's host and last 4 characters, never the URL and never the signing secret. */
@@ -345,11 +347,14 @@ export const CreateAlertChannelRequestSchema = z.discriminatedUnion("kind", [
     kind: z.enum(URL_CHANNEL_KINDS),
     name: nameText(INCIDENT_LIMITS.nameMax),
     url: text(INCIDENT_LIMITS.urlMax).min(1).refine(isHttpUrl, "Must be an http: or https: URL."),
+    /** Only this App's Incidents; absent: every App's (which a Member cannot make). */
+    app_id: AppIdSchema.optional(),
   }),
   z.object({
     kind: z.literal("email"),
     name: nameText(INCIDENT_LIMITS.nameMax),
     recipients: RecipientListSchema,
+    app_id: AppIdSchema.optional(),
   }),
 ]);
 export type CreateAlertChannelRequestInput = z.input<typeof CreateAlertChannelRequestSchema>;
@@ -620,6 +625,7 @@ export const EXAMPLE_ALERT_CHANNEL: AlertChannel = deepFreeze({
   url_last4: "k/ar",
   active: true,
   created_at: "2026-11-10T08:00:00.000Z",
+  app_id: null,
 });
 
 /** An email channel as the API returns it: one confirmed and one pending recipient, never a token. */
@@ -645,4 +651,5 @@ export const EXAMPLE_EMAIL_CHANNEL: AlertChannel = deepFreeze({
   ],
   active: true,
   created_at: "2026-11-10T08:00:00.000Z",
+  app_id: null,
 });

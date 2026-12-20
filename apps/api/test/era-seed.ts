@@ -929,6 +929,16 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
       );
     }
   },
+  // A webhook channel tagged to the tenant's App (slice 26f2).
+  "0063_alert_channel_app_scope.sql": async (db, ctx) => {
+    for (const t of [ctx.a, ctx.b]) {
+      await db.query(
+        `INSERT INTO alert_channels (id, organization_id, kind, name, url, signing_secret, created_at, app_id)
+         VALUES ($1, $2, 'webhook', 'App pager', 'https://hooks.example.com/app', $3, $4, $5)`,
+        [newId("chn"), t.organizationId, `whsec_${hex(24)}`, ctx.at, t.appId],
+      );
+    }
+  },
   // An allowlist entry tagged to the tenant's App (slice 26f1).
   "0062_allowlist_app_scope.sql": async (db, ctx) => {
     for (const t of [ctx.a, ctx.b]) {

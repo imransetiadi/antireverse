@@ -195,6 +195,7 @@ describe("email alert channels (slice 06b)", () => {
       ],
       active: true,
       created_at: new Date(T0).toISOString(),
+      app_id: null,
     });
 
     const mails = (await mailsSent(before + 2)).slice(before);
