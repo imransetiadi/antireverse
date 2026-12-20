@@ -244,7 +244,7 @@ Load tests run against staging sized as a known fraction of production, weekly a
 - Shield: fail on a statistically significant regression above 5 % in any step benchmark, or any budget breach.
 - Guard: fail when size exceeds PB-05 or lab metrics exceed PB-06.
 - Harden: fail when a profile exceeds PB-10 or PB-11 on the corpus.
-- Console: fail when lab metrics exceed PB-19 on the key routes.
+- Console: fail when lab metrics exceed PB-19 on the key routes. Built (2026-12-20): `npm run vitals -w @antireverse/e2e` builds the production Console and loads `/sign-in`, `/apps`, `/incidents`, `/prove/campaigns` and `/settings/allowlist` five times each in Chromium, and fails when the 75th percentile of LCP, CLS or interaction latency (the longest Event Timing duration of a click, a key press and typing, standing in for INP) is above PB-19. It runs in the browser-journeys CI job. First run on a developer box: LCP 64 to 116 ms, interaction 16 ms, CLS 0. These are lab numbers against a loopback API: they catch a regression and do not measure SLO-08, which counts the page loads of real users and stays "not measured" until the Console reports field data (a real-user measurement beacon is the follow-up).
 - Any accepted regression needs a recorded reason in the decision log.
 
 ## 16. Open items
