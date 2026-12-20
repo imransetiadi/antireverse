@@ -54,6 +54,9 @@ export const RETENTION_CLASSES: Readonly<Record<string, RetentionClass>> = Objec
     rule: "the device references of a month, once the month is closed and its distinct count rolled up (slice 17a)",
   },
   usage_monthly_devices: { rule: "13 months of usage history: months before the 13th month before the current one" },
+  subscriptions: {
+    reason: "configuration (slice 29a): the Organization's plan and billing period; the plan outlives the Events",
+  },
   setup_milestones: {
     reason:
       "one row per App Environment: when its Shield and Guard set-up steps were first done, kept once the Events are gone",

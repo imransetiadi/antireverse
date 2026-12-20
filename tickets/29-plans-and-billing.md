@@ -12,3 +12,7 @@
 - Free plan: no card; a downgrade at period end; a failed payment moves the Organization to a grace period, then to Free limits. Nothing is deleted for non-payment.
 
 **Slices:** 29a plans, subscription and limits (no gateway; the owner can set a plan by hand), with the Console Billing page; 29b the gateway adapter, checkout and webhooks against the gateway's sandbox; 29c period close, overage, invoices, grace and downgrade; 29d documents (terms, price page, OPERATION).
+
+## 29a1 built (2026-12-20): API side
+
+Migration 0067 (`plans`: global, three placeholder plans with `figures_confirmed = false`; `subscriptions`: tenant-scoped, read-only for the request role; an Organization without a row is on Free). `GET /v1/billing` (admin key): the plan, the plans on offer, this month's usage against the included amounts (it measures what 17a meters: requests, Apps, monthly active Guard devices, sandbox minutes; the sandbox minute replaces "assessment runs" of the first sketch). `POST /v1/apps` answers 402 `plan-limit` only where the plan's figures are confirmed; placeholders gate nobody. Event ingest is never refused. Not yet: gating of Assessments and Campaigns at a limit (29c, with overage), the operator's or payment path's way to set a plan (29b), the Console page (29a2).
