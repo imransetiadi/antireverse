@@ -1,0 +1,53 @@
+# Writes the record of a release (releases/<version>/: signed manifest, bills of materials, integrity.json; no
+# tarballs) from the artifact of a Release SDK run, and prints each file between markers in this run's log, so a
+# person or an agent that cannot download artifacts can commit it. Reads only: no write permission, no secret.
+name: Release record
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "The Release SDK run whose artifact is recorded"
+        required: true
+      version:
+        description: "The release's version, such as 0.2.0"
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-release
+          path: ${{ runner.temp }}/sdk-release
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Write the record and print it
+        env:
+          VERSION: ${{ inputs.version }}
+          RELEASE_DIR: ${{ runner.temp }}/sdk-release
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/record/$VERSION"
+          npx tsx -e 'import { writeRecord } from "./tools/sdk/src/record.ts"; writeRecord(process.env.RELEASE_DIR!, process.argv[1]!);' "$out"
+          npm run -s sdk:record-check -- "$out"
+          for file in "$out"/*; do
+            echo "=====BEGIN $(basename "$file")====="
+            base64 -w0 "$file"
+            echo
+            echo "=====END $(basename "$file")====="
+          done
