@@ -66,6 +66,47 @@ describe("synthetic probes in a running API", () => {
     }
   });
 
+  it("trims the probe Organization on its own timer and leaves every other Organization alone (slice 28d)", async () => {
+    const api = await startApi({
+      logger: captureLogger(),
+      smtp: null,
+      probes: { enabled: true, trimEveryMs: 100, ...FAST },
+    });
+    try {
+      const acme = await customer(api);
+      await api.probes?.runOnce();
+      const probe = await owned(api).owner((q) => readSystemOrganization(q, "probe"));
+      expect(probe).not.toBeNull();
+      const versions = (organizationId: string) =>
+        owned(api).owner(async (q) =>
+          Number(
+            (
+              await q.query<{ n: number }>("SELECT count(*) AS n FROM policy_versions WHERE organization_id = $1", [
+                organizationId,
+              ])
+            ).rows[0]?.n,
+          ),
+        );
+      await owned(api).owner((q) =>
+        q.query(
+          `INSERT INTO policy_versions (organization_id, app_id, environment, version, rules, published_by)
+           SELECT $1, $2, 'production', n, '[]'::jsonb, 'test' FROM generate_series(1000, 1099) AS n`,
+          [probe?.organizationId, probe?.appId],
+        ),
+      );
+      expect(await versions(probe?.organizationId ?? "")).toBeGreaterThan(100);
+      const deadline = Date.now() + 10_000;
+      while ((await versions(probe?.organizationId ?? "")) > 50 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      expect(await versions(probe?.organizationId ?? "")).toBeLessThanOrEqual(50);
+      // A customer's own history is never in reach of the trim.
+      expect(await versions(acme.organizationId)).toBe(0);
+    } finally {
+      await api.close();
+    }
+  });
+
   it("refuses to start with an AR_PROBES that is neither on nor off", async () => {
     const before = process.env.AR_PROBES;
     process.env.AR_PROBES = "yes";

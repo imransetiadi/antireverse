@@ -50,6 +50,7 @@ import { createProber, type Prober } from "./probe/runner.ts";
 import { readProbeSettings } from "./probe/settings.ts";
 import { provisionProbeTenant } from "./probe/tenant.ts";
 import { createHttpProbeTransport, type HttpProbeOptions } from "./probe/transport.ts";
+import { PROBE_TRIM_EVERY_MS, trimProbeTenant } from "./probe/trim.ts";
 import { type Authorize, createAuthorize } from "./prove/authorize.ts";
 import { type ProveDeps, proveNetwork } from "./prove/deps.ts";
 import { createRecheckJob, type RecheckOptions } from "./prove/recheck.ts";
@@ -221,6 +222,8 @@ export interface StartApiOptions {
   probes?: {
     enabled?: boolean;
     everyMs?: number;
+    /** How often the probe Organization is trimmed (slice 28d); default six hours. */
+    trimEveryMs?: number;
     startDelayMs?: number;
     shield?: HttpProbeOptions["shield"];
     /** In place of the real transport (HTTP to this API, a Shield, a loopback server). */
@@ -594,6 +597,9 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
   // keys of its own Organization, which it finds or creates at its first cycle (a failure there is a failed cycle,
   // logged and tried again, not a failed start).
   let probes: Prober | null = null;
+  // Slice 28d: what the probe Organization stores is bounded: trimmed when it is provisioned and every few hours.
+  let probeTenant: Awaited<ReturnType<typeof provisionProbeTenant>> | undefined;
+  let trimTimer: ReturnType<typeof setInterval> | undefined;
   if (probesEnabled) {
     // A wildcard bind is reached through the loopback address.
     const endpoint = ["0.0.0.0", "::", "[::]"].includes(listening.host)
@@ -603,7 +609,14 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
       // The probe's Organization is provisioned once per process; after a failure only the transport is opened again
       // (review F1). It is known as a system Organization before its first request is sent (D-116).
       connect: createProbeConnect({
-        provision: () => provisionProbeTenant({ db, now: options.now }),
+        provision: async () => {
+          const tenant = await provisionProbeTenant({ db, now: options.now });
+          probeTenant = tenant;
+          await trimProbeTenant({ db, tenant, now: options.now }).catch((error: unknown) =>
+            logger.warn(`probe trim failed: ${error instanceof Error ? error.message : String(error)}`),
+          );
+          return tenant;
+        },
         register: (organizationId) => systemOrganizations.add(organizationId),
         open:
           options.probes?.open ??
@@ -620,6 +633,14 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
       startDelayMs: options.probes?.startDelayMs,
     });
     slo.attachProbes(() => prober.status());
+    const trim = (): void => {
+      if (probeTenant === undefined) return;
+      trimProbeTenant({ db, tenant: probeTenant, now: options.now }).catch((error: unknown) =>
+        logger.warn(`probe trim failed: ${error instanceof Error ? error.message : String(error)}`),
+      );
+    };
+    trimTimer = setInterval(trim, options.probes?.trimEveryMs ?? PROBE_TRIM_EVERY_MS);
+    trimTimer.unref();
     prober.start();
     probes = prober;
     logger.info(
@@ -631,6 +652,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
   const stop = async (): Promise<void> => {
     // 0. The prober first: it is a client of this server. Its cycle in flight is cut (no sample), its Shield flushes
     // and closes, and its connections go, before the server stops accepting.
+    if (trimTimer !== undefined) clearInterval(trimTimer);
     await probes?.stop();
     // 1. Live streams return, so their responses end. 2. No new connections. 3. Idle keep-alive sockets
     // are swept while requests in flight finish; whatever is left after the grace period is cut.

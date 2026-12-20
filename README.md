@@ -585,7 +585,7 @@ What the numbers are not:
 - They are measured **inside one API instance, against one Shield in the same process, over the loopback interface**. They are not per-region measurements and say nothing about customers' Shields or the network between them and the API.
 - When the API is down, the prober is down too and records nothing.
 - Shield learns of a new block at its next poll (every 5 s plus jitter), so the enforcement time is mostly that wait.
-- While on, the probe Organization gains about 1,440 Policy versions, audit entries and Events a day: about 3 MB a day, or 1.1 GB a year (about 1.5 KB per audit entry and 0.6 KB per Policy version). Events go after 7 days; Policy versions and audit entries are not pruned. Rotating the probe Organization is a follow-up.
+- While on, the probe Organization gains about 1,440 Policy versions, audit entries and Events a day: about 3 MB a day, or 1.1 GB a year (about 1.5 KB per audit entry and 0.6 KB per Policy version). Events go after 7 days. Since slice 28d the API also trims the probe Organization, when it provisions it and every six hours: it keeps the newest 50 Policy versions and the last day of audit entries (plus the one before, as a link) and drops the rest, so the stored size stays near a day's worth. That Organization's audit chain is therefore a rolling window; no tenant data is in it.
 - An SLO-06 alert that is firing when probes are switched off is resolved at the next start without them.
 
 ## Release gate
