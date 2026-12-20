@@ -298,15 +298,18 @@ describe("migration 0036: usage", () => {
       },
     );
 
-    it.skipIf(RUNNER_RACES_ON_SERVER)("prefers the call log's seconds for a failed run that has one, capped as well", async () => {
-      await owner("DELETE FROM usage_daily");
-      const id = await queuedAssessment();
-      const scope = { organizationId };
-      await api.db.tx(scope, (q) => claimAssessment(q, id, new Date(T0)));
-      const log = { calls: [], totals: { count: 3, calls: 3, seconds: 40.5 } };
-      await api.db.tx(scope, (q) => finishAssessment(q, id, { ...failed, log }, new Date(T0 + 5 * DAY)));
-      expect((await daily())[0]?.sandbox_seconds).toBe(41);
-    });
+    it.skipIf(RUNNER_RACES_ON_SERVER)(
+      "prefers the call log's seconds for a failed run that has one, capped as well",
+      async () => {
+        await owner("DELETE FROM usage_daily");
+        const id = await queuedAssessment();
+        const scope = { organizationId };
+        await api.db.tx(scope, (q) => claimAssessment(q, id, new Date(T0)));
+        const log = { calls: [], totals: { count: 3, calls: 3, seconds: 40.5 } };
+        await api.db.tx(scope, (q) => finishAssessment(q, id, { ...failed, log }, new Date(T0 + 5 * DAY)));
+        expect((await daily())[0]?.sandbox_seconds).toBe(41);
+      },
+    );
 
     it("without a start, takes the call log's seconds; without either, records nothing", async () => {
       await owner("DELETE FROM usage_daily");
