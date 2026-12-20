@@ -44,7 +44,7 @@ function runnerOf(client: pg.PoolClient): SqlRunner {
 }
 
 /** An engine that runs everything on one connection, `BEGIN` … `COMMIT` for each transaction. */
-function singleConnection(client: pg.PoolClient): SqlEngine {
+export function singleConnection(client: pg.PoolClient): SqlEngine {
   const run = runnerOf(client);
   return {
     ...run,
