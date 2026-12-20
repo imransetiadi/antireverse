@@ -8,6 +8,7 @@ vi.mock("@/app/actions.ts", () => ({
   changeMemberRoleAction: vi.fn(),
   removeMemberAction: vi.fn(),
   resetMemberPasskeysAction: vi.fn(),
+  setMemberAppAction: vi.fn(),
   revokeInvitationAction: vi.fn(),
   inviteMemberAction: vi.fn(),
 }));
@@ -34,6 +35,55 @@ const members = [
     created_at: "2026-12-10T09:30:00.000Z",
   },
 ];
+
+describe("MemberList per-App access (slice 26b)", () => {
+  const scoped = [
+    {
+      user_id: "usr_fedcba9876543210fedcba98",
+      email: "cy@example.com",
+      role: "member" as const,
+      created_at: "2026-12-10T08:00:00.000Z",
+    },
+  ];
+  const apps = [
+    { id: "app_0123456789abcdef01234567", name: "Shop" },
+    { id: "app_abcdef0123456789abcdef01", name: "Blog" },
+  ];
+
+  it("gives a Member one role select per App, set from their grants, for an Owner", () => {
+    render(
+      <MemberList
+        organization="Acme"
+        members={scoped}
+        canManage
+        apps={apps}
+        grants={{
+          usr_fedcba9876543210fedcba98: [
+            { app_id: "app_0123456789abcdef01234567", role: "viewer", created_at: "2026-12-10T08:00:00.000Z" },
+          ],
+        }}
+      />,
+    );
+    const panel = screen.getByTestId("member-apps");
+    expect(panel.textContent).toContain("Apps (1)");
+    const shop = screen.getByRole("combobox", { name: "Role of cy@example.com on Shop" }) as HTMLSelectElement;
+    expect(shop.value).toBe("viewer");
+    expect([...shop.options].map((option) => option.value)).toEqual(["none", "viewer", "admin"]);
+    const blog = screen.getByRole("combobox", { name: "Role of cy@example.com on Blog" }) as HTMLSelectElement;
+    expect(blog.value).toBe("none");
+  });
+
+  it("says a Member without grants sees nothing, and offers no panel for other roles or non-Owners", () => {
+    const { unmount } = render(<MemberList organization="Acme" members={scoped} canManage apps={apps} />);
+    expect(screen.getByText(/sees nothing until you give them an App/)).toBeTruthy();
+    unmount();
+    const other = render(<MemberList organization="Acme" members={members} canManage apps={apps} />);
+    expect(screen.queryByTestId("member-apps")).toBeNull();
+    other.unmount();
+    render(<MemberList organization="Acme" members={scoped} canManage={false} apps={apps} />);
+    expect(screen.queryByTestId("member-apps")).toBeNull();
+  });
+});
 
 describe("MemberList", () => {
   it("lists each member's address, role and the time they joined, in a captioned table", () => {
@@ -62,7 +112,7 @@ describe("MemberList", () => {
       screen.getByRole("button", { name: "Reset the passkeys of ana@example.com and end their sessions" }),
     ).toBeTruthy();
     const select = screen.getByRole("combobox", { name: "Change role of bo@example.com" }) as HTMLSelectElement;
-    expect([...select.options].map((option) => option.value)).toEqual(["owner", "admin", "viewer"]);
+    expect([...select.options].map((option) => option.value)).toEqual(["owner", "admin", "viewer", "member"]);
     expect(select.value).toBe("owner");
   });
 

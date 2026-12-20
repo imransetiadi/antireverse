@@ -1,5 +1,10 @@
-import { MEMBER_ROLES, type MemberRole, type MembersResponse } from "@antireverse/protocol";
-import { changeMemberRoleAction, removeMemberAction, resetMemberPasskeysAction } from "@/app/actions.ts";
+import { type AppGrant, MEMBER_ROLES, type MemberRole, type MembersResponse } from "@antireverse/protocol";
+import {
+  changeMemberRoleAction,
+  removeMemberAction,
+  resetMemberPasskeysAction,
+  setMemberAppAction,
+} from "@/app/actions.ts";
 import { Button } from "@/components/button.tsx";
 import { formatDateTime } from "@/lib/format.ts";
 import { t } from "@/lib/t.ts";
@@ -18,10 +23,16 @@ export function MemberList({
   organization,
   members,
   canManage,
+  apps = [],
+  grants = {},
 }: {
   organization: string;
   members: MembersResponse["members"];
   canManage: boolean;
+  /** The Organization's Apps, for the per-App access panel of a Member (slice 26b). */
+  apps?: ReadonlyArray<{ id: string; name: string }>;
+  /** Each Member's grants, by user id. */
+  grants?: Readonly<Record<string, ReadonlyArray<AppGrant>>>;
 }) {
   if (members.length === 0) {
     return (
@@ -83,8 +94,7 @@ export function MemberList({
                           className={SELECT}
                           aria-label={t("members.role.change", { email: member.email })}
                         >
-                          {/* The Member role (slice 26a) is offered with the per-App access panel (26b), not before. */}
-                          {MEMBER_ROLES.filter((role) => role !== "member" || member.role === "member").map((role) => (
+                          {MEMBER_ROLES.map((role) => (
                             <option key={role} value={role}>
                               {roleLabel(role)}
                             </option>
@@ -115,6 +125,14 @@ export function MemberList({
                         </Button>
                       </form>
                     </div>
+                    {member.role === "member" ? (
+                      <AppAccess
+                        email={member.email}
+                        userId={member.user_id}
+                        apps={apps}
+                        grants={grants[member.user_id] ?? []}
+                      />
+                    ) : null}
                   </td>
                 ) : null}
               </tr>
@@ -123,5 +141,50 @@ export function MemberList({
         </tbody>
       </table>
     </section>
+  );
+}
+
+/** A Member's role on each App, one select per App (slice 26b). A Member reaches only the Apps listed here. */
+function AppAccess({
+  email,
+  userId,
+  apps,
+  grants,
+}: {
+  email: string;
+  userId: string;
+  apps: ReadonlyArray<{ id: string; name: string }>;
+  grants: ReadonlyArray<AppGrant>;
+}) {
+  return (
+    <details data-testid="member-apps" className="mt-2">
+      <summary className="cursor-pointer text-fg-muted">{t("members.apps.summary", { count: grants.length })}</summary>
+      {grants.length === 0 ? <p className="text-fg-muted">{t("members.apps.none")}</p> : null}
+      {apps.length === 0 ? <p className="text-fg-muted">{t("members.apps.empty")}</p> : null}
+      <ul className="mt-2 flex flex-col gap-2">
+        {apps.map((app) => (
+          <li key={app.id}>
+            <form action={setMemberAppAction} className="flex flex-wrap items-center gap-2">
+              <input type="hidden" name="member" value={userId} />
+              <input type="hidden" name="app" value={app.id} />
+              <span className="title-5 text-fg">{app.name}</span>
+              <select
+                name="role"
+                defaultValue={grants.find((grant) => grant.app_id === app.id)?.role ?? "none"}
+                className={SELECT}
+                aria-label={t("members.apps.role", { email, app: app.name })}
+              >
+                <option value="none">{t("members.apps.role.none")}</option>
+                <option value="viewer">{t("members.apps.role.viewer")}</option>
+                <option value="admin">{t("members.apps.role.admin")}</option>
+              </select>
+              <Button type="submit" variant="secondary">
+                {t("members.apps.save")}
+              </Button>
+            </form>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }

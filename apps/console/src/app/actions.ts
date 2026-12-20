@@ -130,6 +130,7 @@ import {
   ReasonRequiredError,
   registerPasskey,
   removeMember,
+  removeMemberApp,
   reopenFinding,
   requestDeletion,
   resendConfirmation,
@@ -141,6 +142,7 @@ import {
   StepUpRequiredError,
   setAppSafeMode,
   setGuardSwitch,
+  setMemberApp,
   setPatchMode,
   signOutSession,
   signRulesOfEngagement,
@@ -2523,6 +2525,8 @@ const MEMBER_NOTICES = [
   "already-member",
   "limit",
   "last-owner",
+  "app-access",
+  "organization-access",
   "forbidden",
   "failed",
   "invalid",
@@ -2540,6 +2544,7 @@ function memberRefusal(error: unknown): MemberNotice {
     if (error.reason === "already-member") return "already-member";
     if (error.reason === "invitation-limit") return "limit";
     if (error.reason === "last-owner") return "last-owner";
+    if (error.reason === "member-has-organization-access") return "organization-access";
     return "failed";
   }
   if (error instanceof ApiError && error.status === 403) return "forbidden";
@@ -2550,8 +2555,8 @@ function memberRefusal(error: unknown): MemberNotice {
 }
 
 const isInvitableRole = (value: string): value is "admin" | "viewer" => value === "admin" || value === "viewer";
-const isMemberRole = (value: string): value is "owner" | "admin" | "viewer" =>
-  value === "owner" || isInvitableRole(value);
+const isMemberRole = (value: string): value is "owner" | "admin" | "viewer" | "member" =>
+  value === "owner" || value === "member" || isInvitableRole(value);
 
 /** An Owner invites an address as Admin or Viewer. */
 export async function inviteMemberAction(formData: FormData): Promise<never> {
@@ -2599,6 +2604,25 @@ export async function changeMemberRoleAction(formData: FormData): Promise<never>
   }
   revalidatePath(ROUTES.members);
   return membersNotice("role");
+}
+
+/** An Owner gives a Member a role on one App, or takes the App away (role "none"). One select per App on the panel. */
+export async function setMemberAppAction(formData: FormData): Promise<never> {
+  const key = await readSession();
+  if (!key) redirect(ROUTES.home);
+  const userId = text(formData, "member");
+  const appId = text(formData, "app");
+  const role = text(formData, "role");
+  const valid = ID_PATTERNS.usr.test(userId) && ID_PATTERNS.app.test(appId);
+  if (!valid || !(role === "none" || role === "admin" || role === "viewer")) return membersNotice("invalid");
+  try {
+    if (role === "none") await removeMemberApp(key, userId, appId);
+    else await setMemberApp(key, userId, appId, role);
+  } catch (error) {
+    return membersNotice(memberRefusal(error));
+  }
+  revalidatePath(ROUTES.members);
+  return membersNotice("app-access");
 }
 
 /** An Owner removes a member. */
