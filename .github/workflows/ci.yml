@@ -54,6 +54,35 @@ jobs:
       - name: Vitest (every file but those listed in vitest.macos.ts, timing twins last)
         run: node node_modules/vitest/vitest.mjs run
 
+  postgres:
+    name: Tests (PostgreSQL server)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The server backend (slice 28): the database tests that name AR_TEST_DATABASE_URL run against a real PostgreSQL 16.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      AR_TEST_DATABASE_URL: postgres://postgres:ci@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Vitest, the server backend's tests
+        run: node node_modules/vitest/vitest.mjs run apps/api/test/db-server.test.ts
+
   e2e:
     name: Browser journeys (Playwright)
     runs-on: ubuntu-latest
