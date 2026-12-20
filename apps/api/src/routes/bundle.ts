@@ -73,7 +73,7 @@ export function bundleRoutes(deps: {
         policy: await currentPolicy(q, { organizationId, appId, environment }),
         canaries: await activeCanaries(q, { organizationId, appId, environment }),
         blocks: await activeBlocks(q, { organizationId, appId, environment }, at),
-        allowlist: await allowlistCidrs(q),
+        allowlist: await allowlistCidrs(q, appId),
         patches: await bundlePatches(q, deps.patches, { appId, environment }),
         safeMode: await activeSafeMode(q, { organizationId, appId, environment }),
         global: await globalSafeMode(q, organizationId),

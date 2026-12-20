@@ -112,7 +112,7 @@ export function containmentRoutes(deps: {
         } else {
           if (request.confirm_prefix !== ipPrefix) return { kind: "confirm-mismatch" };
           // The allowlist always wins: a network that shares any address with an allowlisted range is refused.
-          const allowlist = await allowlistCidrs(q);
+          const allowlist = await allowlistCidrs(q, incident.app_id);
           if (allowlist.some((cidr) => cidrOverlapsPrefix(cidr, ipPrefix))) {
             return { kind: "conflict", reason: "prefix-allowlisted" };
           }

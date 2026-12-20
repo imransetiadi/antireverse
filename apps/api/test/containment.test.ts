@@ -780,6 +780,7 @@ describe("Containment", () => {
         note: "Office network",
         created_at: new Date(clock.ms).toISOString(),
         created_by: t.adminKeyId,
+        app_id: null,
       });
       clock.ms += 1_000;
       expect((await addAllowlist(t, "2001:db8::/32")).status).toBe(201);

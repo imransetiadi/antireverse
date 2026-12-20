@@ -383,7 +383,7 @@ describe("AllowlistEntrySchema", () => {
   it("parses the documented example unchanged", () => {
     const parsed: AllowlistEntry = AllowlistEntrySchema.parse(EXAMPLE_ALLOWLIST_ENTRY);
     expect(parsed).toEqual(EXAMPLE_ALLOWLIST_ENTRY);
-    expect(Object.keys(parsed).sort()).toEqual(["cidr", "created_at", "created_by", "id", "note"]);
+    expect(Object.keys(parsed).sort()).toEqual(["app_id", "cidr", "created_at", "created_by", "id", "note"]);
   });
 
   it("requires every key, an alw id, an admin key id and a datetime", () => {

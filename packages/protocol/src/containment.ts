@@ -128,6 +128,8 @@ export const AllowlistEntrySchema = z.object({
   note: text(CONTAINMENT_LIMITS.noteMax),
   created_at: z.iso.datetime(),
   created_by: KeyIdSchema,
+  /** The App the range is never blocked in; null: every App of the Organization (slice 26f1). */
+  app_id: z.string().regex(ID_PATTERNS.app).nullable(),
 });
 export type AllowlistEntry = z.infer<typeof AllowlistEntrySchema>;
 
@@ -135,6 +137,8 @@ export type AllowlistEntry = z.infer<typeof AllowlistEntrySchema>;
 export const CreateAllowlistEntryRequestSchema = z.object({
   cidr: CidrSchema,
   note: z.string().trim().pipe(text(CONTAINMENT_LIMITS.noteMax)),
+  /** Only this App; absent: every App (an Organization-wide entry, which a Member cannot make). */
+  app_id: z.string().regex(ID_PATTERNS.app).optional(),
 });
 export type CreateAllowlistEntryRequest = z.infer<typeof CreateAllowlistEntryRequestSchema>;
 
@@ -349,4 +353,5 @@ export const EXAMPLE_ALLOWLIST_ENTRY: AllowlistEntry = deepFreeze({
   note: "Office network",
   created_at: "2026-11-10T08:00:00.000Z",
   created_by: "key_0123456789abcdef01234567",
+  app_id: null,
 });
