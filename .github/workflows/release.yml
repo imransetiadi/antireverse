@@ -88,4 +88,8 @@ jobs:
             npm publish "$tarball" --access public --provenance
           done
       - name: The registry holds the same bytes
-        run: npm run sdk:published-check -- dist/sdk-release
+        # The manifest of a CI release is signed with a key made for the build job's run: the signer is the one the
+        # manifest names, the bytes are compared with the registry's.
+        run: |
+          fingerprint="$(node -p "JSON.parse(require('fs').readFileSync('dist/sdk-release/sdk-manifest.json','utf8')).signature.fingerprint")"
+          npm run sdk:published-check -- dist/sdk-release --expect "$fingerprint"
