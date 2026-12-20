@@ -4,6 +4,8 @@ import { CHANGED_BY_PATTERN, ID_PATTERNS } from "./constants.ts";
 import { AUTHORIZE_REASONS, exclusionMatchPath, type INTENSITIES, normaliseHost, normaliseTestPath } from "./prove.ts";
 import { deepFreeze, isoDateTime, text } from "./shared.ts";
 
+const AppIdSchema = z.string().regex(ID_PATTERNS.app);
+
 // The Pentest Campaign contract (slice 15a, D-105). A Campaign is an authorised, scoped test an Organization runs
 // against its own Verified Target under the Rules of Engagement it signed. In this slice the engine is a scripted
 // stand-in: it measures the pipeline and its safety controls and is not a penetration test, and every Campaign,
@@ -634,6 +636,8 @@ export const CampaignSchema = z.object({
   end_reason: z.enum(CAMPAIGN_END_REASONS).nullable(),
   /** The creator's declaration that the target is a staging system. Not verified technically. */
   staging_declared: z.literal(true),
+  /** The App of the target when the Campaign was created (slice 26f3); null: the Organization's. */
+  app_id: AppIdSchema.nullable(),
   /** The id of the admin key that created the Campaign. */
   created_by: z.string().regex(CHANGED_BY_PATTERN),
   requests_sent: count(),
@@ -996,6 +1000,7 @@ export const EXAMPLE_CAMPAIGN: Campaign = deepFreeze({
   status: "completed",
   end_reason: "checks_complete",
   staging_declared: true,
+  app_id: null,
   created_by: "key_0123456789abcdef01234567",
   requests_sent: 13,
   requests_refused: 0,

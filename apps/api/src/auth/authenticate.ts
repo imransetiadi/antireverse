@@ -211,7 +211,7 @@ export async function authorizeMember(
 
 /** The App-keyed read routes a Member reaches by grants (slice 26c): lists and details of these three resources. */
 const SCOPED_READ_PATHS =
-  /^\/v1\/(?:(?:incidents|findings)(?:\/[a-z0-9_]+)?|containments|allowlist|alert-channels)\/?$/;
+  /^\/v1\/(?:(?:incidents|findings|targets)(?:\/[a-z0-9_]+)?|containments|allowlist|alert-channels|campaigns(?:\/[a-z0-9_]+(?:\/(?:requests|findings|report))?)?)\/?$/;
 
 /**
  * Slice 26e: the writes on those resources a Member with an admin grant may make: acknowledge or resolve an Incident,
@@ -229,6 +229,12 @@ const SCOPED_WRITE_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ["DELETE", /^\/v1\/alert-channels\/[a-z0-9_]+\/?$/],
   ["POST", /^\/v1\/alert-channels\/[a-z0-9_]+\/test\/?$/],
   ["POST", /^\/v1\/alert-channels\/[a-z0-9_]+\/recipients\/[a-z0-9_]+\/resend\/?$/],
+  // Slice 26f3: the targets and Campaigns of an App the Member administers. The Rules of Engagement stay closed.
+  ["POST", /^\/v1\/targets\/?$/],
+  ["DELETE", /^\/v1\/targets\/[a-z0-9_]+\/?$/],
+  ["POST", /^\/v1\/targets\/[a-z0-9_]+\/verify\/?$/],
+  ["POST", /^\/v1\/campaigns\/?$/],
+  ["POST", /^\/v1\/campaigns\/[a-z0-9_]+\/stop\/?$/],
 ];
 
 /**

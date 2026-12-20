@@ -57,12 +57,13 @@ interface CampaignRow {
   response_bytes: string | number;
   model_processing: boolean;
   model_turns: number | null;
+  app_id: string | null;
 }
 
 const COLUMNS = `c.id, c.target_id, c.host, c.roe_id, c.roe_sha256, c.intensity, c.engine, c.status, c.end_reason,
   c.created_by, c.pinned_address, c.checks_ran, c.checks_reported, c.checks_skipped, c.checks_inconclusive,
   c.findings_dropped, c.stop_requested_at,
-  c.stop_requested_by, c.stop_reason, c.created_at, c.started_at, c.finished_at, c.model_processing, c.model_turns,
+  c.stop_requested_by, c.stop_reason, c.created_at, c.started_at, c.finished_at, c.model_processing, c.model_turns, c.app_id,
   (SELECT count(*)::int FROM campaign_requests r WHERE r.campaign_id = c.id AND r.outcome IN ('sending', 'sent'))
     AS requests_sent,
   (SELECT count(*)::int FROM campaign_requests r WHERE r.campaign_id = c.id AND r.outcome = 'refused')
@@ -84,6 +85,7 @@ function toCampaign(row: CampaignRow): Campaign {
     status: row.status,
     end_reason: row.end_reason,
     staging_declared: true,
+    app_id: row.app_id,
     created_by: row.created_by,
     requests_sent: row.requests_sent,
     requests_refused: row.requests_refused,
@@ -128,14 +130,16 @@ export interface NewCampaign {
   createdAt: Date;
   /** A model Campaign: the creator agreed that the target's responses are sent to the model provider. */
   modelProcessing?: boolean;
+  /** The App of the target, if tagged (slice 26f3). */
+  appId?: string | null;
 }
 
 /** Stores a queued Campaign. A second queued or running one of the Organization raises a unique violation (23505). */
 export async function insertCampaign(q: Queryable, input: NewCampaign): Promise<Campaign> {
   await q.query(
     `INSERT INTO campaigns (organization_id, id, target_id, host, roe_id, roe_sha256, intensity, engine, status,
-       staging_declared, created_by, created_at, model_processing)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'queued', true, $9, $10::timestamptz, $11)`,
+       staging_declared, created_by, created_at, model_processing, app_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'queued', true, $9, $10::timestamptz, $11, $12)`,
     [
       input.organizationId,
       input.id,
@@ -148,6 +152,7 @@ export async function insertCampaign(q: Queryable, input: NewCampaign): Promise<
       input.createdBy,
       input.createdAt.toISOString(),
       input.modelProcessing === true,
+      input.appId ?? null,
     ],
   );
   const stored = await findCampaign(q, input.id);
@@ -160,11 +165,16 @@ export async function findCampaign(q: Queryable, id: string): Promise<Campaign |
   return rows[0] === undefined ? null : toCampaign(rows[0]);
 }
 
-/** The newest Campaigns of the Organization. */
-export async function listCampaigns(q: Queryable, limit: number): Promise<Campaign[]> {
+/** The newest Campaigns of the Organization; with `appIds` (slice 26f3), those tagged to one of these Apps. */
+export async function listCampaigns(
+  q: Queryable,
+  limit: number,
+  options: { appIds?: string[] } = {},
+): Promise<Campaign[]> {
   const { rows } = await q.query<CampaignRow>(
-    `SELECT ${COLUMNS} FROM campaigns c ORDER BY c.created_at DESC, c.id DESC LIMIT $1`,
-    [limit],
+    `SELECT ${COLUMNS} FROM campaigns c WHERE ($2::text[] IS NULL OR c.app_id = ANY($2))
+      ORDER BY c.created_at DESC, c.id DESC LIMIT $1`,
+    [limit, options.appIds ?? null],
   );
   return rows.map(toCampaign);
 }

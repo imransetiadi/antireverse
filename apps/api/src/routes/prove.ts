@@ -20,13 +20,14 @@ import {
 import { generateVerificationToken, newId, rulesOfEngagementSha256 } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import { audit, auditActor, reasonMissing } from "../audit.ts";
-import { type AppEnv, requireKey } from "../auth/authenticate.ts";
+import { type AppEnv, appAccess, appScope, type PrincipalOf, requireKey } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
-import type { Db } from "../db/db.ts";
+import type { Db, Queryable } from "../db/db.ts";
 import { problem } from "../problem.ts";
 import { evaluateAuthorization, freshlyVerified } from "../prove/authorize.ts";
 import { type ProveNetwork, runCheck } from "../prove/deps.ts";
 import { lockOrganization } from "../stores/alert-channels.ts";
+import { findApp } from "../stores/apps.ts";
 import { currentVersion, insertVersion, listVersions } from "../stores/rules-of-engagement.ts";
 import {
   countTargets,
@@ -60,17 +61,45 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
 
   // --- Targets -------------------------------------------------------------------------------------------
 
+  /**
+   * Slice 26f3: whether the caller may act on this target. Everyone with an Organization-wide role may; a Member only
+   * on a target tagged to an App they administer (an untagged one does not exist for them; a viewer grant is refused).
+   * Reading a single target shows its verification token, so it needs the same grant as changing it.
+   */
+  async function targetAccess(
+    q: Queryable,
+    principal: PrincipalOf<"admin">,
+    target: { app_id: string | null },
+  ): Promise<"ok" | "hidden" | "forbidden"> {
+    if (principal.role !== "member") return "ok";
+    if (target.app_id === null) return "hidden";
+    return appAccess(q, principal, target.app_id, "write");
+  }
+
   routes.get("/v1/targets", admin, async (c) => {
     const { organizationId } = c.var.principal;
-    const targets = await db.tx({ organizationId }, (q) => listTargets(q));
+    // A Member sees the targets of their Apps only, never the Organization's own.
+    const targets = await db.tx({ organizationId }, async (q) => {
+      const scope = await appScope(q, c.var.principal);
+      return listTargets(q, scope === null ? {} : { appIds: scope });
+    });
     return c.json({ targets } satisfies ListTargetsResponse);
   });
 
   routes.post("/v1/targets", admin, limitBody(), validateJson(CreateTargetRequestSchema), async (c) => {
     const { organizationId } = c.var.principal;
-    const { host } = c.req.valid("json");
+    const { host, app_id: appId } = c.req.valid("json");
     const token = generateVerificationToken();
     const actor = auditActor(c);
+    // A target can be tagged to an App of the Organization; a Member adds only tagged ones, for an App they administer.
+    if (c.var.principal.role === "member" && appId === undefined) return problem(c, "forbidden");
+    if (appId !== undefined) {
+      const access = await db.tx({ organizationId }, async (q) =>
+        (await findApp(q, appId)) === null ? ("hidden" as const) : appAccess(q, c.var.principal, appId, "write"),
+      );
+      if (access === "hidden") return problem(c, "not-found");
+      if (access === "forbidden") return problem(c, "forbidden");
+    }
     let result: Target | "target-duplicate" | "target-limit";
     try {
       result = await db.tx({ organizationId }, async (q) => {
@@ -78,7 +107,14 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
         await lockOrganization(q, organizationId);
         if (await hostTaken(q, host)) return "target-duplicate";
         if ((await countTargets(q)) >= TARGET_LIMITS.targetsPerOrganization) return "target-limit";
-        const created = await insertTarget(q, { organizationId, id: newId("tgt"), host, token, createdAt: now() });
+        const created = await insertTarget(q, {
+          organizationId,
+          id: newId("tgt"),
+          host,
+          token,
+          createdAt: now(),
+          appId: appId ?? null,
+        });
         // The verification token stays out of the entry.
         await audit(q, actor, {
           action: "target.create",
@@ -103,12 +139,16 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
     const { organizationId } = c.var.principal;
     const targetId = c.req.param("targetId");
     const found = ID_PATTERNS.tgt.test(targetId)
-      ? await db.tx({ organizationId }, (q) => findTarget(q, targetId))
+      ? await db.tx({ organizationId }, async (q) => {
+          const target = await findTarget(q, targetId);
+          return target === null ? null : { target, access: await targetAccess(q, c.var.principal, target.target) };
+        })
       : null;
-    if (found === null) return problem(c, "not-found");
+    if (found === null || found.access === "hidden") return problem(c, "not-found");
+    if (found.access === "forbidden") return problem(c, "forbidden");
     return c.json({
-      target: found.target,
-      verification: verificationInstructions(found.target.host, found.token),
+      target: found.target.target,
+      verification: verificationInstructions(found.target.target.host, found.target.token),
     } satisfies TargetResponse);
   });
 
@@ -126,6 +166,8 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
       await lockOrganization(q, organizationId);
       const found = await findTarget(q, targetId);
       if (found === null) return "not-found" as const;
+      const access = await targetAccess(q, c.var.principal, found.target);
+      if (access !== "ok") return access === "hidden" ? ("not-found" as const) : ("forbidden" as const);
       if ((await currentVersion(q))?.scope.includes(targetId) === true) return "target-in-scope" as const;
       await deleteTarget(q, targetId);
       await audit(q, actor, {
@@ -137,6 +179,7 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
       return "deleted" as const;
     });
     if (outcome === "not-found") return problem(c, "not-found");
+    if (outcome === "forbidden") return problem(c, "forbidden");
     if (outcome !== "deleted") return problem(c, "conflict", undefined, outcome);
     return c.body(null, 204);
   });
@@ -152,6 +195,8 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
     const taken = await db.tx({ organizationId }, async (q) => {
       const found = await findTarget(q, targetId);
       if (found === null) return null;
+      const access = await targetAccess(q, c.var.principal, found.target);
+      if (access !== "ok") return access;
       const attempt = await takeVerifyAttempt(q, { organizationId, host: found.target.host, at: now() });
       if (!attempt.allowed) return attempt;
       return {
@@ -161,7 +206,8 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
         lastCheckedAt: found.target.last_checked_at,
       };
     });
-    if (taken === null) return problem(c, "not-found");
+    if (taken === null || taken === "hidden") return problem(c, "not-found");
+    if (taken === "forbidden") return problem(c, "forbidden");
     if (!taken.allowed) {
       c.header("Retry-After", String(taken.retryAfterS));
       return problem(c, "too-many-verifications");
