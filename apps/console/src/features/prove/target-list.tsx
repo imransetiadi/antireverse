@@ -1,6 +1,7 @@
 import { TARGET_LIMITS, type Target } from "@antireverse/protocol";
 import Link from "next/link";
 import { EmptyState } from "@/components/empty-state.tsx";
+import { type AppChoice, appScopeText } from "@/features/apps/app-scope.tsx";
 import { CELL, DATA, HEAD, STICKY } from "@/features/policy/table.ts";
 import { formatDateTime } from "@/lib/format.ts";
 import { ROUTES } from "@/lib/routes.ts";
@@ -10,6 +11,7 @@ import { TargetStatusChip } from "./target-status.tsx";
 
 const COLUMNS = [
   "targets.col.host",
+  "targets.col.app",
   "targets.col.status",
   "targets.col.method",
   "targets.col.verified",
@@ -34,7 +36,7 @@ function When({ iso, testId }: { iso: string | null; testId: string }) {
 }
 
 /** The Organization's hosts with their status, how they were proven and when they were last checked. */
-export function TargetList({ targets }: { targets: readonly Target[] }) {
+export function TargetList({ targets, apps = [] }: { targets: readonly Target[]; apps?: readonly AppChoice[] }) {
   const caption = t("targets.caption");
   return (
     <div className="flex flex-col gap-3">
@@ -77,6 +79,9 @@ export function TargetList({ targets }: { targets: readonly Target[] }) {
                       {target.host}
                     </Link>
                   </th>
+                  <td data-testid="target-app" className={`${CELL} whitespace-nowrap`}>
+                    {appScopeText(apps, target.app_id)}
+                  </td>
                   <td className={`${CELL} min-w-40`}>
                     <div className="flex flex-col items-start gap-1">
                       <TargetStatusChip status={target.status} />

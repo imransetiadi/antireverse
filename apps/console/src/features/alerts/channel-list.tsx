@@ -13,6 +13,7 @@ import { ConfirmPanel } from "@/components/confirm-panel.tsx";
 import { EmptyState } from "@/components/empty-state.tsx";
 import { ErrorSummary, type SummaryError } from "@/components/error-summary.tsx";
 import { SubmitButton } from "@/components/submit-button.tsx";
+import { type AppChoice, appScopeText } from "@/features/apps/app-scope.tsx";
 import { CELL, DATA, HEAD, STICKY } from "@/features/policy/table.ts";
 import { formatDateTime } from "@/lib/format.ts";
 import { ROUTES } from "@/lib/routes.ts";
@@ -22,6 +23,7 @@ import { RecipientChip } from "./recipient-chip.tsx";
 const COLUMNS = [
   "alerts.col.name",
   "alerts.col.kind",
+  "alerts.col.app",
   "alerts.col.destination",
   "alerts.col.created",
   "alerts.col.actions",
@@ -148,6 +150,8 @@ function Recipient({ channelId, recipient }: { channelId: string; recipient: Ale
 
 interface ChannelListProps {
   channels: readonly AlertChannel[];
+  /** The Organization's Apps, to name the App of a channel tagged to one (slice 26h2). */
+  apps?: readonly AppChoice[];
   /** The channel whose removal the address asks to confirm, if any. */
   confirmRemoveId: string | undefined;
 }
@@ -157,7 +161,7 @@ interface ChannelListProps {
  * Removing is never one click: the control is a link to the confirmation step, and only that step holds a
  * form that can send it.
  */
-export function ChannelList({ channels, confirmRemoveId }: ChannelListProps) {
+export function ChannelList({ channels, apps = [], confirmRemoveId }: ChannelListProps) {
   const [removeState, removeAction, removePending] = useActionState(deleteAlertChannelAction, null);
   const baseId = useId();
   const errors = removeState?.errors ?? NO_ERRORS;
@@ -212,6 +216,9 @@ export function ChannelList({ channels, confirmRemoveId }: ChannelListProps) {
                   </th>
                   <td data-testid="channel-kind" className={`${CELL} whitespace-nowrap`}>
                     {t(KIND_LABEL[channel.kind])}
+                  </td>
+                  <td data-testid="channel-app" className={`${CELL} whitespace-nowrap`}>
+                    {appScopeText(apps, channel.app_id)}
                   </td>
                   <td data-testid="channel-destination" className={`${DATA} min-w-40 break-all`}>
                     {channel.kind === "email" ? (

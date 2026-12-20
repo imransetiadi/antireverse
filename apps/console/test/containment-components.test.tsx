@@ -7,7 +7,7 @@ import {
   type Incident,
   type IncidentDetailResponse,
 } from "@antireverse/protocol";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Slice 09, contract P4: the containment bar, the Actors, the blocks with Lift, the Contained marker, the
@@ -564,6 +564,7 @@ describe("never block list", () => {
     expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
       "Range",
       "Note",
+      "Applies to",
       "Added UTC",
       "Added by",
       "Actions",
@@ -578,6 +579,8 @@ describe("never block list", () => {
     const remove = first.getByRole("link", { name: "Remove" });
     expect(remove.getAttribute("data-testid")).toBe("allowlist-remove");
     expect(remove.getAttribute("href")).toBe(`/settings/allowlist?remove=${EXAMPLE_ALLOWLIST_ENTRY.id}`);
+    // The App a range applies to (slice 26h2): the whole Organization, or the App's name.
+    expect(first.getByTestId("allowlist-app").textContent).toBe("The whole Organization");
     // An empty note is shown as "no note", not as a blank cell.
     expect(within(rows[1] as HTMLElement).getByTestId("allowlist-note").textContent).toBe("No note");
   });
@@ -616,8 +619,33 @@ describe("never block list", () => {
     fireEvent.change(cidr, { target: { value: "198.51.100.0/24" } });
     fireEvent.change(note, { target: { value: "Office network" } });
     await submit(screen.getByTestId("allowlist-add"));
-    expect(sent(actions.createAllowlistEntryAction)).toEqual({ cidr: ["198.51.100.0/24"], note: ["Office network"] });
+    expect(sent(actions.createAllowlistEntryAction)).toEqual({
+      cidr: ["198.51.100.0/24"],
+      note: ["Office network"],
+      app: [""],
+    });
     expect(screen.getByTestId("allowlist-added-status").textContent).toBe("198.51.100.0/24 was added");
+  });
+
+  it("offers the Organization or one of its Apps, and names a range's App in the table (slice 26h2)", async () => {
+    const apps = [{ id: "app_89abcdef0123456789abcdef", name: "Storefront" }];
+    vi.mocked(actions.createAllowlistEntryAction).mockResolvedValueOnce({ ok: true, entry: EXAMPLE_ALLOWLIST_ENTRY });
+    render(<AddRangeForm apps={apps} />);
+    const select = screen.getByLabelText("Applies to") as HTMLSelectElement;
+    expect([...select.options].map((option) => option.textContent)).toEqual(["The whole Organization", "Storefront"]);
+    fireEvent.change(screen.getByLabelText("Range (CIDR)"), { target: { value: "198.51.100.0/24" } });
+    fireEvent.change(select, { target: { value: "app_89abcdef0123456789abcdef" } });
+    await submit(screen.getByTestId("allowlist-add"));
+    expect(sent(actions.createAllowlistEntryAction).app).toEqual(["app_89abcdef0123456789abcdef"]);
+    cleanup();
+    render(
+      <AllowlistTable
+        entries={[{ ...EXAMPLE_ALLOWLIST_ENTRY, app_id: "app_89abcdef0123456789abcdef" }]}
+        apps={apps}
+        confirmRemoveId={undefined}
+      />,
+    );
+    expect(screen.getByTestId("allowlist-app").textContent).toBe("Storefront");
   });
 
   it("shows a non-canonical range below the field with the canonical form, keeping what was typed", async () => {

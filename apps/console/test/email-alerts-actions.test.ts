@@ -77,6 +77,27 @@ describe("createAlertChannelAction — email", () => {
     expect(revalidatePath).toHaveBeenCalledWith("/settings/alerts");
   });
 
+  it("sends the App the channel is tagged to, and refuses a malformed App id (slice 26h2)", async () => {
+    vi.mocked(api.createAlertChannel).mockResolvedValue({ channel: email });
+    await createAlertChannelAction(
+      null,
+      form({ kind: "email", name: "Mail", recipients: "a@example.com", app: "app_89abcdef0123456789abcdef" }),
+    );
+    expect(api.createAlertChannel).toHaveBeenCalledWith(admin.key, {
+      kind: "email",
+      name: "Mail",
+      recipients: ["a@example.com"],
+      app_id: "app_89abcdef0123456789abcdef",
+    });
+    vi.mocked(api.createAlertChannel).mockClear();
+    const state = await createAlertChannelAction(
+      null,
+      form({ kind: "email", name: "Mail", recipients: "a@example.com", app: "nope" }),
+    );
+    expect(state).toMatchObject({ ok: false });
+    expect(api.createAlertChannel).not.toHaveBeenCalled();
+  });
+
   it("needs no URL for an email channel", async () => {
     vi.mocked(api.createAlertChannel).mockResolvedValue({ channel: email });
     const state = await createAlertChannelAction(

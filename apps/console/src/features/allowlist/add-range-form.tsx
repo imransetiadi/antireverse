@@ -6,6 +6,7 @@ import { createAllowlistEntryAction } from "@/app/actions.ts";
 import { Button } from "@/components/button.tsx";
 import { ErrorSummary, fieldError } from "@/components/error-summary.tsx";
 import { Input } from "@/components/input.tsx";
+import { type AppChoice, AppSelect } from "@/features/apps/app-scope.tsx";
 import { t } from "@/lib/t.ts";
 
 const CIDR_ID = "allowlist-cidr";
@@ -16,7 +17,7 @@ const NOTE_ID = "allowlist-note";
  * for a range in another spelling or with host bits set, with the canonical form to use. A success is
  * announced politely and the form starts empty again; the list above shows the new range.
  */
-export function AddRangeForm() {
+export function AddRangeForm({ apps = [] }: { apps?: readonly AppChoice[] }) {
   const [state, formAction, pending] = useActionState(createAllowlistEntryAction, null);
   const errors = state && !state.ok ? state.errors : [];
   const values = state && !state.ok ? state.values : undefined;
@@ -67,6 +68,7 @@ export function AddRangeForm() {
           autoComplete="off"
           data-testid="allowlist-note-input"
         />
+        <AppSelect id="allowlist-app" apps={apps} help={t("allowlist.add.app.help")} />
         <div>
           <Button type="submit" disabled={pending} data-testid="allowlist-add">
             {pending ? t("allowlist.add.submitting") : t("allowlist.add.submit")}

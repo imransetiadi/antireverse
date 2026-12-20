@@ -88,6 +88,7 @@ describe("AddChannelForm — email", () => {
     });
     await submit(screen.getByTestId("channel-add"));
     expect(sent(actions.createAlertChannelAction)).toEqual({
+      app: [""],
       kind: ["email"],
       name: ["On-call email"],
       recipients: ["oncall@example.com\nlead@example.com"],

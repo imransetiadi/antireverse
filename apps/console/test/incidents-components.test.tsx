@@ -610,6 +610,7 @@ describe("ChannelList", () => {
     expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
       "Name",
       "Kind",
+      "Applies to",
       "Destination",
       "Created UTC",
       "Actions",
@@ -728,6 +729,7 @@ describe("AddChannelForm", () => {
     fill("webhook", "Ops webhook", FULL_URL);
     await submit(screen.getByTestId("channel-add"));
     expect(sent(actions.createAlertChannelAction)).toEqual({
+      app: [""],
       kind: ["webhook"],
       name: ["Ops webhook"],
       url: [FULL_URL],

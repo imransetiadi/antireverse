@@ -7,6 +7,7 @@ import { Button } from "@/components/button.tsx";
 import { ErrorSummary, fieldError, type SummaryError } from "@/components/error-summary.tsx";
 import { Input, Select, Textarea } from "@/components/input.tsx";
 import { KeyReveal } from "@/components/key-reveal.tsx";
+import { type AppChoice, AppSelect } from "@/features/apps/app-scope.tsx";
 import { t } from "@/lib/t.ts";
 import { KIND_LABEL } from "./channel-list.tsx";
 
@@ -21,6 +22,7 @@ interface ChannelFieldsProps {
   errors: readonly SummaryError[];
   values: RefusedValues | undefined;
   smtpConfigured: boolean;
+  apps: readonly AppChoice[];
   pending: boolean;
 }
 
@@ -28,7 +30,7 @@ interface ChannelFieldsProps {
  * The fields of the form. The kind decides the rest: a URL for a webhook or Slack channel, recipients one per line
  * for an email channel. Email cannot be chosen when the service has no SMTP settings, and the kind says why.
  */
-function ChannelFields({ errors, values, smtpConfigured, pending }: ChannelFieldsProps) {
+function ChannelFields({ errors, values, smtpConfigured, apps, pending }: ChannelFieldsProps) {
   const [kind, setKind] = useState(values?.kind ?? "webhook");
   const email = kind === "email";
   return (
@@ -98,6 +100,7 @@ function ChannelFields({ errors, values, smtpConfigured, pending }: ChannelField
           mono
         />
       )}
+      <AppSelect id="channel-app" apps={apps} help={t("alerts.add.app.help")} />
       <div>
         <Button type="submit" disabled={pending} data-testid="channel-add">
           {pending ? t("alerts.add.submitting") : t("alerts.add.submit")}
@@ -113,7 +116,13 @@ function ChannelFields({ errors, values, smtpConfigured, pending }: ChannelField
  * for an email channel, the note that each recipient must confirm first. "Done" takes it off the screen for good.
  * The URL is never shown back, not even after a refusal; recipients are, since they are not a secret.
  */
-export function AddChannelForm({ smtpConfigured }: { smtpConfigured: boolean }) {
+export function AddChannelForm({
+  smtpConfigured,
+  apps = [],
+}: {
+  smtpConfigured: boolean;
+  apps?: readonly AppChoice[];
+}) {
   const [state, formAction, pending] = useActionState(createAlertChannelAction, null);
   const [dismissed, setDismissed] = useState<CreateAlertChannelState>(null);
 
@@ -156,7 +165,7 @@ export function AddChannelForm({ smtpConfigured }: { smtpConfigured: boolean }) 
       noValidate
       className="flex max-w-xl flex-col gap-4"
     >
-      <ChannelFields errors={errors} values={values} smtpConfigured={smtpConfigured} pending={pending} />
+      <ChannelFields errors={errors} values={values} smtpConfigured={smtpConfigured} apps={apps} pending={pending} />
     </form>
   );
 }

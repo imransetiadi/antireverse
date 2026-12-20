@@ -1191,6 +1191,7 @@ export async function createAlertChannelAction(
 
   const kind = text(formData, "kind");
   const name = text(formData, "name");
+  const app = text(formData, "app");
   const email = kind === "email";
   const rawRecipients = (() => {
     const value = formData.get("recipients");
@@ -1203,16 +1204,18 @@ export async function createAlertChannelAction(
   if (!isChannelKind(kind)) invalid.push({ path: "kind", message: t("error.alerts.kind") });
   const badName = nameError(name);
   if (badName) invalid.push(badName);
+  if (app !== "" && !ID_PATTERNS.app.test(app)) invalid.push({ path: "app", message: t("error.api.failed") });
+  const scope = app === "" ? {} : { app_id: app };
   let request: Parameters<typeof createAlertChannel>[1] | null = null;
   if (email) {
     const recipients = parseRecipients(rawRecipients);
     if ("error" in recipients) invalid.push(recipients.error);
-    else request = { kind, name, recipients: recipients.recipients };
+    else request = { kind, name, recipients: recipients.recipients, ...scope };
   } else {
     const url = text(formData, "url");
     const badUrl = urlError(url);
     if (badUrl) invalid.push(badUrl);
-    else if (kind === "webhook" || kind === "slack") request = { kind, name, url };
+    else if (kind === "webhook" || kind === "slack") request = { kind, name, url, ...scope };
   }
   if (invalid.length > 0 || request === null) return { ok: false, errors: invalid, values };
 
@@ -1663,16 +1666,19 @@ export async function createAllowlistEntryAction(
 
   const cidr = text(formData, "cidr");
   const note = text(formData, "note");
+  const app = text(formData, "app");
   const values = { cidr, note };
   const invalid: FieldError[] = [];
   const badCidr = cidrError(cidr);
+  // Slice 26f1: a range can apply to one App only; an id that is not an App's is refused here.
+  if (app !== "" && !ID_PATTERNS.app.test(app)) invalid.push({ path: "", message: t("error.api.failed") });
   if (badCidr) invalid.push(badCidr);
   if (note.length > CONTAINMENT_LIMITS.noteMax) invalid.push({ path: "note", message: t("error.allowlist.note.long") });
   if (invalid.length > 0) return { ok: false, errors: invalid, values };
 
   let entry: AllowlistEntry;
   try {
-    ({ entry } = await createAllowlistEntry(key, { cidr, note }));
+    ({ entry } = await createAllowlistEntry(key, { cidr, note, ...(app === "" ? {} : { app_id: app }) }));
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
     stepUpRedirect(error, ROUTES.allowlist());
@@ -1730,15 +1736,17 @@ export async function createTargetAction(_previous: CreateTargetState, formData:
   if (!key) redirect(ROUTES.home);
 
   const host = text(formData, "host");
+  const app = text(formData, "app");
   const values = { host };
   if (host.length === 0) return failedWith("host", t("error.target.host.required"), values);
   if (normaliseHost(host) === null) return failedWith("host", t("error.target.host.invalid"), values);
+  if (app !== "" && !ID_PATTERNS.app.test(app)) return failedWith("app", t("error.api.failed"), values);
 
   let targetId: string;
   try {
     ({
       target: { id: targetId },
-    } = await createTarget(key, { host }));
+    } = await createTarget(key, app === "" ? { host } : { host, app_id: app }));
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
     if (error instanceof ConflictError) {

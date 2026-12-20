@@ -1086,7 +1086,7 @@ export function listTargets(key: string): Promise<ListTargetsResponse> {
 }
 
 /** `POST /v1/targets` — 201 with the target and how to prove it; a refused host rejects with ValidationError. */
-export function createTarget(key: string, input: { host: string }): Promise<TargetResponse> {
+export function createTarget(key: string, input: { host: string; app_id?: string }): Promise<TargetResponse> {
   return call("/v1/targets", TargetResponseSchema, { method: "POST", key, body: input });
 }
 

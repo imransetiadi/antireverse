@@ -94,6 +94,26 @@ describe("createTargetAction", () => {
     expect(revalidatePath).toHaveBeenCalledWith("/prove/targets");
   });
 
+  it("sends the App the host is tagged to (slice 26h2)", async () => {
+    const pending: Target = { ...EXAMPLE_TARGET, status: "pending", method: null, verified_at: null };
+    vi.mocked(api.createTarget).mockResolvedValue({
+      target: pending,
+      verification: verificationInstructions(pending.host, TOKEN),
+    });
+    await redirectOf(
+      createTargetAction(null, form({ host: "shop.acme-shop.io", app: "app_89abcdef0123456789abcdef" })),
+    );
+    expect(api.createTarget).toHaveBeenCalledWith(admin.key, {
+      host: "shop.acme-shop.io",
+      app_id: "app_89abcdef0123456789abcdef",
+    });
+    vi.mocked(api.createTarget).mockClear();
+    expect(await createTargetAction(null, form({ host: "shop.acme-shop.io", app: "nope" }))).toMatchObject({
+      ok: false,
+    });
+    expect(api.createTarget).not.toHaveBeenCalled();
+  });
+
   it("asks for a host, and refuses an address or a private name before sending anything", async () => {
     expect(await createTargetAction(null, form({ host: "" }))).toEqual({
       ok: false,

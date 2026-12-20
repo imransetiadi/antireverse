@@ -155,6 +155,7 @@ describe("target list", () => {
     render(<TargetList targets={targets} />);
     expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
       "Host",
+      "Applies to",
       "Status",
       "Method",
       "Last successful check UTC",
@@ -202,7 +203,7 @@ describe("add a host", () => {
     const host = screen.getByLabelText("Host") as HTMLInputElement;
     fireEvent.change(host, { target: { value: "shop.acme-shop.io" } });
     await submit(screen.getByRole("button", { name: "Add host" }));
-    expect(sent(actions.createTargetAction)).toEqual({ host: ["shop.acme-shop.io"] });
+    expect(sent(actions.createTargetAction)).toEqual({ host: ["shop.acme-shop.io"], app: [""] });
   });
 
   it("shows the API's field error below the field, keeping what was typed", async () => {

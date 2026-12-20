@@ -7,6 +7,7 @@ import { ButtonLink } from "@/components/button.tsx";
 import { ConfirmPanel } from "@/components/confirm-panel.tsx";
 import { EmptyState } from "@/components/empty-state.tsx";
 import { ErrorSummary, type SummaryError } from "@/components/error-summary.tsx";
+import { type AppChoice, appScopeText } from "@/features/apps/app-scope.tsx";
 import { shortId } from "@/features/containment/format.ts";
 import { CELL, DATA, HEAD, STICKY } from "@/features/policy/table.ts";
 import { formatDateTime } from "@/lib/format.ts";
@@ -16,6 +17,7 @@ import { t } from "@/lib/t.ts";
 const COLUMNS = [
   "allowlist.col.cidr",
   "allowlist.col.note",
+  "allowlist.col.app",
   "allowlist.col.added",
   "allowlist.col.addedBy",
   "allowlist.col.actions",
@@ -24,6 +26,8 @@ const NO_ERRORS: readonly SummaryError[] = [];
 
 interface AllowlistTableProps {
   entries: readonly AllowlistEntry[];
+  /** The Organization's Apps, to name the App of a range tagged to one (slice 26h2). */
+  apps?: readonly AppChoice[];
   /** The range whose removal the address asks to confirm, if any. */
   confirmRemoveId: string | undefined;
 }
@@ -32,7 +36,7 @@ interface AllowlistTableProps {
  * The never block list with its count against the limit. Removing is never one click: Remove is a link to
  * the confirmation step, and only that step holds a form that can send it.
  */
-export function AllowlistTable({ entries, confirmRemoveId }: AllowlistTableProps) {
+export function AllowlistTable({ entries, apps = [], confirmRemoveId }: AllowlistTableProps) {
   const [state, removeAction, pending] = useActionState(deleteAllowlistEntryAction, null);
   const baseId = useId();
   const errors = state?.errors ?? NO_ERRORS;
@@ -95,6 +99,9 @@ export function AllowlistTable({ entries, confirmRemoveId }: AllowlistTableProps
                         className={`${CELL} min-w-32 break-words ${entry.note === "" ? "text-fg-subtle" : ""}`}
                       >
                         {entry.note === "" ? t("allowlist.note.none") : entry.note}
+                      </td>
+                      <td data-testid="allowlist-app" className={`${CELL} min-w-24 break-words text-fg-muted`}>
+                        {appScopeText(apps, entry.app_id)}
                       </td>
                       <td className={`${DATA} whitespace-nowrap text-fg-muted`}>
                         <time data-testid="allowlist-added" dateTime={added.iso} title={added.iso}>
