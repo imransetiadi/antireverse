@@ -81,7 +81,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Vitest, the server backend's tests
-        run: node node_modules/vitest/vitest.mjs run apps/api/test/db-server.test.ts
+        run: node node_modules/vitest/vitest.mjs run apps/api/test/db-server.test.ts apps/api/test/server-backup.test.ts
 
   e2e:
     name: Browser journeys (Playwright)
