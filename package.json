@@ -29,6 +29,8 @@
     "gate:verify-report": "tsx tools/gate/src/verify-cli.ts",
     "data:backup": "tsx apps/api/src/backup/cli.ts backup",
     "data:restore": "tsx apps/api/src/backup/cli.ts restore",
+    "data:backup-server": "tsx apps/api/src/backup/server-cli.ts backup",
+    "data:restore-server": "tsx apps/api/src/backup/server-cli.ts restore",
     "sdk:build": "tsx tools/sdk/src/cli.ts build",
     "sdk:pack": "tsx tools/sdk/src/cli.ts pack",
     "sdk:verify": "tsx tools/sdk/src/cli.ts verify",

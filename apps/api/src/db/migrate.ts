@@ -8,7 +8,12 @@ import type { SqlEngine } from "./engine.ts";
  * file. Returns the names applied by this call. A file that changed after it was applied is an error.
  * Must run as the database owner, before the session switches to the request role.
  */
-export async function migrate(pg: SqlEngine, directory: string): Promise<string[]> {
+export async function migrate(
+  pg: SqlEngine,
+  directory: string,
+  /** What actually runs for a file; the checksum is always of the file itself. */
+  prepare: (sql: string) => string = (sql) => sql,
+): Promise<string[]> {
   await pg.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
     version text PRIMARY KEY,
     checksum text NOT NULL,
@@ -32,7 +37,7 @@ export async function migrate(pg: SqlEngine, directory: string): Promise<string[
       continue;
     }
     await pg.transaction(async (tx) => {
-      await tx.exec(sql);
+      await tx.exec(prepare(sql));
       await tx.query("INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)", [file, checksum]);
     });
     applied.push(file);
