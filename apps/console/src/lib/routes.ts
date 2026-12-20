@@ -205,6 +205,8 @@ export const ROUTES = {
   /** Settings → Usage (slice 17a): the current UTC month, or `month` (`YYYY-MM`). */
   usage: (month?: string): string =>
     month === undefined ? "/settings/usage" : `/settings/usage?month=${encodeURIComponent(month)}`,
+  /** Settings → Billing (slice 29a): the plan and this month's usage against it. */
+  billing: "/settings/billing",
   /** The NDJSON export of the whole Organization (slice 18b), through a route handler that checks the session. */
   dataExport: "/api/data/export",
   /** The NDJSON export of one actor hash (slice 18b): a form POST to a route handler that checks the session. */
