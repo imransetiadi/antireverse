@@ -795,7 +795,7 @@ Run the tests without `AR_ACTOR_KEY` set in the shell: Shield's pinned tests exp
 
 **Tests with a time budget run last.** `npm test` runs every project at once. The test files listed in `vitest.timing.ts` — those whose time bound measures CPU work, a ratio of two timings or the start of a process, such as Guard's 25 ms budget — run after all the others, one file at a time, in projects named `<project>-timing`. To run one package's tests, name both: `npx vitest run --project guard --project guard-timing`. A new test of that kind goes into a file on that list; a test in `tools/gate/test/timing.test.ts` keeps the configuration, the compiled-output run and the release gate's file lists on it. The budgets are measured on a developer's machine: they catch a regression, they are not a measurement on a phone.
 
-To report a bug or propose a change, open an issue first. For anything that could be a vulnerability, see [Security](#security).
+To report a bug or propose a change, open an issue first; [CONTRIBUTING.md](CONTRIBUTING.md) says what a change needs and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) how we work together. For anything that could be a vulnerability, see [Security](#security).
 
 ## Security
 
