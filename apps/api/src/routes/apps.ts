@@ -16,6 +16,7 @@ import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
 import { findApp, insertApp, listApps, listGrantedApps } from "../stores/apps.ts";
+import { mayAddApp } from "../stores/billing.ts";
 import { insertKey } from "../stores/keys.ts";
 import { appSetup, firstEnvironment } from "../stores/setup.ts";
 import { validateJson, validateQuery } from "../validate.ts";
@@ -38,6 +39,7 @@ export function appRoutes(deps: { db: Db; now?: (() => Date) | undefined }): Hon
     const keyId = newId("key");
     const actor = auditActor(c);
     const app = await db.tx({ organizationId }, async (q) => {
+      if (!(await mayAddApp(q, organizationId))) return null;
       const created = await insertApp(q, { id: appId, organizationId, name });
       await insertKey(q, {
         id: keyId,
@@ -56,6 +58,7 @@ export function appRoutes(deps: { db: Db; now?: (() => Date) | undefined }): Hon
       });
       return created;
     });
+    if (app === null) return problem(c, "plan-limit");
     const { key, prefix, last4 } = shieldKey;
     return c.json({ app, shield_key: { key, prefix, last4, environment } } satisfies CreateAppResponse, 201);
   });

@@ -1008,6 +1008,14 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
       new Date(ctx.at.getTime() + 900_000),
     ]);
   },
+  "0067_plans_and_subscriptions.sql": async (db, ctx) => {
+    for (const t of [ctx.a, ctx.b]) {
+      await db.query(
+        "INSERT INTO subscriptions (organization_id, plan_key, status, period_start, period_end) VALUES ($1, 'team', 'active', '2026-11-01', '2026-12-01')",
+        [t.organizationId],
+      );
+    }
+  },
 };
 
 /**

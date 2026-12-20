@@ -32,6 +32,7 @@ import { assessmentRoutes } from "./routes/assessments.ts";
 import { attestRoutes } from "./routes/attest.ts";
 import { auditRoutes, createAuditReadLimiter } from "./routes/audit.ts";
 import { beaconRoutes, type ClientAddress } from "./routes/beacon.ts";
+import { billingRoutes } from "./routes/billing.ts";
 import { buildRoutes } from "./routes/builds.ts";
 import { bundleRoutes } from "./routes/bundle.ts";
 import { campaignRoutes } from "./routes/campaigns.ts";
@@ -396,6 +397,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", dataControlRoutes({ db: deps.db, signer: auditSigner, reads: auditReads, now: deps.now, campaigns }));
   // Usage reads (slice 17a) take from the same budget.
   app.route("/", usageRoutes({ db: deps.db, reads: auditReads, now: deps.now }));
+  // Plans and billing (slice 29a) take from it too.
+  app.route("/", billingRoutes({ db: deps.db, reads: auditReads, now: deps.now }));
 
   app.notFound((c) => problem(c, "not-found"));
   app.onError((error, c) => {

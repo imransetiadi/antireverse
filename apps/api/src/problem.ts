@@ -35,6 +35,12 @@ const PROBLEMS = {
   },
   forbidden: { status: 403, title: "Forbidden", detail: "This kind of key cannot be used for this request." },
   "not-found": { status: 404, title: "Not found", detail: "The resource does not exist." },
+  // Slice 29a: a confirmed plan's limit. Only what costs the platform money is refused (never Event ingest).
+  "plan-limit": {
+    status: 402,
+    title: "Plan limit reached",
+    detail: "This plan includes no more of this. See GET /v1/billing, or move to a larger plan.",
+  },
   // Slice 24a: sign-in. One answer for every failed verification (unknown address, no code, wrong, expired, used,
   // spent), so that it says nothing about whether an account exists.
   "sign-in-failed": {

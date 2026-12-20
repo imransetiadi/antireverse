@@ -80,6 +80,7 @@ export const EXPORT_TABLES: readonly string[] = Object.freeze([
   "campaign_findings",
   "retention_runs",
   "setup_milestones",
+  "subscriptions",
   "usage_daily",
   "usage_device_days",
   "usage_devices",

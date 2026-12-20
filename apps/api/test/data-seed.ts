@@ -72,6 +72,8 @@ export interface Seeded {
  */
 export const GLOBAL_TABLES: Readonly<Record<string, string>> = {
   schema_migrations: "the applied migrations",
+  plans:
+    "the plans on offer (slice 29a): the same for every Organization, seeded by the migration, read-only for the request role, no tenant identifier",
   database_epoch: "the database's identity (one row)",
   advisories: "the public vulnerability advisories, the same for everyone",
   advisory_packages: "the package index of the public advisories",
@@ -414,6 +416,12 @@ export async function seedOrganization(api: TestApi, name: string, options: Seed
       `INSERT INTO setup_milestones (organization_id, app_id, environment, shield_first_at, guard_first_at)
        VALUES ($1, $2, $3, $4, NULL)`,
       [organizationId, appId, environment, now()],
+    );
+    // A subscription (slice 29a): written by the payment path, which is the owner's, never by the tenant.
+    await q.query(
+      `INSERT INTO subscriptions (organization_id, plan_key, status, period_start, period_end)
+       VALUES ($1, 'team', 'active', '2026-11-01', '2026-12-01')`,
+      [organizationId],
     );
     // A member (slice 24a): the Organization's Owner, a user of its own (users are not tenant data: the purge leaves
     // the user and removes the membership).
