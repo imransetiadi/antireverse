@@ -1171,6 +1171,8 @@ export function createCampaign(
       intensity: request.intensity,
       confirm: request.confirm,
       staging: request.staging,
+      ...(request.production_confirm === undefined ? {} : { production_confirm: request.production_confirm }),
+      ...(request.model_processing === undefined ? {} : { model_processing: request.model_processing }),
     },
     reason: options.reason,
   });

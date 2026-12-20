@@ -12,6 +12,7 @@ import {
   CreateCampaignRequestSchema,
   campaignAuthorisationPhrase,
   campaignChecksSentence,
+  campaignProductionPhrase,
   campaignRequestTarget,
   canonicalCampaignPath,
   EXAMPLE_AUDIT_ENTRY,
@@ -90,7 +91,13 @@ describe("the typed phrase", () => {
       staging: true,
     };
     expect(CreateCampaignRequestSchema.safeParse(body).success).toBe(true);
-    expect(CreateCampaignRequestSchema.safeParse({ ...body, staging: false }).success).toBe(false);
+    // Slice 27: false declares a production system; the API asks for the second phrase.
+    expect(CreateCampaignRequestSchema.safeParse({ ...body, staging: false }).success).toBe(true);
+    expect(campaignProductionPhrase("shop.acme-shop.io")).toBe(
+      "I accept a test against production at shop.acme-shop.io",
+    );
+    expect(() => campaignProductionPhrase("Shop.Acme-Shop.io")).toThrow(TypeError);
+    expect(CreateCampaignRequestSchema.safeParse({ ...body, staging: undefined }).success).toBe(false);
     expect(CreateCampaignRequestSchema.safeParse({ ...body, staging: "true" }).success).toBe(false);
     expect(CreateCampaignRequestSchema.safeParse({ ...body, intensity: "full" }).success).toBe(false);
     expect(CreateCampaignRequestSchema.safeParse({ ...body, confirm: undefined }).success).toBe(false);

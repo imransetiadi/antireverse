@@ -33,7 +33,7 @@ const admin = generateKey("admin");
 const REASON = "Quarterly test of the staging shop";
 const PHRASE = `I authorise a test of ${completed.host}`;
 const values = { target: completed.target_id, intensity: "safe-active" };
-const good = { ...values, confirm: PHRASE, staging: "on", reason: REASON };
+const good = { ...values, confirm: PHRASE, declaration: "staging", reason: REASON };
 
 function form(fields: Record<string, string>): FormData {
   const data = new FormData();
@@ -77,6 +77,25 @@ describe("createCampaignAction", () => {
     expect(revalidatePath).toHaveBeenCalledWith("/prove/campaigns");
   });
 
+  it("sends staging false with the production phrase when production is declared (slice 27)", async () => {
+    vi.mocked(api.createCampaign).mockResolvedValue({ campaign: queued });
+    const production = "I accept a test against production at shop.acme-shop.io";
+    await redirectOf(
+      createCampaignAction(null, form({ ...good, declaration: "production", production_confirm: ` ${production} ` })),
+    );
+    expect(api.createCampaign).toHaveBeenCalledWith(
+      admin.key,
+      {
+        target_id: completed.target_id,
+        intensity: "safe-active",
+        confirm: PHRASE,
+        staging: false,
+        production_confirm: production,
+      },
+      { reason: REASON },
+    );
+  });
+
   it("names every field that is missing at once, in form order, before anything is sent", async () => {
     expect(await createCampaignAction(null, form({ target: "", intensity: "full", confirm: " " }))).toEqual({
       ok: false,
@@ -87,7 +106,11 @@ describe("createCampaignAction", () => {
           path: "confirm",
           message: "Nothing was launched. Type the phrase of the chosen target exactly as it is shown.",
         },
-        { path: "staging", message: "Nothing was launched. Declare that the target is a staging or test system." },
+        {
+          path: "staging",
+          message:
+            "Nothing was launched. Declare whether the target is a staging or test system or a production system.",
+        },
         {
           path: "reason",
           message: "Nothing was saved. Give a reason for this change; it is recorded in the audit log.",
@@ -95,9 +118,12 @@ describe("createCampaignAction", () => {
       ],
       values: { target: "", intensity: "full" },
     });
-    // The declaration must be the checkbox itself: any other value is not a declaration.
-    const state = await createCampaignAction(null, form({ ...good, staging: "false" }));
+    // The declaration is one of the two choices: any other value is not a declaration.
+    const state = await createCampaignAction(null, form({ ...good, declaration: "maybe" }));
     expect(state?.errors.map((error) => error.path)).toEqual(["staging"]);
+    // Slice 27: production needs its own phrase, typed for this attempt.
+    const noPhrase = await createCampaignAction(null, form({ ...good, declaration: "production" }));
+    expect(noPhrase?.errors.map((error) => error.path)).toEqual(["production_confirm"]);
     expect(api.createCampaign).not.toHaveBeenCalled();
   });
 
@@ -123,7 +149,16 @@ describe("createCampaignAction", () => {
     const cases: Array<[string, string, string]> = [
       ["target_id", "target", "Nothing was launched. This target is no longer one of the Organization."],
       ["intensity", "intensity", "Nothing was launched. Choose one of the offered intensities."],
-      ["staging", "staging", "Nothing was launched. Declare that the target is a staging or test system."],
+      [
+        "staging",
+        "staging",
+        "Nothing was launched. Declare whether the target is a staging or test system or a production system.",
+      ],
+      [
+        "production_confirm",
+        "production_confirm",
+        "Nothing was launched. Type the exact production phrase shown for this target.",
+      ],
     ];
     for (const [apiPath, path, message] of cases) {
       const state = await refusedWith(new api.ValidationError("refused", [{ path: apiPath, message: "x" }]));

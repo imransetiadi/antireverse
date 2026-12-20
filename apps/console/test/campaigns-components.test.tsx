@@ -270,10 +270,18 @@ describe("NewCampaignForm", () => {
     expect(phrase.required).toBe(true);
     expect(phrase.name).toBe("confirm");
     expect(phrase.getAttribute("autocomplete")).toBe("off");
-    const staging = screen.getByRole("checkbox", { name: "This target is a staging or test system" });
+    const staging = screen.getByRole("radio", { name: "A staging or test system" });
     expect((staging as HTMLInputElement).required).toBe(true);
     expect((staging as HTMLInputElement).checked).toBe(false);
-    expect((staging as HTMLInputElement).name).toBe("staging");
+    expect((staging as HTMLInputElement).name).toBe("declaration");
+    expect((screen.getByRole("radio", { name: "A production system" }) as HTMLInputElement).checked).toBe(false);
+    // The production phrase appears only once production is chosen (slice 27).
+    expect(screen.queryByTestId("campaign-production")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "A production system" }));
+    expect(screen.getByTestId("campaign-production-phrase").textContent).toBe(
+      "I accept a test against production at shop.acme-shop.io",
+    );
+    expect((screen.getByLabelText("Production phrase") as HTMLInputElement).required).toBe(true);
     const reason = screen.getByLabelText("Reason") as HTMLInputElement;
     expect(reason.required).toBe(true);
     expect(reason.name).toBe("reason");
@@ -290,7 +298,7 @@ describe("NewCampaignForm", () => {
     fireEvent.change(screen.getByLabelText("Type the phrase to authorise"), {
       target: { value: "I authorise a test of api.acme-shop.io" },
     });
-    fireEvent.click(screen.getByRole("checkbox", { name: "This target is a staging or test system" }));
+    fireEvent.click(screen.getByRole("radio", { name: "A staging or test system" }));
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Quarterly test" } });
     await act(async () => {
       fireEvent.submit(screen.getByTestId("campaign-launch").closest("form") as HTMLFormElement);
@@ -299,9 +307,28 @@ describe("NewCampaignForm", () => {
       target: [api.id],
       intensity: ["safe-active"],
       confirm: ["I authorise a test of api.acme-shop.io"],
-      staging: ["on"],
+      declaration: ["staging"],
       reason: ["Quarterly test"],
     });
+  });
+
+  it("sends the production phrase with the production declaration (slice 27)", async () => {
+    vi.mocked(actions.createCampaignAction).mockResolvedValue(null);
+    render(<NewCampaignForm targets={[shop]} rules={rules} />);
+    fireEvent.change(screen.getByLabelText("Type the phrase to authorise"), {
+      target: { value: "I authorise a test of shop.acme-shop.io" },
+    });
+    fireEvent.click(screen.getByRole("radio", { name: "A production system" }));
+    fireEvent.change(screen.getByLabelText("Production phrase"), {
+      target: { value: "I accept a test against production at shop.acme-shop.io" },
+    });
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Annual test" } });
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId("campaign-launch").closest("form") as HTMLFormElement);
+    });
+    const body = sent(actions.createCampaignAction);
+    expect(body.declaration).toEqual(["production"]);
+    expect(body.production_confirm).toEqual(["I accept a test against production at shop.acme-shop.io"]);
   });
 
   it("shows each refusal at its field and in the summary, keeps the choices and the reason, and empties the phrase", async () => {
@@ -336,9 +363,7 @@ describe("NewCampaignForm", () => {
     expect((screen.getByRole("radio", { name: "safe-active" }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText("Reason") as HTMLInputElement).value).toBe("Quarterly test");
     expect((screen.getByLabelText("Type the phrase to authorise") as HTMLInputElement).value).toBe("");
-    expect(
-      (screen.getByRole("checkbox", { name: "This target is a staging or test system" }) as HTMLInputElement).checked,
-    ).toBe(false);
+    expect((screen.getByRole("radio", { name: "A staging or test system" }) as HTMLInputElement).checked).toBe(false);
   });
 });
 

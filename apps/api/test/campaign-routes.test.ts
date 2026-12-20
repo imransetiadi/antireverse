@@ -3,6 +3,7 @@ import {
   type Campaign,
   CampaignResponseSchema,
   campaignAuthorisationPhrase,
+  campaignProductionPhrase,
   confirmationPhrase,
   type Intensity,
   ListCampaignsResponseSchema,
@@ -171,7 +172,10 @@ describe("Campaign routes", () => {
       [{ confirm: "i authorise a test of shop.acme-shop.io" }, "confirm"],
       [{ confirm: campaignAuthorisationPhrase("other.acme-shop.io") }, "confirm"],
       [{ confirm: undefined }, "confirm"],
-      [{ staging: false }, "staging"],
+      [{ staging: false }, "production_confirm"],
+      [{ staging: false, production_confirm: "I accept a test against production" }, "production_confirm"],
+      [{ staging: false, production_confirm: campaignProductionPhrase("other.acme-shop.io") }, "production_confirm"],
+      [{ staging: true, production_confirm: campaignProductionPhrase(HOST) }, "production_confirm"],
       [{ staging: undefined }, "staging"],
       [{ staging: "yes" }, "staging"],
       [{ intensity: "full" }, "intensity"],
@@ -185,6 +189,31 @@ describe("Campaign routes", () => {
     }
     expect(await entries(org)).toHaveLength(before);
     expect(ListCampaignsResponseSchema.parse(await (await get(org, "/v1/campaigns")).json()).campaigns).toEqual([]);
+  });
+
+  it("lets a Campaign declare a production target with a second typed phrase, and records it (slice 27)", async () => {
+    const org = await organization();
+    const made = await create(org, { staging: false, production_confirm: campaignProductionPhrase(HOST) });
+    expect(made.staging_declared).toBe(false);
+    expect(CampaignResponseSchema.parse(await (await get(org, `/v1/campaigns/${made.id}`)).json()).campaign).toEqual(
+      made,
+    );
+    const logged = (await entries(org)).filter((entry) => entry.action === "campaign.create").at(-1);
+    expect(logged?.summary).toContain("production system");
+    expect(logged?.summary).not.toContain("staging system");
+    const report = (await (await get(org, `/v1/campaigns/${made.id}/report`)).json()) as {
+      report: { limits: string[] };
+    };
+    expect(report.report.limits.join(" ")).toContain("declared the target a production system");
+    expect(report.report.limits.join(" ")).not.toContain("staging system");
+    // A staging Campaign reads as before.
+    await finish(org, made.id);
+    const staging = await create(org);
+    expect(staging.staging_declared).toBe(true);
+    const stagingReport = (await (await get(org, `/v1/campaigns/${staging.id}/report`)).json()) as {
+      report: { limits: string[] };
+    };
+    expect(stagingReport.report.limits.join(" ")).toContain("staging system");
   });
 
   it("refuses a target that is not verified, not in scope, or without current Rules of Engagement", async () => {

@@ -10,6 +10,8 @@ import {
   CreateCampaignRequestSchema,
   campaignAuthorisationPhrase,
   campaignChecksSentence,
+  campaignProductionPhrase,
+  campaignReportLimits,
   ID_PATTERNS,
   intensityRank,
   isPathExcluded,
@@ -140,6 +142,19 @@ export function campaignRoutes(deps: {
           invalid: { path: "confirm", message: "Type the exact phrase: I authorise a test of <the target's host>." },
         };
       }
+      // Slice 27: a production target needs the second phrase; the phrase means nothing for a staging one.
+      if (body.staging === false) {
+        if (body.production_confirm !== campaignProductionPhrase(target.host)) {
+          return {
+            invalid: {
+              path: "production_confirm",
+              message: "Type the exact phrase: I accept a test against production at <the target's host>.",
+            },
+          };
+        }
+      } else if (body.production_confirm !== undefined) {
+        return { invalid: { path: "production_confirm", message: "Only with staging set to false." } };
+      }
       const conflict = (reason: ConflictReason) => ({ conflict: reason });
       if (!freshlyVerified(target, at)) return conflict("campaign-target-not-verified");
       const current = await currentVersion(q);
@@ -175,13 +190,18 @@ export function campaignRoutes(deps: {
         engine,
         ...(modelEngine.selected ? { modelProcessing: true } : {}),
         appId: target.app_id,
+        stagingDeclared: body.staging,
         createdBy: c.var.principal.actorId,
         createdAt: at,
       });
       await audit(q, actor, {
         action: "campaign.create",
         target: { kind: "campaign", id: campaign.id },
-        summary: `Queued a ${body.intensity} Campaign against the target ${target.id} under the Rules of Engagement ${current.id}. The creator declared the target a staging system and typed the authorisation phrase. Engine: ${engine.name} ${engine.version}.${
+        summary: `Queued a ${body.intensity} Campaign against the target ${target.id} under the Rules of Engagement ${current.id}. The creator declared the target a ${
+          body.staging
+            ? "staging system"
+            : "production system and typed the second phrase to accept a test against production"
+        } and typed the authorisation phrase. Engine: ${engine.name} ${engine.version}.${
           modelEngine.selected
             ? ` The creator agreed that the target's responses are sent to ${MODEL_PROVIDER_NAME} (model ${engine.model}).`
             : ""
@@ -316,7 +336,10 @@ export function campaignRoutes(deps: {
         checks: campaign.checks,
         findings,
         findings_dropped: campaign.findings_dropped,
-        limits: isModel ? [...CAMPAIGN_MODEL_REPORT_LIMITS] : [...CAMPAIGN_REPORT_LIMITS],
+        limits: campaignReportLimits(
+          isModel ? CAMPAIGN_MODEL_REPORT_LIMITS : CAMPAIGN_REPORT_LIMITS,
+          campaign.staging_declared,
+        ),
         ...(isModel ? { model: counts } : {}),
       },
     } satisfies CampaignReportResponse);

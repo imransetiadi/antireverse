@@ -431,7 +431,7 @@ Mobile and desktop Surfaces; proxy/edge Shield; SSO/SCIM; SIEM export; licensing
 | C2 | Shield ships as a library before a proxy | No traffic re-routing, no new single point of failure |
 | C3 | Hardening is local-first | Removes the biggest trust objection: "you want my source code?" |
 | C4 | TypeScript monorepo, PostgreSQL + ClickHouse + Kafka-compatible log, AWS as primary cloud | One language across SDKs and services; proven building blocks (details in SDD §16) |
-| C5 | Pentest Campaigns are a beta in MVP, limited to staging targets | Highest legal and operational risk; needs design-partner feedback |
+| C5 | Pentest Campaigns are a beta in MVP, limited to staging targets. **Superseded 2026-12-20 (D-264):** not a beta at GA, and a production target is allowed with a second typed phrase | Highest legal and operational risk; the owner chose to allow production at release |
 | C6 | Dark-first console; signal green and alert red; restrained visual effects | Matches analyst workflows and enterprise credibility (UIUX.md) |
 | C7 | Bahasa Indonesia is the first additional locale | Inferred from the language of the request; English remains the default |
 

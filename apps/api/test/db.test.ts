@@ -318,6 +318,7 @@ describe("data directory", () => {
         { version: "0063_alert_channel_app_scope.sql" },
         { version: "0064_target_campaign_app_scope.sql" },
         { version: "0065_admin_key_app_scope.sql" },
+        { version: "0066_campaign_production.sql" },
       ]);
     } finally {
       await second.close();

@@ -140,11 +140,19 @@ describe("stub Campaigns: creation", () => {
     ]);
   });
 
+  it("takes a production declaration only with the second phrase (slice 27)", () => {
+    const { call, request, control } = setup({ enabled: true });
+    control.enable();
+    const production = { ...request(), staging: false };
+    const refused = problemOf(call("POST", "/v1/campaigns", production, REASON), 400, "validation");
+    expect((refused.errors as Array<{ path: string }>).map((error) => error.path)).toEqual(["production_confirm"]);
+  });
+
   it("checks in the API's order: the body, the reason, the switches, the target, the phrase, the conflicts", () => {
     const { call, request, control, target } = setup({ enabled: false });
     // 1. The body, before anything else — also while Campaigns are off and without a reason.
     const invalid = problemOf(
-      call("POST", "/v1/campaigns", { target_id: "nope", intensity: "full", confirm: 1, staging: false }),
+      call("POST", "/v1/campaigns", { target_id: "nope", intensity: "full", confirm: 1, staging: "no" }),
       400,
       "validation",
     );
