@@ -6,10 +6,15 @@ import {
   AllowlistEntryResponseSchema,
   type ApiKeysResponse,
   ApiKeysResponseSchema,
+  type AppGrantResponse,
+  AppGrantResponseSchema,
+  type AppGrantsResponse,
+  AppGrantsResponseSchema,
   type AppGuardSwitchResponse,
   AppGuardSwitchResponseSchema,
   type AppResponse,
   AppResponseSchema,
+  type AppRole,
   type AppSafeModeResponse,
   AppSafeModeResponseSchema,
   type AppSetupResponse,
@@ -567,6 +572,21 @@ export function changeMemberRole(key: string, userId: string, role: MemberRole):
 /** `DELETE /v1/members/:userId` — an Owner removes a member. */
 export function removeMember(key: string, userId: string): Promise<void> {
   return callNoContent(`/v1/members/${userId}`, { method: "DELETE", key });
+}
+
+/** `GET /v1/members/:userId/apps` — the Apps a Member may use, and their role on each (slice 26a). */
+export function listMemberApps(key: string, userId: string): Promise<AppGrantsResponse> {
+  return call(`/v1/members/${userId}/apps`, AppGrantsResponseSchema, { key });
+}
+
+/** `PUT /v1/members/:userId/apps/:appId` — an Owner gives a Member a role on one App. */
+export function setMemberApp(key: string, userId: string, appId: string, role: AppRole): Promise<AppGrantResponse> {
+  return call(`/v1/members/${userId}/apps/${appId}`, AppGrantResponseSchema, { method: "PUT", key, body: { role } });
+}
+
+/** `DELETE /v1/members/:userId/apps/:appId` — an Owner takes a Member's access to one App away. */
+export function removeMemberApp(key: string, userId: string, appId: string): Promise<void> {
+  return callNoContent(`/v1/members/${userId}/apps/${appId}`, { method: "DELETE", key });
 }
 
 /** `POST /v1/members/:userId/passkeys/reset` — an Owner removes a member's passkeys and ends their sessions (slice 24k). */

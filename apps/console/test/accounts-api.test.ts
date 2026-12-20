@@ -13,10 +13,13 @@ import {
   declineInvitation,
   getMe,
   getOrganization,
+  listMemberApps,
   listMembers,
   RateLimitedError,
   removeMember,
+  removeMemberApp,
   revokeInvitation,
+  setMemberApp,
   signOutSession,
   startEmailSignIn,
   UnauthorizedError,
@@ -201,6 +204,23 @@ describe("api client — user accounts (slice 24a)", () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await removeMember(credential, userId);
     expect(lastCall().url).toBe(`http://api.test:9999/v1/members/${userId}`);
+
+    const appId = newId("app");
+    fetchMock.mockResolvedValueOnce(json(200, { grants: [] }));
+    expect((await listMemberApps(credential, userId)).grants).toEqual([]);
+    expect(lastCall().url).toBe(`http://api.test:9999/v1/members/${userId}/apps`);
+
+    fetchMock.mockResolvedValueOnce(
+      json(200, { grant: { app_id: appId, role: "viewer", created_at: "2026-12-10T08:00:00.000Z" } }),
+    );
+    expect((await setMemberApp(credential, userId, appId, "viewer")).grant.role).toBe("viewer");
+    expect(lastCall().init.method).toBe("PUT");
+    expect(lastCall().url).toBe(`http://api.test:9999/v1/members/${userId}/apps/${appId}`);
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({ role: "viewer" });
+
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await removeMemberApp(credential, userId, appId);
+    expect(lastCall().init.method).toBe("DELETE");
 
     fetchMock.mockResolvedValueOnce(json(200, { organization: { id: organizationId, name: "Acme", role: "viewer" } }));
     expect((await acceptInvitation(token, invitationId)).organization.role).toBe("viewer");

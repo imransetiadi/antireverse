@@ -1,11 +1,20 @@
-import type { InvitationsResponse, MembersResponse } from "@antireverse/protocol";
+import type { AppGrant, InvitationsResponse, MembersResponse } from "@antireverse/protocol";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
 import { InvitationList } from "@/features/members/invitation-list.tsx";
 import { InviteForm } from "@/features/members/invite-form.tsx";
 import { MemberList } from "@/features/members/member-list.tsx";
-import { ApiError, DeletionPendingError, getMe, listInvitations, listMembers, UnauthorizedError } from "@/lib/api.ts";
+import {
+  ApiError,
+  DeletionPendingError,
+  getMe,
+  listApps,
+  listInvitations,
+  listMemberApps,
+  listMembers,
+  UnauthorizedError,
+} from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { readSessionToken } from "@/lib/session.ts";
@@ -14,13 +23,27 @@ import { t } from "@/lib/t.ts";
 interface Loaded {
   members: MembersResponse["members"];
   invitations: InvitationsResponse["invitations"];
+  apps: Array<{ id: string; name: string }>;
+  grants: Record<string, AppGrant[]>;
 }
 
 /** The members and invitations, or null when the API could not list them. A session no longer accepted and a deletion leave. */
-async function load(key: string): Promise<Loaded | null> {
+async function load(key: string, owner: boolean): Promise<Loaded | null> {
   try {
     const [members, invitations] = await Promise.all([listMembers(key), listInvitations(key)]);
-    return { members: members.members, invitations: invitations.invitations };
+    // Only an Owner manages App access (slice 26b): the Apps and each Member's grants load for them alone.
+    const apps = owner ? (await listApps(key)).apps : [];
+    const grants: Record<string, AppGrant[]> = {};
+    if (owner) {
+      await Promise.all(
+        members.members
+          .filter((member) => member.role === "member")
+          .map(async (member) => {
+            grants[member.user_id] = (await listMemberApps(key, member.user_id)).grants;
+          }),
+      );
+    }
+    return { members: members.members, invitations: invitations.invitations, apps, grants };
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
     if (error instanceof DeletionPendingError) redirect(ROUTES.dataControls({ blocked: true }));
@@ -51,6 +74,8 @@ const NOTICES = [
   "already-member",
   "limit",
   "last-owner",
+  "app-access",
+  "organization-access",
   "forbidden",
   "invalid",
   "failed",
@@ -64,8 +89,8 @@ interface MembersProps {
 // invites, changes roles, removes and revokes (slice 24c1). What an action did comes back as `?notice=`.
 export default async function MembersPage({ searchParams }: MembersProps) {
   const { key, organization } = await requireSession();
-  const loaded = await load(key);
   const owner = await isOwner(organization.id);
+  const loaded = await load(key, owner);
   const asked = (await searchParams).notice;
   const notice = NOTICES.find((name) => name === asked);
 
@@ -84,7 +109,13 @@ export default async function MembersPage({ searchParams }: MembersProps) {
         </p>
       ) : (
         <>
-          <MemberList organization={organization.name} members={loaded.members} canManage={owner} />
+          <MemberList
+            organization={organization.name}
+            members={loaded.members}
+            canManage={owner}
+            apps={loaded.apps}
+            grants={loaded.grants}
+          />
           <InvitationList organization={organization.name} invitations={loaded.invitations} canManage={owner} />
           {owner ? <InviteForm /> : null}
         </>
