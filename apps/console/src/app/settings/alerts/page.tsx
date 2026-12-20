@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/page-header.tsx";
 import { AddChannelForm } from "@/features/alerts/add-channel-form.tsx";
 import { ChannelList } from "@/features/alerts/channel-list.tsx";
 import { listAlertChannels, UnauthorizedError } from "@/lib/api.ts";
+import { loadAppChoices } from "@/lib/app-choices.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
@@ -25,6 +26,7 @@ export default async function AlertSettingsPage({ searchParams }: PageProps<"/se
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
     throw error;
   }
+  const apps = await loadAppChoices(key);
   const confirmRemoveId =
     typeof remove === "string" && ID_PATTERNS.chn.test(remove) && channels.some((channel) => channel.id === remove)
       ? remove
@@ -42,14 +44,14 @@ export default async function AlertSettingsPage({ searchParams }: PageProps<"/se
         <p data-testid="channel-count" className="code-3 text-fg-muted">
           {t("alerts.count", { count: channels.length, max: INCIDENT_LIMITS.channelsMax })}
         </p>
-        <ChannelList key={confirmRemoveId ?? ""} channels={channels} confirmRemoveId={confirmRemoveId} />
+        <ChannelList key={confirmRemoveId ?? ""} channels={channels} apps={apps} confirmRemoveId={confirmRemoveId} />
       </section>
 
       <section aria-labelledby="alerts-add-title" className={SECTION}>
         <h2 id="alerts-add-title" className={SECTION_TITLE}>
           {t("alerts.add.title")}
         </h2>
-        <AddChannelForm smtpConfigured={smtpConfigured} />
+        <AddChannelForm smtpConfigured={smtpConfigured} apps={apps} />
       </section>
     </AppShell>
   );

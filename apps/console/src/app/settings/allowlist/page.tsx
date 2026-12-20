@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/page-header.tsx";
 import { AddRangeForm } from "@/features/allowlist/add-range-form.tsx";
 import { AllowlistTable } from "@/features/allowlist/allowlist-table.tsx";
 import { listAllowlist, UnauthorizedError } from "@/lib/api.ts";
+import { loadAppChoices } from "@/lib/app-choices.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
@@ -24,6 +25,7 @@ export default async function AllowlistPage({ searchParams }: PageProps<"/settin
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
     throw error;
   }
+  const apps = await loadAppChoices(key);
   const confirmRemoveId =
     typeof remove === "string" && ID_PATTERNS.alw.test(remove) && entries.some((entry) => entry.id === remove)
       ? remove
@@ -38,14 +40,14 @@ export default async function AllowlistPage({ searchParams }: PageProps<"/settin
         <h2 id="allowlist-list-title" className={SECTION_TITLE}>
           {t("nav.allowlist")}
         </h2>
-        <AllowlistTable key={confirmRemoveId ?? ""} entries={entries} confirmRemoveId={confirmRemoveId} />
+        <AllowlistTable key={confirmRemoveId ?? ""} entries={entries} apps={apps} confirmRemoveId={confirmRemoveId} />
       </section>
 
       <section aria-labelledby="allowlist-add-title" className={SECTION}>
         <h2 id="allowlist-add-title" className={SECTION_TITLE}>
           {t("allowlist.add.title")}
         </h2>
-        <AddRangeForm />
+        <AddRangeForm apps={apps} />
       </section>
     </AppShell>
   );

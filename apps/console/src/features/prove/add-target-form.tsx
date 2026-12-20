@@ -5,6 +5,7 @@ import { createTargetAction } from "@/app/actions.ts";
 import { Button } from "@/components/button.tsx";
 import { ErrorSummary, fieldError } from "@/components/error-summary.tsx";
 import { Input } from "@/components/input.tsx";
+import { type AppChoice, AppSelect } from "@/features/apps/app-scope.tsx";
 import { t } from "@/lib/t.ts";
 
 const HOST_ID = "target-host-input";
@@ -13,7 +14,7 @@ const HOST_ID = "target-host-input";
  * Adds a host. A success opens the host's page with the two ways to prove it; a refusal keeps what was typed and
  * explains it below the field and in the summary above the form.
  */
-export function AddTargetForm() {
+export function AddTargetForm({ apps = [] }: { apps?: readonly AppChoice[] }) {
   const [state, formAction, pending] = useActionState(createTargetAction, null);
   const errors = state && !state.ok ? state.errors : [];
   const values = state && !state.ok ? state.values : undefined;
@@ -36,6 +37,7 @@ export function AddTargetForm() {
         mono
         data-testid="target-host-input"
       />
+      <AppSelect id="target-app" apps={apps} help={t("targets.add.app.help")} />
       <div>
         <Button type="submit" disabled={pending} data-testid="target-add">
           {pending ? t("targets.add.submitting") : t("targets.add.submit")}
