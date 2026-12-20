@@ -210,7 +210,8 @@ export async function authorizeMember(
 }
 
 /** The App-keyed read routes a Member reaches by grants (slice 26c): lists and details of these three resources. */
-const SCOPED_READ_PATHS = /^\/v1\/(?:(?:incidents|findings)(?:\/[a-z0-9_]+)?|containments|allowlist)\/?$/;
+const SCOPED_READ_PATHS =
+  /^\/v1\/(?:(?:incidents|findings)(?:\/[a-z0-9_]+)?|containments|allowlist|alert-channels)\/?$/;
 
 /**
  * Slice 26e: the writes on those resources a Member with an admin grant may make: acknowledge or resolve an Incident,
@@ -223,6 +224,11 @@ const SCOPED_WRITE_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   // Slice 26f1: the allowlist entries of an App the Member administers.
   ["POST", /^\/v1\/allowlist\/?$/],
   ["DELETE", /^\/v1\/allowlist\/[a-z0-9_]+\/?$/],
+  // Slice 26f2: the alert channels of an App the Member administers.
+  ["POST", /^\/v1\/alert-channels\/?$/],
+  ["DELETE", /^\/v1\/alert-channels\/[a-z0-9_]+\/?$/],
+  ["POST", /^\/v1\/alert-channels\/[a-z0-9_]+\/test\/?$/],
+  ["POST", /^\/v1\/alert-channels\/[a-z0-9_]+\/recipients\/[a-z0-9_]+\/resend\/?$/],
 ];
 
 /**

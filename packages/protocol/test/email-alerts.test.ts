@@ -149,7 +149,7 @@ describe("AlertChannelSchema of kind email", () => {
   it("parses the documented email channel unchanged: recipients, never a URL", () => {
     const parsed: AlertChannel = AlertChannelSchema.parse(EXAMPLE_EMAIL_CHANNEL);
     expect(parsed).toEqual(EXAMPLE_EMAIL_CHANNEL);
-    expect(Object.keys(parsed).sort()).toEqual(["active", "created_at", "id", "kind", "name", "recipients"]);
+    expect(Object.keys(parsed).sort()).toEqual(["active", "app_id", "created_at", "id", "kind", "name", "recipients"]);
   });
 
   it("requires 1..5 recipients", () => {

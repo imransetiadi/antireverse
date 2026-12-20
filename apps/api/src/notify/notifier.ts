@@ -608,7 +608,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       let tried = false;
       const job = (async () => {
         const { channelIds, appName } = await db.tx({ organizationId }, async (q) => ({
-          channelIds: await listActiveChannelIds(q),
+          channelIds: await listActiveChannelIds(q, incident.app_id),
           appName: (await findApp(q, incident.app_id))?.name ?? incident.app_id,
         }));
         const alert: Alert = { type: "incident.opened", incident, appName };
@@ -635,7 +635,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       }
       const job = (async () => {
         const { channelIds, appName } = await db.tx({ organizationId }, async (q) => ({
-          channelIds: await listActiveChannelIds(q),
+          channelIds: await listActiveChannelIds(q, reminder.app_id),
           appName: (await findApp(q, reminder.app_id))?.name ?? reminder.app_id,
         }));
         const alert: Alert = { type: "safe_mode.reminder", reminder, appName };

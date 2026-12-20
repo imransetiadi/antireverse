@@ -15,6 +15,7 @@ interface ChannelRow {
   url: string | null;
   active: boolean;
   created_at: Date;
+  app_id: string | null;
 }
 
 interface RecipientRow {
@@ -72,7 +73,13 @@ function toRecipient(row: RecipientRow): AlertRecipient {
  * carries its recipients instead.
  */
 function toChannel(row: ChannelRow, recipients: RecipientRow[] = []): AlertChannel {
-  const common = { id: row.id, name: row.name, active: row.active, created_at: row.created_at.toISOString() };
+  const common = {
+    id: row.id,
+    name: row.name,
+    active: row.active,
+    created_at: row.created_at.toISOString(),
+    app_id: row.app_id,
+  };
   if (row.kind === "email") {
     return {
       ...common,
@@ -84,7 +91,7 @@ function toChannel(row: ChannelRow, recipients: RecipientRow[] = []): AlertChann
   return { ...common, kind: row.kind, host: hostOf(url), url_last4: url.slice(-4) };
 }
 
-const COLUMNS = "id, kind, name, url, active, created_at";
+const COLUMNS = "id, kind, name, url, active, created_at, app_id";
 const RECIPIENT_COLUMNS = "id, channel_id, address, status, confirmed_at, last_sent_at";
 
 /** The recipients of the given channels, in creation order. */
@@ -114,11 +121,13 @@ export async function insertChannel(
     url: string | null;
     signingSecret: string | null;
     createdAt?: Date;
+    /** The App whose Incidents it hears of; null or absent: every App's (slice 26f2). */
+    appId?: string | null;
   },
 ): Promise<AlertChannel> {
   const { rows } = await q.query<ChannelRow>(
-    `INSERT INTO alert_channels (id, organization_id, kind, name, url, signing_secret, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)
+    `INSERT INTO alert_channels (id, organization_id, kind, name, url, signing_secret, created_at, app_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8)
      RETURNING ${COLUMNS}`,
     [
       input.id,
@@ -128,6 +137,7 @@ export async function insertChannel(
       input.url,
       input.signingSecret,
       (input.createdAt ?? new Date()).toISOString(),
+      input.appId ?? null,
     ],
   );
   const row = rows[0];
@@ -233,9 +243,12 @@ export async function countChannels(q: Queryable): Promise<number> {
   return rows[0]?.n ?? 0;
 }
 
-/** The channels of the transaction's Organization in creation order. */
-export async function listChannels(q: Queryable): Promise<AlertChannel[]> {
-  const { rows } = await q.query<ChannelRow>(`SELECT ${COLUMNS} FROM alert_channels ORDER BY seq`);
+/** The channels of the transaction's Organization in creation order; `appIds` (a Member's grants) keeps those tagged to them. */
+export async function listChannels(q: Queryable, appIds?: readonly string[]): Promise<AlertChannel[]> {
+  const { rows } = await q.query<ChannelRow>(
+    `SELECT ${COLUMNS} FROM alert_channels WHERE ($1::text[] IS NULL OR app_id = ANY($1::text[])) ORDER BY seq`,
+    [appIds ?? null],
+  );
   return withRecipients(q, rows);
 }
 
@@ -274,9 +287,15 @@ export async function findChannelForDelivery(q: Queryable, id: string): Promise<
   return { channel: toChannel(row), kind: row.kind, url: row.url ?? "", signingSecret: row.signing_secret };
 }
 
-/** The ids of the active channels of the transaction's Organization, in creation order. */
-export async function listActiveChannelIds(q: Queryable): Promise<string[]> {
-  const { rows } = await q.query<{ id: string }>("SELECT id FROM alert_channels WHERE active ORDER BY seq");
+/**
+ * The ids of the active channels that hear of one App, in creation order: the Organization's own (no App) and those
+ * tagged to this App (slice 26f2).
+ */
+export async function listActiveChannelIds(q: Queryable, appId: string): Promise<string[]> {
+  const { rows } = await q.query<{ id: string }>(
+    "SELECT id FROM alert_channels WHERE active AND (app_id IS NULL OR app_id = $1) ORDER BY seq",
+    [appId],
+  );
   return rows.map((row) => row.id);
 }
 

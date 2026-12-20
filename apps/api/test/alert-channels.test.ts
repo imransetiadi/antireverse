@@ -119,6 +119,7 @@ describe("alert channels", () => {
       url_last4: "9f3a",
       active: true,
       created_at: new Date(T0).toISOString(),
+      app_id: null,
     });
     expect(body.signing_secret).toMatch(/^whsec_[A-Za-z0-9_-]{43}$/);
     secrets.push(String(body.signing_secret));

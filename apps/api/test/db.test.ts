@@ -315,6 +315,7 @@ describe("data directory", () => {
         { version: "0060_app_grants.sql" },
         { version: "0061_invitation_grants.sql" },
         { version: "0062_allowlist_app_scope.sql" },
+        { version: "0063_alert_channel_app_scope.sql" },
       ]);
     } finally {
       await second.close();

@@ -195,7 +195,7 @@ describe("App-keyed resources for a Member (slice 26c)", () => {
       ["POST", `/v1/findings/${seeded.a.finding}/ignore`],
       ["POST", `/v1/incidents/${seeded.a.incident}/containments`],
       ["GET", "/v1/campaigns"],
-      ["GET", "/v1/alert-channels"],
+      ["GET", "/v1/audit"],
       ["GET", "/v1/keys"],
     ];
     for (const [method, path] of closed) {

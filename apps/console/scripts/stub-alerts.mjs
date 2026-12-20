@@ -108,6 +108,7 @@ export function createAlertStore({ smtpConfigured = true, now = () => Date.now()
       url_last4: url.slice(-4),
       active: true,
       created_at: iso(),
+      app_id: null,
     };
     const secret = kind === "webhook" ? `whsec_${randomBytes(32).toString("base64url")}` : null;
     return { channel, url, secret };
@@ -127,6 +128,7 @@ export function createAlertStore({ smtpConfigured = true, now = () => Date.now()
       })),
       active: true,
       created_at: iso(),
+      app_id: null,
     };
     for (const recipient of channel.recipients) issueToken(organizationId, channel.id, recipient);
     return { channel, url: null, secret: null };
