@@ -14,7 +14,7 @@ import {
 import { Hono } from "hono";
 import { z } from "zod";
 import { audit, auditActor } from "../audit.ts";
-import { type AppEnv, appScope, requireKey, requireStepUp, scopeOf } from "../auth/authenticate.ts";
+import { type AppEnv, appAccess, appScope, requireKey, requireStepUp, scopeOf } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
@@ -138,6 +138,9 @@ export function findingRoutes(deps: { db: Db; now?: (() => Date) | undefined }):
       await reviveExpired(q, at);
       const finding = await findFinding(q, id, true);
       if (finding === null) return null;
+      // Slice 26e: a Member reopens only where they hold an admin grant; another App's Finding is not found.
+      const access = await appAccess(q, c.var.principal, finding.app_id, "write");
+      if (access !== "ok") return access === "hidden" ? null : ("forbidden" as const);
       if (finding.status === "fixed" || finding.status === "withdrawn") return "closed" as const;
       // Reopening an open Finding changes nothing, and so writes no entry.
       if (finding.status === "ignored") {
@@ -153,6 +156,7 @@ export function findingRoutes(deps: { db: Db; now?: (() => Date) | undefined }):
       return findFinding(q, id);
     });
     if (result === null) return problem(c, "not-found");
+    if (result === "forbidden") return problem(c, "forbidden");
     if (result === "closed") return problem(c, "conflict"); // fixed or withdrawn (D-060)
     return c.json({ finding: result } satisfies FindingResponse);
   });

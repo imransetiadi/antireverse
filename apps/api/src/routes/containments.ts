@@ -15,7 +15,7 @@ import { auditSubjectRef, newId } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import { z } from "zod";
 import { audit, auditActor, reasonMissing } from "../audit.ts";
-import { type AppEnv, appScope, requireKey, requireStepUp, scopeOf } from "../auth/authenticate.ts";
+import { type AppEnv, appAccess, appScope, requireKey, requireStepUp, scopeOf } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import type { PatchCatalog } from "../patches/catalog.ts";
@@ -173,9 +173,12 @@ export function containmentRoutes(deps: {
     if (!ID_PATTERNS.cnt.test(containmentId)) return problem(c, "not-found");
     const actor = auditActor(c);
     const at = now();
-    const result = await db.tx<Containment | "not-found" | "ended">({ organizationId }, async (q) => {
+    const result = await db.tx<Containment | "not-found" | "ended" | "forbidden">({ organizationId }, async (q) => {
       const found = await findContainment(q, containmentId, at, true);
       if (found === null) return "not-found";
+      // Slice 26e: a Member lifts only where they hold an admin grant; another App's block is not found.
+      const access = await appAccess(q, c.var.principal, found.app_id, "write");
+      if (access !== "ok") return access === "hidden" ? "not-found" : "forbidden";
       if (found.status !== "active") return "ended";
       const lifted = await liftContainment(q, containmentId, actorId, at);
       if (lifted === null) return "ended";
@@ -189,6 +192,7 @@ export function containmentRoutes(deps: {
       return lifted;
     });
     if (result === "not-found") return problem(c, "not-found");
+    if (result === "forbidden") return problem(c, "forbidden");
     if (result === "ended") return problem(c, "conflict", undefined, "containment-ended");
     return c.json({ containment: result } satisfies ContainmentResponse);
   });
