@@ -13,6 +13,7 @@ import {
 } from "@antireverse/protocol";
 import { auditHash, generateKey, hashKey, newId, opsAuditHash } from "@antireverse/protocol/server";
 import type { PGlite } from "@electric-sql/pglite";
+import type { SqlEngine } from "../src/db/engine.ts";
 import { migrate } from "../src/db/migrate.ts";
 
 // Slice 18h: the era seeds of the local upgrade check. No version of Airverse has been released, so "a previous
@@ -1014,9 +1015,15 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
  * is an empty temporary directory the caller keeps for the whole walk: it collects the files applied so far, which is
  * how the migrator is given one new file at a time.
  */
-export async function applyEra(pg: PGlite, ctx: EraContext, stepDirectory: string, file: string): Promise<string[]> {
+export async function applyEra(
+  pg: PGlite | (SqlEngine & SeedDb),
+  ctx: EraContext,
+  stepDirectory: string,
+  file: string,
+  prepare?: (sql: string) => string,
+): Promise<string[]> {
   writeFileSync(join(stepDirectory, file), migrationSql(file));
-  const applied = await migrate(pg, stepDirectory);
+  const applied = await migrate(pg as SqlEngine, stepDirectory, prepare);
   await ERA_SEEDS[file]?.(pg, ctx);
   return applied;
 }
@@ -1025,7 +1032,7 @@ export type TableRow = Record<string, unknown>;
 /** Every base table of `public` with its rows as JSON. */
 export type TableSnapshot = Map<string, TableRow[]>;
 
-export async function snapshotTables(pg: PGlite): Promise<TableSnapshot> {
+export async function snapshotTables(pg: SeedDb): Promise<TableSnapshot> {
   const tables = await pg.query<{ table_name: string }>(
     `SELECT table_name FROM information_schema.tables
      WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1`,

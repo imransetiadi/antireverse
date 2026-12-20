@@ -92,7 +92,7 @@ jobs:
           done
           echo "$RUNNER_TEMP/pg16" >> "$GITHUB_PATH"
       - name: Vitest, the server backend's tests
-        run: node node_modules/vitest/vitest.mjs run apps/api/test/db-server.test.ts apps/api/test/server-backup.test.ts
+        run: node node_modules/vitest/vitest.mjs run apps/api/test/db-server.test.ts apps/api/test/server-backup.test.ts apps/api/test/upgrade-server.test.ts
 
   e2e:
     name: Browser journeys (Playwright)
