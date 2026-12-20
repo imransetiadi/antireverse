@@ -782,6 +782,10 @@ Next step for whoever continues:
 - Done: reproduced and explained the body-scenario tail (collector); bench prints collections; PERFORMANCE.md §4; decision D-255. Slice 25h (D-254, `body_listed`) merged in PR 31.
 - Not done: allocating less on the 100 KB body path (open, needs the owner's view); nothing else on the engineering list. Accounts product-scope items (per-Organization ban on email-code sign-in, app-scoped roles, location re-authentication) need the owner.
 
+**2026-12-20 — slice 26h1, Console keys page for per-App keys (cloud session)**
+
+- Done: the Make-a-key form has a "Reaches" select (the whole Organization, or one App); the key list names the App of a scoped key ("Admin, App <name>"); `makeKeyAction` sends `app_id`. Tests in `keys-components.test.tsx` and `accounts-actions.test.ts`. Left of the Console for slice 26: App select and column on the allowlist, alert-channel and target pages, and a shell for a scoped Member (the Console shows Organization pages a Member cannot open).
+
 **2026-12-20 — GA upgrade matrix for released SDKs (cloud session)**
 
 - Done: `tests/e2e/sdk-upgrade.http.test.ts` runs every `releases/<version>/sdk-manifest.json` version (code of that release's commit, `fixtures/published.ts`; `published-0.1.0.ts` now delegates) against this checkout's API: signed Policy applied by Shield, Guard attests, signed request passes, Events arrive. A new release record joins the matrix by itself, so after the 0.2.0 publish nothing needs editing. Mutation check (wrong policy key) fails it. D-263 order: hardening, then non-beta Campaign, then Console for slice 26.

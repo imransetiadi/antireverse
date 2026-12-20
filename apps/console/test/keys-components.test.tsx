@@ -71,6 +71,31 @@ describe("KeyList", () => {
     expect(screen.getByRole("button", { name: "Revoke the admin key CI" })).toBeTruthy();
   });
 
+  it("names the App of an admin key made for one (slice 26h1), and falls back to the id for an App it does not know", () => {
+    const scoped = {
+      ...base,
+      id: "key_000000000000000000000005",
+      name: "Alpha CI",
+      prefix: "aro_ZzZzZz",
+      last4: "0001",
+    };
+    render(
+      <KeyList
+        organization="Acme"
+        keys={[
+          { ...scoped, app_id: "app_0123456789abcdef01234567" },
+          { ...scoped, id: "key_000000000000000000000006", app_id: "app_ffffffffffffffffffffffff" },
+        ]}
+        apps={[{ id: "app_0123456789abcdef01234567", name: "Alpha" }]}
+        canManage={false}
+        at={AT}
+      />,
+    );
+    const rows = screen.getAllByTestId("key-row");
+    expect(rows[0]?.textContent).toContain("Admin, App Alpha");
+    expect(rows[1]?.textContent).toContain("Admin, App app_ffffffffffffffffffffffff");
+  });
+
   it("says so when there is no key", () => {
     render(<KeyList organization="Acme" keys={[]} canManage={false} at={AT} />);
     expect(screen.getByTestId("keys-empty")).toBeTruthy();
@@ -89,5 +114,28 @@ describe("MakeKeyForm", () => {
       "In 365 days",
     ]);
     expect(screen.getByRole("button", { name: "Make key" })).toBeTruthy();
+  });
+
+  it("offers the Organization or one of its Apps, the Organization first (slice 26h1)", () => {
+    render(
+      <MakeKeyForm
+        apps={[
+          { id: "app_0123456789abcdef01234567", name: "Alpha" },
+          { id: "app_89abcdef0123456789abcdef", name: "Beta" },
+        ]}
+      />,
+    );
+    const select = screen.getByLabelText("Reaches") as HTMLSelectElement;
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      "The whole Organization",
+      "Alpha",
+      "Beta",
+    ]);
+    expect(select.value).toBe("");
+    expect([...select.options].map((option) => option.value)).toEqual([
+      "",
+      "app_0123456789abcdef01234567",
+      "app_89abcdef0123456789abcdef",
+    ]);
   });
 });
