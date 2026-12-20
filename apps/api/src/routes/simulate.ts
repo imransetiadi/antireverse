@@ -139,7 +139,7 @@ export function simulateRoutes(deps: { db: Db; now?: () => Date; simulation?: Si
           to: ahead,
           limit: eventsMax + 1,
         }),
-        neverBlock: await allowlistCidrs(q),
+        neverBlock: await allowlistCidrs(q, appId),
       }));
 
       const capped = read.newest.length > eventsMax;

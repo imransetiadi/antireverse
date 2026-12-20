@@ -929,6 +929,16 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
       );
     }
   },
+  // An allowlist entry tagged to the tenant's App (slice 26f1).
+  "0062_allowlist_app_scope.sql": async (db, ctx) => {
+    for (const t of [ctx.a, ctx.b]) {
+      await db.query(
+        `INSERT INTO allowlist_entries (organization_id, id, cidr, note, created_at, created_by, app_id)
+         VALUES ($1, $2, '192.0.2.0/24', 'App only', $3, $4, $5)`,
+        [t.organizationId, newId("alw"), ctx.at, t.adminKeyId, t.appId],
+      );
+    }
+  },
   // Roles per App (slice 26a): in each tenant a user who is a Member, with a viewer grant on the tenant's App.
   "0060_app_grants.sql": async (db, ctx) => {
     for (const [i, t] of [ctx.a, ctx.b].entries()) {

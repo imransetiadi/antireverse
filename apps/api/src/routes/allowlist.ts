@@ -9,7 +9,7 @@ import {
 import { newId } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import { audit, auditActor } from "../audit.ts";
-import { type AppEnv, requireKey, requireStepUp } from "../auth/authenticate.ts";
+import { type AppEnv, appAccess, appScope, requireKey, requireStepUp } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
@@ -18,9 +18,11 @@ import {
   allowlistHas,
   countAllowlist,
   deleteAllowlistEntry,
+  findAllowlistEntry,
   insertAllowlistEntry,
   listAllowlist,
 } from "../stores/allowlist.ts";
+import { findApp } from "../stores/apps.ts";
 import { validateJson } from "../validate.ts";
 
 /** SQL state of a unique violation: the same CIDR added twice at once. */
@@ -37,7 +39,11 @@ export function allowlistRoutes(deps: { db: Db; now?: () => Date }): Hono<AppEnv
 
   routes.get("/v1/allowlist", admin, async (c) => {
     const { organizationId } = c.var.principal;
-    const entries = await db.tx({ organizationId }, (q) => listAllowlist(q));
+    // Slice 26f1: a Member sees the entries of their Apps only, never the Organization-wide ones.
+    const entries = await db.tx({ organizationId }, async (q) => {
+      const scope = await appScope(q, c.var.principal);
+      return listAllowlist(q, scope ?? undefined);
+    });
     return c.json({ entries } satisfies ListAllowlistResponse);
   });
 
@@ -51,15 +57,23 @@ export function allowlistRoutes(deps: { db: Db; now?: () => Date }): Hono<AppEnv
     validateJson(CreateAllowlistEntryRequestSchema),
     async (c) => {
       const { organizationId, actorId } = c.var.principal;
-      const { cidr, note } = c.req.valid("json");
+      const { cidr, note, app_id: appId } = c.req.valid("json");
+      // A Member adds entries for an App they administer, never an Organization-wide one.
+      if (c.var.principal.role === "member" && appId === undefined) return problem(c, "forbidden");
       const actor = auditActor(c);
       // A failed statement aborts the transaction, so a concurrent duplicate is caught outside it.
-      let result: AllowlistEntry | "allowlist-duplicate" | "allowlist-limit";
+      let result: AllowlistEntry | "allowlist-duplicate" | "allowlist-limit" | "not-found" | "forbidden";
       try {
         result = await db.tx({ organizationId }, async (q) => {
           // Serialises additions per Organization, so that the limit holds under concurrent requests.
           await lockOrganization(q, organizationId);
-          if (await allowlistHas(q, cidr)) return "allowlist-duplicate";
+          if (appId !== undefined) {
+            // The App is the Organization's (another's is invisible here) and, for a Member, one they administer.
+            if ((await findApp(q, appId)) === null) return "not-found";
+            const access = await appAccess(q, c.var.principal, appId, "write");
+            if (access !== "ok") return access === "hidden" ? "not-found" : "forbidden";
+          }
+          if (await allowlistHas(q, cidr, appId ?? null)) return "allowlist-duplicate";
           if ((await countAllowlist(q)) >= CONTAINMENT_LIMITS.allowlistMax) return "allowlist-limit";
           const at = now();
           const entry = await insertAllowlistEntry(q, {
@@ -69,11 +83,13 @@ export function allowlistRoutes(deps: { db: Db; now?: () => Date }): Hono<AppEnv
             note,
             createdAt: at,
             createdBy: actorId,
+            appId: appId ?? null,
           });
           await audit(q, actor, {
             action: "allowlist_entry.create",
             target: { kind: "allowlist_entry", id: entry.id },
-            summary: `Added ${cidr} to the never-block allowlist.`,
+            ...(appId === undefined ? {} : { appId }),
+            summary: `Added ${cidr} to the never-block allowlist${appId === undefined ? "" : ` of the App ${appId}`}.`,
             at,
           });
           return entry;
@@ -82,6 +98,7 @@ export function allowlistRoutes(deps: { db: Db; now?: () => Date }): Hono<AppEnv
         if ((error as { code?: unknown }).code !== UNIQUE_VIOLATION) throw error;
         result = "allowlist-duplicate";
       }
+      if (result === "not-found" || result === "forbidden") return problem(c, result);
       if (typeof result === "string") return problem(c, "conflict", undefined, result);
       return c.json({ entry: result } satisfies AllowlistEntryResponse, 201);
     },
@@ -93,7 +110,15 @@ export function allowlistRoutes(deps: { db: Db; now?: () => Date }): Hono<AppEnv
     const actor = auditActor(c);
     // A malformed id is an entry that does not exist; another Organization's is invisible to the transaction.
     const deleted = ID_PATTERNS.alw.test(entryId)
-      ? await db.tx({ organizationId }, async (q) => {
+      ? await db.tx<boolean | "forbidden">({ organizationId }, async (q) => {
+          const entry = await findAllowlistEntry(q, entryId);
+          if (entry === null) return false;
+          // Slice 26f1: a Member removes entries of an App they administer; Organization-wide ones do not exist for them.
+          if (c.var.principal.role === "member") {
+            if (entry.app_id === null) return false;
+            const access = await appAccess(q, c.var.principal, entry.app_id, "write");
+            if (access !== "ok") return access === "hidden" ? false : "forbidden";
+          }
           const cidr = await deleteAllowlistEntry(q, entryId);
           if (cidr === null) return false;
           await audit(q, actor, {
@@ -105,6 +130,7 @@ export function allowlistRoutes(deps: { db: Db; now?: () => Date }): Hono<AppEnv
           return true;
         })
       : false;
+    if (deleted === "forbidden") return problem(c, "forbidden");
     if (!deleted) return problem(c, "not-found");
     return c.body(null, 204);
   });

@@ -196,7 +196,7 @@ describe("App-keyed resources for a Member (slice 26c)", () => {
       ["POST", `/v1/incidents/${seeded.a.incident}/containments`],
       ["GET", "/v1/campaigns"],
       ["GET", "/v1/alert-channels"],
-      ["GET", "/v1/allowlist"],
+      ["GET", "/v1/keys"],
     ];
     for (const [method, path] of closed) {
       const res = await api.app.request(path, { method, headers: as(member.token, w.org) });
