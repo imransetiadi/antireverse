@@ -2554,19 +2554,32 @@ function memberRefusal(error: unknown): MemberNotice {
   throw error;
 }
 
-const isInvitableRole = (value: string): value is "admin" | "viewer" => value === "admin" || value === "viewer";
+const isInvitableRole = (value: string): value is "admin" | "viewer" | "member" =>
+  value === "admin" || value === "viewer" || value === "member";
 const isMemberRole = (value: string): value is "owner" | "admin" | "viewer" | "member" =>
-  value === "owner" || value === "member" || isInvitableRole(value);
+  value === "owner" || isInvitableRole(value);
 
-/** An Owner invites an address as Admin or Viewer. */
+/**
+ * An Owner invites an address as Admin, Viewer or Member. A Member's App grants come from the `grant_<app id>` selects
+ * (slice 26d); they are ignored for the other roles, which already reach every App.
+ */
 export async function inviteMemberAction(formData: FormData): Promise<never> {
   const key = await readSession();
   if (!key) redirect(ROUTES.home);
   const email = text(formData, "email").toLowerCase();
   const role = text(formData, "role");
   if (!EMAIL_ADDRESS_PATTERN.test(email) || !isInvitableRole(role)) return membersNotice("invalid");
+  const grants: Array<{ app_id: string; role: "admin" | "viewer" }> = [];
+  if (role === "member") {
+    for (const [name, value] of formData.entries()) {
+      if (!name.startsWith("grant_") || value === "none") continue;
+      const appId = name.slice("grant_".length);
+      if (!ID_PATTERNS.app.test(appId) || (value !== "admin" && value !== "viewer")) return membersNotice("invalid");
+      grants.push({ app_id: appId, role: value });
+    }
+  }
   try {
-    await createInvitation(key, { email, role });
+    await createInvitation(key, { email, role, grants });
   } catch (error) {
     return membersNotice(memberRefusal(error));
   }

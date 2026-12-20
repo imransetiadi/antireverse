@@ -2,7 +2,7 @@
 // of all the others from one of them, and the other browser is signed out at its next page. A step-up then replaces the
 // token of the session in use (rotation) and the page keeps working.
 import { expect, test } from "@playwright/test";
-import { codeMailedTo, signIn, stepUp } from "./support/sign-in.ts";
+import { codeAfter, codeMailedTo, signIn, stepUp } from "./support/sign-in.ts";
 
 test("a member lists their sessions, ends the others, and keeps working after a rotation", async ({
   page,
@@ -21,8 +21,7 @@ test("a member lists their sessions, ends the others, and keeps working after a 
   await other.getByLabel("Email address").fill(address);
   await other.getByRole("button", { name: "Send code" }).click();
   await expect(other.getByTestId("signin-code-sent")).toBeVisible();
-  await expect.poll(() => codeMailedTo(address), { timeout: 10_000 }).not.toBe(earlier);
-  await other.getByLabel("Code", { exact: true }).fill(codeMailedTo(address) ?? "");
+  await other.getByLabel("Code", { exact: true }).fill(await codeAfter(address, earlier));
   await other.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(other).not.toHaveURL(/\/sign-in/);
 

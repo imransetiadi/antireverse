@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { AUTH_LIMITS, type MemberRole, type Membership, type MembersResponse } from "@antireverse/protocol";
+import {
+  AUTH_LIMITS,
+  type InvitationGrant,
+  type MemberRole,
+  type Membership,
+  type MembersResponse,
+} from "@antireverse/protocol";
 import { generateSessionToken, hashKey, newId } from "@antireverse/protocol/server";
 import type { Db, Queryable } from "../db/db.ts";
 
@@ -207,7 +213,9 @@ export async function deleteMembership(q: Queryable, userId: string): Promise<vo
 export interface InvitationRow {
   id: string;
   email: string;
-  role: "admin" | "viewer";
+  role: "admin" | "viewer" | "member";
+  /** The App grants a `member` gets on joining (slice 26d). */
+  grants: InvitationGrant[];
   invitedBy: string;
   createdAt: Date;
   expiresAt: Date;
@@ -216,7 +224,8 @@ export interface InvitationRow {
 interface RawInvitation {
   id: string;
   email: string;
-  role: "admin" | "viewer";
+  role: "admin" | "viewer" | "member";
+  grants: InvitationGrant[];
   invited_by: string;
   created_at: Date;
   expires_at: Date;
@@ -226,6 +235,7 @@ const toInvitation = (row: RawInvitation): InvitationRow => ({
   id: row.id,
   email: row.email,
   role: row.role,
+  grants: row.grants,
   invitedBy: row.invited_by,
   createdAt: row.created_at,
   expiresAt: row.expires_at,
@@ -234,7 +244,7 @@ const toInvitation = (row: RawInvitation): InvitationRow => ({
 /** The Organization's unexpired invitations, oldest first. Tenant transaction. */
 export async function pendingInvitations(q: Queryable, at: Date): Promise<InvitationRow[]> {
   const { rows } = await q.query<RawInvitation>(
-    "SELECT id, email, role, invited_by, created_at, expires_at FROM invitations WHERE expires_at > $1 ORDER BY created_at, id",
+    "SELECT id, email, role, grants, invited_by, created_at, expires_at FROM invitations WHERE expires_at > $1 ORDER BY created_at, id",
     [at],
   );
   return rows.map(toInvitation);
@@ -249,7 +259,8 @@ export async function createInvitation(
   input: {
     organizationId: string;
     email: string;
-    role: "admin" | "viewer";
+    role: "admin" | "viewer" | "member";
+    grants: readonly InvitationGrant[];
     invitedBy: string;
     at: Date;
     limit: number;
@@ -261,10 +272,27 @@ export async function createInvitation(
   const id = newId("inv");
   const expiresAt = new Date(input.at.getTime() + AUTH_LIMITS.invitationTtlSeconds * 1_000);
   await q.query(
-    "INSERT INTO invitations (id, organization_id, email, role, invited_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-    [id, input.organizationId, input.email, input.role, input.invitedBy, input.at, expiresAt],
+    "INSERT INTO invitations (id, organization_id, email, role, grants, invited_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)",
+    [
+      id,
+      input.organizationId,
+      input.email,
+      input.role,
+      JSON.stringify(input.grants),
+      input.invitedBy,
+      input.at,
+      expiresAt,
+    ],
   );
-  return { id, email: input.email, role: input.role, invitedBy: input.invitedBy, createdAt: input.at, expiresAt };
+  return {
+    id,
+    email: input.email,
+    role: input.role,
+    grants: [...input.grants],
+    invitedBy: input.invitedBy,
+    createdAt: input.at,
+    expiresAt,
+  };
 }
 
 /** Removes an invitation; true when there was one. Tenant transaction. */
@@ -313,8 +341,8 @@ export async function userInvitations(db: Db, userId: string, at: Date): Promise
 export async function respondToInvitation(
   q: Queryable,
   input: { id: string; userId: string; accept: boolean; at: Date },
-): Promise<"admin" | "viewer" | null> {
-  const { rows } = await q.query<{ role: "admin" | "viewer" }>(
+): Promise<"admin" | "viewer" | "member" | null> {
+  const { rows } = await q.query<{ role: "admin" | "viewer" | "member" }>(
     "SELECT * FROM auth_invitation_respond($1, $2, $3, $4)",
     [input.id, input.userId, input.accept, input.at],
   );

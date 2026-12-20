@@ -4,7 +4,7 @@
 // a relying-party id must be a domain, and the e2e API trusts that origin (playwright.config.ts).
 import { expect, test } from "@playwright/test";
 import { CONSOLE_PORT } from "./playwright.config.ts";
-import { codeMailedTo, signIn, stepUp } from "./support/sign-in.ts";
+import { codeAfter, codeMailedTo, signIn, stepUp } from "./support/sign-in.ts";
 
 test.use({ baseURL: `http://localhost:${CONSOLE_PORT}` });
 
@@ -77,8 +77,7 @@ test("a member adds a passkey and confirms a sensitive act with it, or with an e
   const sentBefore = codeMailedTo(address);
   await page.getByRole("button", { name: "Email me a code" }).click();
   await expect(page.getByText("A code was sent to your address.")).toBeVisible();
-  await expect.poll(() => codeMailedTo(address)).not.toBe(sentBefore);
-  await page.getByLabel("Code of six digits").fill(codeMailedTo(address) ?? "");
+  await page.getByLabel("Code of six digits").fill(await codeAfter(address, sentBefore));
   await page.getByRole("button", { name: "Confirm" }).click();
   await expect(page).toHaveURL(/\/settings\/keys$/);
 });
@@ -91,8 +90,7 @@ async function signInAgain(page: import("@playwright/test").Page, address: strin
   await page.getByRole("button", { name: "Send code" }).click();
   await expect(page.getByTestId("signin-code-sent")).toBeVisible();
   // The newest mail is the one just asked for: wait until it differs from the code of the earlier sign-in.
-  await expect.poll(() => codeMailedTo(address)).not.toBe(earlier);
-  await page.getByLabel("Code", { exact: true }).fill(codeMailedTo(address) ?? "");
+  await page.getByLabel("Code", { exact: true }).fill(await codeAfter(address, earlier));
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/apps/);
 }

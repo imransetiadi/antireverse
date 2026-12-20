@@ -179,6 +179,7 @@ describe("api client — user accounts (slice 24a)", () => {
       id: invitationId,
       email: "guest@example.com",
       role: "viewer",
+      grants: [],
       invited_by: userId,
       created_at: "2026-12-18T08:00:00.000Z",
       expires_at: "2026-12-25T08:00:00.000Z",

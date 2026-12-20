@@ -28,7 +28,7 @@ import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
 import { clearGrants, deleteGrant, listGrants, setGrant } from "../stores/app-grants.ts";
-import { findApp } from "../stores/apps.ts";
+import { findApp, listApps } from "../stores/apps.ts";
 import { validateJson } from "../validate.ts";
 
 // Slice 24c1: who is in an Organization and as what. Any admin principal reads; only an Owner (a signed-in member, not
@@ -39,6 +39,7 @@ const wire = (row: InvitationRow): InvitationsResponse["invitations"][number] =>
   id: row.id,
   email: row.email,
   role: row.role,
+  grants: row.grants,
   invited_by: row.invitedBy,
   created_at: row.createdAt.toISOString(),
   expires_at: row.expiresAt.toISOString(),
@@ -68,14 +69,19 @@ export function memberRoutes(deps: { db: Db; now?: (() => Date) | undefined }): 
     validateJson(CreateInvitationRequestSchema),
     async (c) => {
       const { organizationId, actorId } = c.var.principal;
-      const { email, role } = c.req.valid("json");
+      const { email, role, grants } = c.req.valid("json");
       const at = now();
       const outcome = await db.tx({ organizationId }, async (q) => {
         if ((await organizationMembers(q)).some((member) => member.email === email)) return "already-member" as const;
+        // Slice 26d: every App an invitation names is one of this Organization's (another's is invisible to the transaction).
+        const known = new Set((await listApps(q)).map((app) => app.id));
+        if (grants.some((grant) => !known.has(grant.app_id))) return "unknown-app" as const;
+
         const made = await createInvitation(q, {
           organizationId,
           email,
           role,
+          grants,
           invitedBy: actorId,
           at,
           limit: AUTH_LIMITS.invitationsPerOrganization,
@@ -87,12 +93,13 @@ export function memberRoutes(deps: { db: Db; now?: (() => Date) | undefined }): 
           {
             action: "member.invite",
             target: { kind: "invitation", id: made.id },
-            summary: `The user ${actorId} invited a person as ${ROLE_WORDS[role]} (${made.id}).`,
+            summary: `The user ${actorId} invited a person as ${ROLE_WORDS[role]}${grants.length === 0 ? "" : ` with access to ${grants.length} App(s)`} (${made.id}).`,
             at,
           },
         );
         return made;
       });
+      if (outcome === "unknown-app") return problem(c, "not-found");
       if (outcome === "already-member") return problem(c, "conflict", undefined, "already-member");
       if (outcome === "limit") return problem(c, "conflict", undefined, "invitation-limit");
       return c.json({ invitation: wire(outcome) } satisfies CreateInvitationResponse, 201);

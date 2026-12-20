@@ -41,6 +41,23 @@ export function codeMailedTo(address: string): string | undefined {
 }
 
 /**
+ * The six-digit code mailed to `address` after `earlier`: waits for one that is not the earlier one. An unreadable mail
+ * file (another worker is writing it) answers undefined, which is also "not the earlier one" and typed an empty code.
+ */
+export async function codeAfter(address: string, earlier: string | undefined): Promise<string> {
+  await expect
+    .poll(
+      () => {
+        const code = codeMailedTo(address);
+        return code === earlier ? undefined : code;
+      },
+      { timeout: MAIL_BUDGET_MS },
+    )
+    .toMatch(/^[0-9]{6}$/);
+  return codeMailedTo(address) ?? "";
+}
+
+/**
  * Signs in on `/sign-in` with `address` and the code mailed to it, and waits for `/`, where a person without an
  * Organization creates or claims one. Returns the address.
  */
