@@ -66,12 +66,20 @@ export const EMAIL_CODE_PATTERN = /^[0-9]{6}$/;
 export const MEMBER_ROLES = Object.freeze(["owner", "admin", "viewer", "member"] as const);
 export type MemberRole = (typeof MEMBER_ROLES)[number];
 /** The roles an invitation can give: nobody is invited as an Owner, an Owner promotes a member. */
-export const INVITABLE_ROLES = Object.freeze(["admin", "viewer"] as const);
+export const INVITABLE_ROLES = Object.freeze(["admin", "viewer", "member"] as const);
 export type InvitableRole = (typeof INVITABLE_ROLES)[number];
 
 /** The roles an Owner can grant a Member on one App (slice 26a): `viewer` reads, `admin` reads and writes there. */
 export const APP_ROLES = Object.freeze(["admin", "viewer"] as const);
 export type AppRole = (typeof APP_ROLES)[number];
+
+/** The most Apps one invitation can carry grants for. */
+export const INVITATION_GRANTS_MAX = 50;
+/** One grant an invitation carries (slice 26d): a role on one App, made when the person joins as a `member`. */
+export const InvitationGrantSchema = z
+  .object({ app_id: z.string().regex(ID_PATTERNS.app), role: z.enum(APP_ROLES) })
+  .strict();
+export type InvitationGrant = z.infer<typeof InvitationGrantSchema>;
 
 /** An address as a person types it to sign in: trimmed and lower-cased, then the rule of `EmailAddressSchema`. */
 export const SignInEmailSchema = z.string().trim().toLowerCase().pipe(EmailAddressSchema);
@@ -153,6 +161,8 @@ export const InvitationSchema = z.object({
   id: z.string().regex(ID_PATTERNS.inv),
   email: EmailAddressSchema,
   role: z.enum(INVITABLE_ROLES),
+  /** The App grants a `member` gets on joining; empty for every other role. */
+  grants: z.array(InvitationGrantSchema).max(INVITATION_GRANTS_MAX),
   invited_by: z.string().regex(ID_PATTERNS.usr),
   created_at: isoDateTime(),
   expires_at: isoDateTime(),
@@ -161,8 +171,19 @@ export type Invitation = z.infer<typeof InvitationSchema>;
 
 /** Body of `POST /v1/members/invitations`. 201: `CreateInvitationResponse`. */
 export const CreateInvitationRequestSchema = z
-  .object({ email: SignInEmailSchema, role: z.enum(INVITABLE_ROLES) })
-  .strict();
+  .object({
+    email: SignInEmailSchema,
+    role: z.enum(INVITABLE_ROLES),
+    /** Only a `member` carries grants (slice 26d); each App at most once. */
+    grants: z.array(InvitationGrantSchema).max(INVITATION_GRANTS_MAX).default([]),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.role !== "member" && value.grants.length > 0)
+      ctx.addIssue({ code: "custom", path: ["grants"], message: "Only a Member is invited with App grants." });
+    if (new Set(value.grants.map((grant) => grant.app_id)).size !== value.grants.length)
+      ctx.addIssue({ code: "custom", path: ["grants"], message: "Each App appears once." });
+  });
 export type CreateInvitationRequest = z.infer<typeof CreateInvitationRequestSchema>;
 
 export const CreateInvitationResponseSchema = z.object({ invitation: InvitationSchema });

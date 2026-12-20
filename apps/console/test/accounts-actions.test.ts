@@ -321,7 +321,34 @@ describe("member actions", () => {
     await expect(inviteMemberAction(form({ email: " Guest@Example.com ", role: "viewer" }))).rejects.toThrow(
       redirectTo("/settings/members?notice=invited"),
     );
-    expect(api.createInvitation).toHaveBeenCalledWith(key, { email: "guest@example.com", role: "viewer" });
+    expect(api.createInvitation).toHaveBeenCalledWith(key, {
+      email: "guest@example.com",
+      role: "viewer",
+      grants: [],
+    });
+  });
+
+  it("invites a Member with the Apps chosen on the form, and ignores grants for other roles (slice 26d)", async () => {
+    vi.mocked(api.createInvitation).mockResolvedValue({} as never);
+    const shop = "app_0123456789abcdef01234567";
+    const blog = "app_abcdef0123456789abcdef01";
+    await expect(
+      inviteMemberAction(
+        form({ email: "cy@example.com", role: "member", [`grant_${shop}`]: "viewer", [`grant_${blog}`]: "none" }),
+      ),
+    ).rejects.toThrow(redirectTo("/settings/members?notice=invited"));
+    expect(api.createInvitation).toHaveBeenLastCalledWith(key, {
+      email: "cy@example.com",
+      role: "member",
+      grants: [{ app_id: shop, role: "viewer" }],
+    });
+    await expect(
+      inviteMemberAction(form({ email: "ab@example.com", role: "admin", [`grant_${shop}`]: "admin" })),
+    ).rejects.toThrow(redirectTo("/settings/members?notice=invited"));
+    expect(api.createInvitation).toHaveBeenLastCalledWith(key, { email: "ab@example.com", role: "admin", grants: [] });
+    await expect(
+      inviteMemberAction(form({ email: "cy@example.com", role: "member", grant_nope: "viewer" })),
+    ).rejects.toThrow(redirectTo("/settings/members?notice=invalid"));
   });
 
   it("refuses the role owner and a malformed address without asking the API", async () => {

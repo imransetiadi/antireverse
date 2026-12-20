@@ -150,6 +150,7 @@ describe("InvitationList and InviteForm", () => {
       id: "inv_0123456789abcdef01234567",
       email: "guest@example.com",
       role: "viewer" as const,
+      grants: [],
       invited_by: "usr_0123456789abcdef01234567",
       created_at: "2026-12-18T08:00:00.000Z",
       expires_at: "2026-12-25T08:00:00.000Z",
@@ -171,12 +172,21 @@ describe("InvitationList and InviteForm", () => {
     expect(screen.getByTestId("invitations-empty").textContent).toBe("No invitation is waiting.");
   });
 
-  it("invites as Admin or Viewer, never as Owner, and says nothing is mailed", () => {
+  it("invites as Admin, Viewer or Member, never as Owner, and says nothing is mailed", () => {
     render(<InviteForm />);
     const role = screen.getByLabelText("Role") as HTMLSelectElement;
-    expect([...role.options].map((option) => option.value)).toEqual(["admin", "viewer"]);
+    expect([...role.options].map((option) => option.value)).toEqual(["admin", "viewer", "member"]);
     expect(role.value).toBe("viewer");
     expect(screen.getByLabelText("Email address").getAttribute("type")).toBe("email");
     expect(screen.getByText(/Nothing is mailed/)).toBeTruthy();
+    expect(screen.queryByTestId("invite-apps")).toBeNull();
+  });
+
+  it("offers one role select per App for a Member's grants when the Organization has Apps (slice 26d)", () => {
+    render(<InviteForm apps={[{ id: "app_0123456789abcdef01234567", name: "Shop" }]} />);
+    const shop = screen.getByLabelText("Shop") as HTMLSelectElement;
+    expect(shop.name).toBe("grant_app_0123456789abcdef01234567");
+    expect([...shop.options].map((option) => option.value)).toEqual(["none", "viewer", "admin"]);
+    expect(shop.value).toBe("none");
   });
 });

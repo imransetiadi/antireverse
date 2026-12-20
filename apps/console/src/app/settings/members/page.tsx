@@ -117,7 +117,7 @@ export default async function MembersPage({ searchParams }: MembersProps) {
             grants={loaded.grants}
           />
           <InvitationList organization={organization.name} invitations={loaded.invitations} canManage={owner} />
-          {owner ? <InviteForm /> : null}
+          {owner ? <InviteForm apps={loaded.apps} /> : null}
         </>
       )}
     </AppShell>

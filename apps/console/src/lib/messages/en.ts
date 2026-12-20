@@ -99,6 +99,8 @@ export const en = {
   "members.passkeys.reset": "Reset passkeys",
   "members.passkeys.reset.label": "Reset the passkeys of {email} and end their sessions",
   "members.remove.label": "Remove {email} from this Organization",
+  "members.invite.apps": "Apps for a Member",
+  "members.invite.apps.lead": "Used only when the role is Member: the Apps the person gets on joining.",
   "members.invite.title": "Invite someone",
   "members.invite.lead":
     "Nothing is mailed. Ask them to sign in with this address and accept the invitation on the first page they see. It lasts seven days.",

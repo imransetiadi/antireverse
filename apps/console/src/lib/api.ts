@@ -551,10 +551,10 @@ export function listInvitations(key: string): Promise<InvitationsResponse> {
   return call("/v1/members/invitations", InvitationsResponseSchema, { key });
 }
 
-/** `POST /v1/members/invitations` — an Owner invites an address as Admin or Viewer. */
+/** `POST /v1/members/invitations` — an Owner invites an address as Admin, Viewer or Member (a Member with App grants). */
 export function createInvitation(
   key: string,
-  input: { email: string; role: InvitableRole },
+  input: { email: string; role: InvitableRole; grants?: Array<{ app_id: string; role: AppRole }> },
 ): Promise<CreateInvitationResponse> {
   return call("/v1/members/invitations", CreateInvitationResponseSchema, { method: "POST", key, body: input });
 }
