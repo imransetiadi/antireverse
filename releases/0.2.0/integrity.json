@@ -1,0 +1,10 @@
+{
+  "about": "The sha512 of each released tarball, in the form `npm view <name>@<version> dist.integrity` reports. Derived from the same files as the SHA-256 digests in sdk-manifest.json when this record was written. The manifest is signed; this file is not.",
+  "derived": true,
+  "signed": false,
+  "packages": {
+    "@antireverse/shield-node@0.2.0": "sha512-Xv2+aMBAYNSC8WG5RRItWt+R3QCg1wrrbXRCfQFvykwT7u2fMhhAqCAz38m5Zw/cRJGiok0Ia42fmDhlk2YurA==",
+    "@antireverse/guard@0.2.0": "sha512-XcHjtYEWUKKBEJONVAcVeyy0Al5lIck6lNygB/lF97uzggoeG8IBYxh1Mw9khjWmjVYIDYKKwOf75A8vw+Zz5g==",
+    "@antireverse/harden@0.2.0": "sha512-XhsNv/ovD04psRioJRBEJ+bmNNDQG/Y3PcIkdO5IQ1HE4sdYS4e1br9h1XSKaZP1+okjnprT7AWh4NwndWI/DQ=="
+  }
+}

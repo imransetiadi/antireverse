@@ -44,7 +44,7 @@ function findUp(start) {
 // The version of @antireverse/shield-node, guard and harden on npm that this skill installs. Tests in the
 // repository keep it equal to the newest release recorded under releases/ (the packages' own version may be the next,
 // unpublished one).
-const RELEASED_VERSION = "0.1.0";
+const RELEASED_VERSION = "0.2.0";
 const MANIFEST = "sdk-manifest.json";
 const SCHEMA = "airverse.sdk-artifacts/1";
 // The marker `npm run sdk:pack` leaves in the folder it writes: the one file that may be there unlisted.

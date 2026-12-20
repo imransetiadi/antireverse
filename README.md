@@ -73,12 +73,12 @@ The slices are the delivery plan in [PRD.md](PRD.md) §18. Slices 01–14, 16, 1
 
 Requirements: Node.js 22.12 or newer and npm. No Docker, no database to install.
 
-**What is on npm, and what is not.** Three packages are on npm since 2026-11-28, at version 0.1.0: `@antireverse/shield-node`, `@antireverse/guard` and `@antireverse/harden`. Not on npm: `@antireverse/protocol` (Harden carries its own copy) and the Airverse API and Console, which you run from a clone of this repository as described below; there is no hosted service. In a project of your own:
+**What is on npm, and what is not.** Three packages are on npm at version 0.2.0 (0.1.0 since 2026-11-28; 0.2.0 published from CI with provenance on 2026-12-20): `@antireverse/shield-node`, `@antireverse/guard` and `@antireverse/harden`. Not on npm: `@antireverse/protocol` (Harden carries its own copy) and the Airverse API and Console, which you run from a clone of this repository as described below; there is no hosted service. In a project of your own:
 
 ```bash
-npm install --save-exact @antireverse/shield-node@0.1.0            # the server middleware
-npm install --save-exact @antireverse/guard@0.1.0                  # the browser client
-npm install --save-dev --save-exact @antireverse/harden@0.1.0      # the build step
+npm install --save-exact @antireverse/shield-node@0.2.0            # the server middleware
+npm install --save-exact @antireverse/guard@0.2.0                  # the browser client
+npm install --save-dev --save-exact @antireverse/harden@0.2.0      # the build step
 npx --no-install antireverse harden --help                         # Harden's command, once installed
 ```
 
@@ -201,7 +201,7 @@ To install it, copy the folder into your skills directory:
 cp -R skills/airverse-setup ~/.claude/skills/
 ```
 
-By default the skill installs the three packages from npm at an exact version it names (`0.1.0`), never `latest`, and tells you which version it installed; it needs no clone for that. Name a folder of tarballs (see [SDK packages](#sdk-packages)) or a clone of this repository (or set `AIRVERSE_REPO`) if you prefer those: it uses the tarballs only when its check of the folder passes, and tells you the fingerprint of the key that signed them so you can confirm it. The API and Console still run from a clone.
+By default the skill installs the three packages from npm at an exact version it names (`0.2.0`), never `latest`, and tells you which version it installed; it needs no clone for that. Name a folder of tarballs (see [SDK packages](#sdk-packages)) or a clone of this repository (or set `AIRVERSE_REPO`) if you prefer those: it uses the tarballs only when its check of the folder passes, and tells you the fingerprint of the key that signed them so you can confirm it. The API and Console still run from a clone.
 
 - **What it will not do:** write a key into a file or ask you to paste one, add a leak-allowlist entry to get past the scan, promote a Rule to Enforce, launch a Campaign, or invent support for a framework Shield does not support.
 - **Limits (honest):** the skill is instructions for a model, not a program: a run can still make mistakes, so read its report and its diff. It was tried on two sample projects (see [tickets/22-claude-skill.md](tickets/22-claude-skill.md)), not on real ones. A test in `tools/gate/test` fails when the skill names a flag, variable, method or guide that no longer exists; it checks names, not meaning. Keep your clone beside your project, not inside it.
@@ -656,7 +656,7 @@ Shield, Guard and Harden 0.1.0 are on npm: the owner of the `@antireverse` npm o
 npm run sdk:release                                  # the three publishable tarballs → dist/sdk-release
 npm run sdk:release-check -- dist/sdk-release        # before: verifies the folder, asks the registry (read-only), prints the commands
 npm run sdk:published-check -- dist/sdk-release      # after: the registry has the same bytes
-npm run sdk:record-check -- releases/0.1.0           # anyone, any time: the committed record of a release
+npm run sdk:record-check -- releases/0.2.0           # anyone, any time: the committed record of a release
 ```
 
 1. **`sdk:release`** refuses a working tree with uncommitted changes and a `HEAD` that is not `origin/main` as this clone last fetched it (it fetches nothing: run `git fetch origin` yourself first); a file that git ignores inside a package's source folder, or a tracked file marked skip-worktree or assume-unchanged (neither shows in `git status`); and an `origin` that holds credentials or is not this project's repository. Only files compiled or copied from sources that the release commit tracks go into a tarball. It writes three tarballs without `"private"`, with `publishConfig.access: "public"` and the repository's public metadata, a bill of materials for each and a signed `sdk-manifest.json` naming the commit. The README inside each tarball is its npm page: it says that this is an early release, that there is no hosted Airverse service, that the release gate is blocked and that scores come from a stand-in.
@@ -671,9 +671,9 @@ npm run sdk:record-check -- releases/0.1.0           # anyone, any time: the com
 Anyone can compare what the registry serves with the record, without trusting this README:
 
 ```bash
-npm view @antireverse/shield-node@0.1.0 dist.integrity     # what the registry holds; compare with releases/0.1.0/integrity.json
-npm run sdk:record-check -- releases/0.1.0                 # in a clone: the record's signature and files, offline
-npm run sdk:record-check -- releases/0.1.0 --online        # the same, then asks the registry (read-only) and compares
+npm view @antireverse/shield-node@0.2.0 dist.integrity     # what the registry holds; compare with releases/0.2.0/integrity.json
+npm run sdk:record-check -- releases/0.2.0                 # in a clone: the record's signature and files, offline
+npm run sdk:record-check -- releases/0.2.0 --online        # the same, then asks the registry (read-only) and compares
 ```
 
 `sdk:record-check` writes nothing in the repository, prints the fingerprint of the key that signed the record, and accepts `--expect <fingerprint>`. It shows that the record was signed by that key and, online, that the registry holds the bytes the record lists. It does not show who holds the key or what source built the bytes.
