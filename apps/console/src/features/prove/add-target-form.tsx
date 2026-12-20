@@ -14,7 +14,7 @@ const HOST_ID = "target-host-input";
  * Adds a host. A success opens the host's page with the two ways to prove it; a refusal keeps what was typed and
  * explains it below the field and in the summary above the form.
  */
-export function AddTargetForm({ apps = [] }: { apps?: readonly AppChoice[] }) {
+export function AddTargetForm({ apps = [], scoped = false }: { apps?: readonly AppChoice[]; scoped?: boolean }) {
   const [state, formAction, pending] = useActionState(createTargetAction, null);
   const errors = state && !state.ok ? state.errors : [];
   const values = state && !state.ok ? state.values : undefined;
@@ -37,7 +37,7 @@ export function AddTargetForm({ apps = [] }: { apps?: readonly AppChoice[] }) {
         mono
         data-testid="target-host-input"
       />
-      <AppSelect id="target-app" apps={apps} help={t("targets.add.app.help")} />
+      <AppSelect id="target-app" apps={apps} help={t("targets.add.app.help")} orgOption={!scoped} />
       <div>
         <Button type="submit" disabled={pending} data-testid="target-add">
           {pending ? t("targets.add.submitting") : t("targets.add.submit")}

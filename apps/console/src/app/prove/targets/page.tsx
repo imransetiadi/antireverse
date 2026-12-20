@@ -42,7 +42,7 @@ export default async function TargetsPage() {
         <h2 id="targets-add-title" className={SECTION_TITLE}>
           {t("targets.add.title")}
         </h2>
-        <AddTargetForm apps={apps} />
+        <AddTargetForm apps={apps} scoped={organization.role === "member"} />
       </section>
     </AppShell>
   );

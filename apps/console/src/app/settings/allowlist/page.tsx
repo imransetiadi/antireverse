@@ -47,7 +47,7 @@ export default async function AllowlistPage({ searchParams }: PageProps<"/settin
         <h2 id="allowlist-add-title" className={SECTION_TITLE}>
           {t("allowlist.add.title")}
         </h2>
-        <AddRangeForm apps={apps} />
+        <AddRangeForm apps={apps} scoped={organization.role === "member"} />
       </section>
     </AppShell>
   );
