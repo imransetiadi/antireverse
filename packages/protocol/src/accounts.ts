@@ -239,7 +239,7 @@ export const ApiKeySchema = z.object({
   name: z.string().nullable(),
   prefix: z.string().min(1).max(16),
   last4: z.string().length(4),
-  /** A Shield key's App and Environment; null for an admin key. */
+  /** A Shield key's App and Environment; an admin key's App when it was made for one (slice 26g), else null. */
   app_id: z.string().regex(ID_PATTERNS.app).nullable(),
   environment: z.enum(ENVIRONMENTS).nullable(),
   created_at: isoDateTime(),
@@ -259,6 +259,8 @@ export const CreateApiKeyRequestSchema = z
   .object({
     name: KeyNameSchema,
     expires_in_days: z.number().int().min(1).max(AUTH_LIMITS.keyExpiryMaxDays).optional(),
+    /** Make the key for one App of the Organization (slice 26g): it then reaches that App only. */
+    app_id: z.string().regex(ID_PATTERNS.app).optional(),
   })
   .strict();
 export type CreateApiKeyRequest = z.infer<typeof CreateApiKeyRequestSchema>;

@@ -12,6 +12,7 @@ import { type AppEnv, requireKey, requireOwner, requireStepUp } from "../auth/au
 import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
+import { findApp } from "../stores/apps.ts";
 import { createNamedAdminKey, type KeyRow, listKeys, revokeAdminKey } from "../stores/keys.ts";
 import { validateJson } from "../validate.ts";
 
@@ -54,13 +55,15 @@ export function keyRoutes(deps: { db: Db; now?: (() => Date) | undefined }): Hon
     validateJson(CreateApiKeyRequestSchema),
     async (c) => {
       const { organizationId, actorId } = c.var.principal;
-      const { name, expires_in_days: days } = c.req.valid("json");
+      const { name, expires_in_days: days, app_id: appId } = c.req.valid("json");
       const at = now();
       const expiresAt = days === undefined ? null : new Date(at.getTime() + days * 86_400_000);
       const generated = generateKey("admin");
       const id = newId("key");
       const made = await db.tx({ organizationId }, async (q) => {
+        if (appId !== undefined && (await findApp(q, appId)) === null) return "no-app" as const;
         const row = await createNamedAdminKey(q, {
+          appId,
           id,
           organizationId,
           generated,
@@ -77,14 +80,15 @@ export function keyRoutes(deps: { db: Db; now?: (() => Date) | undefined }): Hon
           {
             action: "key.create",
             target: { kind: "api_key", id },
-            summary: `The user ${actorId} made the admin key ${id} named "${name}", ${
-              expiresAt === null ? "with no expiry" : `expiring ${expiresAt.toISOString()}`
-            }.`,
+            summary: `The user ${actorId} made the admin key ${id} named "${name}"${
+              appId === undefined ? "" : ` for the App ${appId}`
+            }, ${expiresAt === null ? "with no expiry" : `expiring ${expiresAt.toISOString()}`}.`,
             at,
           },
         );
         return row;
       });
+      if (made === "no-app") return problem(c, "not-found");
       if (made === "limit") return problem(c, "conflict", undefined, "key-limit");
       return c.json({ admin_key: { ...wire(made), key: generated.key } } satisfies CreateApiKeyResponse, 201);
     },

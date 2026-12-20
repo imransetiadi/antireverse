@@ -163,6 +163,11 @@ export function requireKey<K extends KeyKind>(
     const { key } = found;
     if (found.pending && options.duringDeletion !== true) return problem(c, "organization-deletion-pending");
     if (key.kind !== kind) return problem(c, "forbidden");
+    // Slice 26g: an admin key made for one App is held to its grant like a Member with an admin grant on it.
+    if (key.kind === "admin" && key.role === "member") {
+      const refused = await memberAppGate(db, key, c.req.param("appId"), c.req.method, c.req.path);
+      if (refused === "refused") return problem(c, "forbidden");
+    }
 
     c.set("principal", key as PrincipalOf<K>);
     return next();

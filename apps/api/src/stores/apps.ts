@@ -39,7 +39,10 @@ export async function listApps(q: Queryable): Promise<App[]> {
 /** The Apps of the transaction's Organization that the member has a grant on, newest first (slice 26a). */
 export async function listGrantedApps(q: Queryable, userId: string): Promise<App[]> {
   const { rows } = await q.query<AppRow>(
-    `SELECT ${COLUMNS} FROM apps WHERE id IN (SELECT app_id FROM app_grants WHERE user_id = $1) ORDER BY seq DESC`,
+    `SELECT ${COLUMNS} FROM apps
+      WHERE id IN (SELECT app_id FROM app_grants WHERE user_id = $1
+                   UNION SELECT app_id FROM api_keys WHERE id = $1 AND kind = 'admin' AND app_id IS NOT NULL)
+      ORDER BY seq DESC`,
     [userId],
   );
   return rows.map(toApp);

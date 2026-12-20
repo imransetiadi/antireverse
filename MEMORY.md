@@ -780,6 +780,10 @@ Next step for whoever continues:
 - Done: reproduced and explained the body-scenario tail (collector); bench prints collections; PERFORMANCE.md §4; decision D-255. Slice 25h (D-254, `body_listed`) merged in PR 31.
 - Not done: allocating less on the 100 KB body path (open, needs the owner's view); nothing else on the engineering list. Accounts product-scope items (per-Organization ban on email-code sign-in, app-scoped roles, location re-authentication) need the owner.
 
+**2026-12-20 — slice 26g, admin keys per App (cloud session)**
+
+- Done: migration 0065 (admin keys may carry `app_id`); `POST /v1/keys` takes `app_id`; `findActiveKey` gives such a key `role: "member"`, so every Member check in 26a–26f applies, and the grant store answers for a `key_…` id from the key's own row (one admin grant on its App); `listGrantedApps` includes it; tests `app-admin-keys.test.ts`. Left: Console keys page App select, Console follow-ups for 26f, Console shell for a scoped Member, release items (SLO-08, public repo docs).
+
 **2026-12-20 — slice 26f3, targets and Campaigns per App (cloud session)**
 
 - Done: migration 0064 (`targets.app_id`, `campaigns.app_id`, both ON DELETE SET NULL so evidence outlives an App); a Campaign copies its target's tag; a Member with an admin grant adds/verifies/deletes targets of their App and creates/reads/stops its Campaigns (untagged 404, other App with viewer grant 403, no App 403); Rules of Engagement stay Owner/Admin (a Member's Campaign needs a target already in the signed scope); single-target read needs the admin grant (token); tests `campaign-app-scope.test.ts`. Left: 26g admin keys per App, Console follow-ups (App select/column on allowlist, channels, targets), Console shell for a scoped Member.
