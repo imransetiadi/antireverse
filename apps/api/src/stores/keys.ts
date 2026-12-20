@@ -49,6 +49,8 @@ export async function findActiveKey(q: Queryable, keyHash: string, at: Date): Pr
       organizationId: row.organization_id,
       actor: { kind: "admin_key", keyId: row.key_id },
       actorId: row.key_id,
+      // Slice 26g: an admin key made for one App acts like a Member with an admin grant on it.
+      ...(row.app_id === null ? {} : { role: "member" as const }),
     };
   }
   if (row.app_id === null || row.environment === null) return null;
@@ -129,6 +131,8 @@ export async function createNamedAdminKey(
     at: Date;
     expiresAt: Date | null;
     limit: number;
+    /** Slice 26g: the App the key is for; absent: the whole Organization. */
+    appId?: string | undefined;
   },
 ): Promise<KeyRow | "limit"> {
   await q.query("SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE", [input.organizationId]);
@@ -139,8 +143,8 @@ export async function createNamedAdminKey(
   );
   if ((counted[0]?.n ?? 0) >= input.limit) return "limit";
   const { rows } = await q.query<KeyDbRow>(
-    `INSERT INTO api_keys (id, organization_id, kind, key_hash, prefix, last4, created_at, name, created_by, expires_at)
-     VALUES ($1, $2, 'admin', $3, $4, $5, $6, $7, $8, $9)
+    `INSERT INTO api_keys (id, organization_id, kind, key_hash, prefix, last4, created_at, name, created_by, expires_at, app_id)
+     VALUES ($1, $2, 'admin', $3, $4, $5, $6, $7, $8, $9, $10)
      RETURNING ${KEY_COLUMNS}`,
     [
       input.id,
@@ -152,6 +156,7 @@ export async function createNamedAdminKey(
       input.name,
       input.createdBy,
       input.expiresAt,
+      input.appId ?? null,
     ],
   );
   return keyRow(rows[0] as KeyDbRow);
