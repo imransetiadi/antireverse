@@ -86,7 +86,7 @@ describe("forHost", () => {
     expect(names(linux)).toEqual(["guard", "shield-node", "sdk", "e2e", "e2e-timing"]);
     const byName = (name: string) => linux.find((p) => p.test.name === name)?.test;
     expect(byName("guard")?.exclude).toBeUndefined();
-    expect(byName("shield-node")?.exclude).toEqual(["test/static.test.ts"]);
+    expect(byName("shield-node")?.exclude).toBeUndefined();
     expect(byName("sdk")?.exclude).toEqual(["test/equivalence.test.ts"]);
     expect(byName("e2e")?.exclude).toEqual([
       lateE2e,
@@ -97,9 +97,9 @@ describe("forHost", () => {
 
   it("macOS: the macOS projects, and of the others only their macOS files; a late file stays in its twin", () => {
     const mac = forHost(projects, "macos");
-    expect(names(mac)).toEqual(["prove", "prove-timing", "shield-node", "e2e", "e2e-timing", `sdk${ALONE_SUFFIX}`]);
+    expect(names(mac)).toEqual(["prove", "prove-timing", "e2e", "e2e-timing", `sdk${ALONE_SUFFIX}`]);
     const byName = (name: string) => mac.find((p) => p.test.name === name)?.test;
-    expect(byName("shield-node")?.include).toEqual(["test/static.test.ts"]);
+    expect(byName("shield-node")).toBeUndefined();
     const e2eOwn = byName("e2e")?.include ?? [];
     expect(e2eOwn).not.toContain(lateE2e);
     expect(e2eOwn).toContain("campaign.http.test.ts");
