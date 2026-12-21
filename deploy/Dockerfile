@@ -11,9 +11,10 @@ RUN npm ci --no-audit --no-fund
 RUN npm run build -w @antireverse/console
 
 # The API: no build step, it starts through tsx. The key files (Policy Bundle signing key, attestation keys, mail hash
-# key) live in /data: mount a volume there and keep it with every backup; a new volume is a new identity.
+# key) are written BESIDE the data directory, so AR_DATA_DIR is /data/pg and the keys land in /data: mount a volume
+# there and keep it with every backup; a new volume is a new identity.
 FROM build AS api
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=8787 AR_DATA_DIR=/data
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=8787 AR_DATA_DIR=/data/pg
 RUN mkdir -p /data && chown node:node /data
 VOLUME /data
 USER node
