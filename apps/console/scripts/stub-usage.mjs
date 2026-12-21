@@ -93,6 +93,8 @@ export function createUsageStore({ now = () => Date.now(), apps, eventRetentionD
   }
 
   return {
+    /** The figures of a month without taking a read (for the billing stand-in, which takes its own). */
+    usageOf,
     /** `GET /v1/usage`; null for any other request. */
     handle(organizationId, method, path, searchParams) {
       if (path !== "/v1/usage" || method !== "GET") return null;
