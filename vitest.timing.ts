@@ -219,10 +219,6 @@ export const CLOCK_CLEARED: readonly ClockClearance[] = [
     why: "Answers 'at once' within 1.5 s against a 2.5 s deadline: tells an immediate answer from the deadline, a wait with slack.",
   },
   {
-    file: "apps/api/test/campaign-review4-runner.test.ts",
-    why: "R3 lands a stop on the first Finding INSERT while the engine finishes: a race with a few ms of slack, which failed once under the load of the whole API suite on a PostgreSQL server (passed alone, three times).",
-  },
-  {
     file: "apps/api/test/campaign-review6-runner.test.ts",
     why: "A kill switch stops a running Campaign within 3 s: a deliberate wait with slack.",
   },
