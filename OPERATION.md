@@ -58,6 +58,17 @@ Production data never leaves production. Tests use synthetic data only.
 - Images are minimal and immutable; a rebuild, not a patch-in-place, delivers every fix.
 - Secrets come from the secret manager at start; none in images, repositories or CI variables beyond federated identity.
 
+### 3.1 The packaged deployment (slice 30c)
+
+`deploy/Dockerfile` builds two images from the repository root, `--target api` and `--target console`; `deploy/compose.yml` runs them with PostgreSQL 16 on one host, and `deploy/env.example` lists every setting. CI builds and starts exactly that (check "Deployment images"): the API must answer `/healthz` on a database it migrated, and the Console must answer.
+
+- **Provider-neutral.** Nothing in the package names a cloud. Any host that runs containers (or a Kubernetes cluster, with the same two images and the same variables) can run it. TLS, the domain and the reverse proxy are the operator's; the compose file publishes both services on 127.0.0.1 only.
+- **Secrets** reach the containers as environment variables at start (the compose file reads them from `deploy/.env`, which git ignores). None is built into an image.
+- **The API's volume `/data` holds the key files** (the API writes them beside its data directory, `/data/pg`, which stays empty on a server): the Policy Bundle signing key, the attestation keys and the mail hash key. The database is on PostgreSQL, but a new `/data` is a new identity: Shields stop trusting new bundles. Back it up with the database (`npm run data:backup-server`, §10) and never share one volume between two API processes.
+- **Start-up** is the same path as everywhere: the API migrates the database under an advisory lock, so a rolling start of several API containers is safe; one container per `/data` volume.
+- **Upgrade** is a rebuild and a restart; the images are never patched in place.
+- Still to decide with the owner (not in the package): where it runs, the domain, mail sending, and the managed PostgreSQL service if not the container.
+
 ## 4. Development workflow
 
 Applies to humans and coding agents alike. It is the methodology of the references in PRD §19, written as our own rules.

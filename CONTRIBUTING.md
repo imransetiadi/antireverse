@@ -40,4 +40,4 @@ Also:
 
 ## Continuous integration
 
-A pull request is merged only when every check is green: **Tests (Linux)**, **Lint and type-check**, **Browser journeys (Playwright)** and **Tests (PostgreSQL server)**.
+A pull request is merged only when every check is green: **Tests (Linux)**, **Lint and type-check**, **Browser journeys (Playwright)**, **Tests (PostgreSQL server)** and **Deployment images**.

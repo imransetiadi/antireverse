@@ -132,3 +132,30 @@ jobs:
           name: playwright-traces
           path: tests/e2e/test-results
           retention-days: 7
+
+  # Slice 30c: the deployment package. Builds both images and starts the compose file with throwaway settings: the API
+  # must answer /healthz on a PostgreSQL 16 it migrated itself, and the Console must answer on its port.
+  images:
+    name: Deployment images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Settings for this run only
+        run: |
+          printf 'POSTGRES_PASSWORD=ci-%s\nAR_CONSOLE_URL=http://127.0.0.1:3000\n' "$RANDOM$RANDOM" > deploy/.env
+      - name: Build and start
+        run: docker compose -f deploy/compose.yml --env-file deploy/.env up -d --build
+      - name: The API answers on the migrated server database
+        run: |
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8787/healthz && exit 0; sleep 3; done
+          docker compose -f deploy/compose.yml logs api
+          exit 1
+      - name: The Console answers
+        run: |
+          for i in $(seq 1 60); do code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/ || true); [ "${code:-000}" -lt 500 ] && [ "${code:-000}" != 000 ] && exit 0; sleep 3; done
+          docker compose -f deploy/compose.yml logs console
+          exit 1
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f deploy/compose.yml logs --no-color | tail -200
