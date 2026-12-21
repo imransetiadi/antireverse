@@ -61,6 +61,7 @@ const EXCLUDED: Readonly<Record<string, string>> = {
   // Slice 15a: the operator's switches take the operator token, not a key. A kill or a suspension writes its entry
   // into the chain of each Organization it affects (campaign-routes.test.ts and the scope-escape suite check them).
   // Slice 18i, step A: every one also writes one entry, both ways, into the operator chain (ops-audit.test.ts).
+  "POST /v1/ops/vitals": "vitals token: a Console page load's numbers, no tenant and no change",
   "POST /v1/ops/prove/kill":
     "operator token: one operator-chain entry, and one operator entry per affected Organization, checked elsewhere",
   "POST /v1/ops/prove/enable": "operator token: one operator-chain entry (ops-audit.test.ts); affects no Organization",

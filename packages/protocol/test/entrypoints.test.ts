@@ -541,9 +541,12 @@ describe("entry points", () => {
       "VERIFICATION_FILE_PATH",
       "VERIFICATION_METHODS",
       "VERIFICATION_TOKEN_PATTERN",
+      "VITALS_LIMITS",
+      "VITALS_VARIABLE",
       "VerifyResultSchema",
       "VerifyTargetResponseSchema",
       "VirtualPatchSchema",
+      "VitalsReportSchema",
       "WEEKDAYS",
       "WebhookAlertPayloadSchema",
       "atThreshold",
@@ -632,6 +635,7 @@ describe("entry points", () => {
       "verdictFor",
       "verificationFileUrl",
       "verificationInstructions",
+      "vitalsGood",
     ]);
   });
 

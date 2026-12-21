@@ -10,7 +10,7 @@ import { deepFreeze } from "./shared.ts";
 // Slice 18g: with `AR_PROBES=1` the API runs the synthetic probes of OPERATION §7 once a minute, inside its own process
 // and against one Shield of its own: a marked block Rule, timed to its enforcement (SLO-06, PB-15), and that blocked
 // request's Event, timed to readable through the Events route (SLO-04, PB-13). SLO-06 is fed by the probe alone, so
-// the report shows it as measured only while probes run. SLO-08 needs a browser and stays not measured.
+// the report shows it as measured only while probes run. SLO-08 needs a browser: since slice 28e it is measured while the Console reports page loads (`AR_VITALS_TOKEN`).
 
 /** The environment variable that turns the synthetic probes on: exactly `1`. Off by default. */
 export const PROBES_VARIABLE = "AR_PROBES";
@@ -31,6 +31,43 @@ export const PROBE_BOUNDS = deepFreeze({
   freshGoodMs: 5_000,
   freshTimeoutMs: 30_000,
 } as const);
+
+/**
+ * Slice 28e: what the Console reports about a real page load (SLO-08, PB-19). A report holds three numbers and nothing
+ * that names a person, a page or a tenant. A page load is good when every number it reports is within PB-19.
+ * `AR_VITALS_TOKEN` (32 to 512 printable characters) on the API and on the Console turns the measurement on.
+ */
+export const VITALS_VARIABLE = "AR_VITALS_TOKEN";
+export const VITALS_LIMITS = deepFreeze({
+  lcpGoodMs: 2_000,
+  inpGoodMs: 200,
+  clsGood: 0.1,
+  lcpMaxMs: 600_000,
+  inpMaxMs: 60_000,
+  clsMax: 10,
+  /** The most a report may weigh, in bytes. */
+  bodyMaxBytes: 256,
+} as const);
+
+export const VitalsReportSchema = z
+  .strictObject({
+    lcp_ms: z.number().int().min(0).max(VITALS_LIMITS.lcpMaxMs).optional(),
+    inp_ms: z.number().int().min(0).max(VITALS_LIMITS.inpMaxMs).optional(),
+    cls: z.number().min(0).max(VITALS_LIMITS.clsMax).optional(),
+  })
+  .refine((report) => report.lcp_ms !== undefined || report.inp_ms !== undefined || report.cls !== undefined, {
+    message: "Report at least one of lcp_ms, inp_ms and cls.",
+  });
+export type VitalsReport = z.infer<typeof VitalsReportSchema>;
+
+/** Whether a page load met PB-19: every reported number within its bound. */
+export function vitalsGood(report: VitalsReport): boolean {
+  return (
+    (report.lcp_ms === undefined || report.lcp_ms <= VITALS_LIMITS.lcpGoodMs) &&
+    (report.inp_ms === undefined || report.inp_ms <= VITALS_LIMITS.inpGoodMs) &&
+    (report.cls === undefined || report.cls <= VITALS_LIMITS.clsGood)
+  );
+}
 
 export const SLO_IDS = deepFreeze([
   "SLO-01",
@@ -224,7 +261,7 @@ export const SLO_CATALOG: readonly SloDefinition[] = deepFreeze([
     objective: 0.999,
     measured: false,
     not_measured_reason:
-      "Needs Core Web Vitals (LCP, INP, CLS) measured in a browser; the API and its synthetic probes do not see page loads.",
+      "Needs Core Web Vitals (LCP, INP, CLS) measured in a browser: measured only while the Console reports page loads (AR_VITALS_TOKEN set on the API and on the Console); the API and its synthetic probes do not see page loads.",
     probe: false,
     runbook: "RB-07",
     good_within_ms: null,

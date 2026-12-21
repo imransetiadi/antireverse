@@ -104,6 +104,12 @@ const PROBLEMS = {
     detail:
       "This network has asked for as many sign-in codes as one network gets in a day. Try again after the time in Retry-After.",
   },
+  "too-many-vitals": {
+    status: 429,
+    type: "too-many-requests",
+    title: "Too many requests",
+    detail: "The Console has reported as many page loads in a minute as this service takes. Try again later.",
+  },
   "too-many-passkey-challenges": {
     status: 429,
     type: "too-many-requests",

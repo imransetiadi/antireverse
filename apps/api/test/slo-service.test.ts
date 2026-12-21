@@ -36,8 +36,8 @@ function bucket(minute: number, good: number, total: number): SloBucket {
 
 describe("readOpsSettings", () => {
   it("is off without AR_OPS_TOKEN, and refuses a short or spaced token naming the variable only", () => {
-    expect(readOpsSettings({})).toEqual({ token: null, webhook: null });
-    expect(readOpsSettings({ AR_OPS_TOKEN: "" })).toEqual({ token: null, webhook: null });
+    expect(readOpsSettings({})).toEqual({ token: null, vitalsToken: null, webhook: null });
+    expect(readOpsSettings({ AR_OPS_TOKEN: "" })).toEqual({ token: null, vitalsToken: null, webhook: null });
     const token = "t".repeat(32);
     expect(readOpsSettings({ AR_OPS_TOKEN: token }).token).toBe(token);
     for (const bad of ["t".repeat(31), `${"t".repeat(32)} x`, "é".repeat(40)]) {

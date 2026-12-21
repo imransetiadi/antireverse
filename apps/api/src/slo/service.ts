@@ -83,6 +83,8 @@ export interface SloService {
   metrics(): Promise<string>;
   /** Slice 18g: the synthetic probes run on this instance; `status` is read for every report. */
   attachProbes(status: () => ProbeStatus): void;
+  /** Slice 28e: the Console reports page loads to this instance; SLO-08 is measured from now on. */
+  attachVitals(): void;
   /**
    * Waits for the evaluation in progress, flushes the recorder (on close: the last minute), then gives webhook posts in
    * flight at most `closeWaitMs` and aborts the rest.
@@ -125,10 +127,13 @@ export function createSloService(options: SloServiceOptions): SloService {
   let machine: Promise<AlertMachine> | undefined;
   let cached: { at: Date; aggregates: Map<SloId, SloAggregate> } | undefined;
   let probes: (() => ProbeStatus) | undefined;
+  let vitals = false;
 
   /** The definition as this instance measures it: a probe-fed SLO is measured while the probes run. */
   const effective = (def: SloDefinition): SloDefinition =>
-    def.probe && probes !== undefined ? { ...def, measured: true, not_measured_reason: null } : def;
+    (def.probe && probes !== undefined) || (def.id === "SLO-08" && vitals)
+      ? { ...def, measured: true, not_measured_reason: null }
+      : def;
 
   const errorName = (error: unknown) => (error as Error)?.name ?? "Error";
 
@@ -362,6 +367,9 @@ export function createSloService(options: SloServiceOptions): SloService {
     metrics,
     attachProbes(status) {
       probes = status;
+    },
+    attachVitals() {
+      vitals = true;
     },
     async flush() {
       while (running !== undefined) await running.catch(() => {});

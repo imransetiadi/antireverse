@@ -15,10 +15,17 @@ export interface OpsWebhook {
 
 export interface OpsSettings {
   token: string | null;
+  /** Slice 28e: `AR_VITALS_TOKEN`, the token of the Console's page-load reports (32 to 512 printable characters). */
+  vitalsToken?: string | null;
   webhook: OpsWebhook | null;
 }
 
-export const OPS_VARIABLES = ["AR_OPS_TOKEN", "AR_OPS_WEBHOOK_URL", "AR_OPS_WEBHOOK_SECRET"] as const;
+export const OPS_VARIABLES = [
+  "AR_OPS_TOKEN",
+  "AR_OPS_WEBHOOK_URL",
+  "AR_OPS_WEBHOOK_SECRET",
+  "AR_VITALS_TOKEN",
+] as const;
 
 const SECRET_TEXT = /^[\x21-\x7e]{32,512}$/;
 
@@ -27,11 +34,15 @@ export function readOpsSettings(env: Record<string, string | undefined>): OpsSet
   if (token !== null && !SECRET_TEXT.test(token)) {
     throw new Error("AR_OPS_TOKEN must be at least 32 (at most 512) printable ASCII characters without spaces.");
   }
+  const vitalsToken = env.AR_VITALS_TOKEN || null;
+  if (vitalsToken !== null && !SECRET_TEXT.test(vitalsToken)) {
+    throw new Error("AR_VITALS_TOKEN must be at least 32 (at most 512) printable ASCII characters without spaces.");
+  }
   const url = env.AR_OPS_WEBHOOK_URL || null;
   const secret = env.AR_OPS_WEBHOOK_SECRET || null;
   if (url === null) {
     if (secret !== null) throw new Error("AR_OPS_WEBHOOK_SECRET is set without AR_OPS_WEBHOOK_URL.");
-    return { token, webhook: null };
+    return { token, vitalsToken, webhook: null };
   }
   let parsed: URL;
   try {
@@ -47,5 +58,5 @@ export function readOpsSettings(env: Record<string, string | undefined>): OpsSet
       "AR_OPS_WEBHOOK_SECRET must be at least 32 (at most 512) printable ASCII characters without spaces.",
     );
   }
-  return { token, webhook: { url, secret } };
+  return { token, vitalsToken, webhook: { url, secret } };
 }
