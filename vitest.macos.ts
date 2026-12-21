@@ -42,10 +42,6 @@ export const MACOS_FILES: readonly MacosFile[] = [
     file: "apps/api/test/campaign-model-host.test.ts",
     why: "hostile engine children; M-1 (a child that holds too much memory) does not finish on Linux",
   },
-  {
-    file: "packages/shield-node/test/static.test.ts",
-    why: "expects /files/PRIVATE/… to be served by express.static, which only a case-insensitive file system does",
-  },
   e2e("campaign-model-eval-plan.test.ts"),
   e2e("campaign-model-eval-report.http.test.ts"),
   e2e("campaign-model-eval-runner.http.test.ts"),
@@ -67,7 +63,7 @@ export const MACOS_FILES: readonly MacosFile[] = [
   },
   {
     file: "tools/sdk/test/equivalence.test.ts",
-    why: "runs the whole shield-node suite again, static.test.ts included, on source and compiled output",
+    why: "runs the whole shield-node suite again on source and compiled output: far longer than the rest and timed, so it runs alone (the gate runs it too: sdk-equivalence)",
     alone: true,
   },
 ];

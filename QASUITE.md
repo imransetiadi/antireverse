@@ -376,7 +376,6 @@ Projects that run wholly on macOS: `prove`, `prove-timing`.
 | File | Why it needs macOS |
 | --- | --- |
 | `apps/api/test/campaign-model-host.test.ts` | hostile engine children; M-1 (a child that holds too much memory) does not finish on Linux |
-| `packages/shield-node/test/static.test.ts` | expects /files/PRIVATE/… to be served by express.static, which only a case-insensitive file system does |
 | `tests/e2e/campaign-model-eval-plan.test.ts` | starts an engine child, the sandbox self-test or the broker child (macOS sandbox-exec) |
 | `tests/e2e/campaign-model-eval-report.http.test.ts` | starts an engine child, the sandbox self-test or the broker child (macOS sandbox-exec) |
 | `tests/e2e/campaign-model-eval-runner.http.test.ts` | starts an engine child, the sandbox self-test or the broker child (macOS sandbox-exec) |
@@ -393,5 +392,5 @@ Projects that run wholly on macOS: `prove`, `prove-timing`.
 | `tests/e2e/reverse-assessment-12b.http.test.ts` | starts an engine child, the sandbox self-test or the broker child (macOS sandbox-exec) |
 | `tests/e2e/reverse-assessment.http.test.ts` | starts an engine child, the sandbox self-test or the broker child (macOS sandbox-exec) |
 | `tools/gate/test/review.test.ts` | M5 builds a differently cased path from /Users/ and detects the file system with macOS `stat -f` |
-| `tools/sdk/test/equivalence.test.ts` | runs the whole shield-node suite again, static.test.ts included, on source and compiled output |
+| `tools/sdk/test/equivalence.test.ts` | runs the whole shield-node suite again on source and compiled output: far longer than the rest and timed, so it runs alone (the gate runs it too: sdk-equivalence) |
 

@@ -200,6 +200,7 @@ export function createExecutors(ctx: CheckContext): Executors {
     "sdk-equivalence": matrix("sdk-equivalence"),
     "sdk-sbom-allowlist": matrix("sdk-sbom-allowlist"),
     "sdk-signed-manifest": matrix("sdk-signed-manifest"),
+    "sdk-upgrade": matrix("sdk-upgrade"),
 
     "rrs-stand-in": async () => {
       const command = "tsx tools/gate/src/rrs-run.ts";
