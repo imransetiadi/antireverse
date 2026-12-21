@@ -2,7 +2,7 @@
 // `express.static` (serve-static and send) percent-decodes the path once, resolves `.` and `..` and collapses empty
 // segments before it opens a file, so a spelling that is not `/files/private/...` as text can still serve a file
 // below `private/`. Shield matches a canonical form of the path besides the text: these spellings are blocked.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +20,8 @@ const SECRET = "zq-top-secret-file-content";
 const PUBLIC = "public file content";
 
 let dir = "";
+/** Whether this file system finds `private` as `PRIVATE`: macOS and Windows do, Linux does not. */
+let caseInsensitive = false;
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "shield-static-"));
   mkdirSync(join(dir, "public"));
@@ -27,6 +29,7 @@ beforeAll(() => {
   writeFileSync(join(dir, "public", "a.txt"), PUBLIC);
   writeFileSync(join(dir, "public", "a b.txt"), PUBLIC);
   writeFileSync(join(dir, "private", "secret.txt"), SECRET);
+  caseInsensitive = existsSync(join(dir, "PRIVATE"));
 });
 afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
@@ -127,6 +130,12 @@ describe("an Enforce Rule on /files/private/** in front of express.static", () =
     const { port } = await serveFiles();
     for (const target of spellings) {
       const response = await raw(port, target);
+      // A different capitalisation reaches the file only where the file system ignores case; where it does not
+      // (Linux), the file is not found and there is nothing to stop. Shield blocks that spelling in both cases (below).
+      if (target.includes("/PRIVATE/") && !caseInsensitive) {
+        expect(response.status, target).toBe(404);
+        continue;
+      }
       expect(response.status, target).toBe(200);
       expect(response.body, target).toBe(SECRET);
     }
