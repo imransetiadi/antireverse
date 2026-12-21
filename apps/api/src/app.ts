@@ -57,6 +57,7 @@ import { safeModeRoutes } from "./routes/safe-mode.ts";
 import { sessionRoutes } from "./routes/sessions.ts";
 import { type SimulationOptions, simulateRoutes } from "./routes/simulate.ts";
 import { usageRoutes } from "./routes/usage.ts";
+import { vitalsRoutes } from "./routes/vitals.ts";
 import { createSigner, type Signer } from "./signer.ts";
 import { sloRequests } from "./slo/middleware.ts";
 import type { SloService } from "./slo/service.ts";
@@ -180,6 +181,8 @@ export interface AppDeps {
   systemOrganizations?: { has(organizationId: string): boolean };
   /** The operator token (`AR_OPS_TOKEN`) of `GET /v1/ops/slo` and `GET /metrics`. Default: none, and they answer 404. */
   opsToken?: string;
+  /** Slice 28e: `AR_VITALS_TOKEN`, the token of `POST /v1/ops/vitals`. Default: none, and the route answers 404. */
+  vitalsToken?: string;
   /** The millisecond clock of request latency for the SLIs. Default `performance.now`; tests pass a fake. */
   monotonic?: () => number;
   /**
@@ -327,6 +330,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       },
     }),
   );
+  if (deps.vitalsToken !== undefined) deps.slo?.attachVitals();
+  app.route("/", vitalsRoutes({ token: deps.vitalsToken, sink: deps.slo?.recorder, now: deps.now }));
   app.route("/", organizationRoutes(deps));
   app.route("/", accountRoutes({ ...deps, clientAddress }));
   app.route("/", memberRoutes(deps));

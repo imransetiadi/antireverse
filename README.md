@@ -524,6 +524,8 @@ When protection itself causes harm, stop it with the smallest switch that works.
 
 ## Operator SLO dashboard
 
+Set `AR_VITALS_TOKEN` on the API and the Console to measure SLO-08 from real page loads: the Console's browser script reports three numbers (LCP, a longest-interaction stand-in for INP, CLS) when a page is hidden, the Console forwards them with that token, and a load is good when every reported number meets PB-19. The API takes at most 1,200 reports a minute and the Console 600; a stranger who can reach the Console can still add samples, which is a stated limit, not a closed one.
+
 Set `AR_OPS_TOKEN` (32–512 printable characters) to turn on operator access; without it the operator routes answer 404. The API then measures, for this instance:
 
 | SLO | What it measures |
@@ -728,6 +730,7 @@ npm run sdk:record-check -- releases/0.2.0 --online        # the same, then asks
 | `AR_AUTH_CODES_PER_ADDRESS_PER_DAY` | API (sign-in) | `10`. Sign-in codes sent to one address in a rolling day |
 | `AR_AUTH_CODES_PER_CLIENT_PER_DAY` | API (sign-in) | `30`. Sign-in codes asked for from one client network (IPv4 /24, IPv6 /48) in a rolling day, whatever the address, so that one network cannot spend the service's daily cap. Behind the Console, the network is the visitor's: the Console forwards the last `X-Forwarded-For` entry in `X-Airverse-Client-Address`, which the API accepts from a loopback peer only |
 | `AR_OPS_TOKEN` | API (operator routes, `/ops`) | none — operator routes answer 404 |
+| `AR_VITALS_TOKEN` | API and Console, the same 32–512 printable characters on both | none — SLO-08 stays "not measured" and the Console sends no page-load reports |
 | `AR_OPS_WEBHOOK_URL`, `AR_OPS_WEBHOOK_SECRET` | API (SLO burn alerts) | none — alerts are logged only |
 | `AR_PROVE_CAMPAIGNS=1` | API | off — Campaigns cannot be created |
 | `AR_PROVE_ENGINE` | API | `stand-in`. `model` selects the model-driven engine, which **cannot be turned on in this version**: the API starts, `GET /v1/ops/prove` says why it is off, and no Campaign can be created. Any other value stops the start |

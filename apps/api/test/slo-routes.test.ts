@@ -136,6 +136,7 @@ describe("route classes", () => {
     ];
     expect([...TENANT_DESTINATION_ROUTES].sort()).toEqual([...tenantDestination].sort());
     const other = [
+      "POST /v1/ops/vitals",
       "GET /v1/ops/slo",
       // Slice 15a: the operator's switches of Pentest Campaigns (the operator token, not the Control API).
       "GET /v1/ops/prove",

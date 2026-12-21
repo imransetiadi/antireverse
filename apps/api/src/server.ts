@@ -406,6 +406,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     );
   }
   if (ops.token !== null) deps.opsToken = ops.token;
+  if (ops.vitalsToken !== null && ops.vitalsToken !== undefined) deps.vitalsToken = ops.vitalsToken;
   if (email !== undefined) deps.email = email;
   deps.signIn = options.signIn ?? {
     sink:
