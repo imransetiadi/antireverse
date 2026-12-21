@@ -1,0 +1,22 @@
+# Throwaway: runs part of the release gate on a GitHub runner (has IPv6 loopback) to see the IPv6 skip turn green. Not for main.
+name: ipv6-probe
+on:
+  push:
+    branches: ['claude/ipv6-probe-*']
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node -e "require('net').createServer().listen(0,'::1',function(){console.log('ipv6 loopback ok');process.exit()}).on('error',e=>{console.log('ipv6 loopback FAIL',e.code);process.exit(1)})"
+      - run: npm run gate:release -- --only matrix-privacy,sdk-equivalence,matrix-audit,sdk-upgrade
