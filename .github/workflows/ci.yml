@@ -33,6 +33,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run check
       - run: npm run typecheck
+      # A known vulnerability in any dependency (dev included) fails the check; the advisory database is the registry's.
+      - run: npm audit --audit-level=high
 
   test:
     name: Tests (Linux)
