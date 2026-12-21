@@ -19,4 +19,4 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: node -e "require('net').createServer().listen(0,'::1',function(){console.log('ipv6 loopback ok');process.exit()}).on('error',e=>{console.log('ipv6 loopback FAIL',e.code);process.exit(1)})"
-      - run: node node_modules/vitest/vitest.mjs run --project sdk tools/sdk/test/equivalence.test.ts --reporter=verbose 2>&1 | tail -150
+      - run: npm run gate:release -- --only matrix-audit,matrix-privacy,sdk-equivalence,sdk-upgrade
