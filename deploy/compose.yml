@@ -1,0 +1,64 @@
+# One host, three containers: PostgreSQL 16, the API and the Console (slice 30c).
+#   cp deploy/env.example deploy/.env   # then fill it in; deploy/.env is never committed
+#   docker compose -f deploy/compose.yml --env-file deploy/.env up -d --build
+# TLS, the domain and the reverse proxy in front of both services are the operator's: the API and the Console are
+# published on 127.0.0.1 only, on purpose.
+name: airverse
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: airverse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: airverse
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airverse -d airverse"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AR_DATABASE_URL: postgres://airverse:${POSTGRES_PASSWORD}@postgres:5432/airverse
+      AR_CONSOLE_URL: ${AR_CONSOLE_URL:?set AR_CONSOLE_URL (the Console's public address)}
+      AR_WEBAUTHN_RP_ID: ${AR_WEBAUTHN_RP_ID:-}
+      AR_WEBAUTHN_ORIGIN: ${AR_WEBAUTHN_ORIGIN:-}
+      AR_SMTP_HOST: ${AR_SMTP_HOST:-}
+      AR_SMTP_PORT: ${AR_SMTP_PORT:-}
+      AR_SMTP_USER: ${AR_SMTP_USER:-}
+      AR_SMTP_PASSWORD: ${AR_SMTP_PASSWORD:-}
+      AR_SMTP_FROM: ${AR_SMTP_FROM:-}
+      AR_OPS_TOKEN: ${AR_OPS_TOKEN:-}
+      AR_VITALS_TOKEN: ${AR_VITALS_TOKEN:-}
+      AR_PUBLIC_ORGANIZATIONS: ${AR_PUBLIC_ORGANIZATIONS:-}
+      AR_REQUIRE_PASSKEYS: ${AR_REQUIRE_PASSKEYS:-}
+    volumes:
+      - apidata:/data
+    ports:
+      - "127.0.0.1:8787:8787"
+  console:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: console
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      AR_API_URL: http://api:8787
+      AR_VITALS_TOKEN: ${AR_VITALS_TOKEN:-}
+    ports:
+      - "127.0.0.1:3000:3000"
+volumes:
+  pgdata:
+  apidata:
