@@ -92,6 +92,7 @@ import http from "node:http";
 import { createAlertStore } from "./stub-alerts.mjs";
 import { createAssessmentStore } from "./stub-assessments.mjs";
 import { auditOf, createAuditStore, promotedRules } from "./stub-audit.mjs";
+import { createBillingStore } from "./stub-billing.mjs";
 import { createCampaignStore, createProveOperator, createProveSwitch } from "./stub-campaigns.mjs";
 import { createDataStore } from "./stub-data.mjs";
 import { createOpsStore } from "./stub-ops.mjs";
@@ -200,6 +201,13 @@ const dataControls = createDataStore({
 const usage = createUsageStore({
   apps: (organizationId) => apps.get(organizationId) ?? [],
   eventRetentionDays: (organizationId) => dataControls.eventRetentionDays(organizationId),
+  takeRead: (organizationId) => dataControls.takeRead(organizationId),
+});
+
+// Slice 29a: billing, the Free plan over the usage above; reads take from the same budget.
+const billing = createBillingStore({
+  usage,
+  appCount: (organizationId) => (apps.get(organizationId) ?? []).length,
   takeRead: (organizationId) => dataControls.takeRead(organizationId),
 });
 
@@ -1518,6 +1526,10 @@ const server = http.createServer(async (req, res) => {
   }
   if (path === "/v1/usage") {
     const answer = usage.handle(organization.id, req.method, path, url.searchParams);
+    if (answer) return sendData(res, answer);
+  }
+  if (path === "/v1/billing") {
+    const answer = billing.handle(organization.id, req.method, path);
     if (answer) return sendData(res, answer);
   }
   if (path.startsWith("/v1/audit")) {
