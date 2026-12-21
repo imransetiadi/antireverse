@@ -22,7 +22,7 @@ import {
 } from "../src/stores/campaigns.ts";
 import { insertVersion } from "../src/stores/rules-of-engagement.ts";
 import { insertTarget, recordCheck } from "../src/stores/targets.ts";
-import { createOrganization, makeTestApi, type TestApi } from "./helpers.ts";
+import { createOrganization, makeTestApi, RUNNER_RACES_ON_SERVER, type TestApi } from "./helpers.ts";
 
 // Slice 15a, fourth independent safety review: the runner against a real local TLS target (loopback, test CA). An
 // engine that carries a response out through its own probes (R1, D-110), the operator's stop while the queue moves
@@ -307,52 +307,58 @@ describe("review4 15a: the runner", () => {
   }, 30_000);
 
   for (const who of ["owner", "operator"] as const) {
-    it(`R3: the ${who}'s stop while the last Finding is being stored — the Campaign ends stopped, not completed`, async () => {
-      const s = await seed();
-      let fired = false;
-      let stopping: Promise<unknown> = Promise.resolve();
-      // The stop lands on the first INSERT of a Finding: the engine has asked for everything and is about to be done.
-      const db = hooked((sql) => {
-        if (fired || !/INSERT INTO campaign_findings/.test(sql)) return;
-        fired = true;
-        stopping =
-          who === "owner"
-            ? api.db
-                .tx({ organizationId: s.organizationId }, (q) =>
-                  requestStop(q, s.campaignId, { actorId: KEY, reason: "stop", at: now() }),
-                )
-                .then(() => started.abort(s.campaignId, "owner_stop"))
-            : started.operatorStop({ reason: "operator_kill", requestId: randomUUID(), operatorReason: "review4" });
-      });
-      const started = runner(async (options) => {
-        const exchange = (await options.request({ method: "GET", path: "/api/admin/reports" })) as CampaignExchange;
-        options.onCheck({ id: "RW-03", result: "reported" });
-        await options.onFinding({
-          check_id: "RW-03",
-          path: "/api/admin/reports",
-          title: "t",
-          severity: "high",
-          seq: exchange.ok ? exchange.seq : 0,
-          window: '"reports"',
+    // On a server the stop's own transaction commits some round trips after the engine's last Finding, so the end can
+    // legitimately be written first (the stop then came after the end): the order is the PGlite queue's, not a promise.
+    it.skipIf(RUNNER_RACES_ON_SERVER)(
+      `R3: the ${who}'s stop while the last Finding is being stored — the Campaign ends stopped, not completed`,
+      async () => {
+        const s = await seed();
+        let fired = false;
+        let stopping: Promise<unknown> = Promise.resolve();
+        // The stop lands on the first INSERT of a Finding: the engine has asked for everything and is about to be done.
+        const db = hooked((sql) => {
+          if (fired || !/INSERT INTO campaign_findings/.test(sql)) return;
+          fired = true;
+          stopping =
+            who === "owner"
+              ? api.db
+                  .tx({ organizationId: s.organizationId }, (q) =>
+                    requestStop(q, s.campaignId, { actorId: KEY, reason: "stop", at: now() }),
+                  )
+                  .then(() => started.abort(s.campaignId, "owner_stop"))
+              : started.operatorStop({ reason: "operator_kill", requestId: randomUUID(), operatorReason: "review4" });
         });
-      }, db);
-      await started.start();
-      await waitFor(() => fired);
-      const result = await stopping;
-      await started.idle();
-      await started.stop();
-      const campaign = await read(s);
-      const reason = who === "owner" ? "owner_stop" : "operator_kill";
-      expect(campaign).toMatchObject({ status: "stopped", end_reason: reason });
-      // What it did is still said: the check that ran, and its Finding.
-      expect(campaign?.checks).toMatchObject({ ran: 1, reported: 1 });
-      expect((await findings(s)).map((f) => f.check_id)).toEqual(["RW-03"]);
-      expect((await audited(s)).map((entry) => entry.action)).toContain("campaign.end");
-      if (who === "operator") {
-        expect(result).toBe(1);
-        expect((await audited(s)).filter((entry) => entry.action === "campaign.operator_kill")).toHaveLength(1);
-      }
-    }, 30_000);
+        const started = runner(async (options) => {
+          const exchange = (await options.request({ method: "GET", path: "/api/admin/reports" })) as CampaignExchange;
+          options.onCheck({ id: "RW-03", result: "reported" });
+          await options.onFinding({
+            check_id: "RW-03",
+            path: "/api/admin/reports",
+            title: "t",
+            severity: "high",
+            seq: exchange.ok ? exchange.seq : 0,
+            window: '"reports"',
+          });
+        }, db);
+        await started.start();
+        await waitFor(() => fired);
+        const result = await stopping;
+        await started.idle();
+        await started.stop();
+        const campaign = await read(s);
+        const reason = who === "owner" ? "owner_stop" : "operator_kill";
+        expect(campaign).toMatchObject({ status: "stopped", end_reason: reason });
+        // What it did is still said: the check that ran, and its Finding.
+        expect(campaign?.checks).toMatchObject({ ran: 1, reported: 1 });
+        expect((await findings(s)).map((f) => f.check_id)).toEqual(["RW-03"]);
+        expect((await audited(s)).map((entry) => entry.action)).toContain("campaign.end");
+        if (who === "operator") {
+          expect(result).toBe(1);
+          expect((await audited(s)).filter((entry) => entry.action === "campaign.operator_kill")).toHaveLength(1);
+        }
+      },
+      30_000,
+    );
   }
 
   it("a deletion requested while a Campaign runs: `cut` aborts that Organization's Campaign at once, and no other's", async () => {

@@ -21,6 +21,8 @@ interface PackageProject {
   testTimeout?: number;
   /** Environment of the test workers. */
   env?: Record<string, string>;
+  /** Files run before each test file (absolute paths). */
+  setupFiles?: string[];
 }
 
 /**
@@ -28,12 +30,13 @@ interface PackageProject {
  * files, one at a time (`fileParallelism: false`), in a group of its own after the ordinary projects (group 0).
  */
 function packageProjects(project: PackageProject) {
-  const { name, root, environment, testTimeout, env } = project;
+  const { name, root, environment, testTimeout, env, setupFiles } = project;
   const shared = {
     root,
     environment,
     ...(testTimeout === undefined ? {} : { testTimeout }),
     ...(env === undefined ? {} : { env }),
+    ...(setupFiles === undefined ? {} : { setupFiles }),
   };
   const late = timingFilesOf(name);
   if (late.length === 0) return [{ extends: true as const, test: { name, ...shared, include } }];
@@ -101,6 +104,8 @@ export const allProjects = [
     environment: "node",
     // Slice 24c3: tests that start the whole API (`startApi`) make Organizations through the public route.
     env: { AR_PUBLIC_ORGANIZATIONS: "1" },
+    // Slice 28e: with AR_TEST_ALL_ON_SERVER the tests' own databases are on a PostgreSQL server.
+    setupFiles: [abs("./apps/api/test/server-mode.ts")],
   }),
   ...packageProjects({ name: "range", root: "./apps/range", environment: "node" }),
   {
