@@ -21,7 +21,8 @@ export interface Matrix {
     | "sdk-install-smoke"
     | "sdk-equivalence"
     | "sdk-sbom-allowlist"
-    | "sdk-signed-manifest";
+    | "sdk-signed-manifest"
+    | "sdk-upgrade";
   /** Vitest projects (root vitest.config.ts) whose test directories are scanned. */
   projects: string[];
   /** A test or describe name matching this selects the file. */
@@ -184,6 +185,9 @@ export const MATRICES: readonly Matrix[] = [
   { id: "sdk-equivalence", projects: ["sdk"], files: ["tools/sdk/test/equivalence.test.ts"] },
   // The runtime closure, the CycloneDX documents and the dependency allowlist.
   { id: "sdk-sbom-allowlist", projects: ["sdk"], files: ["tools/sdk/test/sbom-allowlist.test.ts"] },
+  // Slice 28f: every released SDK version (`releases/<version>/`) against this checkout's API. A new release record
+  // joins by itself.
+  { id: "sdk-upgrade", projects: ["e2e"], files: ["tests/e2e/sdk-upgrade.http.test.ts"] },
   // The signed manifest and sdk:verify.
   // Slice 23b: with the release shape — the three publishable tarballs, their manifest and the owner's two checks
   // against a loopback registry. No network, no npm login.

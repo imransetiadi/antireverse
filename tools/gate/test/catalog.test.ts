@@ -114,6 +114,7 @@ describe("the catalog", () => {
         "sdk-equivalence",
         "sdk-sbom-allowlist",
         "sdk-signed-manifest",
+        "sdk-upgrade",
         "bench-shield",
         "load-smoke",
         "npm-audit",
@@ -138,6 +139,7 @@ describe("the catalog", () => {
       "sdk-equivalence",
       "sdk-sbom-allowlist",
       "sdk-signed-manifest",
+      "sdk-upgrade",
       "load-smoke",
     ] as const) {
       expect(CHECKS[id].slow, id).toBe(false);
@@ -298,14 +300,17 @@ describe("slice 18h: upgrade, rollback and kill switches", () => {
   const criterion = (id: string) => CRITERIA.find((c) => c.id === id);
   const filesOf = (id: string) => MATRICES.find((m) => m.id === id)?.files ?? [];
 
-  it("the three checklist lines stay not checkable, without a check, and say what is proven locally and what is not", () => {
+  it("the SDK upgrade line is checked by every released version (slice 28f), and says what that does not show", () => {
     const upgrade = criterion("qa16-upgrade");
-    expect(upgrade).toMatchObject({ checks: [], requires: [] });
-    expect(upgrade?.gaps).toHaveLength(1);
-    expect(upgrade?.gaps[0]?.reason).toMatch(/no SDK minor has been released/);
-    expect(upgrade?.gaps[0]?.reason).toMatch(/gate-upgrade-local/);
-    expect(upgrade?.gaps[0]?.reason).toMatch(/database schema/);
+    expect(upgrade).toMatchObject({ checks: ["sdk-upgrade"], requires: [], gaps: [] });
+    expect(filesOf("sdk-upgrade")).toEqual(["tests/e2e/sdk-upgrade.http.test.ts"]);
+    const notes = (upgrade?.notes ?? []).join(" ");
+    expect(notes).toMatch(/source of the released commit/);
+    expect(notes).toMatch(/not mixed across minors/);
+    expect(notes).toMatch(/gate-upgrade-local/);
+  });
 
+  it("the two other checklist lines stay not checkable, without a check, and say what is proven locally and what is not", () => {
     const rollback = criterion("qa16-rollback");
     expect(rollback).toMatchObject({ checks: [], requires: [] });
     expect(rollback?.gaps).toHaveLength(1);

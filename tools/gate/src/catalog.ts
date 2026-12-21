@@ -95,6 +95,12 @@ export const CHECKS = {
     slow: false,
     online: false,
   },
+  "sdk-upgrade": {
+    title:
+      "SDK upgrade: every released Shield and Guard version (from the release records) against this API: signed Policy applied, attestation, signed request, Events (slice 28f); source of the released commit, not the registry tarball",
+    slow: false,
+    online: false,
+  },
   "bench-shield": { title: "Shield overhead bench against PB-01 and PB-02", slow: true, online: false },
   "load-smoke": {
     title: "Local load smoke of the API against PB-21, SLO-02 and SLO-01 (client-side percentiles)",
@@ -241,15 +247,13 @@ export const CRITERIA: readonly Criterion[] = [
     id: "qa16-upgrade",
     title: "Upgrade path from every SDK minor",
     source: qa("Upgrade path tested from every supported SDK minor."),
-    checks: [],
-    gaps: [
-      {
-        reason:
-          "no SDK minor has been released, so there is no SDK upgrade path to test; what can be tested without a release is the database schema: every migration prefix with seeded data upgrades to the head (gate-upgrade-local, slice 18h), which says nothing about an older Shield, Guard or Harden against this API",
-        slice: "unplanned",
-      },
-    ],
+    checks: ["sdk-upgrade"],
+    gaps: [],
     requires: [],
+    notes: [
+      "Every released version has a record in releases/<version>/ (0.1.0, 0.2.0): the check runs each against this checkout's API, so a new release joins by itself. The code that runs is the source of the released commit from git, not the tarball from the registry; the tarball's bytes are checked by the release record (record-check --online), not here.",
+      "Supported minors are taken to be every released one; no older-support policy exists. Guard and Shield are tested together at one version at a time, not mixed across minors. The database schema's own upgrade is gate-upgrade-local.",
+    ],
   },
   {
     id: "qa16-rollback",
