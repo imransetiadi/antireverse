@@ -92,7 +92,13 @@ export default defineConfig({
       cwd: root,
       // `next dev` allows one server per build directory: the e2e Console builds into its own folder so it can
       // run while a developer's Console dev server runs in this workspace.
-      env: { PORT: String(CONSOLE_PORT), AR_API_URL: API_URL, AR_NEXT_DIST_DIR: ".next/e2e" },
+      env: {
+        PORT: String(CONSOLE_PORT),
+        AR_API_URL: API_URL,
+        AR_NEXT_DIST_DIR: ".next/e2e",
+        // Slice 28g: the Console's page-load script runs. The API has no such token, so SLO-08 stays "not measured".
+        AR_VITALS_TOKEN: "e2e-console-vitals-token-".padEnd(48, "0"),
+      },
       url: `${CONSOLE_URL}/sign-in`,
       reuseExistingServer: false,
       timeout: 120_000,

@@ -1,7 +1,9 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { toProblemErrors, VITALS_LIMITS, VitalsReportSchema, vitalsGood } from "@antireverse/protocol";
 import { Hono } from "hono";
+import { createMiddleware } from "hono/factory";
 import type { AppEnv } from "../auth/authenticate.ts";
+import { limitBody } from "../body.ts";
 import { problem } from "../problem.ts";
 import type { SloSink } from "../slo/recorder.ts";
 
@@ -28,12 +30,16 @@ export function vitalsRoutes(deps: {
   let minute = -1;
   let taken = 0;
 
-  routes.post("/v1/ops/vitals", async (c) => {
+  const guard = createMiddleware<AppEnv>(async (c, next) => {
     if (expected === undefined || sink === undefined) return problem(c, "not-found");
     const presented = BEARER.exec(c.req.header("authorization") ?? "")?.[1];
     if (presented === undefined || !timingSafeEqual(digest(presented), expected)) return problem(c, "unauthorized");
+    return next();
+  });
+
+  // Slice 28g: the body is read by the common reader, which stops at the bound; it is read only behind the token.
+  routes.post("/v1/ops/vitals", guard, limitBody(VITALS_LIMITS.bodyMaxBytes), async (c) => {
     const text = await c.req.text();
-    if (Buffer.byteLength(text, "utf8") > VITALS_LIMITS.bodyMaxBytes) return problem(c, "payload-too-large");
     let body: unknown;
     try {
       body = JSON.parse(text);
@@ -49,7 +55,7 @@ export function vitalsRoutes(deps: {
     }
     if (taken >= VITALS_PER_MINUTE) return problem(c, "too-many-vitals");
     taken++;
-    sink.record("SLO-08", vitalsGood(parsed.data), parsed.data.lcp_ms ?? 0);
+    sink?.record("SLO-08", vitalsGood(parsed.data), parsed.data.lcp_ms ?? 0);
     return c.body(null, 204);
   });
   return routes;

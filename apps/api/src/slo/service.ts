@@ -245,6 +245,11 @@ export function createSloService(options: SloServiceOptions): SloService {
             ...machineNow.end(catalogued.id, signal, at, (rule) => off || signal.totals[rule.long_window] === 0),
           );
         }
+        // Slice 28g: without `AR_VITALS_TOKEN` nothing feeds SLO-08, so an alert left from a start that had the token
+        // would stay firing for good. With the token it keeps D-094, like every SLO that traffic feeds.
+        if (catalogued.id === "SLO-08" && !vitals) {
+          transitions.push(...machineNow.end("SLO-08", signalOf(catalogued, current.get("SLO-08")), at, () => true));
+        }
         if (!def.measured) continue;
         transitions.push(...machineNow.update(def.id, signalOf(def, current.get(def.id)), at));
       }

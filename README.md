@@ -66,7 +66,6 @@ The slices are the delivery plan in [PRD.md](PRD.md) §18. Slices 01–14, 16, 1
 
 - A real Campaign engine (15b).
 - Plans and billing (17b).
-- Browser measurement of the Console (SLO-08).
 - The rest of GA hardening (18).
 
 ## Quickstart
@@ -524,7 +523,7 @@ When protection itself causes harm, stop it with the smallest switch that works.
 
 ## Operator SLO dashboard
 
-Set `AR_VITALS_TOKEN` on the API and the Console to measure SLO-08 from real page loads: the Console's browser script reports three numbers (LCP, a longest-interaction stand-in for INP, CLS) when a page is hidden, the Console forwards them with that token, and a load is good when every reported number meets PB-19. The API takes at most 1,200 reports a minute and the Console 600; a stranger who can reach the Console can still add samples, which is a stated limit, not a closed one.
+Set `AR_VITALS_TOKEN` on the API and the Console to measure SLO-08 from real page loads: the Console's browser script reports three numbers (LCP, INP and CLS, as the `web-vitals` library that Next.js carries measures them) once per page load, when the page is hidden, the Console forwards them with that token, and a load is good when every reported number meets PB-19. The API takes at most 1,200 reports a minute and the Console 600; a stranger who can reach the Console can still add samples, which is a stated limit, not a closed one.
 
 Set `AR_OPS_TOKEN` (32–512 printable characters) to turn on operator access; without it the operator routes answer 404. The API then measures, for this instance:
 
@@ -561,7 +560,7 @@ Burn alerts:
 
 - An alert needs at least 3 events. Its state survives restarts.
 - Each alert is logged and, if `AR_OPS_WEBHOOK_URL` is set, posted there. The post is signed with `AR_OPS_WEBHOOK_SECRET` when that is set, and names the SLO's runbook.
-- SLO-06 is measured only while the synthetic probes run (below). SLO-08 (Console page loads against Core Web Vitals) is not measured: it needs a browser.
+- SLO-06 is measured only while the synthetic probes run (below). SLO-08 (Console page loads against Core Web Vitals) is measured only with `AR_VITALS_TOKEN` (above).
 
 ### Synthetic probes
 
