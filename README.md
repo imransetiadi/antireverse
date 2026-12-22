@@ -612,7 +612,7 @@ Today the verdict is `blocked` with exit code 1. One line fails: only the Clone 
 
 ## Backup and restore
 
-The API's data is the data directory (`AR_DATA_DIR`) and the key files beside it: `signing-key.json`, `attestation-keys.json`, `audit-key.json`, `mail-hash-key.json` and `usage-salts.json`. The database is of little use without them. Stop the API, then:
+The API's data is the data directory (`AR_DATA_DIR`) and the key files beside it: `signing-key.json`, `attestation-keys.json`, `audit-key.json`, `guard-config-key.json`, `mail-hash-key.json` and `usage-salts.json`. The database is of little use without them. This section is about the embedded database; for a PostgreSQL server and the packaged deployment see [OPERATION.md](OPERATION.md) §3.1 and §10. Stop the API, then:
 
 ```bash
 npm run data:backup -- --to ../backups/2026-11-24                                    # a new directory; refuses one that exists
@@ -708,6 +708,8 @@ npm run sdk:record-check -- releases/0.2.0 --online        # the same, then asks
 | `npm run sdk:allowlist` | Prints today's runtime dependency closure in the form of `tools/sdk/allowlist.json` |
 | `npm run data:backup -- --to <dir>` | Copies the data directory and its key files to a new directory (API stopped; see [Backup and restore](#backup-and-restore)) |
 | `npm run data:restore -- --from <dir> --data-dir <dir> [--force] [--drop-keys]` | Verifies a backup and puts it in place; `--force` replaces the data directory that is there |
+| `npm run data:backup-server -- --to <dir> --key-dir <dir>` | The same for a PostgreSQL server (`AR_DATABASE_URL`), while the API runs; `--into <dir> [--keep <days>]` for every night ([OPERATION.md](OPERATION.md) §10) |
+| `npm run data:restore-server -- --from <dir> --key-dir <dir> [--force]` | Verifies such a backup and puts it in place as one transaction (API stopped) |
 
 ## Configuration
 
