@@ -136,8 +136,11 @@ describe("the corpus", () => {
       kinds: steps.map((step) => step.kind),
       rules: [],
     }));
-    for (const [pack, { benign: able }] of Object.entries(count(CORPUS_VERSION, [], outcomes).packs)) {
-      expect(able, pack).toBeGreaterThanOrEqual(MIN_BENIGN_SESSIONS);
+    const { packs } = count(CORPUS_VERSION, [], outcomes);
+    for (const pack of PACK_IDS) {
+      // Without a rule nothing can be flagged, and no mistake can be ruled out.
+      if (PACKS[pack].rules.length === 0) expect(packs[pack].benign, pack).toBe(0);
+      else expect(packs[pack].benign, pack).toBeGreaterThanOrEqual(MIN_BENIGN_SESSIONS);
     }
   });
 
@@ -222,6 +225,7 @@ describe("the judge", () => {
     );
     expect(packs["credential-stuffing"]).toMatchObject({ benign: 4, flagged: { visitor: 2 } });
     expect(packs["api-probing"]).toMatchObject({ benign: 2, flagged: { visitor: 1 } });
+    expect(packs.scraping).toMatchObject({ benign: 0, flagged: {} });
     expect(packs.clone).toMatchObject({ benign: 2, flagged: { translated: 1 } });
     expect(packs["tampered-client"]).toMatchObject({ benign: 2, flagged: {} });
     // A pack that flags what it "cannot" flag is defined wrongly: its rate would come out too low.

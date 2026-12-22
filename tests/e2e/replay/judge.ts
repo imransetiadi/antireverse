@@ -53,7 +53,7 @@ export function count(
 
     // Only the sessions that could have been flagged: a rate over all of them would look better than it is.
     const able = benign.filter(
-      ({ kinds, target }) => kinds.includes(evidence) && (on as readonly Target[]).includes(target),
+      ({ kinds, target }) => rules.length > 0 && kinds.includes(evidence) && (on as readonly Target[]).includes(target),
     );
     const flagged: PackCounts["flagged"] = {};
     for (const outcome of able) if (own(outcome)) flagged[outcome.persona] = (flagged[outcome.persona] ?? 0) + 1;

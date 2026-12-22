@@ -53,7 +53,7 @@ The set asks: does an Incident open for an exploit that works? It is no survey o
 | API probing | 60 % | a slow scanner; wrong methods and broken bodies | 0 of 1,500 |
 | Tampered client | 50 % | the integrity report removed, or the registered hashes sent | 0 of 1,000 |
 | Credential stuffing | 22.2 % | all three published attacks at their own rate; three or five attempts per address; one attempt a minute; with login protection, a single address (Shield refuses it after ten failures, and no Incident says so) | 0 of 3,000 |
-| Scraping, enumeration, fake accounts | 0 % | no rule | 0 of 3,000 |
+| Scraping, enumeration, fake accounts | 0 % | no rule | not measured: nothing can flag a session |
 
 "Found" is about an Incident. Shield refuses some of the missed attacks all the same, and the customer is not told. Virtual patches run in monitor here, as they do until a customer enforces them: an exploit is reported, not stopped. A customer who enforces the form patch refuses those eight comments. The numbers describe this traffic. They are no estimate of what a customer's own traffic would give.
 

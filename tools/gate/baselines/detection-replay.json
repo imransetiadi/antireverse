@@ -34,7 +34,7 @@
         "every page of the list, data centres": "0/3",
         "every product, homes": "0/3"
       },
-      "benign": 3000,
+      "benign": 0,
       "flagged": {}
     },
     "enumeration": {
@@ -44,7 +44,7 @@
         "invoices of others, served, slowly": "0/4",
         "orders of others, homes": "0/4"
       },
-      "benign": 3000,
+      "benign": 0,
       "flagged": {}
     },
     "api-probing": {
@@ -64,7 +64,7 @@
         "data centres": "0/5",
         "homes, one or two per address": "0/5"
       },
-      "benign": 3000,
+      "benign": 0,
       "flagged": {}
     },
     "replayed-request": {
