@@ -1101,7 +1101,7 @@ export function createPatchChecker(): PatchChecker {
         const patch = patches[i] as AppliedPatch;
         // A monitor patch can only be recorded if nothing decided yet and no earlier monitor patch matched.
         if (patch.mode === "monitor" && (!recordMonitor || state.monitor !== null)) continue;
-        const result = matchPatch(patch, view, body);
+        const result = matchPatch(patch as unknown as MatchablePatch, view, body);
         if (result.matched) {
           if (patch.mode === "enforce") {
             state.blocked = patch;
@@ -1124,7 +1124,7 @@ export function createPatchChecker(): PatchChecker {
       state.bodyChecked = true;
       for (const { patch, index } of state.pending) {
         if (patch.mode === "monitor" && state.monitor !== null && state.monitorIndex < index) continue;
-        if (!matchBody(patch, state.view, body)) continue;
+        if (!matchBody(patch as unknown as MatchablePatch, state.view, body)) continue;
         const read: PatchBody = state.view.undecodable(body) ? "undecodable" : "checked";
         if (patch.mode === "enforce") {
           state.blocked = patch;

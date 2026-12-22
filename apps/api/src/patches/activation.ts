@@ -43,23 +43,27 @@ const rankOf = (severity: FindingSeverity | null) =>
   severity === null ? FINDING_SEVERITIES.length : (RANK.get(severity) ?? FINDING_SEVERITIES.length);
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** A patch as the bundle carries it: members in the documented order, nothing else. */
-function bundlePatch(state: PatchState): BundlePatch {
+/**
+ * A patch as the bundle carries it: members in the documented order, nothing else. One with a `fallback` is listed
+ * twice in a row, the second time with those conditions, for a Shield that cannot read the first (slice 33d).
+ */
+function bundlePatch(state: PatchState): BundlePatch[] {
   const { patch } = state;
-  return {
+  return [patch.conditions, ...(patch.fallback === undefined ? [] : [patch.fallback])].map((conditions) => ({
     id: patch.id,
     mode: state.mode,
     ...(patch.methods === undefined ? {} : { methods: [...patch.methods] }),
     ...(patch.path === undefined ? {} : { path: patch.path }),
-    conditions: patch.conditions.map((condition) => ({ ...condition })),
+    conditions: conditions.map((condition) => ({ ...condition })),
     advisory: state.advisory as string,
-  };
+  }));
 }
 
 /**
  * The active patches of `states`, in order, as the bundle carries them: each one is taken while it fits
  * `PATCH_LIMITS.perBundle` entries and `PATCH_LIMITS.bundleBytesMax` UTF-8 bytes of JSON together with those taken
- * before it; one that does not fit is skipped (its id goes to `notShipped`) and later ones are still tried.
+ * before it, with its `fallback` or not at all; one that does not fit is skipped (its id goes to `notShipped`) and
+ * later ones are still tried.
  */
 export function selectShipped(states: readonly PatchState[]): { shipped: BundlePatch[]; notShipped: string[] } {
   const shipped: BundlePatch[] = [];
@@ -68,15 +72,16 @@ export function selectShipped(states: readonly PatchState[]): { shipped: BundleP
   let bytes = 2;
   for (const state of states) {
     if (!state.active || state.advisory === null) continue;
-    const entry = bundlePatch(state);
-    const size = Buffer.byteLength(JSON.stringify(entry), "utf8") + (shipped.length > 0 ? 1 : 0);
+    const entries = bundlePatch(state);
+    // Its list without the brackets.
+    const size = Buffer.byteLength(JSON.stringify(entries), "utf8") - 2 + (shipped.length > 0 ? 1 : 0);
     // One that does not fit is skipped; a later, smaller one may still fit (order kept among those shipped).
-    if (shipped.length >= PATCH_LIMITS.perBundle || bytes + size > PATCH_LIMITS.bundleBytesMax) {
+    if (shipped.length + entries.length > PATCH_LIMITS.perBundle || bytes + size > PATCH_LIMITS.bundleBytesMax) {
       notShipped.push(state.patch.id);
       continue;
     }
     bytes += size;
-    shipped.push(entry);
+    shipped.push(...entries);
   }
   return { shipped, notShipped };
 }

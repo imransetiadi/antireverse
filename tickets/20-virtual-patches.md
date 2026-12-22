@@ -72,7 +72,7 @@ Two independent reviews reproduced 2 HIGH + 6 further findings, then 4 HIGH evas
 
 ## Honest limits
 
-A patch stops the known shape of an exploit, not every variant; upgrading is the fix. Only Express with Shield. Body conditions need `shield.verifyBody` on the route's parser. Not caught: a deeper path segment (`a.__proto__.x`), a top-level `__proto__[x]` form key, apps that turn on qs `allowDots`, a query past 16,384 characters on servers that raise Node's header limit. May match ordinary traffic once enforced: two unrelated keys named `constructor` and `prototype`, or `<__proto__` inside text — run in monitor first and read the hits.
+A patch stops the known shape of an exploit, not every variant; upgrading is the fix. Only Express with Shield. Body conditions need `shield.verifyBody` on the route's parser. Not caught: a deeper path segment (`a.__proto__.x`; caught since slice 33d), a top-level `__proto__[x]` form key, apps that turn on qs `allowDots`, a query past 16,384 characters on servers that raise Node's header limit. May match ordinary traffic once enforced: two unrelated keys named `constructor` and `prototype`, or `<__proto__` inside text — run in monitor first and read the hits.
 
 ## Out of scope — later slices
 

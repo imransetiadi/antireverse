@@ -5,7 +5,7 @@ import { CANARY_LIMITS, CanarySchema } from "./canaries.ts";
 import { DECISION_MODES, ENVIRONMENTS, ID_PATTERNS, LIMITS } from "./constants.ts";
 import { ActorHashSchema, CidrSchema, CONTAINMENT_LIMITS } from "./containment.ts";
 import { IP_PREFIX_PATTERN } from "./events.ts";
-import { BundlePatchSchema, PATCH_LIMITS } from "./patches.ts";
+import { BundlePatchSchema, listsPatchesOnce, PATCH_LIMITS } from "./patches.ts";
 import { deepFreeze, HttpMethodSchema, RULE_PATH_MAX, RULE_PATH_PATTERN, text, trimmedText } from "./shared.ts";
 import { BundleSafeModeSchema } from "./switches.ts";
 
@@ -358,7 +358,8 @@ export const BundlePayloadSchema = z
       .refine((keys) => new Set(keys.map((key) => key.kid)).size === keys.length, "Must not list a kid twice.")
       .optional(),
     /**
-     * The active Virtual patches of the App and Environment (slice 20), each id once, each in the mode the admin
+     * The active Virtual patches of the App and Environment (slice 20), each id once, or twice in a row when it also
+     * carries conditions for older Shields (`listsPatchesOnce`, slice 33d), each in the mode the admin
      * chose (monitor until promoted), at most `PATCH_LIMITS.bundleBytesMax` UTF-8 bytes as JSON together (the API
      * ships them by severity, then id, within that budget). Optional: a bundle from before slice 20 has none, and an older Shield strips
      * the field.
@@ -366,10 +367,7 @@ export const BundlePayloadSchema = z
     patches: z
       .array(BundlePatchSchema)
       .max(PATCH_LIMITS.perBundle)
-      .refine(
-        (patches) => new Set(patches.map((patch) => patch.id)).size === patches.length,
-        "Must not list a patch twice.",
-      )
+      .refine(listsPatchesOnce, "Must not list a patch twice, except for its conditions for older Shields.")
       .refine(
         (patches) => new TextEncoder().encode(JSON.stringify(patches)).length <= PATCH_LIMITS.bundleBytesMax,
         `Patches hold at most ${PATCH_LIMITS.bundleBytesMax} bytes of JSON together.`,

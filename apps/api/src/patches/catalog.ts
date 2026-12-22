@@ -25,7 +25,8 @@ function freeze<T>(value: T): T {
 
 /**
  * A catalog of `entries`: each one valid (`VirtualPatchSchema`), each id once, each reference exploit matched and
- * each benign request not (`matchPatch` over `patchRequestOf`). Throws on the first entry that fails, naming its id.
+ * each benign request not (`matchPatch` over `patchRequestOf`), by the conditions and by the `fallback` of an entry
+ * that has one. Throws on the first entry that fails, naming its id.
  */
 export function createPatchCatalog(version: string, entries: readonly unknown[]): PatchCatalog {
   const byId = new Map<string, VirtualPatch>();
@@ -33,11 +34,14 @@ export function createPatchCatalog(version: string, entries: readonly unknown[])
   for (const entry of entries) {
     const patch = VirtualPatchSchema.parse(entry);
     if (byId.has(patch.id)) throw new Error(`The catalog lists ${patch.id} twice.`);
-    if (!matchPatch(patch, patchRequestOf(patch.reference.exploit)).matched) {
-      throw new Error(`The reference exploit of ${patch.id} does not match it.`);
+    for (const conditions of [patch.conditions, ...(patch.fallback === undefined ? [] : [patch.fallback])]) {
+      const read = { ...patch, conditions };
+      if (!matchPatch(read, patchRequestOf(patch.reference.exploit)).matched) {
+        throw new Error(`The reference exploit of ${patch.id} does not match it.`);
+      }
+      const benign = matchPatch(read, patchRequestOf(patch.reference.benign));
+      if (benign.matched || benign.bodyPending) throw new Error(`The benign request of ${patch.id} matches it.`);
     }
-    const benign = matchPatch(patch, patchRequestOf(patch.reference.benign));
-    if (benign.matched || benign.bodyPending) throw new Error(`The benign request of ${patch.id} matches it.`);
     byId.set(patch.id, patch);
     patches.push(patch);
   }
@@ -50,7 +54,7 @@ export function createPatchCatalog(version: string, entries: readonly unknown[])
 }
 
 /** The catalog Airverse ships. */
-export const PATCH_CATALOG: PatchCatalog = createPatchCatalog("2026-11-11.4", [
+export const PATCH_CATALOG: PatchCatalog = createPatchCatalog("2026-12-22.1", [
   {
     // qs before 6.10.3 (and the 6.2.4 … 6.9.7 backports) lets `__proto__` in a query key poison the parsed
     // object's prototype; Express parses `req.query` with qs, so the request alone reaches it.
@@ -60,24 +64,25 @@ export const PATCH_CATALOG: PatchCatalog = createPatchCatalog("2026-11-11.4", [
     package: "qs",
     conditions: [{ target: "query_key", op: "contains", value: "__proto__" }],
     reference: {
-      exploit: { method: "GET", target: "/search?a[__proto__]b&a[__proto__]&a[length]=100000000" },
+      exploit: { method: "GET", target: "/search?a[__proto__]=b&a[__proto__]&a[length]=100000000" },
       benign: { method: "GET", target: "/search?q=__proto__&sort[name]=asc" },
     },
   },
   {
     // The same qs flaw through an urlencoded body: Express's `urlencoded({ extended: true })` parses it with qs.
-    // Matched on the raw and the percent-decoded body, so `%5B__proto__%5D` is seen as well (plan A6 F4).
+    // In the name of a field, raw or percent-decoded: in a value it is a comment about JavaScript (slice 33d).
     id: "vp_qs_proto_form_body",
     title: "qs prototype poisoning through __proto__ keys in a form body",
     advisories: ["GHSA-hrpp-h998-j3pp", "CVE-2022-24999"],
     package: "qs",
-    conditions: [{ target: "body", op: "contains", value: "[__proto__]" }],
+    conditions: [{ target: "body", op: "form_key", value: "[__proto__]" }],
+    fallback: [{ target: "body", op: "contains", value: "[__proto__]" }],
     reference: {
       exploit: {
         method: "POST",
         target: "/search",
         content_type: "application/x-www-form-urlencoded",
-        body: "a[__proto__]b&a[__proto__]&a[length]=100000000",
+        body: "a[__proto__]=b&a[__proto__]&a[length]=100000000",
       },
       benign: {
         method: "POST",
@@ -159,9 +164,8 @@ export const PATCH_CATALOG: PatchCatalog = createPatchCatalog("2026-11-11.4", [
     },
   },
   {
-    // lodash 3.7.0 … 4.17.18: `zipObjectDeep` and the deep setters accept `__proto__` taken from request data. The
-    // patch sees `__proto__` as a JSON key (plan A6 F6); as a path inside a string value (`"__proto__.x"`) it is not
-    // matched, so that prose and values naming it never are.
+    // lodash 3.7.0 … 4.17.18: `zipObjectDeep` and the deep setters accept `__proto__` taken from request data. This
+    // patch sees `__proto__` as a JSON key (plan A6 F6), the ones below as a part of a path.
     id: "vp_lodash_proto_json",
     title: "lodash prototype pollution through __proto__ in JSON",
     advisories: ["GHSA-p6mc-m468-83gw", "CVE-2020-8203"],
@@ -184,14 +188,15 @@ export const PATCH_CATALOG: PatchCatalog = createPatchCatalog("2026-11-11.4", [
     },
   },
   {
-    // The same lodash flaw through a path written in a string value (`zipObjectDeep(["__proto__.x"], …)`, `set`):
-    // `__proto__` followed by a dot. Prose naming `__proto__` without a dot after it does not match.
+    // The same lodash flaw through a path (`set`, `update`, `zipObjectDeep`): in any spelling that lodash follows, in
+    // JSON, in a form or in other text (slice 33d). A sentence that names `__proto__` does not match.
     id: "vp_lodash_proto_path",
     title: "lodash prototype pollution through a __proto__. path",
     advisories: ["GHSA-p6mc-m468-83gw", "CVE-2020-8203"],
     package: "lodash",
+    conditions: [{ target: "body", op: "object_path", value: "__proto__" }],
     // The path starts a JSON string (plan A11 M3): `"__proto__.`.
-    conditions: [{ target: "body", op: "contains", value: '"__proto__.' }],
+    fallback: [{ target: "body", op: "contains", value: '"__proto__.' }],
     reference: {
       exploit: {
         method: "POST",
@@ -213,7 +218,8 @@ export const PATCH_CATALOG: PatchCatalog = createPatchCatalog("2026-11-11.4", [
     title: "lodash prototype pollution through a constructor.prototype path",
     advisories: ["GHSA-p6mc-m468-83gw", "CVE-2020-8203"],
     package: "lodash",
-    conditions: [{ target: "body", op: "contains", value: '"constructor.prototype.' }],
+    conditions: [{ target: "body", op: "object_path", value: "constructor.prototype" }],
+    fallback: [{ target: "body", op: "contains", value: '"constructor.prototype.' }],
     reference: {
       exploit: {
         method: "POST",
@@ -230,7 +236,30 @@ export const PATCH_CATALOG: PatchCatalog = createPatchCatalog("2026-11-11.4", [
     },
   },
   {
-    // xml2js before 0.5.0 builds objects from element names, `__proto__` included.
+    // The same two paths in a query. A Shield of 0.2.0 does not know the target and passes over both.
+    id: "vp_lodash_proto_path_query",
+    title: "lodash prototype pollution through a __proto__ path in the query",
+    advisories: ["GHSA-p6mc-m468-83gw", "CVE-2020-8203"],
+    package: "lodash",
+    conditions: [{ target: "query", op: "object_path", value: "__proto__" }],
+    reference: {
+      exploit: { method: "GET", target: "/settings?path=__proto__[polluted]&value=yes" },
+      benign: { method: "GET", target: "/search?q=what+does+a.__proto__.b+do" },
+    },
+  },
+  {
+    id: "vp_lodash_constructor_path_query",
+    title: "lodash prototype pollution through a constructor.prototype path in the query",
+    advisories: ["GHSA-p6mc-m468-83gw", "CVE-2020-8203"],
+    package: "lodash",
+    conditions: [{ target: "query", op: "object_path", value: "constructor.prototype" }],
+    reference: {
+      exploit: { method: "GET", target: "/settings?path=constructor.prototype.polluted&value=yes" },
+      benign: { method: "GET", target: "/search?q=Foo.constructor.prototype+in+JS" },
+    },
+  },
+  {
+    // xml2js before 0.5.0 builds objects from element names, `__proto__` included. It pollutes as the root element.
     id: "vp_xml2js_proto_element",
     title: "xml2js prototype pollution through a __proto__ element",
     advisories: ["GHSA-776f-qx25-q3cc", "CVE-2023-0842"],
@@ -242,7 +271,7 @@ export const PATCH_CATALOG: PatchCatalog = createPatchCatalog("2026-11-11.4", [
         method: "POST",
         target: "/feed",
         content_type: "application/xml",
-        body: "<root><__proto__><polluted>yes</polluted></__proto__></root>",
+        body: "<__proto__><polluted>yes</polluted></__proto__>",
       },
       benign: {
         method: "POST",

@@ -55,7 +55,7 @@ describe("the detection replay", () => {
           { kind: "attest", at: 0, files },
         ],
       });
-    const comment = (persona: string, start: number, host: number, text = "see obj[__proto__]") =>
+    const comment = (persona: string, start: number, host: number, text = "see foo.__proto__.bar") =>
       one({
         persona,
         target: "shop",
@@ -80,10 +80,11 @@ describe("the detection replay", () => {
       one({ persona: "third", start: 2 * HOUR, steps: people(5) }),
       one({ persona: "fourth", start: 2 * HOUR, steps: people(6) }),
       one({ persona: "after it", start: 3 * HOUR, steps: [failedLogin(0, "198.51.100.7")] }),
-      // A comment that reads like an exploit, twice: the writers' own requests were matched, not their neighbour's.
+      // A comment with a path that lodash follows, twice: the writers' own requests were matched, not their neighbour's.
       comment("writer", 0, 1),
       comment("their neighbour", 60_000, 2, "How do I read it?"),
       comment("another writer", 120_000, 3),
+      comment("writer of a plain mention", 150_000, 4, "see obj[__proto__]"),
       // Reports of pages: by their own rules only, although requests of flagged people have the same times.
       page("allowed page", 0, "https://shop.example"),
       page("copied page", 60_000, "https://copy.example.net"),
@@ -109,6 +110,7 @@ describe("the detection replay", () => {
       writer: ["exploit-attempt"],
       "their neighbour": [],
       "another writer": ["exploit-attempt"],
+      "writer of a plain mention": [],
       "allowed page": [],
       "copied page": ["clone-origin"],
       "the same copy, later": ["clone-origin"],

@@ -239,6 +239,10 @@ export const CLOCK_CLEARED: readonly ClockClearance[] = [
     why: "Shutdown ends within 3 s when ingest is unreachable: tells 'does not wait for ingest' from waiting, a wait with slack.",
   },
   {
+    file: "packages/protocol/test/object-path.test.ts",
+    why: "Linear against quadratic reading of hostile bodies of 300 KB: a bound of 2 s for each (all of them together take 0.3 s alone), where quadratic reading takes far longer. CPU work, but the protocol project has no late twin; move it if it ever flakes.",
+  },
+  {
     file: "packages/protocol/test/patches.test.ts",
     why: "Linear against quadratic matching: bounds of 500 ms and 1 s where a quadratic match costs seconds. CPU work, but the protocol project has no late twin; move it if it ever flakes.",
   },

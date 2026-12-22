@@ -353,6 +353,7 @@ antireverse harden dist --register --lockfile package-lock.json --fail-on high
 For some advisories Airverse ships a virtual patch: Shield recognises the known exploit request for the vulnerable package. A patch is added automatically, in monitor, wherever a Finding for its advisory is open or ignored, and removed when the Finding is fixed. Promote it to Enforce on the Finding page (type the patch id to confirm); return to monitor in one action. A match opens a High "Exploit attempt" Incident.
 
 - Catalog today: qs (CVE-2022-24999), lodash (CVE-2019-10744, CVE-2020-8203), xml2js (CVE-2023-0842).
+- A patch reads the request as the library does: a lodash path is recognised in the spellings lodash follows, as one text, a list or repeated fields, in JSON, in a form and in the query. A sentence that only mentions `__proto__` is left alone; one that spells out a whole path (`foo.__proto__.bar`) is not told from an attack.
 - Body checks need `shield.verifyBody` on your body parsers; a body Shield never saw is recorded as "body not checked" and is never blocked. Under an enforced patch, a body in a character set Shield cannot read is refused.
 - **Honest limits:** a patch stops the known shape of an exploit, not every variant; some patterns can match ordinary text, so read the hits in monitor before enforcing. Upgrading is the fix.
 

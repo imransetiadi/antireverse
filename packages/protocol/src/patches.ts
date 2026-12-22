@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { DECISION_MODES, ENVIRONMENTS, ID_PATTERNS } from "./constants.ts";
 import { AdvisoryIdSchema, ComponentSchema } from "./exposure.ts";
+import { type Field, fieldsThrough, hexValue, jsonThrough, textThrough } from "./object-path.ts";
 import { deepFreeze, HttpMethodSchema, RULE_PATH_PATTERN, trimmedText } from "./shared.ts";
 
 // The Virtual patch contract (slice 20, D-061): a catalog entry that Airverse maintains for an advisory with a
@@ -34,6 +35,16 @@ import { deepFreeze, HttpMethodSchema, RULE_PATH_PATTERN, trimmedText } from "./
 //   written). A form identical to the text is not scanned again (F8).
 // - `json_key` (body only, F6) holds when the value written as a JSON string literal (`"name"`, a quote or backslash
 //   escaped), followed by optional JSON whitespace (space, tab, CR, LF) and `:`, appears in any form of the body.
+// - `form_key` (body only, slice 33d) holds when the name of a form field contains the value, raw or decoded, as
+//   `query_key` and `contains` do for the query. Every body is read as a form except one that is JSON both by its
+//   content type and by `JSON.parse`: a parser may be mounted for any type. In a body that is called neither, the
+//   header that names a multipart field counts as well.
+// - `object_path` (body and query, slice 33d) holds for a path that lodash follows through the names of the value and on
+//   to the name of a property (`object-path.ts`): in the strings, keys and lists of a JSON body, in the fields of a
+//   form or of the query, each split at its first `=` too, and in the text of a body that `JSON.parse` refuses and that
+//   is not called a form. Here case counts, and only decoded forms do. The body is read only when a form of it holds
+//   the first name, or an escape that can hide it from that search (`mayHide`).
+// - The target `query` is the whole query, read as fields; only `object_path` takes it.
 // - Path, query and each header value are scanned over their first 16,384 characters (Node's default header
 //   limit, `PATCH_LIMITS`); a longer field is scanned only to the cap and what lies beyond is not seen.
 //   `length_over` measures the whole field (the body in bytes), not the scanned prefix.
@@ -50,6 +61,7 @@ export const PATCH_TARGETS = deepFreeze([
   "header_name",
   "header",
   "body",
+  "query",
 ] as const);
 export type PatchTarget = (typeof PATCH_TARGETS)[number];
 
@@ -61,6 +73,8 @@ export const PATCH_OPS = deepFreeze([
   "length_over",
   "present",
   "json_key",
+  "form_key",
+  "object_path",
 ] as const);
 export type PatchOp = (typeof PATCH_OPS)[number];
 
@@ -114,6 +128,8 @@ export const PatchIdSchema = z.string().regex(PATCH_ID_PATTERN);
 const PRINTABLE_ASCII = /^[\x20-\x7e]+$/;
 /** A lower-case HTTP header name (RFC 9110 token characters). */
 const HEADER_NAME = /^[a-z0-9!#$%&'*+.^_`|~-]+$/;
+/** One name or two, each a JavaScript identifier in ASCII: the value of `object_path`. The two must differ. */
+const OBJECT_PATH = /^([A-Za-z_$][A-Za-z0-9_$]*)(?:\.(?!\1$)[A-Za-z_$][A-Za-z0-9_$]*)?$/;
 /** A decimal without a leading zero, at most 7 digits; the upper bound is checked separately. */
 const DECIMAL = /^[1-9][0-9]{0,6}$/;
 
@@ -122,7 +138,8 @@ const ValueSchema = z.string().min(PATCH_LIMITS.valueMin).max(PATCH_LIMITS.value
 /**
  * One condition: `target` names the part of the request, `op` the comparison. `name` is required for `header` (a
  * lower-case header name), optional for `query_value` (that key's values, else every value) and refused elsewhere.
- * `value` is refused for `present` and required otherwise; for `length_over` it is a decimal 1..1,000,000.
+ * `value` is refused for `present` and required otherwise; for `length_over` it is a decimal 1..1,000,000, for
+ * `object_path` one name or two joined by a dot.
  */
 export const ConditionSchema = z
   .object({
@@ -144,8 +161,15 @@ export const ConditionSchema = z
     } else if (target !== "query_value" && name !== undefined) {
       context.addIssue({ code: "custom", path: ["name"], message: "Only header and query_value take a name." });
     }
-    if (op === "json_key" && target !== "body") {
-      context.addIssue({ code: "custom", path: ["op"], message: "json_key applies to the body only." });
+    if ((op === "json_key" || op === "form_key") && target !== "body") {
+      context.addIssue({ code: "custom", path: ["op"], message: `${op} applies to the body only.` });
+    }
+    if (op === "object_path" ? target !== "body" && target !== "query" : target === "query") {
+      context.addIssue({
+        code: "custom",
+        path: ["op"],
+        message: "object_path applies to the body and the query, and the query takes nothing else.",
+      });
     }
     if (op === "present") {
       if (value !== undefined)
@@ -157,6 +181,12 @@ export const ConditionSchema = z
         code: "custom",
         path: ["value"],
         message: `length_over takes a decimal from 1 to ${PATCH_LIMITS.lengthOverMax}.`,
+      });
+    } else if (op === "object_path" && !OBJECT_PATH.test(value)) {
+      context.addIssue({
+        code: "custom",
+        path: ["value"],
+        message: "object_path takes one name or two different ones, joined by a dot.",
       });
     }
   });
@@ -201,7 +231,8 @@ export type ReferenceRequest = z.infer<typeof ReferenceRequestSchema>;
 /**
  * A catalog entry: the advisories it covers (CVE or GHSA ids, each once), the npm package, optional methods and
  * path glob that scope it, its conditions, and one exploit request that must match and one benign request that
- * must not (`matchPatch` over `patchRequestOf`).
+ * must not (`matchPatch` over `patchRequestOf`). `fallback` (slice 33d) are the conditions for a Shield that does not
+ * know an operator or a target of `conditions`: without them such a Shield passes over the patch.
  */
 export const VirtualPatchSchema = z.object({
   id: PatchIdSchema,
@@ -215,6 +246,7 @@ export const VirtualPatchSchema = z.object({
   methods: MethodsSchema.optional(),
   path: PatchPathSchema.optional(),
   conditions: ConditionsSchema,
+  fallback: ConditionsSchema.optional(),
   reference: z.object({ exploit: ReferenceRequestSchema, benign: ReferenceRequestSchema }),
 });
 export type VirtualPatch = z.infer<typeof VirtualPatchSchema>;
@@ -232,6 +264,21 @@ export const BundlePatchSchema = z.object({
   advisory: AdvisoryIdSchema,
 });
 export type BundlePatch = z.infer<typeof BundlePatchSchema>;
+
+/**
+ * Whether a bundle lists each patch once, or twice in a row for a patch with a `fallback`: first its conditions, then
+ * the fallback, alike in all else. A Shield applies the first of an id that it can read (0.2.0 does so too).
+ */
+export function listsPatchesOnce(patches: readonly BundlePatch[]): boolean {
+  const ids = new Set<string>();
+  return patches.every((patch, at) => {
+    if (!ids.has(patch.id)) return ids.add(patch.id);
+    const before = patches[at - 1];
+    if (before === undefined || patches[at - 2]?.id === patch.id) return false;
+    const alike = JSON.stringify({ ...before, conditions: patch.conditions }) === JSON.stringify(patch);
+    return alike && JSON.stringify(before) !== JSON.stringify(patch);
+  });
+}
 
 // --- API -----------------------------------------------------------------------------------------------------
 
@@ -325,13 +372,6 @@ const SLASH = 47;
 const CHUNK = 8192;
 
 const lower = (code: number): number => (code >= 65 && code <= 90 ? code + 32 : code);
-
-function hexValue(code: number): number {
-  if (code >= 48 && code <= 57) return code - 48;
-  if (code >= 65 && code <= 70) return code - 55;
-  if (code >= 97 && code <= 102) return code - 87;
-  return -1;
-}
 
 /** One pass of percent-decoding, byte by byte; with `plus`, `+` becomes a space. Returns `text` when unchanged. */
 function decodeOnce(text: string, plus: boolean): string {
@@ -450,6 +490,7 @@ function compare(prepared: Prepared, text: string): boolean {
     case "ends_with":
       return text.endsWith(needle);
     case "contains":
+    case "form_key":
       return text.indexOf(needle) !== -1;
     case "json_key":
       return jsonKeyIn(text, needle);
@@ -467,31 +508,101 @@ interface Candidates {
   readonly texts: readonly string[];
   readonly lengths: readonly number[];
   readonly undecodable?: boolean;
+  /** The body only: its text in each encoding, before any other decoding. */
+  readonly decoded?: readonly string[];
+  /** The body only: what its content type calls it. */
+  readonly kind?: BodyKind;
+  /** The query only. */
+  readonly fields?: readonly Field[];
+}
+
+type BodyKind = "json" | "form" | "other";
+const DISPOSITION = "content-disposition";
+
+/** A body text as a parser reads it: the value when it is JSON, and its form fields unless its type says JSON too. */
+function readText(text: string, kind: BodyKind): { value?: unknown; fields: readonly QueryPair[] } {
+  try {
+    const value: unknown = JSON.parse(text);
+    return { value, fields: kind === "json" ? [] : fieldsOf(pairsOf(text)) };
+  } catch {
+    return { fields: fieldsOf(pairsOf(text)) };
+  }
+}
+
+/**
+ * Whether lodash can read a name in the body that no form of it shows: `["__pro\to__"]` is `__proto__` there. It takes
+ * a backslash and an opened quotation, each as JSON or a form writes it, or JSON in a form that is encoded whole.
+ */
+function mayHide(text: string, kind: BodyKind): boolean {
+  const holds = (...written: string[]) => written.some((each) => text.includes(each));
+  // JSON: a backslash is written twice, a quotation mark behind one. An escape for one of `[ \ " '` is reason enough.
+  if (holds("\\\\") && holds("['", "[\\")) return true;
+  if (holds("\\u005", "\\u0022", "\\u0027")) return true;
+  if (kind === "json") return false;
+  const read = decodeOnce(text, false);
+  return read.includes("\\") && ["['", '["', "[\\", "\\u00"].some((each) => read.includes(each));
+}
+
+function objectPathIn(value: string, candidates: Candidates): boolean {
+  const names = value.split(".");
+  if (candidates.fields !== undefined) return fieldsThrough(candidates.fields, names);
+  const { decoded = [], kind = "other", texts } = candidates;
+  const word = fold(names[0] as string);
+  if (!texts.some((text) => text.includes(word)) && !decoded.some((text) => mayHide(text, kind))) return false;
+  return decoded.some((text) => {
+    const read = readText(text, kind);
+    if ("value" in read ? jsonThrough(read.value, names) : kind !== "form" && textThrough(text, names)) return true;
+    return fieldsThrough(read.fields, names);
+  });
+}
+
+/** The names of the form fields of the body, as `query_key` has those of the query. */
+function formKeysOf({ decoded = [], kind = "other" }: Candidates): string[] {
+  return decoded.flatMap((text) => {
+    const names = keysOf(readText(text, kind).fields);
+    if (kind === "other")
+      for (const header of partHeaders(text)) pushDistinct(names, header, decodeOnce(header, false));
+    return names;
+  });
+}
+
+/** The `Content-Disposition` headers in a multipart body, each with the lines that continue it: they name its fields. */
+function partHeaders(text: string): string[] {
+  const headers: string[] = [];
+  let open = false;
+  for (const line of text.split("\n")) {
+    open =
+      (open && (line.startsWith(" ") || line.startsWith("\t"))) ||
+      fold(line.slice(0, DISPOSITION.length)) === DISPOSITION;
+    if (open) headers.push(line);
+  }
+  return headers;
 }
 
 function test(prepared: Prepared, candidates: Candidates): boolean {
   if (candidates.undecodable === true) return true;
   const op = prepared.condition.op;
+  if (op === "object_path") return objectPathIn(prepared.condition.value ?? "", candidates);
+  if (op === "form_key") return formKeysOf(candidates).some((text) => compare(prepared, text));
   if (op === "present") return candidates.texts.length > 0;
   if (op === "length_over") return candidates.lengths.some((length) => length > prepared.over);
   return candidates.texts.some((text) => compare(prepared, text));
 }
 
 interface QueryPair {
-  /** The key before the first `=` when it differs from `rawKey` (older qs versions), else null (F3). */
-  readonly firstKey: string | null;
   readonly rawKey: string;
   readonly key: string;
   readonly rawValue: string;
   readonly value: string;
+  /** The pair split at its first `=` when that is another one (older qs versions, `querystring`), else null (F3). */
+  readonly first: QueryPair | null;
 }
 
 /**
- * The pairs of the first `queryMax` characters of a query: split on `&`, empty segments skipped, each segment as qs
- * splits it — at `]=` when present (the `=` after the `]`), else at the first `=`.
+ * The pairs of a query or a form body: split on `&`, empty segments skipped, each segment as qs splits it — at `]=`
+ * when present (the `=` after the `]`), else at the first `=`.
  */
-function parseQuery(query: string): QueryPair[] {
-  const text = cap(query, PATCH_LIMITS.queryMax);
+function pairsOf(text: string): QueryPair[] {
   const pairs: QueryPair[] = [];
   let start = 0;
   while (start <= text.length) {
@@ -501,15 +612,30 @@ function parseQuery(query: string): QueryPair[] {
       const segment = text.slice(start, end);
       const bracket = segment.indexOf("]=");
       const equals = bracket === -1 ? segment.indexOf("=") : bracket + 1;
-      const rawKey = equals === -1 ? segment : segment.slice(0, equals);
-      const rawValue = equals === -1 ? "" : segment.slice(equals + 1);
       const first = bracket === -1 ? -1 : segment.indexOf("=");
-      const firstKey = first !== -1 && first !== equals ? segment.slice(0, first) : null;
-      pairs.push({ firstKey, rawKey, key: decodeOnce(rawKey, true), rawValue, value: decodeOnce(rawValue, true) });
+      pairs.push(pairAt(segment, equals, first === -1 || first === equals ? null : pairAt(segment, first, null)));
     }
     start = end + 1;
   }
   return pairs;
+}
+
+/** `segment` as a pair, split at its `=` at `equals` (-1: it has none). */
+function pairAt(segment: string, equals: number, first: QueryPair | null): QueryPair {
+  const rawKey = equals === -1 ? segment : segment.slice(0, equals);
+  const rawValue = equals === -1 ? "" : segment.slice(equals + 1);
+  return { rawKey, key: decodeOnce(rawKey, true), rawValue, value: decodeOnce(rawValue, true), first };
+}
+
+/** The pairs, those split at their first `=` among them. */
+const fieldsOf = (pairs: readonly QueryPair[]): readonly QueryPair[] =>
+  pairs.flatMap((pair) => (pair.first === null ? [pair] : [pair, pair.first]));
+
+/** Every form of the keys of `fields` (`fieldsOf`), folded. */
+function keysOf(fields: readonly QueryPair[]): string[] {
+  const texts: string[] = [];
+  for (const field of fields) pushDistinct(texts, field.rawKey, field.key);
+  return texts;
 }
 
 /** Adds the raw form, and the decoded form unless it is the same text (F8: no form scanned twice), both folded. */
@@ -538,7 +664,7 @@ class RequestView {
   }
 
   get pairs(): QueryPair[] {
-    this.#pairs ??= parseQuery(this.request.query);
+    this.#pairs ??= pairsOf(cap(this.request.query, PATCH_LIMITS.queryMax));
     return this.#pairs;
   }
 
@@ -557,11 +683,7 @@ class RequestView {
       }
       case "query_key": {
         if (this.#queryKeys === undefined) {
-          const texts: string[] = [];
-          for (const pair of this.pairs) {
-            pushDistinct(texts, pair.rawKey, pair.key);
-            if (pair.firstKey !== null) pushDistinct(texts, pair.firstKey, decodeOnce(pair.firstKey, true));
-          }
+          const texts = keysOf(fieldsOf(this.pairs));
           this.#queryKeys = { texts, lengths: texts.map((text) => text.length) };
         }
         return this.#queryKeys;
@@ -615,6 +737,8 @@ class RequestView {
         this.#body ??= readBody(request.body, contentTypeOf(request.headers));
         return this.#body;
       }
+      case "query":
+        return { texts: [], lengths: [], fields: fieldsOf(this.pairs) };
     }
   }
 }
@@ -624,6 +748,13 @@ function contentTypeOf(headers: Readonly<Record<string, unknown>>): string | und
   if (!Object.hasOwn(headers, "content-type")) return undefined;
   const value = headers["content-type"];
   return typeof value === "string" ? value : undefined;
+}
+
+/** JSON is `application/json`, or a type such as `application/vnd.api+json`. */
+function kindOf(contentType: string | undefined): BodyKind {
+  const type = trimOws((contentType ?? "").split(";", 1)[0] as string).toLowerCase();
+  if (type.endsWith("/json") || type.endsWith("+json")) return "json";
+  return type === "application/x-www-form-urlencoded" ? "form" : "other";
 }
 
 function readBody(body: Uint8Array | null | undefined, contentType: string | undefined): Candidates {
@@ -638,7 +769,7 @@ function readBody(body: Uint8Array | null | undefined, contentType: string | und
     const escapes = decodeJsonEscapes(text);
     if (escapes !== text && escapes !== percent) texts.push(fold(escapes));
   }
-  return { texts, lengths: [body.byteLength] };
+  return { texts, lengths: [body.byteLength], decoded, kind: kindOf(contentType) };
 }
 
 // --- Body decoding (A6, F1): UTF-8, UTF-16LE/BE, UTF-32LE/BE by charset or byte order mark ------------------------
