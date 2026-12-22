@@ -71,7 +71,7 @@ describe("incident constants", () => {
     expect(ALERT_CHANNEL_KINDS).toEqual([kind, "slack", "email"]);
   });
 
-  it("has the eight managed rules of the plans' tables", () => {
+  it("has the nine managed rules of the plans' tables", () => {
     const key: DetectionRuleKey = "blocked-burst";
     expect(DETECTION_RULES).toEqual([
       { key, title: "Blocked burst", severity: "high", threshold: 20, window_s: 300 },
@@ -82,6 +82,13 @@ describe("incident constants", () => {
       { key: "exploit-attempt", title: "Exploit attempt", severity: "high", threshold: 1, window_s: 3600 },
       { key: "credential-stuffing", title: "Credential stuffing", severity: "high", threshold: 50, window_s: 300 },
       { key: "tampered-build", title: "Tampered Build", severity: "high", threshold: 1, window_s: 3600 },
+      {
+        key: "distributed-stuffing",
+        title: "Distributed credential stuffing",
+        severity: "high",
+        threshold: 100,
+        window_s: 300,
+      },
     ]);
     for (const rule of DETECTION_RULES) expect(SEVERITIES).toContain(rule.severity);
   });
@@ -132,6 +139,20 @@ describe("DetectionSchema", () => {
     expect(ok(DetectionSchema, detection({ ip_prefix: null }))).toBe(true);
     const { ip_prefix: _prefix, ...withoutPrefix } = EXAMPLE_DETECTION;
     expect(ok(DetectionSchema, withoutPrefix)).toBe(false);
+  });
+
+  it("names the route and the networks of distributed stuffing; null for every other rule and before slice 33b", () => {
+    expect(EXAMPLE_DETECTION).toMatchObject({ route: null, networks: null });
+    const { route: _route, networks: _networks, ...before } = EXAMPLE_DETECTION;
+    expect(DetectionSchema.parse(before)).toEqual(EXAMPLE_DETECTION);
+    const wave = detection({ rule: "distributed-stuffing", ip_prefix: null, route: "POST /login", networks: 412 });
+    expect(DetectionSchema.parse(wave)).toEqual(wave);
+    expect(ok(DetectionSchema, detection({ route: "" }))).toBe(false);
+    expect(ok(DetectionSchema, detection({ route: `POST /${"a".repeat(300)}` }))).toBe(false);
+    expect(ok(DetectionSchema, detection({ networks: -1 }))).toBe(false);
+    expect(EXAMPLE_INCIDENT.route).toBeNull();
+    const { route: _incidentRoute, ...older } = EXAMPLE_INCIDENT;
+    expect(IncidentSchema.parse(older)).toEqual(EXAMPLE_INCIDENT);
   });
 
   it("carries origin: null for other rules, or a canonical origin for clone-origin (slice 10)", () => {

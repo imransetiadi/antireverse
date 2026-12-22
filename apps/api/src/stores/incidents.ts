@@ -39,6 +39,7 @@ interface IncidentRow {
   artifact_path: string | null;
   observed_sha256: string | null;
   capped_at: Date | null;
+  route: string | null;
 }
 
 interface DetectionRow {
@@ -55,6 +56,8 @@ interface DetectionRow {
   origin: string | null;
   artifact_path: string | null;
   observed_sha256: string | null;
+  route: string | null;
+  networks: number | null;
 }
 
 /**
@@ -67,9 +70,9 @@ const firstDetection = (column: "artifact_path" | "observed_sha256") =>
      WHERE incidents.rule = 'tampered-build' AND d.organization_id = incidents.organization_id
        AND d.incident_id = incidents.id
      ORDER BY d.detected_at, d.artifact_path, d.observed_sha256, d.id LIMIT 1) AS ${column}`;
-const INCIDENT_COLUMNS = `id, app_id, environment, rule, severity, title, status, ip_prefix, first_seen, last_seen, detection_count, created_at, updated_at, canary_id, build_id, origin, advisory_id, ${firstDetection("artifact_path")}, ${firstDetection("observed_sha256")}, capped_at`;
+const INCIDENT_COLUMNS = `id, app_id, environment, rule, severity, title, status, ip_prefix, first_seen, last_seen, detection_count, created_at, updated_at, canary_id, build_id, origin, advisory_id, ${firstDetection("artifact_path")}, ${firstDetection("observed_sha256")}, capped_at, route`;
 const DETECTION_COLUMNS =
-  "id, rule, app_id, environment, ip_prefix, count, window_start, window_end, detected_at, canary_id, origin, artifact_path, observed_sha256";
+  "id, rule, app_id, environment, ip_prefix, count, window_start, window_end, detected_at, canary_id, origin, artifact_path, observed_sha256, route, networks";
 
 function toIncident(row: IncidentRow): Incident {
   return {
@@ -93,6 +96,7 @@ function toIncident(row: IncidentRow): Incident {
     artifact_path: row.artifact_path,
     observed_sha256: row.observed_sha256,
     detections_capped: row.capped_at !== null,
+    route: row.route,
   };
 }
 
@@ -111,6 +115,8 @@ function toDetection(row: DetectionRow): Detection {
     origin: row.origin,
     artifact_path: row.artifact_path,
     observed_sha256: row.observed_sha256,
+    route: row.route,
+    networks: row.networks,
   };
 }
 
@@ -121,7 +127,7 @@ export interface DetectionInput {
   rule: DetectionRule;
   /**
    * The network prefix counted; for `clone-origin` the reporter's prefix, or null when unknown. A clone
-   * Incident has no prefix: only its Detections carry the reporter's.
+   * Incident has no prefix: only its Detections carry the reporter's. Null for `distributed-stuffing`.
    */
   ipPrefix: string | null;
   count: number;
@@ -158,11 +164,16 @@ export interface DetectionInput {
    * prefix (or none).
    */
   tamper?: { buildId: string; artifactPath: string; observedSha256: string; origin: string } | undefined;
+  /**
+   * For `distributed-stuffing` only (slice 33b): the sign-in route, which is the group: one Incident per (App,
+   * Environment, route); and the different networks refused in the window.
+   */
+  wave?: { route: string; networks: number } | undefined;
 }
 
 /**
  * Records one Detection and groups it: it joins the open or acknowledged Incident of the same (App,
- * Environment, rule, Canary, origin, advisory, prefix) — and, for `tampered-build`, Build —, else a new Incident opens. `opened` says which, so that only a new
+ * Environment, rule, Canary, origin, advisory, prefix, route) — and, for `tampered-build`, Build —, else a new Incident opens. `opened` says which, so that only a new
  * Incident alerts. Run in one transaction of the Detection's Organization.
  */
 export async function recordDetection(
@@ -187,6 +198,7 @@ export async function recordDetection(
   // A tampered-build Detection names the page's origin; its Incident has none (the Build is the group).
   const detectionOrigin = input.tamper?.origin ?? origin;
   const groupBuildId = input.tamper?.buildId ?? null;
+  const route = input.wave?.route ?? null;
   const severity = input.vulnerability?.severity ?? input.rule.severity;
   // The row is locked, so that a status change and a Detection never interleave.
   const found = await q.query<IncidentRow>(
@@ -197,6 +209,7 @@ export async function recordDetection(
        AND origin IS NOT DISTINCT FROM $7::text
        AND advisory_id IS NOT DISTINCT FROM $8::text
        AND ($9::text IS NULL OR build_id = $9::text)
+       AND route IS NOT DISTINCT FROM $10::text
        AND status IN ('open', 'acknowledged')
      FOR UPDATE`,
     [
@@ -209,6 +222,7 @@ export async function recordDetection(
       origin,
       advisoryId,
       groupBuildId,
+      route,
     ],
   );
   let row: IncidentRow | undefined;
@@ -230,9 +244,9 @@ export async function recordDetection(
   } else {
     const inserted = await q.query<IncidentRow>(
       `INSERT INTO incidents (id, organization_id, app_id, environment, rule, severity, title, status, ip_prefix,
-         first_seen, last_seen, detection_count, created_at, updated_at, canary_id, build_id, origin, advisory_id)
+         first_seen, last_seen, detection_count, created_at, updated_at, canary_id, build_id, origin, advisory_id, route)
        VALUES ($1, $2, $3, $4, $5, $6, $7, 'open', $8::text, $9::timestamptz, $10::timestamptz, 1, $11::timestamptz,
-         $11::timestamptz, $12::text, $13::text, $14::text, $15::text)
+         $11::timestamptz, $12::text, $13::text, $14::text, $15::text, $16::text)
        RETURNING ${INCIDENT_COLUMNS}`,
       [
         newId("inc"),
@@ -250,6 +264,7 @@ export async function recordDetection(
         buildId,
         origin,
         advisoryId,
+        route,
       ],
     );
     row = inserted.rows[0];
@@ -259,9 +274,10 @@ export async function recordDetection(
 
   const detection = await q.query<DetectionRow>(
     `INSERT INTO detections (id, organization_id, incident_id, app_id, environment, rule, ip_prefix, count,
-       window_start, window_end, detected_at, canary_id, origin, advisory_id, artifact_path, observed_sha256)
+       window_start, window_end, detected_at, canary_id, origin, advisory_id, artifact_path, observed_sha256,
+       route, networks)
      VALUES ($1, $2, $3, $4, $5, $6, $7::text, $8, $9::timestamptz, $10::timestamptz, $11::timestamptz, $12::text,
-       $13::text, $14::text, $15::text, $16::text)
+       $13::text, $14::text, $15::text, $16::text, $17::text, $18::int)
      RETURNING ${DETECTION_COLUMNS}`,
     [
       newId("dtc"),
@@ -280,6 +296,8 @@ export async function recordDetection(
       advisoryId,
       input.tamper?.artifactPath ?? null,
       input.tamper?.observedSha256 ?? null,
+      route,
+      input.wave?.networks ?? null,
     ],
   );
   const detectionRow = detection.rows[0];
@@ -360,6 +378,7 @@ interface EvidenceRow {
  * An exploit-attempt Incident (slice 20) has no prefix: its Events are those of its App and Environment, in its span,
  * whose `decision.patch_id` is a patch of `catalog` covering its advisory (the id or one of the advisory's aliases).
  * Without a catalog, or without such a patch, it has none.
+ * A distributed-stuffing Incident (slice 33b) has no prefix either: its Events are the refused sign-ins of its route.
  * A credential-stuffing Incident (slice 08) counts, beside throttle decisions, failed and refused responses on routes
  * a limit Rule covers: the condition takes the limit Rules of the Policy versions those Events name (`coveredBy`).
  */
@@ -378,6 +397,13 @@ async function evidenceScope(
        AND payload->'decision'->>'patch_id' = ANY($5::text[])
        AND COALESCE(payload->'decision'->>'patch_body', 'checked') NOT IN ('unchecked', 'undecodable')`,
       params: [incident.app_id, incident.environment, incident.first_seen, incident.last_seen, patchIds],
+    };
+  }
+  if (incident.rule === "distributed-stuffing") {
+    return {
+      where: `app_id = $1 AND environment = $2 AND ts BETWEEN $3::timestamptz AND $4::timestamptz
+       AND ${ruleConditionSql(incident.rule, "$5")}`,
+      params: [incident.app_id, incident.environment, incident.first_seen, incident.last_seen, incident.route],
     };
   }
   if (incident.rule === "clone-origin" || incident.rule === "vulnerable-component" || incident.ip_prefix === null) {

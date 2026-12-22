@@ -218,7 +218,9 @@ function TamperFacts({ incident, build }: { incident: Incident; build: Build | n
  * containment, Actors, blocks or Events — a note says where to act instead. A Tampered Build Incident (slice 21a)
  * is about files of a Build that reached browsers changed: its facts name the Build, the file and both hashes, its
  * timeline is the reports with the page's origin (plain text, never a link) and the reporter's network, and it
- * has no containment, Actors, blocks or Events either — a note says why.
+ * has no containment, Actors, blocks or Events either — a note says why. A Distributed credential stuffing Incident
+ * (slice 33b) is about a sign-in route: its evidence is the sign-ins refused there, and as its attack uses each network
+ * only a few times it has no containment, Actors or blocks; a note says what helps instead.
  */
 export function IncidentDetail({
   incident,
@@ -239,8 +241,13 @@ export function IncidentDetail({
   const tamper = incident.rule === "tampered-build";
   /** Reported from a browser rather than counted from Events: no network of its own, no Actors, no evidence. */
   const reported = clone || tamper;
+  /** The sign-in route the Incident is about, if it is about one. */
+  const route = incident.route;
   const network = incident.ip_prefix ?? t("incident.fact.none");
-  const evidenceCaption = t("incident.evidence.caption", { network, app: appName });
+  const evidenceCaption =
+    route === null
+      ? t("incident.evidence.caption", { network, app: appName })
+      : t("incident.evidence.wave.caption", { route, app: appName });
 
   return (
     <>
@@ -271,6 +278,16 @@ export function IncidentDetail({
             className="rounded-card border border-border bg-surface p-3 text-fg-muted"
           >
             {t(tamper ? "incident.tamper.containment" : "incident.clone.containment")}
+          </p>
+        ) : route !== null ? (
+          <p
+            data-testid="containment-wave-note"
+            className="rounded-card border border-border bg-surface p-3 text-fg-muted"
+          >
+            {t("incident.wave.containment", { route })}{" "}
+            <Link href={ROUTES.policy(incident.app_id, incident.environment)} prefetch={false}>
+              {t("incident.wave.policy")}
+            </Link>
           </p>
         ) : (
           <ContainmentBar
@@ -312,7 +329,14 @@ export function IncidentDetail({
           </div>
           {clone ? (
             <OriginFact origin={incident.origin} />
-          ) : tamper ? null : (
+          ) : tamper ? null : route !== null ? (
+            <div className="flex min-w-0 flex-col gap-1">
+              <dt className={TERM}>{t("incident.fact.route")}</dt>
+              <dd data-testid="fact-route" className={`${DATA} break-all`}>
+                {route}
+              </dd>
+            </div>
+          ) : (
             <div className="flex min-w-0 flex-col gap-1">
               <dt className={TERM}>{t("incident.fact.network")}</dt>
               <dd data-testid="fact-network" className={`${DATA} break-all`}>
@@ -376,7 +400,7 @@ export function IncidentDetail({
         ) : null}
       </section>
 
-      {reported ? null : (
+      {reported || route !== null ? null : (
         <>
           <section aria-labelledby="incident-actors-title" className={SECTION}>
             <h2 id="incident-actors-title" className={SECTION_TITLE}>
@@ -469,8 +493,9 @@ export function IncidentDetail({
                   </span>
                 ) : (
                   <span className="body-5 text-fg-muted">
-                    {t("incident.detection.window", {
+                    {t(detection.networks === null ? "incident.detection.window" : "incident.detection.wave", {
                       count: detection.count,
+                      networks: detection.networks ?? 0,
                       start: formatTime(detection.window_start).text,
                       end: formatTime(detection.window_end).text,
                     })}
@@ -487,7 +512,9 @@ export function IncidentDetail({
           <h2 id="incident-evidence-title" className={SECTION_TITLE}>
             {t("incident.evidence")}
           </h2>
-          <p className="text-fg-muted">{t("incident.evidence.lead")}</p>
+          <p className="text-fg-muted">
+            {t(route === null ? "incident.evidence.lead" : "incident.evidence.wave.lead")}
+          </p>
           {/* Slice 18c: the retention job removes old Events; a static note, so the page makes no extra request. */}
           <p data-testid="evidence-retention" className="max-w-3xl body-5 text-fg-muted">
             {t("incident.evidence.retention")}
@@ -498,7 +525,7 @@ export function IncidentDetail({
           </p>
           {evidence.length === 0 ? (
             <div data-testid="evidence-empty">
-              <EmptyState>{t("incident.evidence.none")}</EmptyState>
+              <EmptyState>{t(route === null ? "incident.evidence.none" : "incident.evidence.wave.none")}</EmptyState>
             </div>
           ) : (
             <>

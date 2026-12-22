@@ -98,6 +98,23 @@ describe("the corpus", () => {
     expect(new Set([...addresses].map(network)).size).toBe(addresses.size);
   });
 
+  it("hides the 4-day attack among real logins, as many and ten times as many", () => {
+    const attempts = (steps: readonly Step[], victim: boolean) =>
+      (steps as HttpStep[]).filter((step) => String(step.body).includes("victim-") === victim);
+    for (const [variant, times] of [
+      ["4 days, 18,300 addresses, among as many real logins: two minutes of it", 1],
+      ["4 days, 18,300 addresses, among ten times as many real logins: two minutes of it", 10],
+    ] as const) {
+      const { steps } = of(variant);
+      const [stolen, real] = [attempts(steps, true), attempts(steps, false)];
+      expect(stolen.length / 120, variant).toBeCloseTo(1.61, 1);
+      expect(real.length / stolen.length, variant).toBeCloseTo(times, 1);
+      const right = real.filter((step) => String(step.body).includes('"right"')).length;
+      expect(right / real.length, variant).toBeGreaterThan(0.65);
+      expect(right / real.length, variant).toBeLessThan(0.85);
+    }
+  });
+
   it("marks what its source does not give: only two pieces of published attacks are wholly theirs", () => {
     const paced = [
       "credential-stuffing",
@@ -130,9 +147,10 @@ describe("the corpus", () => {
     for (const on of ["shop", "plain"]) {
       expect(visits.filter((session) => session.target === on).length / VISITS).toBeCloseTo(0.5, 1);
     }
-    const outcomes = benign.map(({ persona, target, steps }) => ({
+    const outcomes = benign.map(({ persona, target, madeFor, steps }) => ({
       persona,
       target,
+      madeFor,
       kinds: steps.map((step) => step.kind),
       rules: [],
     }));
@@ -140,6 +158,9 @@ describe("the corpus", () => {
     for (const pack of PACK_IDS) {
       // Without a rule nothing can be flagged, and no mistake can be ruled out.
       if (PACKS[pack].rules.length === 0) expect(packs[pack].benign, pack).toBe(0);
+      // The visits of an ordinary day, and for this pack also those that come at once.
+      else if (pack === "credential-stuffing") expect(packs[pack].benign).toBe(VISITS);
+      else if (PACKS[pack].evidence === "http") expect(packs[pack].benign, pack).toBe(1_500);
       else expect(packs[pack].benign, pack).toBeGreaterThanOrEqual(MIN_BENIGN_SESSIONS);
     }
   });
@@ -154,6 +175,9 @@ describe("the corpus", () => {
       "partner's export",
       "monitor",
       "page report, translated",
+      "flash sale",
+      "app, signed out",
+      "app with an old password",
     ]) {
       expect(personas).toContain(persona);
     }
@@ -163,6 +187,65 @@ describe("the corpus", () => {
     const office = benign.filter((session) => session.persona.startsWith("office") && session.target === "shop");
     expect(office).toHaveLength(80);
     expect(new Set(office.flatMap((session) => [...clients(session.steps)].map(network))).size).toBe(1);
+  });
+
+  /** The most networks of a persona whose requests to `path` failed within five minutes on one target, and the share. */
+  function wave(who: string, on: string, path: string, failed: (step: HttpStep) => boolean) {
+    const requests = benign.flatMap(({ persona, target, start, steps }) =>
+      steps.flatMap((step) =>
+        persona === who && target === on && step.kind === "http" && step.method === "POST" && step.path === path
+          ? [{ at: start + step.at, network: network(step.client), failed: failed(step) }]
+          : [],
+      ),
+    );
+    let most = { networks: 0, share: 0 };
+    for (const { at } of requests) {
+      const window = requests.filter((other) => other.at >= at && other.at < at + 300_000);
+      const networks = new Set(window.filter((one) => one.failed).map((one) => one.network)).size;
+      if (networks > most.networks)
+        most = { networks, share: window.filter((one) => one.failed).length / window.length };
+    }
+    return most;
+  }
+
+  it("holds a flash sale: more than a hundred networks fail to log in within five minutes, and most people get in", () => {
+    for (const on of ["shop", "plain"]) {
+      const { networks, share } = wave("flash sale", on, "/api/login", (step) => String(step.body).includes('"wrong"'));
+      expect(networks, on).toBeGreaterThan(110);
+      expect(share, on).toBeLessThan(0.35);
+    }
+  });
+
+  it("holds an app whose sessions all ended at once: every refresh of more than a hundred networks is refused", () => {
+    for (const on of ["shop", "plain"]) {
+      expect(wave("app, signed out", on, "/api/session/refresh", () => true).networks, on).toBeGreaterThan(110);
+    }
+  });
+
+  it("holds apps that try an old password every hour: only the hours before tell them from an attack", () => {
+    for (const on of ["shop", "plain"]) {
+      const logins = benign
+        .filter((session) => session.target === on)
+        .flatMap(({ start, steps }) =>
+          steps.flatMap((step) =>
+            step.kind === "http" && step.path === "/api/login" && step.method === "POST"
+              ? [{ at: start + step.at, network: network(step.client), wrong: String(step.body).includes('"wrong"') }]
+              : [],
+          ),
+        );
+      const hours = Array.from({ length: 8 }, (_, hour) => {
+        const now = logins.filter(({ at }) => at >= hour * 3_600_000 && at < hour * 3_600_000 + 300_000);
+        const failed = new Set(now.filter(({ wrong }) => wrong).map((one) => one.network));
+        const right = new Set(now.filter(({ wrong }) => !wrong).map((one) => one.network));
+        return { failed: failed.size, share: failed.size / new Set([...failed, ...right]).size };
+      });
+      // More networks than the rule asks for, and in the morning nearly nobody else; but never many more than before.
+      expect(hours.filter(({ failed, share }) => failed > 100 && share > 0.9).length, on).toBeGreaterThanOrEqual(2);
+      expect(hours[0]?.failed, on).toBeLessThan(90);
+      for (const [n, { failed }] of hours.entries()) {
+        if (n > 0) expect(failed / (hours[n - 1]?.failed ?? 0), `${on} ${n}`).toBeLessThan(2);
+      }
+    }
   });
 
   it("uses addresses Shield can read, and no network of an attack twice", () => {
@@ -230,6 +313,15 @@ describe("the judge", () => {
     expect(packs["tampered-client"]).toMatchObject({ benign: 2, flagged: {} });
     // A pack that flags what it "cannot" flag is defined wrongly: its rate would come out too low.
     expect(() => count(1, [], [visit({ target: "plain", rules: ["blocked-burst"] })])).toThrow(/unable to flag/);
+  });
+
+  it("counts a session made to test one pack for that pack alone, unless another one flags it", () => {
+    const sale = (rules: BenignOutcome["rules"] = []) =>
+      visit({ persona: "flash sale", madeFor: "credential-stuffing", rules });
+    const { packs } = count(1, [], [visit(), sale(), sale(["exploit-attempt"]), sale(["distributed-stuffing"])]);
+    expect(packs["credential-stuffing"]).toMatchObject({ benign: 4, flagged: { "flash sale": 1 } });
+    expect(packs["known-exploit"]).toMatchObject({ benign: 2, flagged: { "flash sale": 1 } });
+    expect(packs["api-probing"]).toMatchObject({ benign: 1, flagged: {} });
   });
 
   it("prints the counts for the gate last, and exits 1 whenever they are not the baseline's", () => {

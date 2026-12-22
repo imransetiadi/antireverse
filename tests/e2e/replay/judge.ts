@@ -21,6 +21,8 @@ export interface AttackOutcome {
 export interface BenignOutcome {
   persona: string;
   target: Target;
+  /** The pack the session was made to test, if it was made for one. */
+  madeFor?: Pack | undefined;
   /** What the session sent: a report of a page can raise no rule about requests, and the other way round. */
   kinds: readonly Step["kind"][];
   /** The rules of the Incidents that cover a step of the session. */
@@ -53,7 +55,11 @@ export function count(
 
     // Only the sessions that could have been flagged: a rate over all of them would look better than it is.
     const able = benign.filter(
-      ({ kinds, target }) => rules.length > 0 && kinds.includes(evidence) && (on as readonly Target[]).includes(target),
+      (outcome) =>
+        rules.length > 0 &&
+        outcome.kinds.includes(evidence) &&
+        (on as readonly Target[]).includes(outcome.target) &&
+        (outcome.madeFor === undefined || outcome.madeFor === pack || own(outcome)),
     );
     const flagged: PackCounts["flagged"] = {};
     for (const outcome of able) if (own(outcome)) flagged[outcome.persona] = (flagged[outcome.persona] ?? 0) + 1;

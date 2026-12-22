@@ -120,6 +120,41 @@ describe("the detection replay", () => {
     expect(outcomes.find(({ persona }) => persona === "changed page")?.kinds).toEqual(["beacon", "attest"]);
   }, 60_000);
 
+  it("flags everyone who used a login route while an Incident is about that route, whatever their network", async () => {
+    const visit = (persona: string, start: number, client: string, over: Partial<HttpStep> = {}): BenignSession => ({
+      persona,
+      target: "plain",
+      start,
+      steps: [{ ...failedLogin(0, client), ...over }],
+    });
+    const outcomes = await world.benignDay([
+      ...Array.from({ length: 100 }, (_, n) => visit("refused", n * 1_000, `10.9.${n}.1`)),
+      visit("logs in", 50_500, "10.8.1.1", { body: '{"user":"u","password":"right"}' }),
+      visit("reads", 50_600, "10.8.2.1", { method: "GET", path: "/api/products/1" }),
+      visit("asks for the session", 50_700, "10.8.3.1", { path: "/api/session/refresh" }),
+      { ...visit("another target", 50_800, "10.8.4.1"), target: "shop" },
+      visit("an hour later", 3_600_000, "10.8.5.1"),
+    ]);
+    const flagged = new Map(outcomes.map(({ persona, rules }) => [persona, rules]));
+    expect(Object.fromEntries(flagged)).toEqual({
+      refused: ["distributed-stuffing"],
+      "logs in": ["distributed-stuffing"],
+      reads: [],
+      "asks for the session": [],
+      "another target": [],
+      "an hour later": [],
+    });
+  }, 60_000);
+
+  it("finds a published attack from thousands of networks, with a Rule and without, and not under ten real logins each", async () => {
+    const whole = "4 days, 18,300 addresses: ten minutes of it";
+    expect(await rulesOf(session(whole))).toEqual(["distributed-stuffing"]);
+    expect(await rulesOf(session(whole, "plain"))).toEqual(["distributed-stuffing"]);
+    const among = (times: string) => session(`4 days, 18,300 addresses, among ${times} real logins: two minutes of it`);
+    expect(await rulesOf(among("as many"))).toEqual(["distributed-stuffing"]);
+    expect(await rulesOf(among("ten times as many"))).toEqual([]);
+  }, 60_000);
+
   it("finds what a rule finds: by requests, by a decoy, by a patch, by a page's report", async () => {
     expect(await rulesOf(session("ten minutes, data centres, 30 per address"))).toEqual(["credential-stuffing"]);
     expect(await rulesOf(session("one address, fast", "plain"))).toEqual(["failed-signin-burst"]);

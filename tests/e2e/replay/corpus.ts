@@ -7,7 +7,7 @@
 import type { DetectionRuleKey } from "@antireverse/protocol";
 
 /** Raised with every change of the sessions: a baseline is compared with a run of the same version only. */
-export const CORPUS_VERSION = 1;
+export const CORPUS_VERSION = 2;
 
 /** `shop`: the Rules the documentation recommends are published. `plain`: Shield installed, no Rule. */
 export type Target = "shop" | "plain";
@@ -26,7 +26,7 @@ export interface PackDefinition {
 export const PACKS = {
   "credential-stuffing": {
     title: "Credential stuffing",
-    rules: ["credential-stuffing", "failed-signin-burst"],
+    rules: ["credential-stuffing", "failed-signin-burst", "distributed-stuffing"],
     evidence: "http",
     on: BOTH,
   },
@@ -88,6 +88,11 @@ export interface AttackSession {
 export interface BenignSession {
   persona: string;
   target: Target;
+  /**
+   * A session made to test this pack: it counts for the others only when they flag it. It says nothing about their
+   * rules, and would only make their rates look better.
+   */
+  madeFor?: Pack | undefined;
   /** Milliseconds from the start of the day. */
   start: number;
   steps: Step[];
@@ -219,6 +224,19 @@ const piece =
     });
   };
 
+/**
+ * An attack while the shop's own customers log in, `perSecond` of them, each once and from a network of its own. A
+ * quarter of them mistype, as on the benign day.
+ */
+const amongLogins =
+  (attack: Make, seconds: number, perSecond: number): Make =>
+  (random, networks) => {
+    const real = Array.from({ length: Math.round(seconds * perSecond) }, (_, n) =>
+      login(Math.round((n * SECOND) / perSecond), networks.v4()(), `user-${n % 1_000}`, !random.chance(MISTYPED)),
+    );
+    return [...attack(random, networks), ...real].sort((a, b) => a.at - b.at);
+  };
+
 /** One stolen pair after another; 1 % of them work (Shape Security: 0.2 to 2 %). */
 const stolenPair = (at: number, client: string, n: number, random: Random) =>
   login(at, client, `victim-${n}`, random.chance(0.01));
@@ -314,6 +332,9 @@ const EXPLOITS: readonly [name: string, source: string, request: Parameters<type
   ];
 })();
 
+/** Castle's 4-day attack: attempts a second, over all of its 18,300 addresses. */
+const CASTLE_4_DAYS = 558_000 / (4 * 86_400);
+
 const ATTACKS: Record<Pack, readonly Variant[]> = {
   "credential-stuffing": [
     {
@@ -326,7 +347,7 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
       name: "4 days, 18,300 addresses: ten minutes of it",
       source: `Castle, 4-day mobile attack: 558,000 attempts, so 1.6 a second; ten addresses per network: ${OWN}`,
       targets: BOTH,
-      make: piece(600, 558_000 / (4 * 86_400), 18_300, 10, stolenPair),
+      make: piece(600, CASTLE_4_DAYS, 18_300, 10, stolenPair),
     },
     {
       name: "6 days, 2.2 million homes: a minute of it",
@@ -370,6 +391,19 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
       targets: BOTH,
       make: spread(200, 200, 3 * SECOND, 1, (at, client) => login(at, client, "admin", false)),
     },
+    ...(
+      [
+        ["as many", 1],
+        ["ten times as many", 10],
+      ] as const
+    ).map(
+      ([name, times]): Variant => ({
+        name: `4 days, 18,300 addresses, among ${name} real logins: two minutes of it`,
+        source: `Castle, 4-day mobile attack; ten addresses per network and the number of real logins: ${OWN}`,
+        targets: BOTH,
+        make: amongLogins(piece(120, CASTLE_4_DAYS, 18_300, 10, stolenPair), 120, times * CASTLE_4_DAYS),
+      }),
+    ),
   ],
   scraping: [
     {
@@ -684,8 +718,31 @@ function person(random: Random): [string, Persona] {
   return ["visitor", browse];
 }
 
+/** An app whose sessions all ended at once (a new signing key, say): each phone asks once more, then for the password. */
+const signedOut: Persona = (random, client, user) => [
+  { ...post(0, client, "/api/session/refresh", {}), user },
+  ...(random.chance(0.5) ? [login(random.int(10, 60) * SECOND, client, user, !random.chance(MISTYPED))] : []),
+];
+
+/** An app on a device that nobody looks at: it tries its old password on every full hour, until the day is over. */
+const oldPassword: Persona = (random, client, user) =>
+  Array.from({ length: DAY / HOUR }, (_, hour) => login(hour * HOUR + random.int(0, 20) * SECOND, client, user, false));
+
+/** Visits spread over the day, on both targets together. */
+const EVERYDAY_VISITS = 3_000;
+/**
+ * What comes at once, on each target: a sale brings a week's customers in ten minutes, and the sessions of an app end
+ * for everybody. Both numbers are our own choice: enough for a hundred networks to be refused within five minutes.
+ */
+const SALE = 1_000;
+const SIGNED_OUT = 500;
+/**
+ * Apps with an old password that have been switched on by each full hour of the day, on each target: more as the
+ * morning goes on, and from the fifth hour on more than a hundred networks, all refused. Own choice as well.
+ */
+const OLD_PASSWORDS = [70, 80, 90, 95, 110, 120, 130, 140] as const;
 /** Benign sessions that send requests, half of them to each target, and pages that only report. */
-export const VISITS = 3_000;
+export const VISITS = EVERYDAY_VISITS + 2 * (SALE + SIGNED_OUT + OLD_PASSWORDS[7]);
 export const PAGE_REPORTS = 1_000;
 /** The share of page views through Google Translate, which serves the page under a name of its own: own choice. */
 const TRANSLATED = 0.005;
@@ -698,9 +755,9 @@ export function benignSessions(seed: number): BenignSession[] {
   const sessions: BenignSession[] = [];
   let users = 0;
   const target = (): Target => (sessions.length % 2 === 0 ? "shop" : "plain");
-  const add = (persona: string, make: Persona, client: string, start: number, on: Target = target()) => {
+  const add = (persona: string, make: Persona, client: string, start: number, on = target(), madeFor?: Pack) => {
     users = (users + 1) % 1_000;
-    sessions.push({ persona, target: on, start, steps: make(random, client, `user-${users}`) });
+    sessions.push({ persona, target: on, madeFor, start, steps: make(random, client, `user-${users}`) });
   };
 
   // People who share one network, on both targets. An office starts work within an hour; a campus and a mobile
@@ -738,7 +795,7 @@ export function benignSessions(seed: number): BenignSession[] {
       on,
     );
   }
-  while (sessions.length < VISITS) {
+  while (sessions.length < EVERYDAY_VISITS) {
     const [name, persona] = person(random);
     add(name, persona, random.chance(0.3) ? networks.v6()() : networks.v4()(), random.int(0, DAY));
   }
@@ -758,6 +815,24 @@ export function benignSessions(seed: number): BenignSession[] {
         { kind: "attest", at: SECOND, files: random.chance(SOME_SKIPPED) ? "some-skipped" : "registered" },
       ],
     });
+  }
+  for (const on of ["shop", "plain"] as const) {
+    for (const [name, persona, people, from] of [
+      ["flash sale", customer, SALE, 4.5 * HOUR],
+      ["app, signed out", signedOut, SIGNED_OUT, 6.5 * HOUR],
+    ] as const) {
+      for (let n = 0; n < people; n++) {
+        add(name, persona, networks.v4()(), from + random.int(0, 10 * MINUTE), on, "credential-stuffing");
+      }
+    }
+    for (const [hour, devices] of OLD_PASSWORDS.entries()) {
+      for (let n = OLD_PASSWORDS[hour - 1] ?? 0; n < devices; n++) {
+        // Not all in one second: their clocks differ, and each takes its time.
+        const start = hour * HOUR + random.int(0, 3 * MINUTE);
+        const until: Persona = (...of) => oldPassword(...of).slice(0, OLD_PASSWORDS.length - hour);
+        add("app with an old password", until, networks.v4()(), start, on, "credential-stuffing");
+      }
+    }
   }
   return sessions;
 }

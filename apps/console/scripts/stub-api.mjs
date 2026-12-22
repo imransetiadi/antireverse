@@ -23,6 +23,8 @@
 // Slice 21a: the newest Build carries an integrity marker over its artifacts (`integrity.files`); the first App also
 // gets an open "Tampered Build" Incident for that Build's dist/vendor.js (stub-tamper.mjs, checked by a test against
 // the protocol), with two reports. It cannot be contained (409 containment-not-applicable).
+// Slice 33b: the first App also gets an open "Distributed credential stuffing" Incident for POST /api/login
+// (stub-wave.mjs, checked by a test against the protocol). It names the route, no network, and cannot be contained.
 // Slice 19: the newest Build lists 412 components, the next 398, the oldest none. Every App has Findings in
 // every state — open (build and runtime), fixed, ignored, withdrawn (D-060) — with severities critical, high,
 // medium, low and unknown, against six synthetic advisories (one without a fix, one rated by nothing); the first App also gets
@@ -101,6 +103,7 @@ import { createSetupStore } from "./stub-setup.mjs";
 import { stubSimulation } from "./stub-simulation.mjs";
 import { integrityFilesOf, makeTamperIncident } from "./stub-tamper.mjs";
 import { createUsageStore } from "./stub-usage.mjs";
+import { makeWaveIncident } from "./stub-wave.mjs";
 
 const port = Number(process.env.PORT ?? 39201);
 /** Operator SLOs (slice 18d): `AR_STUB_OPS_TOKEN` opens `GET /v1/ops/slo`; unset, it answers 404. */
@@ -869,6 +872,15 @@ function seedIncidents(organizationId, app) {
           }),
         ]
       : []),
+    makeWaveIncident(organizationId, app, {
+      route: "POST /api/login",
+      status: "open",
+      bursts: 3,
+      endMs: now - 3 * minute,
+      gapMs: minute,
+      newId,
+      uuid: uuidv7,
+    }),
     makeIncident(organizationId, app, {
       rule: "credential-stuffing",
       prefix: "198.51.100.0/24",

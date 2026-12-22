@@ -92,7 +92,8 @@ export function containmentRoutes(deps: {
         // A clone Incident has no network prefix and no Actors: containment does not apply to it (take the copy
         // down at its host).
         // An exploit-attempt Incident (slice 20) is grouped by advisory, not network: its Actors can be blocked, a
-        // network cannot (it has no prefix of its own).
+        // network cannot (it has no prefix of its own). A distributed-stuffing Incident (slice 33b) is about a route:
+        // its attack uses an address once, so that a block of one stops nothing.
         const ipPrefix = incident.ip_prefix;
         const actorsOnly = incident.rule === "exploit-attempt";
         if (incident.rule === "clone-origin" || (ipPrefix === null && !actorsOnly)) {

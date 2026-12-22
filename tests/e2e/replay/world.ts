@@ -39,8 +39,11 @@ const SHOP_ORIGIN = "https://shop.example";
 const DAY = 86_400_000;
 /** Shield's Events reach the API at most this much later on the replay's clock. */
 const FLUSH_EVERY_MS = 10_000;
-/** Between two attack sessions: more than the longest window of a rule (an hour). */
-const BETWEEN_SESSIONS_MS = 2 * 3_600_000;
+/**
+ * Before a day and before an attack session: more than a rule looks back (`distributed-stuffing`: a week), so that no
+ * attack is what was usual before the next.
+ */
+const BETWEEN_SESSIONS_MS = 8 * DAY;
 /** An Attestation Token lives five minutes: a new one well before that. */
 const TOKEN_MS = 120_000;
 /** Versions the catalog's advisories cover, so that every Virtual patch is active. */
@@ -83,12 +86,13 @@ interface Build {
   hashes: string[];
 }
 
-/** What one Detection covers, or those of one Incident together, per network and origin. */
+/** What one Detection covers, or those of one Incident together, per network, origin and login route. */
 interface Standing {
   rule: DetectionRuleKey;
   app_id: string;
   ip_prefix: string | null;
   origin: string | null;
+  route: string | null;
   from: Date;
   to: Date;
 }
@@ -379,6 +383,8 @@ export async function createWorld(): Promise<World> {
       sent: () => sent,
 
       async benignDay(sessions) {
+        await moveTo(clock + BETWEEN_SESSIONS_MS);
+        await refresh();
         const start = clock;
         const timeline = sessions.flatMap((session, n) =>
           session.steps.map((step) => ({ n, at: start + session.start + step.at, target: session.target, step })),
@@ -393,12 +399,13 @@ export async function createWorld(): Promise<World> {
         await flush();
 
         // A rule that counts accuses a network: whoever came from it between the Incident's first Detection and its last
-        // is under it. A rule that one request sets off names that request, and nobody beside it.
+        // is under it. One about a login route accuses everybody who used the route in that time. A rule that one request
+        // sets off names that request, and nobody beside it.
         const { rows } = await api.db.tx({ organizationId }, (q) =>
           q.query<Standing>(
-            `SELECT rule, app_id, ip_prefix, origin, min(window_start) AS "from", max(window_end) AS "to"
+            `SELECT rule, app_id, ip_prefix, origin, route, min(window_start) AS "from", max(window_end) AS "to"
              FROM detections WHERE detected_at >= $1
-             GROUP BY CASE WHEN rule = ANY($2) THEN id ELSE incident_id END, rule, app_id, ip_prefix, origin`,
+             GROUP BY CASE WHEN rule = ANY($2) THEN id ELSE incident_id END, rule, app_id, ip_prefix, origin, route`,
             [new Date(start), DETECTION_RULES.filter((rule) => rule.threshold === 1).map((rule) => rule.key)],
           ),
         );
@@ -411,7 +418,9 @@ export async function createWorld(): Promise<World> {
               other.step.kind === "attest" && other.step.files === step.files && other.at === row.from.getTime();
             return row.rule === "tampered-build" && timeline.some(first);
           }
-          return at <= row.to.getTime() && row.ip_prefix !== null && cidrContains(row.ip_prefix, step.client);
+          if (at > row.to.getTime()) return false;
+          if (row.route !== null) return row.route === `${step.method} ${step.path.split("?")[0]}`;
+          return row.ip_prefix !== null && cidrContains(row.ip_prefix, step.client);
         };
         const rules = sessions.map(() => new Set<DetectionRuleKey>());
         for (const row of rows) {
@@ -420,9 +429,10 @@ export async function createWorld(): Promise<World> {
           for (const { n } of under) rules[n]?.add(row.rule);
         }
         await takeIncidents();
-        return sessions.map(({ persona, target, steps }, n) => ({
+        return sessions.map(({ persona, target, madeFor, steps }, n) => ({
           persona,
           target,
+          madeFor,
           kinds: [...new Set(steps.map((step) => step.kind))],
           rules: [...(rules[n] ?? [])],
         }));

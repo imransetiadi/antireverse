@@ -64,6 +64,10 @@ const patchDecision = (event: StoredEvent) =>
 const stampOf = (event: StoredEvent): string | null | undefined =>
   (event.decision as { limit_rule_id?: string | null }).limit_rule_id;
 
+/** Shield answered the request itself with 429: the app never saw it. */
+const enforcedThrottle = (event: StoredEvent) =>
+  event.decision.action === "throttle" && event.decision.mode === "enforce";
+
 /** A limit Rule decided the request: the client was over the limit, and `rule_id` names the Rule. */
 const throttleDecision = (event: StoredEvent) =>
   event.decision.action === "throttle" && event.decision.rule_id !== null;
@@ -120,6 +124,30 @@ export function needsCoverage(event: StoredEvent): boolean {
   return stampOf(event) === undefined && (throttleDecision(event) || failedResponse(event));
 }
 
+/**
+ * The last segment of a sign-in route by its name (slice 33b, D-284): `login`, `signin`, `logon`, `authenticate`,
+ * `session` or `sessions`, in any case, with `-` or `_` anywhere. Anything else is no sign-in: a route that refuses
+ * ordinary visitors all day, such as a token refresh, would look like an attack.
+ */
+const SIGN_IN_NAME = /^(?:login|signin|logon|authenticate|sessions?)$/;
+
+/**
+ * The sign-in route of an Event as "METHOD /route/template", or null when it is no sign-in: a login protection matched
+ * the request, or it is a POST to a route with a common name for it.
+ */
+export function signInRoute(event: StoredEvent): string | null {
+  const { method, route } = event.request;
+  const name = route.replace(/\/$/, "").split("/").at(-1)?.toLowerCase().replaceAll(/[-_]/g, "") ?? "";
+  const named = method === "POST" && SIGN_IN_NAME.test(name);
+  return named || (stampOf(event) ?? null) !== null ? `${method} ${route}` : null;
+}
+
+/**
+ * The app's answers that refuse a sign-in. Shield's own answers are left out: a network it holds back was refused by the
+ * app before, and Shield records its 429 under the Rule's path, which may be a pattern and no route.
+ */
+const REFUSED_SIGN_IN = [...LIMIT_FAILURE_STATUSES, 429] as const;
+
 /** `legacy`: what the coverage guess says of an Event of an older Shield; only two rules ask. */
 const COUNTS: Record<DetectionRuleKey, (event: StoredEvent, legacy: LegacyCoverage) => boolean> = {
   "blocked-burst": (event) => enforcedBlock(event) && !containmentBlock(event) && !patchDecision(event),
@@ -146,6 +174,12 @@ const COUNTS: Record<DetectionRuleKey, (event: StoredEvent, legacy: LegacyCovera
   "credential-stuffing": (event, legacy) => stuffingKind(event, legacy) !== null,
   // Counts integrity reports of an attestation (slice 21a), never Events: no Event opens a tampered-build Incident.
   "tampered-build": () => false,
+  // Counted once per network and sign-in route (`signInRoute`); the Detector asks the database for the rest.
+  "distributed-stuffing": (event) =>
+    (REFUSED_SIGN_IN as readonly number[]).includes(event.request.status) &&
+    !enforcedBlock(event) &&
+    !enforcedThrottle(event) &&
+    signInRoute(event) !== null,
 };
 
 const ENFORCED_BLOCK_SQL = "(payload->'decision'->>'action' = 'block' AND payload->'decision'->>'mode' = 'enforce')";
@@ -187,6 +221,22 @@ const sql = {
     `floor(extract(epoch FROM (${c}->>'ts')::timestamptz) * 1000 / ${windowS * 1_000})`,
 };
 
+/**
+ * The app's answers on one sign-in route (the parameter `route` holds `signInRoute`), over the `payload` column of
+ * `events`: `answered` holds for all of them, and among those `refused`, and `accepted` for 2xx or 3xx. Any other
+ * answer, such as 400 or 500, is neither.
+ */
+export const signInSql = (route: `$${number}`) => {
+  const own = `(${sql.enforcedBlock("payload")} OR (payload->'decision'->>'action' = 'throttle' AND payload->'decision'->>'mode' = 'enforce'))`;
+  const status = "payload->'request'->>'status'";
+  const statuses = REFUSED_SIGN_IN.map((code) => `'${code}'`).join(", ");
+  return {
+    answered: `(payload->'request'->>'method' || ' ' || (payload->'request'->>'route') = ${route} AND NOT ${own})`,
+    refused: `(${status} IN (${statuses}))`,
+    accepted: `(${status} ~ '^[23]')`,
+  };
+};
+
 /** The window `credential-stuffing` counts a client's throttles once in, in seconds. */
 const STUFFING_WINDOW_S = DETECTION_RULES.find((rule) => rule.key === "credential-stuffing")?.window_s ?? 300;
 
@@ -217,8 +267,8 @@ export const NEEDS_COVERAGE_SQL = `(${sql.unstamped("payload")} AND (${sql.throt
 /**
  * The same conditions as `COUNTS`, over the `payload` column of `events`. Constant text: no value goes in.
  * `clone-origin`, `vulnerable-component` and `tampered-build` have none: their Incidents have no Events as evidence.
- * `canary-touched`, `credential-stuffing` and `failed-signin-burst` take a parameter and are written in
- * `ruleConditionSql`.
+ * `canary-touched`, `credential-stuffing`, `failed-signin-burst` and `distributed-stuffing` take a parameter and are
+ * written in `ruleConditionSql`.
  */
 const COUNTS_SQL: Record<
   Exclude<
@@ -229,6 +279,7 @@ const COUNTS_SQL: Record<
     | "credential-stuffing"
     | "failed-signin-burst"
     | "tampered-build"
+    | "distributed-stuffing"
   >,
   string
 > = {
@@ -250,14 +301,15 @@ const isParam = (param: string | undefined): param is `$${number}` =>
 
 /**
  * An SQL condition over `events.payload` that holds exactly for the Events `rule` counts. The condition itself is
- * constant text; two rules take a query parameter, named by `param` (e.g. "$6"):
+ * constant text; four rules take a query parameter, named by `param` (e.g. "$6"):
  * - `canary-touched` is about one Canary: the Events carrying its signal, `canary.touched:<id>`, whose text is the
  *   parameter;
  * - `credential-stuffing` is about the login protections of the Policy versions its older Shield's Events name: the
  *   parameter is the JSON text of an array of `CoverageEntry` (coverage.ts). With `outer`, the table the condition
  *   is evaluated for (e.g. "events"), a throttle counts only as its client's first in its window, as in the
  *   Detector; without it every such throttle holds.
- * - `failed-signin-burst` takes the same parameter: a failure those Rules cover is not its Event.
+ * - `failed-signin-burst` takes the same parameter: a failure those Rules cover is not its Event;
+ * - `distributed-stuffing` is about one sign-in route: the parameter is its name (`signInRoute`).
  */
 export function ruleConditionSql(rule: DetectionRuleKey, param?: `$${number}`, outer?: string): string {
   if (rule === "clone-origin") throw new TypeError("clone-origin counts Clone Beacon reports, not Events.");
@@ -277,6 +329,11 @@ export function ruleConditionSql(rule: DetectionRuleKey, param?: `$${number}`, o
     if (!isParam(param)) throw new TypeError("failed-signin-burst needs the parameter holding the limit Rules.");
     const c = "payload";
     return `(${sql.failed(c)} AND NOT ${sql.throttle(c)} AND ((${sql.unstamped(c)} AND NOT ${sql.covered(param, c)}) OR (NOT ${sql.unstamped(c)} AND ${sql.stamp(c)} IS NULL)))`;
+  }
+  if (rule === "distributed-stuffing") {
+    if (!isParam(param)) throw new TypeError("distributed-stuffing needs the parameter holding the route.");
+    const { answered, refused } = signInSql(param);
+    return `(${answered} AND ${refused})`;
   }
   if (rule !== "canary-touched") return COUNTS_SQL[rule];
   if (!isParam(param)) throw new TypeError("canary-touched needs the parameter holding the Canary's signal id.");

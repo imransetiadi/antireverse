@@ -348,8 +348,11 @@ describe("Credential stuffing from Events Shield stamps (A7, D-064)", () => {
       environment: "development",
       received_at: new Date(T0).toISOString(),
     } as const;
+    // Per network: `distributed-stuffing` counts per route and has its own test.
     const keys = (d: Decision, covered: boolean) =>
-      matchingRules({ ...base, decision: d } as StoredEvent, { covered, limitRule: covered }).map((rule) => rule.key);
+      matchingRules({ ...base, decision: d } as StoredEvent, { covered, limitRule: covered })
+        .map((rule) => rule.key)
+        .filter((key) => key !== "distributed-stuffing");
     // Stamped null: a failed sign-in, whatever coverage would say.
     expect(keys(stamped(), true)).toEqual(["failed-signin-burst"]);
     // Stamped with the Rule: Credential stuffing only.
