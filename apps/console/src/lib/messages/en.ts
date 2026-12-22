@@ -604,6 +604,8 @@ export const en = {
   "incident.wave.containment":
     "Blocking networks one by one does little against this attack: it comes from many at once. A Rule on {route} that requires a signed request refuses scripts without Guard, and a second factor protects accounts whose password is known. Check the accounts that logged in during this time.",
   "incident.wave.policy": "Open the Policy",
+  "incident.walk.note":
+    "The app refused these objects. Check what it gave to the same client on the same route: one of them may belong to somebody else.",
   "incident.time.utc": "{time} UTC",
   "incident.actions": "Status",
   "incident.acknowledge": "Acknowledge",
@@ -628,6 +630,7 @@ export const en = {
   "incident.detection.at": "Detected {time} UTC",
   "incident.detection.window": "{count} matching Events between {start} and {end} UTC",
   "incident.detection.wave": "{count} refused logins from {networks} networks between {start} and {end} UTC",
+  "incident.detection.walk": "{count} different objects refused on {route} between {start} and {end} UTC",
   "incident.detection.none": "No Detection is recorded for this Incident.",
   "incident.detection.reporter": "Reporter network",
   "incident.detection.reporter.unknown": "Unknown network",

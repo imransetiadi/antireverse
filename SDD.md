@@ -251,7 +251,7 @@ erDiagram
 }
 ```
 
-No request or response bodies, no query strings, no raw account identifiers. Route is the template, not the URL. IP handling is specified in SECURITY.md §8.
+No request or response bodies, no query strings, no raw account identifiers. Route is the template, not the URL. On a route with a parameter, `request.new_object` says whether this client had not had this answer for this very address in the last five minutes: true or false, never the address or a hash of it (D-288). IP handling is specified in SECURITY.md §8.
 
 ## 7. Protocols and formats
 

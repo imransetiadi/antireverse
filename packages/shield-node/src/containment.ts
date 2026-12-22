@@ -45,16 +45,19 @@ export interface Client {
 
 export const UNKNOWN_CLIENT: Client = Object.freeze({ address: null, hash: null });
 
+/** Who a parsed address stands for: a whole IPv4 address, or the /64 of an IPv6 address. Stays inside the process. */
+export function subjectOf(address: ParsedAddress): string {
+  const w = address.words;
+  return address.version === 4
+    ? `${(w[0] as number) >> 8}.${(w[0] as number) & 255}.${(w[1] as number) >> 8}.${(w[1] as number) & 255}`
+    : `${hex4(w[0] as number)}:${hex4(w[1] as number)}:${hex4(w[2] as number)}:${hex4(w[3] as number)}`;
+}
+
 /** The actor hash of a parsed address for one actor key; null for an unknown address or without a key. */
 export function actorHashOf(key: string | null, address: ParsedAddress | null): string | null {
   if (address === null || key === null) return null;
-  const w = address.words;
-  const subject =
-    address.version === 4
-      ? `${(w[0] as number) >> 8}.${(w[0] as number) & 255}.${(w[1] as number) >> 8}.${(w[1] as number) & 255}`
-      : `${hex4(w[0] as number)}:${hex4(w[1] as number)}:${hex4(w[2] as number)}:${hex4(w[3] as number)}`;
   return `iph_${createHmac("sha256", key)
-    .update(ACTOR_HASH_DOMAIN + subject, "utf8")
+    .update(ACTOR_HASH_DOMAIN + subjectOf(address), "utf8")
     .digest("hex")
     .slice(0, 32)}`;
 }

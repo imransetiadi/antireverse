@@ -215,6 +215,8 @@ describe("entry points", () => {
       "EMAIL_ADDRESS_PATTERN",
       "EMAIL_CODE_PATTERN",
       "EMPTY_CONTENT_SHA256",
+      "ENUMERATION_REFUSED",
+      "ENUMERATION_STATUSES",
       "ENVIRONMENTS",
       "EVENT_RETENTION_DAYS",
       "EXAMPLE_ADVISORY",

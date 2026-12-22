@@ -37,6 +37,14 @@ export function createShop(shield: Shield): Express {
   });
   // The hole of OWASP API1:2023: it does not check the owner.
   app.get("/api/invoices/:id", (req, res) => void res.json({ id: req.params.id }));
+  // The same check, but it says "missing": whose note it is, is nobody's business.
+  app.get("/api/notes/:id", (req, res) => {
+    const own = `user-${Number(req.params.id) % 1_000}` === user(req);
+    res.status(own ? 200 : 404).json({});
+  });
+  app.get("/api/pictures/:name", (req, res) => void res.status(req.params.name.startsWith("lost-") ? 404 : 200).end());
+  app.get("/api/jobs/:id", (_req, res) => void res.status(404).json({}));
+  app.get("/api/articles/:id", (_req, res) => void res.status(404).json({}));
   app.post("/api/orders", (_req, res) => void res.status(201).json({}));
   app.post("/api/accounts", (req, res) => void res.status(req.body?.user === "taken" ? 409 : 201).json({}));
   app.post("/api/comments", (_req, res) => void res.status(201).json({}));

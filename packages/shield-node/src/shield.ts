@@ -14,6 +14,7 @@ import {
   readInventory,
 } from "./inventory.ts";
 import { createLimiter } from "./limits.ts";
+import { createObjectMemory } from "./objects.ts";
 import { createPatchChecker } from "./patches.ts";
 import { createPoller, type Poller } from "./policy/poller.ts";
 import { BUILT_IN_POLICY, createPolicyStore, routeOfDecision } from "./policy/store.ts";
@@ -259,6 +260,8 @@ function activeShield(
   const signatures = createSignatureChecker();
   // Virtual patches (slice 20): evaluated per request after the Rules; body conditions completed by `verifyBody`.
   const patchChecker = createPatchChecker();
+  // Recent objects (slice 34): whether a client walks from one to the next.
+  const objects = createObjectMemory();
   /** The binding of each request's token, from `attest` to `signature` of the same request. */
   const bindings = new WeakMap<object, SessionBinding>();
   /** The attested device of each request with a valid token, from `attest` to `limits` of the same request. */
@@ -336,6 +339,7 @@ function activeShield(
         signature: (request) => signatures.check(request, bindings.get(request) ?? null, now()),
         patches: (request, method, recordMonitor) =>
           patchChecker.evaluate(store.current(), request, method, hasBody(request), recordMonitor),
+        newObject: (client, method, path, status) => objects.isNew(client, method, path, status, now()),
         ...(bodyTypes === null ? {} : { bodyTypes }),
         routeOf: routeOfDecision,
         instanceId,

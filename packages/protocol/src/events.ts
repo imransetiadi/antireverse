@@ -33,6 +33,13 @@ const RequestSchema = z.object({
   route: text(LIMITS.routeMax).min(1),
   status: z.int().min(100).max(599),
   latency_ms: z.number().min(0).max(600_000),
+  /**
+   * Whether the client asked for an object that is new to it (slice 34): true when it had not had this answer (method,
+   * address and status) in the last five minutes. An object is what the route's parameters name; which one it was is
+   * never sent. Absent on a route without a parameter, for an unknown client, for an answer Shield gave itself, and from
+   * a Shield before the slice; absent stays absent when parsed.
+   */
+  new_object: z.boolean().optional(),
 });
 
 const DecisionSchema = z.object({

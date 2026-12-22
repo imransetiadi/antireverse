@@ -7,7 +7,7 @@
 import type { DetectionRuleKey } from "@antireverse/protocol";
 
 /** Raised with every change of the sessions: a baseline is compared with a run of the same version only. */
-export const CORPUS_VERSION = 3;
+export const CORPUS_VERSION = 4;
 
 /** `shop`: the Rules the documentation recommends are published. `plain`: Shield installed, no Rule. */
 export type Target = "shop" | "plain";
@@ -31,7 +31,7 @@ export const PACKS = {
     on: BOTH,
   },
   scraping: { title: "Scraping", rules: [], evidence: "http", on: BOTH },
-  enumeration: { title: "Enumeration", rules: [], evidence: "http", on: BOTH },
+  enumeration: { title: "Enumeration", rules: ["enumeration"], evidence: "http", on: BOTH },
   // Nothing is blocked, and no Build is registered, on `plain`.
   "api-probing": { title: "API probing", rules: ["blocked-burst"], evidence: "http", on: ["shop"] },
   "fake-accounts": { title: "Fake-account creation", rules: [], evidence: "http", on: BOTH },
@@ -260,6 +260,17 @@ const SCANNER_PATHS = [
   "/debug/pprof",
 ];
 
+/** The `n`th spelling of a path that the router takes for the same: letters in capitals, digits encoded. */
+const respelled = (path: string, n: number) => {
+  let bits = n;
+  return path.replace(/[a-z0-9]/g, (sign) => {
+    const other = (bits & 1) === 1;
+    bits >>= 1;
+    if (!other) return sign;
+    return /\d/.test(sign) ? `%3${sign}` : sign.toUpperCase();
+  });
+};
+
 const encodeBrackets = (text: string) => text.replaceAll("[", "%5B").replaceAll("]", "%5D");
 const encodeLetters = (text: string) =>
   text.replace(/[a-z_]/g, (letter) => `%${letter.charCodeAt(0).toString(16).toUpperCase()}`);
@@ -459,6 +470,25 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
       name: "orders of others, homes",
       source: `OWASP API1:2023; rate, count and addresses: ${OWN}`,
       make: spread(300, 5, SECOND, 1, (at, client, n) => get(at, client, `/api/orders/${5_000 + n}`, "user-1")),
+    },
+    {
+      name: "orders of others, refused, its own after each",
+      source: `OWASP API1:2023; rate, count and addresses, and the order of its own: ${OWN}`,
+      make: spread(600, 600, 250, 1, (at, client, n) =>
+        get(at, client, `/api/orders/${n % 2 === 0 ? 5_002 + n / 2 : 1}`, "user-1"),
+      ),
+    },
+    {
+      name: "notes of others, said to be missing, fast",
+      source: `OWASP API1:2023; rate, count and addresses, and the answer 404: ${OWN}`,
+      make: spread(300, 300, 500, 1, (at, client, n) => get(at, client, `/api/notes/${5_002 + n}`, "user-1")),
+    },
+    {
+      name: "notes of others, said to be missing, its own twice after each, never spelled the same",
+      source: `OWASP API1:2023; rate, count and addresses, and the spellings of its own: ${OWN}`,
+      make: spread(600, 600, 250, 1, (at, client, n) =>
+        get(at, client, n % 3 === 0 ? `/api/notes/${5_002 + n / 3}` : respelled("/api/notes/1001", n), "user-1"),
+      ),
     },
   ],
   "api-probing": [
@@ -744,6 +774,32 @@ const signedOut: Persona = (random, client, user) => [
 const oldPassword: Persona = (random, client, user) =>
   Array.from({ length: DAY / HOUR }, (_, hour) => login(hour * HOUR + random.int(0, 20) * SECOND, client, user, false));
 
+/** A page of forty pictures whose files are gone. The pictures of other pages are there. */
+const lostPictures: Persona = (random, client) => [
+  get(0, client, "/"),
+  ...Array.from({ length: 40 }, (_, n) => get(SECOND + 40 * n, client, `/api/pictures/lost-${n}.jpg`)),
+  ...(random.chance(0.3) ? [get(20 * SECOND, client, `/api/products/${random.int(1, 800)}`)] : []),
+];
+const pictures: Persona = (random, client) => {
+  const page = random.int(1, 100);
+  return Array.from({ length: 12 }, (_, n) => get(50 * n, client, `/api/pictures/${page}-${n}.jpg`));
+};
+/** A page that asks every two seconds, for ten minutes, for a job that was deleted. */
+const deletedJob: Persona = (random, client) => {
+  const job = random.int(1, 1_000_000);
+  return Array.from({ length: 300 }, (_, n) => get(2 * SECOND * n, client, `/api/jobs/${job}`));
+};
+/** Follows links to articles that have moved away. */
+const oldLinks: Persona = (random, client) =>
+  Array.from({ length: random.int(1, 3) }, (_, n) =>
+    get(15 * SECOND * n, client, `/api/articles/${random.int(1, 400)}`),
+  );
+const movedCrawler: Persona = (_random, client) =>
+  Array.from({ length: 400 }, (_, n) => get(SECOND * n, client, `/api/articles/${n + 1}`));
+/** Reads the products of a list in which every third is deleted. */
+const oldList: Persona = (_random, client, user) =>
+  Array.from({ length: 600 }, (_, n) => get(500 * n, client, `/api/products/${n % 3 === 0 ? 2_000 + n : n}`, user));
+
 /** Visits spread over the day, on both targets together. */
 const EVERYDAY_VISITS = 3_000;
 /**
@@ -757,8 +813,20 @@ const SIGNED_OUT = 500;
  * morning goes on, and from the fifth hour on more than a hundred networks, all refused. Own choice as well.
  */
 const OLD_PASSWORDS = [70, 80, 90, 95, 110, 120, 130, 140] as const;
+/** What asks for many objects that are not there, on each target over the day: own choice. */
+const MISSING_OBJECTS: readonly [name: string, persona: Persona, people: number][] = [
+  ["page with lost pictures", lostPictures, 60],
+  ["page with pictures", pictures, 100],
+  ["page that waits for a deleted job", deletedJob, 5],
+  ["old link to a moved article", oldLinks, 200],
+  ["crawler, moved articles", movedCrawler, 1],
+  ["partner's export of an old list", oldList, 1],
+];
 /** Benign sessions that send requests, half of them to each target, and pages that only report. */
-export const VISITS = EVERYDAY_VISITS + 2 * (SALE + SIGNED_OUT + OLD_PASSWORDS[7]);
+export const VISITS =
+  EVERYDAY_VISITS +
+  2 * (SALE + SIGNED_OUT + OLD_PASSWORDS[7]) +
+  2 * MISSING_OBJECTS.reduce((sum, [, , people]) => sum + people, 0);
 export const PAGE_REPORTS = 1_000;
 /** The share of page views through Google Translate, which serves the page under a name of its own: own choice. */
 const TRANSLATED = 0.005;
@@ -847,6 +915,13 @@ export function benignSessions(seed: number): BenignSession[] {
         const start = hour * HOUR + random.int(0, 3 * MINUTE);
         const until: Persona = (...of) => oldPassword(...of).slice(0, OLD_PASSWORDS.length - hour);
         add("app with an old password", until, networks.v4()(), start, on, "credential-stuffing");
+      }
+    }
+    for (const [name, persona, people] of MISSING_OBJECTS) {
+      for (let n = 0; n < people; n++) {
+        // The crawler and the partner come once the day is on its way.
+        const start = people === 1 ? 3 * HOUR : random.int(0, DAY - 10 * MINUTE);
+        add(name, persona, networks.v4()(), start, on, "enumeration");
       }
     }
   }

@@ -107,6 +107,11 @@ export const CONFIRMATION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
  * different prefixes that were refused a sign-in within `window_s`. It records its Detection only when at least half
  * of the networks that tried are kept out (more sign-ins refused than accepted), and at least three times as many as is
  * usual there.
+ * `enumeration` (slice 34) counts, per client (actor hash, or the prefix without one) and route, the objects that were
+ * new to the client (`request.new_object`) and that the application refused: `threshold` answered with 403, or
+ * `ENUMERATION_REFUSED` answered with 403, 404 or 410. It records its Detection only when at least half of the client's
+ * new objects on the route were refused, and the route does not refuse most other networks too. A `failed-signin-burst`
+ * that consists mostly of such refusals is recorded under this rule instead.
  * Deeply frozen: no consumer can change a threshold at run time.
  */
 export const DETECTION_RULES = deepFreeze([
@@ -125,6 +130,7 @@ export const DETECTION_RULES = deepFreeze([
     threshold: 100,
     window_s: 300,
   },
+  { key: "enumeration", title: "Enumeration", severity: "high", threshold: 30, window_s: 300 },
 ] as const satisfies readonly {
   key: string;
   title: string;
@@ -134,6 +140,15 @@ export const DETECTION_RULES = deepFreeze([
 }[]);
 export type DetectionRule = (typeof DETECTION_RULES)[number];
 export type DetectionRuleKey = DetectionRule["key"];
+
+/**
+ * Different objects that a client is refused with any of `ENUMERATION_STATUSES` before `enumeration` is reached. More than
+ * its threshold for 403: a page can hold dozens of pictures or rows that are gone, and nobody meets thirty objects of
+ * somebody else by accident.
+ */
+export const ENUMERATION_REFUSED = 100;
+/** The answers that refuse an object. */
+export const ENUMERATION_STATUSES = [403, 404, 410] as const;
 
 export const INCIDENT_LIMITS = {
   /** Incidents returned by the Incident list. */
@@ -184,10 +199,11 @@ const ObservedSha256Schema = z
   .nullable()
   .default(null);
 /**
- * The sign-in route a `distributed-stuffing` Detection or Incident is about, as "METHOD /route/template"; null for
- * every other rule. Additive (slice 33b): one from before the slice parses with null.
+ * The route a Detection is about, as "METHOD /route/template": for `distributed-stuffing` the sign-in route, which its
+ * Incident is about as well; for `enumeration` the route that was walked, while its Incident is about the network and has
+ * null. Null for every other rule. Additive (slice 33b): one from before the slice parses with null.
  */
-const SignInRouteSchema = text(HTTP_METHOD_MAX + 1 + LIMITS.routeMax)
+const DetectionRouteSchema = text(HTTP_METHOD_MAX + 1 + LIMITS.routeMax)
   .min(1)
   .nullable()
   .default(null);
@@ -212,7 +228,7 @@ export const DetectionSchema = z.object({
   origin: IncidentOriginSchema,
   artifact_path: ArtifactPathSchema,
   observed_sha256: ObservedSha256Schema,
-  route: SignInRouteSchema,
+  route: DetectionRouteSchema,
   /** For `distributed-stuffing`: the different networks refused in the window; null for every other rule. */
   networks: CountSchema.nullable().default(null),
 });
@@ -254,7 +270,7 @@ export const IncidentSchema = z.object({
    */
   detections_capped: z.boolean().default(false),
   /** The group of a `distributed-stuffing` Incident. */
-  route: SignInRouteSchema,
+  route: DetectionRouteSchema,
 });
 export type Incident = z.infer<typeof IncidentSchema>;
 

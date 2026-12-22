@@ -148,6 +148,43 @@ describe("the detection replay", () => {
     });
   }, 60_000);
 
+  it("flags the network of a walk over objects, on every route, and no other network", async () => {
+    const reads = (persona: string, client: string, paths: readonly string[]): BenignSession => ({
+      persona,
+      target: "plain",
+      start: 0,
+      steps: paths.map((path, n) => ({ ...failedLogin(n * 1_000, client), method: "GET", path, user: "user-1" })),
+    });
+    const orders = (count: number) => Array.from({ length: count }, (_, n) => `/api/orders/${5_002 + n}`);
+    const outcomes = await world.benignDay([
+      reads("walks", "10.7.1.1", orders(40)),
+      reads("its neighbour", "10.7.1.2", ["/", "/api/products/1"]),
+      reads("reads its own", "10.7.2.1", ["/api/orders/1", "/api/orders/1001"]),
+      reads(
+        "asks forty times for one",
+        "10.7.3.1",
+        Array.from({ length: 40 }, () => "/api/notes/2"),
+      ),
+    ]);
+    expect(Object.fromEntries(outcomes.map(({ persona, rules }) => [persona, rules]))).toEqual({
+      walks: ["enumeration"],
+      "its neighbour": ["enumeration"],
+      "reads its own": [],
+      "asks forty times for one": [],
+    });
+  }, 60_000);
+
+  it("finds a walk that the app refuses, under one name, and none that it serves or that is spread over homes", async () => {
+    expect(await rulesOf(session("orders of others, refused, fast"))).toEqual(["enumeration"]);
+    expect(await rulesOf(session("orders of others, refused, its own after each"))).toEqual(["enumeration"]);
+    expect(await rulesOf(session("notes of others, said to be missing, fast"))).toEqual(["enumeration"]);
+    expect(
+      await rulesOf(session("notes of others, said to be missing, its own twice after each, never spelled the same")),
+    ).toEqual(["enumeration"]);
+    expect(await rulesOf(session("invoices of others, served, fast"))).toEqual([]);
+    expect(await rulesOf(session("orders of others, homes"))).toEqual([]);
+  }, 60_000);
+
   it("finds a published attack from thousands of networks, with a Rule and without, and not under ten real logins each", async () => {
     const whole = "4 days, 18,300 addresses: ten minutes of it";
     expect(await rulesOf(session(whole))).toEqual(["distributed-stuffing"]);
