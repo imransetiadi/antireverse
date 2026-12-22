@@ -1,6 +1,6 @@
 # 33d. Virtual patches that read a request as the library does
 
-**Status:** in work, D-287.
+**Status:** built 2026-12-22, D-287.
 
 **Goal:** the Virtual patches for lodash and qs recognise the spellings that reach the vulnerable library, and leave alone a comment that only writes about them. The detection replay (ticket 33) sends 19 exploits that were tried against the vulnerable versions; five of them pass, and one ordinary comment in a form is refused by the qs patch.
 
@@ -78,9 +78,9 @@ It ran every finding against real servers with Express 4 and 5, qs, body-parser,
 
 **Acceptance**
 
-- [ ] Every exploit of the replay is recognised, on every target that runs the patch.
-- [ ] The ordinary comments of the replay are not, the one about `[__proto__]` in a form included.
-- [ ] What the old conditions recognised in JSON, in newline-delimited JSON and in GraphQL is still recognised.
-- [ ] A Shield of 0.2.0 reads the new bundle and applies the old conditions of the changed patches; a new Shield applies the new ones and reports nothing as unreadable.
-- [ ] The Shield's matcher and the protocol's decide the same on generated requests.
-- [ ] PB-01 holds with a body of 100 KB.
+- [x] Every exploit of the replay is recognised, on every target that runs the patch, but for the one under the limits (a path made of two fields).
+- [x] The ordinary comments of the replay are not, the one about `[__proto__]` in a form included.
+- [x] What the old conditions recognised in JSON, in newline-delimited JSON and in GraphQL is still recognised.
+- [x] A Shield of 0.2.0 reads the new bundle and applies the old conditions of the changed patches; a new Shield applies the new ones and reports nothing as unreadable.
+- [x] The Shield's matcher and the protocol's decide the same on generated requests.
+- [ ] PB-01 holds with a body of 100 KB. Not shown: the machine at hand is over the budget with `main` as well. It is no further over it with this change.

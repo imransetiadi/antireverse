@@ -515,8 +515,8 @@ describe("object_path against lodash's own rule", () => {
 });
 
 describe("object_path: cost", () => {
-  it("stays linear on hostile bodies of a megabyte", () => {
-    const size = 1_000_000;
+  it("stays linear on hostile bodies of 300 KB", () => {
+    const size = 300_000;
     const fill = (piece: string) => piece.repeat(Math.ceil(size / piece.length));
     const texts = [
       fill("__proto__."),

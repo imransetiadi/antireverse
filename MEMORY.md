@@ -820,6 +820,7 @@ Next step for whoever continues:
 - Done: `packages/protocol/src/object-path.ts` and the same by hand in Shield, the operators and the target in both `patches.ts`, `fallback` of a catalog entry, catalog 2026-12-22.1 with 11 patches, corpus version 3. Known exploits 14 of 19 to 24 of 25, comments reported 8 of 1,500 with the plain ones gone. Ticket 33d, D-287.
 - **Lesson:** do not repeat a library's parsing rule in a security check. The first version followed lodash 4.17.11 to the letter, and the review went around it with a line feed in a quotation, a value that qs cannot decode, and a split at another `=`. A rule that holds for more than the library accepts, whichever way it reads the text, is shorter, faster and has no such edge.
 - **Lesson:** test a matcher against the real chain (parser, then library) with random requests, not against a copy of the library's rule. `querystring`, qs and `JSON.parse` before lodash 3 and 4 found two more gaps in a minute.
+- Jev on the diff: gate *escalate* and review *review*, for low confidence (composite 0.73 and 0.79, lowest safe to apply 0.34 for the protocol's `patches.ts`); no defect named. Five claims verified (0.73 to 1.0); "ordinary comments are not reported" came back contradicted, rightly: one that writes a whole path is, and the claim now says so.
 - Next: rules for what the replay still misses (scraping, enumeration, fake accounts), pages under `translate.goog`, a Canary in a cookie or a body.
 
 **2026-12-22, slice 33c, a client that a login protection holds back**
