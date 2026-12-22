@@ -47,6 +47,17 @@ describe("the form an exclusion is matched in", () => {
     for (const text of texts("b. ")) expect(exclusionMatchPath(`/a/${text}`)).toBe(before(text));
   });
 
+  it("keeps the place of a segment that is empty once its suffix is gone", () => {
+    // `..` takes that segment away and not `admin`: read otherwise, the path would be `/users` and not excluded.
+    for (const suffix of [";x", ":x", ";", ":", ""]) {
+      expect(exclusionMatchPath(`/admin/b${suffix}/../users`)).toBe("/admin/users");
+    }
+    for (const path of ["/admin/;x/../users", "/admin/:x/../users"]) {
+      expect(exclusionMatchPath(path)).toBe("/admin/users");
+      expect(isPathExcluded(path, ["/admin"])).toBe(true);
+    }
+  });
+
   it("reads a long segment once", () => {
     expect(isPathExcluded(`/${".".repeat(LONG)}x`, ["/admin"])).toBe(false);
     expect(isPathExcluded(`/admin${" .".repeat(LONG / 2)}`, ["/admin"])).toBe(true);

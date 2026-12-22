@@ -103,7 +103,11 @@ describe("the workflow", () => {
   it("reads all code on a pull request too, and would notice if it did not", () => {
     const code = workflow.slice(workflow.indexOf("\n  code:\n"), workflow.indexOf("\n  images:\n"));
     expect(code).toMatch(/^ {4}env:\n(?: {6}.*\n)*? {6}CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"$/m);
+    expect(workflow.match(/^ *CODEQL_ACTION_DIFF_INFORMED_QUERIES:/gm)).toHaveLength(1);
     const accepted = loadAccepted(REPO_ROOT).code;
-    expect(accepted.map(({ rule, file }) => `${rule} ${file}`)).toContain("js/reflected-xss apps/range/src/server.ts");
+    const proof = accepted.filter(({ file }) => file === "apps/range/src/server.ts");
+    expect(proof.map(({ rule }) => rule)).toEqual(["js/reflected-xss"]);
+    // The log prints the reason of a stale entry beside "delete it".
+    for (const { reason } of accepted) expect(reason).toContain("OPERATION.md §5.1 before you delete this entry");
   });
 });

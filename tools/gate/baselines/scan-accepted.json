@@ -404,14 +404,14 @@
       "file": "apps/range/src/server.ts",
       "sha256": "c581e40e966f90e29a9abdea421f8f18208045f2a110aaecd2d99f632da860bd",
       "count": 1,
-      "reason": "the practice range is weak on purpose (ticket 15b): it repeats what a request says, for the tests of a Campaign, and is in no image of deploy/"
+      "reason": "the practice range is weak on purpose (ticket 15b): it repeats what a request says, for the tests of a Campaign, and is in no image of deploy/. Read OPERATION.md §5.1 before you delete this entry"
     },
     {
       "rule": "js/resource-exhaustion",
       "file": "apps/console/scripts/stub-api.mjs",
       "sha256": "8cbc8ad131a55dc468ee3f4b1e91633182e4098768484b590659b89469d07d02",
       "count": 1,
-      "reason": "a stand-in API for the Console's own tests, on this machine only; the delay is cut to 60 seconds"
+      "reason": "a stand-in API for the Console's own tests, on this machine only; the delay is cut to 60 seconds. Read OPERATION.md §5.1 before you delete this entry"
     }
   ],
   "images": []
