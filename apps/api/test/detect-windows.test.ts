@@ -4,7 +4,7 @@ import { createWindows } from "../src/detect/windows.ts";
 // The Detector's windows in memory (slice 34): what gives way when there are too many.
 
 const keep = (inAll: number, perOrganization: number) =>
-  createWindows<string>({ inAll, perOrganization }, (window) => window);
+  createWindows<string>({ inAll, perOrganization }, { groupOf: (window) => window });
 
 describe("the Detector's windows", () => {
   it("evicts what was set least recently, in its own Organization", () => {
@@ -22,6 +22,21 @@ describe("the Detector's windows", () => {
     expect(windows.size()).toBe(1);
     windows.clear();
     expect([windows.get("b", "x"), windows.size()]).toEqual([undefined, 0]);
+  });
+
+  it("with a weight, evicts the lightest of the eight that were set least recently", () => {
+    const windows = createWindows<number>({ inAll: 100, perOrganization: 10 }, { weigh: (weight) => weight });
+    for (const [n, weight] of [5, 4, 3, 9, 9, 9, 9, 9, 1, 1].entries()) windows.set("a", String(n), weight);
+    windows.set("a", "new", 1);
+    expect(windows.get("a", "2")).toBeUndefined();
+    windows.set("a", "newer", 1);
+    // The ninth is one of the eight now.
+    expect(windows.get("a", "8")).toBeUndefined();
+    expect(["0", "1", "9", "new", "newer"].map((key) => windows.get("a", key))).toEqual([5, 4, 1, 1, 1]);
+    // Of equal ones the one that waits longest.
+    const equal = createWindows<number>({ inAll: 100, perOrganization: 2 }, { weigh: () => 1 });
+    for (const key of ["x", "y", "z"]) equal.set("a", key, 1);
+    expect([equal.get("a", "x"), equal.size()]).toEqual([undefined, 2]);
   });
 
   it("over the bound for all, takes from the Organization that holds the most", () => {

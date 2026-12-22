@@ -251,7 +251,7 @@ erDiagram
 }
 ```
 
-No request or response bodies, no query strings, no raw account identifiers. Route is the template, not the URL. On a route with a parameter, `request.new_object` says whether this client had not had this answer for this very address in the last five minutes: true or false, never the address or a hash of it (D-288). IP handling is specified in SECURITY.md §8.
+No request or response bodies, no query strings, no raw account identifiers. Route is the template, not the URL. On a route with a parameter, `request.new_object` says whether this client had not had this answer for this very address in the last five minutes: true or false (D-288). With a GET that the app answered with 2xx goes `request.object_tag`, 16 bits of a hash of the client and the address under the customer's actor key, so that the API can count different objects: Airverse does not have the key, and the same object has another tag for every client (D-291). The address itself is never sent. IP handling is specified in SECURITY.md §8.
 
 ## 7. Protocols and formats
 

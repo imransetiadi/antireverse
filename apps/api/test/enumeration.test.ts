@@ -428,10 +428,9 @@ describe("Enumeration", () => {
     await answers(b, served(400));
     reads = 0;
     for (let n = 0; n < 48; n++) await answers(b, [...served(20), ...walk(20, gone)], 5_000);
-    // No walk. That it got 1,360 orders within an hour is told by the rule for that (slice 37).
-    expect(await rulesOf(b)).toEqual(["scraping"]);
+    expect(await incidentsOf(b)).toEqual([]);
     expect(reads).toBeGreaterThanOrEqual(3);
-    expect(reads).toBeLessThanOrEqual(6 + 1);
+    expect(reads).toBeLessThanOrEqual(6);
   });
 
   it("asks once in ten seconds how others fared, however many addresses walk", async () => {

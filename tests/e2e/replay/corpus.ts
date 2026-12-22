@@ -887,12 +887,9 @@ const partnerAt = (on: Target, which: 0 | 1, networks: Networks) =>
 
 /** Looks at a map: each move and each zoom asks for the pieces that come into sight. */
 const mapVisitor: Persona = (random, client) => {
-  // Few people move a map for long: 60 pieces for half of them, 300 and more for one in ten.
-  const pieces = Math.min(
-    900,
-    Math.round(
-      60 * Math.exp(1.25 * Math.sqrt(-2 * Math.log(1 - random.next())) * Math.cos(2 * Math.PI * random.next())),
-    ),
+  // Few people move a map for long: 60 pieces for half of them, 300 and more for one in ten, 1,000 for one in a hundred.
+  const pieces = Math.round(
+    60 * Math.exp(1.25 * Math.sqrt(-2 * Math.log(1 - random.next())) * Math.cos(2 * Math.PI * random.next())),
   );
   const [x, y] = [random.int(0, 9_000), random.int(0, 9_000)];
   return Array.from({ length: Math.max(12, pieces) }, (_, n) =>
@@ -903,15 +900,23 @@ const mapVisitor: Persona = (random, client) => {
     ),
   );
 };
-/** Watches a film of an hour, which comes in pieces of six seconds. */
+/** Watches a film of an hour, whose picture and sound come in pieces of six seconds. */
 const filmViewer: Persona = (random, client) => {
   const film = random.int(1, 500);
-  return Array.from({ length: 600 }, (_, n) => get(6 * SECOND * n, client, `/api/films/${film}/${n}`));
+  return Array.from({ length: 1_200 }, (_, n) => get(3 * SECOND * n, client, `/api/films/${film}/${n}`));
+};
+/** A screen on a wall that shows the prices of forty products and asks for all of them every six minutes, all day. */
+const wallScreen: Persona = (random, client) => {
+  const first = random.int(1, 400);
+  return Array.from({ length: 80 * 40 }, (_, n) =>
+    get(6 * MINUTE * Math.floor(n / 40) + 20 * (n % 40), client, `/api/products/${first + (n % 40)}`),
+  );
 };
 /** What reads a lot and means no harm, on each target over the day: own choice. */
 const READERS: readonly [name: string, persona: Persona, people: number][] = [
   ["visitor of a map", mapVisitor, 40],
   ["viewer of a film", filmViewer, 5],
+  ["screen on a wall", wallScreen, 1],
 ];
 
 /**

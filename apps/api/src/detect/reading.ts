@@ -1,7 +1,5 @@
 import type { Environment } from "@antireverse/protocol";
-import type { Queryable } from "../db/db.ts";
-import { CRAWLER_NETWORKS } from "./crawlers.ts";
-import { OBJECT_SQL } from "./rules.ts";
+import type { Db, Queryable } from "../db/db.ts";
 
 // `scraping` (slice 37, D-291): how many different objects a client got on a route within an hour, counted in memory
 // without keeping an Event, and how many are far more than usual there, which only the Events in the database can tell.
@@ -9,8 +7,11 @@ import { OBJECT_SQL } from "./rules.ts";
 /** A count is kept in slots of this long: an hour is over between 55 and 60 minutes. */
 const SLOT_MS = 300_000;
 const HOUR_MS = 3_600_000;
+const SLOTS = HOUR_MS / SLOT_MS;
+/** So many different objects within an hour are too many everywhere. No more are remembered of a client. */
+export const READ_MAX = 10_000;
 
-/** What a client got in one slot; `from` and `to` are the `ts` of the first and the last. */
+/** What a client got within an hour; `from` and `to` are the `ts` of the first and the last. */
 export interface SpanRead {
   count: number;
   from: number;
@@ -25,164 +26,166 @@ export interface Reader {
   ipHash: string | null;
   /** The route as `walkedRoute` gives it. */
   route: string;
-  /** By time of arrival, the oldest first. */
-  slots: (SpanRead & { slot: number })[];
-  /** How many objects in an hour are worth a question. */
+  /** The slot in which the client last got each object, by the object's tag. */
+  objects: Map<number, number>;
+  /** Of each slot, how many objects were last got in it. */
+  slots: Map<number, SpanRead>;
+  /** The newest slot. */
+  newest: number;
+  /** When it last got one, by time of arrival. */
+  seenAt: number;
+  /** How many objects in an hour are worth a question, … */
   needed: number;
+  /** … which is believed until this time of arrival. */
+  neededUntil: number;
   /** Nothing is asked before this time of arrival. */
   quietUntil: number;
 }
 
-/** Counts one object that arrived at `ms`, and forgets what is older than an hour. */
-export function addRead(reader: Reader, ms: number, ts: number): void {
-  const slot = Math.floor(ms / SLOT_MS);
-  const last = reader.slots.at(-1);
-  if (last !== undefined && last.slot >= slot) {
-    last.count++;
-    last.from = Math.min(last.from, ts);
-    last.to = Math.max(last.to, ts);
-    return;
-  }
-  reader.slots = reader.slots.filter((one) => one.slot > slot - HOUR_MS / SLOT_MS);
-  reader.slots.push({ slot, count: 1, from: ts, to: ts });
+/** Forgets what the client got. */
+export function forgetReads(reader: Reader): void {
+  reader.objects.clear();
+  reader.slots.clear();
 }
 
-/** What the client got in the hour that ends at `ms`. */
-export function readWithinHour(reader: Reader, ms: number): SpanRead {
-  const oldest = Math.floor(ms / SLOT_MS) - HOUR_MS / SLOT_MS;
-  const span: SpanRead = { count: 0, from: Number.POSITIVE_INFINITY, to: Number.NEGATIVE_INFINITY };
-  for (const { slot, count, from, to } of reader.slots) {
-    if (slot <= oldest) continue;
-    span.count += count;
-    span.from = Math.min(span.from, from);
-    span.to = Math.max(span.to, to);
+/** Counts an object that the client got at `ts`, once within the hour that ends with the newest. */
+export function addRead(reader: Reader, ts: number, tag: number): void {
+  const slot = Math.floor(ts / SLOT_MS);
+  if (slot > reader.newest) {
+    reader.newest = slot;
+    for (const old of reader.slots.keys()) if (old <= slot - SLOTS) reader.slots.delete(old);
+    for (const [object, last] of reader.objects) if (last <= slot - SLOTS) reader.objects.delete(object);
   }
-  return span;
+  if (slot <= reader.newest - SLOTS) return;
+  const last = reader.objects.get(tag);
+  if (last === undefined && reader.objects.size >= READ_MAX) return;
+  const span = reader.slots.get(slot) ?? { count: 0, from: ts, to: ts };
+  span.from = Math.min(span.from, ts);
+  span.to = Math.max(span.to, ts);
+  reader.slots.set(slot, span);
+  if (last !== undefined) {
+    if (last >= slot) return;
+    (reader.slots.get(last) as SpanRead).count--;
+  }
+  span.count++;
+  reader.objects.set(tag, slot);
 }
 
-/** So many times what is usual is far more. */
-const FACTOR = 10;
-/**
- * Clients to compare with at least. Of fewer nothing certain follows: next to four others, one of twenty honest visitors
- * of a map would be told of.
- */
-const COMPARED_MIN = 20;
-/** Objects that it takes in any case where there are fewer to compare with. */
-const FEW_MIN = 1_000;
-/**
- * The part of the clients that may get more than what is called usual, and of a few clients one: otherwise one address
- * that stays below the threshold would raise the measure for the next.
- */
-const UNUSUAL = 0.05;
-const unusual = (clients: number) => Math.max(1, Math.floor(clients * UNUSUAL));
+/** What the client got in the hour that ends with the newest. */
+export function readWithinHour(reader: Reader): SpanRead {
+  const read: SpanRead = { count: 0, from: Number.POSITIVE_INFINITY, to: Number.NEGATIVE_INFINITY };
+  for (const { count, from, to } of reader.slots.values()) {
+    read.count += count;
+    read.from = Math.min(read.from, from);
+    read.to = Math.max(read.to, to);
+  }
+  return read;
+}
+
+/** So many times what half of the networks stay under is far more than usual. */
+const FACTOR = 100;
+/** Networks to compare with at least. Of fewer nothing certain follows. */
+const NETWORKS_MIN = 20;
+/** Objects that it takes in any case where there are fewer: somebody who watches a film may be the first. */
+const FEW_MIN = 3_000;
 /** The others are looked at this far back, … */
 const USUAL_MS = 7 * 24 * HOUR_MS;
-/** … and among this many of the App's newest Events: the cost has a bound, whatever the traffic. */
-export const USUAL_EVENTS = 50_000;
-/** One read of what is usual serves everybody who reaches the threshold in the App for this long. */
-const SHARED_MS = 600_000;
-
-/** Of a route the clients that got the most, each with its busiest hour, the greatest first; and how many there are. */
-interface Clients {
-  count: number;
-  most: { client: string; got: number }[];
-}
-
-const clientOf = ({ ipHash, ipPrefix }: Reader) => ipHash ?? ipPrefix;
-
-/** What the clients of the App's routes got between two times. */
-async function readUsual(q: Queryable, reader: Reader, from: Date, to: Date, at: Date): Promise<Map<string, Clients>> {
-  const { rows } = await q.query<{ route: string; client: string; got: number; clients: number }>(
-    `WITH hours AS (
-       SELECT ${OBJECT_SQL.route} AS route, payload->'actor'->>'ip_prefix' AS network,
-         coalesce(payload->'actor'->>'ip_hash', payload->'actor'->>'ip_prefix') AS client, count(*)::int AS got
-       FROM (
-         SELECT environment, received_at, payload FROM events
-         WHERE app_id = $1 AND received_at >= $3::timestamptz AND received_at < $4::timestamptz
-         ORDER BY received_at DESC, event_id DESC
-         LIMIT ${USUAL_EVENTS}
-       ) AS recent
-       WHERE environment = $2 AND payload->'actor'->>'ip_prefix' IS NOT NULL AND ${OBJECT_SQL.given}
-       GROUP BY 1, 2, 3, date_trunc('hour', received_at)
-     ), known AS (
-       SELECT network FROM (SELECT DISTINCT network FROM hours) AS networks
-       WHERE network = ANY($5::text[])
-         OR EXISTS (SELECT 1 FROM detections WHERE app_id = $1 AND environment = $2 AND rule = 'scraping'
-           AND ip_prefix = network AND detected_at >= $3::timestamptz AND detected_at <= $6::timestamptz)
-         OR EXISTS (${ALLOWED_SQL("$1", "network")})
-     ), ranked AS (
-       SELECT route, client, max(got) AS got, count(*) OVER (PARTITION BY route)::int AS clients,
-         row_number() OVER (PARTITION BY route ORDER BY max(got) DESC, client) AS place
-       FROM hours WHERE network NOT IN (SELECT network FROM known)
-       GROUP BY route, client
-     )
-     SELECT route, client, got, clients FROM ranked WHERE place <= greatest(1, floor(clients * ${UNUSUAL})) + 2
-     ORDER BY route, place`,
-    [reader.appId, reader.environment, from.toISOString(), to.toISOString(), [...CRAWLER_NETWORKS], at.toISOString()],
-  );
-  const usual = new Map<string, Clients>();
-  for (const { route, client, got, clients } of rows) {
-    const known = usual.get(route) ?? { count: clients, most: [] };
-    known.most.push({ client, got });
-    usual.set(route, known);
-  }
-  return usual;
-}
-
-/** A subquery with a row when an entry of the allowlist, for the App or the whole Organization, meets the network. */
-const ALLOWED_SQL = (appId: string, network: string) =>
-  `SELECT 1 FROM allowlist_entries WHERE (app_id IS NULL OR app_id = ${appId}) AND cidr::cidr && ${network}::cidr`;
-
-/** How many other clients there are, and what 95 % of them stay under (0 when that cannot be said). */
-function usualOf(clients: Clients | undefined, own: string): { others: number; got: number } {
-  if (clients === undefined) return { others: 0, got: 0 };
-  const most = clients.most.filter(({ client }) => client !== own);
-  const others = clients.count - (clients.most.length - most.length);
-  return { others, got: most[unusual(others)]?.got ?? 0 };
-}
-
-export type ReadingCheck = (q: Queryable, reader: Reader, at: Date) => Promise<number | null>;
+/** … and among this many of the newest Events of the route: the cost has a bound, whatever the traffic. */
+const USUAL_EVENTS = 50_000;
+/** One read of what is usual serves everybody who asks about the route for this long. */
+export const SHARED_MS = 600_000;
 
 /**
- * How many objects of its route the client has to get in an hour to be told of, or null when it may read all it likes:
- * a network that the customer's allowlist meets. The caller applies the rule's own threshold.
- *
- * Compared with Events older than an hour: those who read side by side do not hide each other, and an attack does not
- * become what is usual while it runs. Networks told of before are left out for the same reason. Only where few came
- * before, the others of the last hour are taken, if they are enough. Runs in a transaction of the App's Organization;
- * what is usual is read once for all clients and routes of the App within `SHARED_MS`.
+ * How many networks got something on a route between two times, and what half of them stay under: each stands for its
+ * busiest client in its busiest hour. Nobody is left out, neither those told of nor crawlers: whoever wants to raise the
+ * measure needs half of the networks, and a route where everybody reads much is one. Where the newest Events are less
+ * than an hour, a client got as much more in the hour as that is longer. Parameters: App, Environment, route, from, to.
  */
-export function createReadingCheck(): ReadingCheck {
-  /** By App, Environment and span; the oldest first. */
-  const shared = new Map<string, { at: number; usual: Promise<Map<string, Clients>> }>();
+export const USUAL_SQL = `WITH recent AS (
+    SELECT received_at, payload->'actor'->>'ip_prefix' AS network,
+      coalesce(payload->'actor'->>'ip_hash', payload->'actor'->>'ip_prefix') AS client,
+      payload->'request'->>'object_tag' AS object
+    FROM events
+    WHERE app_id = $1 AND environment = $2 AND given_route = $3
+      AND received_at >= $4::timestamptz AND received_at < $5::timestamptz
+    ORDER BY received_at DESC
+    LIMIT ${USUAL_EVENTS}
+  ), hours AS (
+    SELECT network, count(DISTINCT object) AS got FROM recent WHERE network IS NOT NULL
+    GROUP BY network, client, floor(extract(epoch FROM $5::timestamptz - received_at) / 3600)
+  ), networks AS (
+    SELECT max(got) AS got FROM hours GROUP BY network
+  )
+  SELECT count(*)::int AS networks, coalesce(percentile_disc(0.5) WITHIN GROUP (ORDER BY got), 0)::int AS got,
+    (SELECT CASE WHEN count(*) < ${USUAL_EVENTS} THEN 3600
+       ELSE extract(epoch FROM max(received_at) - min(received_at)) END FROM recent)::float8 AS seconds
+  FROM networks`;
 
-  function usualAt(q: Queryable, reader: Reader, at: Date, span: "before" | "now"): Promise<Map<string, Clients>> {
-    const key = JSON.stringify([reader.appId, reader.environment, span]);
-    const ms = at.getTime();
-    const known = shared.get(key);
-    if (known !== undefined && Math.abs(ms - known.at) < SHARED_MS) return known.usual;
-    for (const [other, { at: then }] of shared) if (ms - then >= SHARED_MS) shared.delete(other);
-    const hourAgo = ms - HOUR_MS;
-    const [from, to] = span === "before" ? [ms - USUAL_MS, hourAgo] : [hourAgo, ms + 1];
-    const entry = { at: ms, usual: readUsual(q, reader, new Date(from), new Date(to), at) };
-    shared.delete(key);
-    shared.set(key, entry);
-    // Whoever waits for it hears of the failure; the next one asks again.
-    entry.usual.catch(() => {
-      if (shared.get(key) === entry) shared.delete(key);
+interface Usual {
+  networks: number;
+  /** What half of them stay under in an hour. */
+  got: number;
+}
+
+/** Whether an entry of the never block list, for the App or the whole Organization, meets the network. */
+export async function mayReadAll(q: Queryable, appId: string, ipPrefix: string): Promise<boolean> {
+  const { rows } = await q.query(
+    "SELECT 1 FROM allowlist_entries WHERE (app_id IS NULL OR app_id = $1) AND cidr::cidr && $2::cidr LIMIT 1",
+    [appId, ipPrefix],
+  );
+  return rows.length > 0;
+}
+
+/** How many different objects of its route a client has to get within an hour to be told of. */
+export type ReadingCheck = (
+  organizationId: string,
+  reader: Pick<Reader, "appId" | "environment" | "route">,
+  at: Date,
+) => Promise<number>;
+
+/**
+ * Compared with Events older than an hour: those who read side by side do not hide each other, and an attack does not
+ * become what is usual while it runs. Only where few networks came before, all until now are taken, if they are enough.
+ * What is usual is read once for all clients of a route within `SHARED_MS`, in a transaction of its own: those who wait
+ * for it hold no connection.
+ */
+export function createReadingCheck(db: Pick<Db, "tx">): ReadingCheck {
+  /** By App, Environment, route and span; the oldest first. */
+  const shared = new Map<string, { at: number; usual: Promise<Usual> }>();
+
+  async function readUsual(organizationId: string, params: readonly string[]): Promise<Usual> {
+    return db.tx({ organizationId }, async (q) => {
+      const { rows } = await q.query<Usual & { seconds: number }>(USUAL_SQL, [...params]);
+      const { networks, got, seconds } = rows[0] as Usual & { seconds: number };
+      return { networks, got: got * Math.max(1, HOUR_MS / 1_000 / Math.max(1, seconds)) };
     });
-    return entry.usual;
   }
 
-  return async (q, reader, at) => {
-    const { rows } = await q.query(`${ALLOWED_SQL("$1", "$2")} LIMIT 1`, [reader.appId, reader.ipPrefix]);
-    if (rows.length > 0) return null;
-    const own = clientOf(reader);
-    const before = usualOf((await usualAt(q, reader, at, "before")).get(reader.route), own);
-    if (before.others >= COMPARED_MIN) return before.got * FACTOR;
-    const now = usualOf((await usualAt(q, reader, at, "now")).get(reader.route), own);
-    if (now.others >= COMPARED_MIN) return now.got * FACTOR;
-    // Not by the few of now: they may read side by side.
-    return Math.max(FEW_MIN, before.got * FACTOR);
+  return async (organizationId, { appId, environment, route }, at) => {
+    const ms = at.getTime();
+    function usualAt(span: "before" | "now"): Promise<Usual> {
+      const key = JSON.stringify([appId, environment, route, span]);
+      const known = shared.get(key);
+      if (known !== undefined && Math.abs(ms - known.at) < SHARED_MS) return known.usual;
+      for (const [other, { at: then }] of shared) if (ms - then >= SHARED_MS) shared.delete(other);
+      const to = span === "before" ? ms - HOUR_MS : ms + 1;
+      const params = [appId, environment, route, new Date(ms - USUAL_MS).toISOString(), new Date(to).toISOString()];
+      const entry = { at: ms, usual: readUsual(organizationId, params) };
+      shared.delete(key);
+      shared.set(key, entry);
+      // Whoever waits for it hears of the failure; the next one asks again.
+      entry.usual.catch(() => {
+        if (shared.get(key) === entry) shared.delete(key);
+      });
+      return entry.usual;
+    }
+    const wanted = (usual: Usual, least: number) => Math.min(READ_MAX, Math.max(least, Math.ceil(usual.got * FACTOR)));
+
+    const before = await usualAt("before");
+    if (before.networks >= NETWORKS_MIN) return wanted(before, 0);
+    const now = await usualAt("now");
+    if (now.networks >= NETWORKS_MIN) return wanted(now, 0);
+    // Not by the few of now: they may read side by side, and the one who asks is among them.
+    return wanted(before, FEW_MIN);
   };
 }

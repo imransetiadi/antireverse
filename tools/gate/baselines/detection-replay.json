@@ -40,10 +40,8 @@
         "every product, homes": "0/3",
         "19 hours, 500,000 homes: ten seconds of it": "0/3"
       },
-      "benign": 3093,
+      "benign": 3095,
       "flagged": {
-        "crawler": 2,
-        "partner's export": 1,
         "partner's export of an old list": 1
       }
     },

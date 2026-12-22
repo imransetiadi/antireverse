@@ -17,3 +17,10 @@ ALTER TABLE detections ADD CONSTRAINT detections_wave_check
   CHECK (CASE WHEN rule = 'distributed-stuffing' THEN route IS NOT NULL AND networks IS NOT NULL
               WHEN rule IN ('enumeration', 'scraping') THEN route IS NOT NULL AND networks IS NULL
               ELSE route IS NULL AND networks IS NULL END);
+
+-- What the clients of a route got, the newest first: `scraping` reads it to say what is usual there. The route stands in a
+-- column of its own, written with the Event (`givenRoute`), and is null for every Event that the rule does not count. Under
+-- row-level security PostgreSQL uses no index for a condition on an expression of the payload: `->>` is not leakproof.
+ALTER TABLE events ADD COLUMN given_route text;
+CREATE INDEX events_given ON events (organization_id, app_id, environment, given_route, received_at DESC)
+  WHERE given_route IS NOT NULL;

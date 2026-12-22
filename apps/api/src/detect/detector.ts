@@ -17,7 +17,16 @@ import { recordDetection } from "../stores/incidents.ts";
 import { currentVersion, findPolicyRules } from "../stores/policies.ts";
 import { type Coverage, covers, limitCoverage, namesRule } from "./coverage.ts";
 import { isCrawlerNetwork } from "./crawlers.ts";
-import { addRead, createReadingCheck, type Reader, readWithinHour, type SpanRead } from "./reading.ts";
+import {
+  addRead,
+  createReadingCheck,
+  forgetReads,
+  mayReadAll,
+  type Reader,
+  readWithinHour,
+  SHARED_MS,
+  type SpanRead,
+} from "./reading.ts";
 import { type Recorded, recordAndAlert } from "./record.ts";
 import {
   type LegacyCoverage,
@@ -55,7 +64,7 @@ import { createWindows } from "./windows.ts";
 // says so already, and the rest of the burst counts on; otherwise the burst is recorded as ever.
 // `scraping` (slice 37) counts what the app gave, per client and route, for an hour. Ordinary visitors do that all day: so
 // it keeps numbers and no Events (`reading.ts`), and has bounds of its own as well. At its threshold it asks the database
-// how much the other clients of the route usually get, and asks again only once the client got as much as it takes.
+// how much is usual on the route, and asks again when the client got as much as it takes, or after ten minutes.
 // It runs on the bus, after the ingest transaction committed, and never on the ingest path: an error here is
 // logged without data and swallowed. Its memory is bounded: at most `maxKeysPerOrg` windows per Organization
 // (over it, that Organization's least recently updated window is evicted), at most `maxKeys` windows in all
@@ -241,6 +250,10 @@ type Group = Pick<Window, "canaryId" | "patchId" | "route" | "client" | "ipPrefi
 
 const ENUMERATION = DETECTION_RULES.find((rule) => rule.key === "enumeration") as DetectionRule;
 const SCRAPING = DETECTION_RULES.find((rule) => rule.key === "scraping") as DetectionRule;
+/** Clients that `scraping` counts at once, all Organizations together and for one. Most take less than a kilobyte. */
+export const MAX_READERS = 50_000;
+export const MAX_READERS_PER_ORG = 10_000;
+const HOUR_MS = 3_600_000;
 /** After a Detection of `scraping`, or an answer that says none is due, how long its client is not asked about. */
 const READING_REST_MS = 600_000;
 /** The same after an error. */
@@ -284,12 +297,18 @@ export function createDetector(deps: DetectorDeps): Detector {
   const bounds = { inAll: maxKeys, perOrganization: maxKeysPerOrg };
   const windows = createWindows<Window>(bounds);
   /** Those of `enumeration`. */
-  const walks = createWindows<Window>(bounds, (window) => window.ipPrefix);
-  /** The clients that `scraping` counts. The least recently active gives way: one that goes on stays. */
-  const readers = createWindows<Reader>(bounds);
+  const walks = createWindows<Window>(bounds, { groupOf: (window) => window.ipPrefix });
+  /**
+   * The clients that `scraping` counts: ordinary visitors, so many. One that got little gives way before one that got
+   * much, and whoever got nothing for an hour before both.
+   */
+  const readers = createWindows<Reader>(
+    { inAll: deps.maxKeys ?? MAX_READERS, perOrganization: deps.maxKeysPerOrg ?? MAX_READERS_PER_ORG },
+    { weigh: ({ objects, seenAt }) => (now().getTime() - seenAt > HOUR_MS ? 0 : objects.size) },
+  );
   const writes = new Set<Promise<void>>();
   const isWalk = createWalkCheck();
-  const neededToScrape = createReadingCheck();
+  const neededToScrape = createReadingCheck(db);
   let unsubscribe: (() => void) | undefined;
 
   const coverage = new Map<string, OrgCoverage>();
@@ -400,20 +419,29 @@ export function createDetector(deps: DetectorDeps): Detector {
   /** Counts an object that the app gave, and asks about the client when it got enough of them. */
   function countRead(event: StoredEvent, at: Date): void {
     const { ip_prefix: ipPrefix, ip_hash: ipHash = null } = event.actor;
-    if (ipPrefix === null || isCrawlerNetwork(ipPrefix)) return;
+    const { object_tag: tag } = event.request;
+    if (ipPrefix === null || tag === undefined || isCrawlerNetwork(ipPrefix)) return;
     const ms = at.getTime();
     const organizationId = event.organization_id;
     const reader = { appId: event.app_id, environment: event.environment, ipPrefix, ipHash, route: walkedRoute(event) };
     const key = JSON.stringify(Object.values(reader));
     const known: Reader = readers.get(organizationId, key) ?? {
       ...reader,
-      slots: [],
+      objects: new Map(),
+      slots: new Map(),
+      newest: 0,
+      seenAt: ms,
       needed: SCRAPING.threshold,
+      neededUntil: 0,
       quietUntil: 0,
     };
-    addRead(known, ms, Date.parse(event.ts));
+    // By the time it happened: what a Shield could not send for hours arrives at once. A clock that runs ahead is not
+    // believed.
+    addRead(known, Math.min(Date.parse(event.ts), ms), tag);
+    known.seenAt = ms;
     readers.set(organizationId, key, known);
-    if (ms < known.quietUntil || readWithinHour(known, ms).count < known.needed) return;
+    const needed = ms < known.neededUntil ? known.needed : SCRAPING.threshold;
+    if (ms < known.quietUntil || readWithinHour(known).count < needed) return;
     // Nothing is asked while an answer is awaited.
     known.quietUntil = Number.POSITIVE_INFINITY;
     track(Date.parse(event.received_at), async () => {
@@ -430,19 +458,13 @@ export function createDetector(deps: DetectorDeps): Detector {
 
   /** `"wait"` when the client has to get more than it did: `needed` says how much. Null when it may read all it likes. */
   async function recordReading(organizationId: string, reader: Reader, at: Date): Promise<Recorded | "wait" | null> {
-    let answer: "wait" | null = null;
-    let told: SpanRead | undefined;
+    reader.needed = Math.max(SCRAPING.threshold, await neededToScrape(organizationId, reader, at));
+    reader.neededUntil = at.getTime() + SHARED_MS;
+    // With what came in the meantime.
+    const read: SpanRead = readWithinHour(reader);
+    if (read.count < reader.needed) return "wait";
     const recorded = await recordAndAlert(db, notifier, organizationId, async (q) => {
-      const needed = await neededToScrape(q, reader, at);
-      if (needed === null) return null;
-      reader.needed = Math.max(SCRAPING.threshold, needed);
-      // With what came in the meantime.
-      const read = readWithinHour(reader, at.getTime());
-      if (read.count < reader.needed) {
-        answer = "wait";
-        return null;
-      }
-      told = read;
+      if (await mayReadAll(q, reader.appId, reader.ipPrefix)) return null;
       return recordDetection(q, {
         organizationId,
         appId: reader.appId,
@@ -456,10 +478,9 @@ export function createDetector(deps: DetectorDeps): Detector {
         walk: { route: reader.route },
       });
     });
-    // The next Detection is about what it gets from here on, by the measure of then.
-    if (told !== undefined) reader.slots = [];
-    if (answer === null) reader.needed = SCRAPING.threshold;
-    return recorded ?? answer;
+    // The next Detection is about what it gets from here on.
+    if (recorded !== null) forgetReads(reader);
+    return recorded;
   }
 
   async function record(window: Window, entries: readonly Entry[], detectedAt: Date): Promise<Recorded | null> {

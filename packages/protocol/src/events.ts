@@ -36,10 +36,17 @@ const RequestSchema = z.object({
   /**
    * Whether the client asked for an object that is new to it (slice 34): true when it had not had this answer (method,
    * address and status) in the last five minutes. An object is what the route's parameters name; which one it was is
-   * never sent. Absent on a route without a parameter, for an unknown client, for an answer Shield gave itself, and from
+   * not said. Absent on a route without a parameter, for an unknown client, for an answer Shield gave itself, and from
    * a Shield before the slice; absent stays absent when parsed.
    */
   new_object: z.boolean().optional(),
+  /**
+   * With `new_object: true`, for a GET answered with 2xx (slice 37): 16 bits of a hash of the client and the object under
+   * the customer's actor key, which Airverse never has. The same client and object give the same tag in every process, so
+   * different ones can be counted; it names no object, and says of no two clients that they got the same one. Without an
+   * actor key each process has tags of its own.
+   */
+  object_tag: z.int().min(0).max(65_535).optional(),
 });
 
 const DecisionSchema = z.object({

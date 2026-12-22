@@ -79,11 +79,11 @@ export interface AdapterDeps {
    */
   patches?(request: IncomingMessage, method: string, recordMonitor: boolean): PatchState | null;
   /**
-   * Whether the client asks for an object that is new to it (`ObjectMemory.isNew`, by Shield's clock). Synchronous, no
-   * I/O. Called when the response closes, for an answer the application gave on a route with a parameter. Left out: the
-   * Event does not say. A throw is counted, and the Event does not say.
+   * The tag of an object that is new to the client that asks for it, null for one that is not (`ObjectMemory.newTag`, by
+   * Shield's clock). Synchronous, no I/O. Called when the response closes, for an answer the application gave on a route
+   * with a parameter. Left out: the Event does not say. A throw is counted, and the Event does not say.
    */
-  newObject?(client: string, method: string, path: string, status: number): boolean;
+  newObject?(client: string, method: string, path: string, status: number): number | null;
   /** The path pattern of the Rule behind a block Decision of `decide`, if it is one of Shield's own. */
   routeOf(decision: Decision): string | undefined;
   /**
@@ -343,7 +343,7 @@ export function createExpressMiddleware(deps: AdapterDeps): ShieldMiddleware {
         const template = routeOf?.() ?? UNMATCHED_ROUTE;
         const method = methodOf(request);
         const status = statusOf(response);
-        let newObject: boolean | undefined;
+        let newObject: number | null | undefined;
         // Only what the application answered: a client that left before has no answer, and Node's status is no news.
         if (
           deps.newObject !== undefined &&
@@ -371,7 +371,11 @@ export function createExpressMiddleware(deps: AdapterDeps): ShieldMiddleware {
             route: route ?? template,
             status,
             latency_ms: latency > 0 ? Math.min(Math.round(latency * 1000) / 1000, LATENCY_MAX_MS) : 0,
-            ...(newObject === undefined ? {} : { new_object: newObject }),
+            ...(newObject === undefined ? {} : { new_object: newObject !== null }),
+            // Only where the API counts it: what the application gave.
+            ...(typeof newObject === "number" && method === "GET" && status >= 200 && status < 300
+              ? { object_tag: newObject }
+              : {}),
           },
           decision: {
             action: recorded.action,

@@ -261,7 +261,7 @@ function activeShield(
   // Virtual patches (slice 20): evaluated per request after the Rules; body conditions completed by `verifyBody`.
   const patchChecker = createPatchChecker();
   // Recent objects (slice 34): whether a client walks from one to the next.
-  const objects = createObjectMemory();
+  const objects = createObjectMemory(actorKey);
   /** The binding of each request's token, from `attest` to `signature` of the same request. */
   const bindings = new WeakMap<object, SessionBinding>();
   /** The attested device of each request with a valid token, from `attest` to `limits` of the same request. */
@@ -340,7 +340,7 @@ function activeShield(
         signature: (request) => signatures.check(request, bindings.get(request) ?? null, now()),
         patches: (request, method, recordMonitor) =>
           patchChecker.evaluate(store.current(), request, method, hasBody(request), recordMonitor),
-        newObject: (client, method, path, status) => objects.isNew(client, method, path, status, now()),
+        newObject: (client, method, path, status) => objects.newTag(client, method, path, status, now()),
         ...(bodyTypes === null ? {} : { bodyTypes }),
         routeOf: routeOfDecision,
         instanceId,

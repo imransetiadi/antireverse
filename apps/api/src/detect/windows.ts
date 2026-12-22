@@ -3,6 +3,8 @@
 
 /** A group of one Organization that holds more than this part of its bound gives way before all others. */
 const CROWD = 0.1;
+/** With a weight, the lightest of this many gives way: those that were updated least recently. */
+const WEIGHED = 8;
 
 export interface Windows<W> {
   get(organizationId: string, key: string): W | undefined;
@@ -17,11 +19,12 @@ export interface Windows<W> {
 /**
  * At most `perOrganization` windows for each and `inAll` for all: over the latter, the Organization that holds the most
  * gives way. With `groupOf`, a group (a network) that holds more than a tenth of its Organization's bound gives way
- * before the others of the Organization do: one network that floods evicts its own.
+ * before the others of the Organization do: one network that floods evicts its own. With `weigh`, the lightest of the
+ * few that were updated least recently gives way: what somebody gathered slowly outlives many that come once.
  */
 export function createWindows<W>(
   bounds: { inAll: number; perOrganization: number },
-  groupOf?: (window: W) => string | null,
+  { groupOf, weigh }: { groupOf?: (window: W) => string | null; weigh?: (window: W) => number } = {},
 ): Windows<W> {
   // Insertion order is recency: a window is deleted and inserted again on every update.
   const all = new Map<string, Map<string, W>>();
@@ -36,6 +39,15 @@ export function createWindows<W>(
 
   function evictFrom(organizationId: string, own: ReadonlyMap<string, W>): void {
     let victim = own.keys().next().value;
+    if (weigh !== undefined) {
+      let least = Number.POSITIVE_INFINITY;
+      let left = WEIGHED;
+      for (const [key, window] of own) {
+        const weight = weigh(window);
+        if (weight < least) [least, victim] = [weight, key];
+        if (--left === 0) break;
+      }
+    }
     if (groupOf !== undefined) {
       /** Of each group its least recently updated window, and how many it holds. */
       const groups = new Map<string | null, { oldest: string; held: number }>();

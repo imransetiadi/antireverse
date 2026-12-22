@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Db } from "../src/db/db.ts";
 import { CRAWLER_NETWORKS, isCrawlerNetwork } from "../src/detect/crawlers.ts";
 import { createDetector, type Detector } from "../src/detect/detector.ts";
-import { USUAL_EVENTS } from "../src/detect/reading.ts";
+import { createReadingCheck, USUAL_SQL } from "../src/detect/reading.ts";
 import {
   batchOf,
   bearer,
@@ -42,6 +42,10 @@ interface Read {
   status?: number;
   /** `null`: the Event does not say. */
   fresh?: boolean | null;
+  /** The tag of the object. Default: another one each time. */
+  object?: number | null;
+  /** So long before the others of its batch it happened, in milliseconds. */
+  earlier?: number;
   route?: string;
   method?: ShieldEvent["request"]["method"];
   actor?: Partial<ShieldEvent["actor"]>;
@@ -64,6 +68,11 @@ describe("Scraping", () => {
   let transactions = 0;
   let readsOfUsual = 0;
   let broken = false;
+  /** What the Detector's transactions wait for, and how many were open at once. */
+  let held: Promise<void> | undefined;
+  let openNow = 0;
+  let openAtMost = 0;
+  let objects = 0;
   const warnings: string[] = [];
 
   beforeAll(async () => {
@@ -71,17 +80,20 @@ describe("Scraping", () => {
     const counting: Db = {
       tx: (scope, fn) => {
         transactions++;
-        return api.db.tx(scope, (q) =>
-          fn({
-            query: (sql, params) => {
-              if (sql.includes(`LIMIT ${USUAL_EVENTS}`)) {
-                readsOfUsual++;
-                if (broken) return Promise.reject(new Error("injected 10.0.0.7"));
-              }
-              return q.query(sql, params);
-            },
-          }),
-        );
+        openAtMost = Math.max(openAtMost, ++openNow);
+        const run = () =>
+          api.db.tx(scope, (q) =>
+            fn({
+              query: (sql, params) => {
+                if (sql === USUAL_SQL) {
+                  readsOfUsual++;
+                  if (broken) return Promise.reject(new Error("injected 10.0.0.7"));
+                }
+                return q.query(sql, params);
+              },
+            }),
+          );
+        return (held === undefined ? run() : held.then(run)).finally(() => openNow--);
       },
       close: () => Promise.resolve(),
     };
@@ -112,12 +124,20 @@ describe("Scraping", () => {
     return { appId: created.app.id, key: created.shield_key.key };
   }
   const eventOf = (a: App, read: Read, n: number): ShieldEvent => {
-    const { network = 0, host = 7, status = 200, fresh = true, route = PRODUCTS, method = "GET" } = read;
+    const { network = 0, host = 7, status = 200, fresh = true, route = PRODUCTS, method = "GET", earlier = 0 } = read;
+    const tag = read.object === undefined ? objects++ % 65_536 : read.object;
     return {
       ...EXAMPLE_SHIELD_EVENT,
       event_id: uuidv7(clock.ms),
-      ts: new Date(clock.ms - 500 + n).toISOString(),
-      request: { method, route, status, latency_ms: 1, ...(fresh === null ? {} : { new_object: fresh }) },
+      ts: new Date(clock.ms - 500 + n - earlier).toISOString(),
+      request: {
+        method,
+        route,
+        status,
+        latency_ms: 1,
+        ...(fresh === null ? {} : { new_object: fresh }),
+        ...(fresh !== true || tag === null ? {} : { object_tag: tag }),
+      },
       decision: { ...EXAMPLE_SHIELD_EVENT.decision, limit_rule_id: null },
       actor: {
         ip_prefix: `10.0.${network}.0/24`,
@@ -143,6 +163,46 @@ describe("Scraping", () => {
     clock.ms += 61 * MINUTE;
     return a;
   }
+
+  /** Stores what so many networks got, one object each time, up to an hour and a second ago. */
+  const store = (a: App, { networks, each, everyMs }: { networks: number; each: number; everyMs: number }) =>
+    api.db.owner(async (q) => {
+      const { rows } = await q.query(
+        "SELECT organization_id, environment, payload FROM events WHERE app_id = $1 LIMIT 1",
+        [a.appId],
+      );
+      const { organization_id, environment, payload } = rows[0] as Record<string, unknown>;
+      await q.query(
+        `INSERT INTO events (organization_id, event_id, app_id, environment, ts, received_at, type, given_route, payload)
+         SELECT $1, gen_random_uuid(), $2, $3, at, at, 'request.decision', 'GET ${PRODUCTS}',
+           jsonb_set(jsonb_set($4::jsonb, '{actor,ip_prefix}', to_jsonb('11.' || (n / 250) || '.' || (n % 250) || '.0/24')),
+             '{actor,ip_hash}', to_jsonb('iph_' || md5(n::text)))
+             || jsonb_build_object('request', $4::jsonb->'request' || jsonb_build_object('object_tag', time))
+         FROM (SELECT n, time, $5::timestamptz - time * $8::int * interval '1 ms' - n * interval '1 ms' AS at
+           FROM generate_series(1, $6::int) AS n, generate_series(0, $7::int - 1) AS time) AS given`,
+        [
+          organization_id,
+          a.appId,
+          environment,
+          payload,
+          new Date(clock.ms - HOUR - 1_000).toISOString(),
+          networks,
+          each,
+          everyMs,
+        ],
+      );
+    });
+  const eventRow = async (a: App) => {
+    const { rows } = await api.db.owner((q) =>
+      q.query(
+        "SELECT organization_id, environment FROM events WHERE app_id = $1 AND environment <> 'staging' LIMIT 1",
+        [a.appId],
+      ),
+    );
+    return rows[0] as { organization_id: string; environment: string };
+  };
+  const environmentOf = async (a: App) => (await eventRow(a)).environment;
+  const organizationOf = async (a: App) => (await eventRow(a)).organization_id;
 
   async function incidentsOf(a: App): Promise<Incident[]> {
     const res = await api.app.request(`/v1/incidents?app_id=${a.appId}`, { headers: bearer(admin) });
@@ -195,6 +255,7 @@ describe("Scraping", () => {
     await got(a, [
       ...reads(400, { fresh: false }),
       ...reads(400, { fresh: null }),
+      ...reads(400, { object: null }),
       ...reads(400, { method: "POST" }),
       ...reads(400, { status: 304 }),
       ...reads(400, { status: 302 }),
@@ -228,89 +289,179 @@ describe("Scraping", () => {
     expect(await rulesOf(a)).toEqual(["scraping"]);
   });
 
-  it("wants ten times what the clients of the route usually get: a page of a hundred pictures is no scraping", async () => {
-    const a = await shop(visitors(20, 100));
-    await got(a, reads(999));
+  it("counts an object once, however often the client gets it and whichever process answers", async () => {
+    const a = await shop();
+    // A screen on a wall: forty tiles, each new again to some process of the customer's every minute.
+    const page = Array.from({ length: 40 }, (_, n): Read => ({ object: n }));
+    for (let minute = 0; minute < 70; minute++) await got(a, page, MINUTE);
+    expect(await incidentsOf(a)).toEqual([]);
+    const others = (from: number, count: number) =>
+      Array.from({ length: count }, (_, n): Read => ({ object: 1_000 + from + n }));
+    await got(a, others(0, 259));
+    expect(await incidentsOf(a)).toEqual([]);
+    await got(a, others(259, 1));
+    const { detections } = await detail((await incidentsOf(a))[0]);
+    expect(detections.map(({ count }) => count)).toEqual([300]);
+  });
+
+  it("counts by the time it happened: ten hours that arrive together are ten hours", async () => {
+    const a = await shop();
+    const hours = Array.from({ length: 10 }, (_, n) => reads(290, { earlier: (10 - n) * 61 * MINUTE })).flat();
+    await got(a, hours);
+    expect(await incidentsOf(a)).toEqual([]);
+    // In any order: what is older than an hour counts no more, what is not does.
+    await got(a, reads(299));
+    await got(a, reads(10, { earlier: 2 * HOUR }));
+    expect(await incidentsOf(a)).toEqual([]);
+    await got(a, reads(1, { earlier: 50 * MINUTE }));
+    expect(await rulesOf(a)).toEqual(["scraping"]);
+    // A clock that runs ahead does not make the past long ago.
+    const b = await shop();
+    await got(b, reads(150, { earlier: -5 * HOUR }));
+    await got(b, reads(150));
+    expect(await rulesOf(b)).toEqual(["scraping"]);
+  });
+
+  it("wants a hundred times what half of the networks stay under on the route", async () => {
+    const a = await shop(visitors(20, 5));
+    await got(a, reads(499));
     expect(await incidentsOf(a)).toEqual([]);
     await got(a, reads(1));
     expect(await rulesOf(a)).toEqual(["scraping"]);
     // Another route of the same App has a measure of its own.
-    const b = await shop(visitors(20, 100), visitors(20, 3, { route: "/api/articles/:id" }));
+    const b = await shop(visitors(20, 5), visitors(20, 3, { route: "/api/articles/:id" }));
     await got(b, reads(300, { route: "/api/articles/:id" }));
     expect(await rulesOf(b)).toEqual(["scraping"]);
-  });
-
-  it("takes for usual what nineteen of twenty clients stay under, each in its busiest hour", async () => {
-    // Two of forty got a lot: that is not usual. Three are.
-    const a = await shop(visitors(38, 3), visitors(2, 200, {}, 200));
-    await got(a, reads(300));
-    expect(await rulesOf(a)).toEqual(["scraping"]);
-    const b = await shop(visitors(37, 3), visitors(3, 200, {}, 200));
-    await got(b, reads(1_999));
-    expect(await incidentsOf(b)).toEqual([]);
-    // Of a few clients the first never counts: one address could raise the measure for the next.
-    const d = await shop(visitors(20, 3), reads(299, { network: 9 }));
-    await got(d, reads(300));
-    expect(await rulesOf(d)).toEqual(["scraping"]);
-    // Fifty in each of three hours are fifty.
+    // Five in each of three hours are five.
     const c = await app();
-    for (let hour = 0; hour < 3; hour++) await got(c, visitors(20, 50), HOUR);
+    for (let hour = 0; hour < 3; hour++) await got(c, visitors(20, 5), HOUR);
     await got(c, reads(499), 61 * MINUTE);
     expect(await incidentsOf(c)).toEqual([]);
     await got(c, reads(1));
     expect(await rulesOf(c)).toEqual(["scraping"]);
   });
 
-  it("takes twenty other clients to go by: those before, or else those of the last hour", async () => {
+  it("cannot be made to want more by fewer than half of the networks", async () => {
+    const a = await shop(visitors(11, 3), visitors(9, 299, {}, 200));
+    await got(a, reads(300));
+    expect(await rulesOf(a)).toEqual(["scraping"]);
+    // Step by step neither: what the first got is no measure for the second.
+    await got(a, reads(2_900, { network: 1 }), 61 * MINUTE);
+    expect(await rulesOf(a)).toEqual(["scraping", "scraping"]);
+    // Sixty clients of one network are one network.
+    const crowd = Array.from({ length: 60 }, (_, host) => reads(100, { network: 9, host })).flat();
+    const b = await shop(visitors(20, 3), crowd);
+    await got(b, reads(300));
+    expect(await rulesOf(b)).toEqual(["scraping"]);
+  });
+
+  it("goes quiet where everybody reads that much, those it told of included", async () => {
+    const a = await shop();
+    await got(a, visitors(21, 300, {}, 200));
+    expect(await incidentsOf(a)).toHaveLength(21);
+    clock.ms += 61 * MINUTE;
+    await got(a, reads(2_000));
+    expect(await incidentsOf(a)).toHaveLength(21);
+  });
+
+  it("takes twenty networks to go by: those before, or else those until now", async () => {
     const a = await app();
-    await got(a, visitors(20, 50));
+    await got(a, visitors(20, 5));
     await got(a, reads(499));
     expect(await incidentsOf(a)).toEqual([]);
     await got(a, reads(1));
     expect(await rulesOf(a)).toEqual(["scraping"]);
-    // With fewer it wants a thousand objects; others that read as much beside it change nothing.
-    const b = await shop(visitors(19, 3));
-    await got(b, [...visitors(4, 299, {}, 200), ...reads(999)]);
+    // With fewer it wants three thousand objects.
+    const b = await shop(visitors(18, 3));
+    await got(b, reads(2_999));
     expect(await incidentsOf(b)).toEqual([]);
     await got(b, reads(1));
     expect(await rulesOf(b)).toEqual(["scraping"]);
-    // Where nobody was at all, too.
+    // Where nobody was at all, too: neither what it got itself nor who reads beside it is a measure.
     const c = await app();
-    await got(c, reads(1_000));
+    await got(c, [...visitors(4, 200), ...reads(2_999)]);
+    expect(await incidentsOf(c)).toEqual([]);
+    await got(c, reads(1));
     expect(await rulesOf(c)).toEqual(["scraping"]);
-    // And more than that where the few that came before got a lot, such as the first visitors of a map.
-    const d = await shop(visitors(3, 150));
-    await got(d, reads(1_499));
+    // And more where the few that came before got a lot.
+    const d = await shop(visitors(3, 50));
+    await got(d, reads(4_999));
     expect(await incidentsOf(d)).toEqual([]);
     await got(d, reads(1));
     expect(await rulesOf(d)).toEqual(["scraping"]);
   });
 
-  it("does not compare a client with itself, nor with those already told of, crawlers and allowed networks", async () => {
-    // One of the others got a lot as well. That is no measure; two would be one.
-    const a = await shop(visitors(20, 3), reads(290), reads(290, { network: 9 }));
-    await got(a, reads(300));
+  it("finds ten thousand too many on any route", async () => {
+    const a = await shop(visitors(20, 150));
+    await got(a, reads(9_999));
+    expect(await incidentsOf(a)).toEqual([]);
+    await got(a, reads(1));
     expect(await rulesOf(a)).toEqual(["scraping"]);
-    // The first is told of; two hours later another one comes.
-    await got(a, reads(300, { network: 1 }), 2 * HOUR);
-    expect(await rulesOf(a)).toEqual(["scraping", "scraping"]);
-
-    const crawler = { actor: { ip_prefix: "66.249.66.0/24", ip_hash: null } };
-    const allowed = { network: 8 };
-    const b = await shop(visitors(20, 3), reads(290, crawler), reads(290, allowed), reads(290, { network: 9 }));
-    await allow("10.0.8.7/32", b.appId);
-    await got(b, reads(300));
-    expect(await rulesOf(b)).toEqual(["scraping"]);
   });
 
-  it("compares only with older Events of the same App and Environment", async () => {
-    const other = await shop(visitors(20, 200));
+  it("sees a short time of a very busy route for what it is", async () => {
     const a = await shop();
-    await got(other, visitors(20, 200));
-    // Those that read beside it do not raise the measure.
-    await got(a, visitors(20, 299, {}, 200));
-    await got(a, reads(300));
+    // Five thousand visitors that got one piece a minute, for eleven minutes: the newest 50,000 are ten minutes of it.
+    await store(a, { networks: 5_000, each: 11, everyMs: MINUTE });
+    await got(a, reads(1_500));
+    expect(await incidentsOf(a)).toEqual([]);
+    await got(a, reads(5_500));
     expect(await rulesOf(a)).toEqual(["scraping"]);
+  });
+
+  it("compares only with the same App, Environment and route, also for those who ask at the same time", async () => {
+    const [one, other] = [await shop(), await shop()];
+    // Of one the same hour as of the other.
+    await got(one, visitors(20, 3));
+    await got(other, visitors(20, 20));
+    await got(one, visitors(20, 40, { route: "/api/articles/:id" }));
+    const staging = visitors(20, 60, { route: "/api/tests/:id" });
+    await got(one, staging);
+    await api.db.owner((q) =>
+      q.query("UPDATE events SET environment = 'staging' WHERE app_id = $1 AND payload->'request'->>'route' = $2", [
+        one.appId,
+        "/api/tests/:id",
+      ]),
+    );
+    clock.ms += 61 * MINUTE;
+    const check = createReadingCheck(api.db);
+    const organizationId = await organizationOf(one);
+    const needed = (a: App, environment: string, route: string) =>
+      check(organizationId, { appId: a.appId, environment: environment as "production", route: `GET ${route}` }, now());
+    const environment = await environmentOf(one);
+    expect(await needed(one, environment, PRODUCTS)).toBe(300);
+    expect(await needed(other, environment, PRODUCTS)).toBe(2_000);
+    expect(await needed(one, environment, "/api/articles/:id")).toBe(4_000);
+    expect(await needed(one, "staging", "/api/tests/:id")).toBe(6_000);
+    expect(await needed(one, environment, "/api/tests/:id")).toBe(3_000);
+    expect(await needed(one, "staging", PRODUCTS)).toBe(3_000);
+  });
+
+  it("reads what is usual through an index of its own, as the user that every request runs as", async () => {
+    const a = await shop();
+    await got(a, reads(5, { status: 404 }));
+    const { organization_id: organizationId, environment } = await eventRow(a);
+    await api.db.owner((q) => q.query("ANALYZE events"));
+    const plan = await api.db.tx({ organizationId }, async (q) => {
+      await q.query("SET LOCAL enable_seqscan = off");
+      const values = [a.appId, environment, `GET ${PRODUCTS}`, now().toISOString(), now().toISOString()];
+      const text = values.reduce((sql, value, n) => sql.replaceAll(`$${n + 1}`, `'${value}'`), USUAL_SQL);
+      const { rows } = await q.query<Record<string, string>>(`EXPLAIN ${text}`);
+      return rows.map((row) => Object.values(row)[0]).join("\n");
+    });
+    expect(plan).toContain("Index Scan using events_given");
+    // The route is found in the index, not looked for in the Events; and the newest come first without sorting.
+    expect(plan).toMatch(/Index Cond: .*given_route = /);
+    expect(plan).not.toMatch(/Sort Key: events\.received_at/);
+    const { rows } = await api.db.owner((q) =>
+      q.query("SELECT given_route, count(*)::int AS events FROM events WHERE app_id = $1 GROUP BY 1 ORDER BY 1", [
+        a.appId,
+      ]),
+    );
+    expect(rows).toEqual([
+      { given_route: `GET ${PRODUCTS}`, events: 60 },
+      { given_route: null, events: 5 },
+    ]);
   });
 
   it("opens none for the crawlers that Google and Bing publish", async () => {
@@ -372,17 +523,54 @@ describe("Scraping", () => {
     readsOfUsual = 0;
     await got(a, visitors(30, 300, {}, 150));
     expect(await rulesOf(a)).toHaveLength(30);
+    await got(a, visitors(1, 300, {}, 190), 9 * MINUTE);
     expect(readsOfUsual).toBe(1);
+    await got(a, visitors(1, 300, {}, 191), 2 * MINUTE);
+    expect(readsOfUsual).toBe(2);
   });
 
-  it("asks a client of a busy route again only when it got as much as it takes", async () => {
-    const a = await shop(visitors(20, 100));
+  it("holds one connection while that is read, however many wait for it, and asks nothing twice", async () => {
+    const a = await shop();
+    let release = () => {};
+    held = new Promise((resolve) => {
+      release = resolve;
+    });
+    readsOfUsual = 0;
+    openAtMost = 0;
+    clock.ms += 1_000;
+    for (const list of [visitors(30, 300, {}, 150), visitors(30, 100, {}, 150)]) {
+      for (let from = 0; from < list.length; from += 100) {
+        const events = list.slice(from, from + 100).map((read, n) => eventOf(a, read, n));
+        expect((await api.app.request("/v1/events", json(batchOf(events), bearer(a.key)))).status).toBe(202);
+      }
+    }
+    expect([openNow, openAtMost]).toEqual([1, 1]);
+    release();
+    held = undefined;
+    await detector.flush();
+    expect(readsOfUsual).toBe(1);
+    const incidents = await incidentsOf(a);
+    expect(incidents.map(({ detection_count }) => detection_count)).toEqual(Array(30).fill(1));
+    // With what came in the meantime.
+    expect((await detail(incidents[0])).detections[0]?.count).toBe(400);
+  });
+
+  it("asks a client of a busy route again when it got as much as it takes, or ten minutes later", async () => {
+    const a = await shop(visitors(20, 10));
     await got(a, reads(300));
     const before = transactions;
     for (let n = 0; n < 6; n++) await got(a, reads(100));
     expect(transactions).toBe(before);
     await got(a, reads(100));
     expect(await rulesOf(a)).toEqual(["scraping"]);
+    // What was usual then says nothing about another week.
+    const b = await shop(visitors(20, 20));
+    await got(b, reads(300));
+    expect(await incidentsOf(b)).toEqual([]);
+    clock.ms += 9 * 24 * HOUR;
+    await got(b, visitors(20, 3));
+    await got(b, reads(300), 61 * MINUTE);
+    expect(await rulesOf(b)).toEqual(["scraping"]);
   });
 
   it("survives an error of a question: it says so without data, and asks again a minute later", async () => {
@@ -393,7 +581,10 @@ describe("Scraping", () => {
     broken = false;
     expect(await incidentsOf(a)).toEqual([]);
     expect(warnings).toEqual(["detector failed Error"]);
-    await got(a, reads(1), MINUTE);
+    const before = transactions;
+    await got(a, reads(1), 59_000);
+    expect(transactions).toBe(before);
+    await got(a, reads(1), 1_000);
     expect(await rulesOf(a)).toEqual(["scraping"]);
   });
 
@@ -406,8 +597,13 @@ describe("Scraping", () => {
     expect(detector.trackedKeys()).toBeLessThanOrEqual(100);
     await got(a, reads(1, guess));
     expect(await rulesOf(a)).toEqual(["failed-signin-burst"]);
-    // Among them a client that goes on stays counted.
-    for (let round = 0; round < 10; round++) await got(a, [...reads(30), ...visitors(15, 1, {}, 100 + 15 * round)]);
+    // A slow client among many that come and go stays counted: the lightest give way, not the one that waits longest.
+    await got(a, reads(31));
+    const list = Array.from({ length: 270 }, (_, n) => [...reads(1), ...visitors(30, 1, {}, 100 + ((30 * n) % 150))]);
+    for (const [n, batch] of list.entries()) {
+      for (const [m, read] of batch.entries()) if (m > 0) batch[m] = { ...read, host: 1 + (n % 250) };
+      await got(a, batch);
+    }
     expect(await rulesOf(a)).toEqual(["failed-signin-burst", "scraping"]);
     startDetector();
   });

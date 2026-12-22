@@ -112,9 +112,10 @@ export const CONFIRMATION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
  * `ENUMERATION_REFUSED` answered with 403, 404 or 410. It records its Detection only when at least half of the client's
  * new objects on the route were refused, and the route does not refuse most other networks too. A `failed-signin-burst`
  * that consists mostly of such refusals is recorded under this rule instead.
- * `scraping` (slice 37) counts, per client and route, the objects that were new to the client and that the application
- * gave it (GET, 2xx). It records its Detection from `threshold` on, when they are ten times what the other clients of the
- * route usually get in an hour.
+ * `scraping` (slice 37) counts, per client and route, the different objects (`request.object_tag`) that the application
+ * gave the client (GET, 2xx). It records its Detection from `threshold` on, when they are a hundred times what half of
+ * the networks stay under on the route; where fewer than twenty networks can be compared, from 3,000 on; and always from
+ * 10,000 on.
  * Deeply frozen: no consumer can change a threshold at run time.
  */
 export const DETECTION_RULES = deepFreeze([

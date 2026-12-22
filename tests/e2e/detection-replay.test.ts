@@ -161,7 +161,7 @@ describe("the corpus", () => {
     expect(madeFor("credential-stuffing")).toBe(3_280);
     expect(madeFor("enumeration")).toBe(734);
     expect(madeFor("canary-use")).toBe(100);
-    expect(madeFor("scraping")).toBe(92);
+    expect(madeFor("scraping")).toBe(94);
     for (const pack of PACK_IDS) {
       // Without a rule nothing can be flagged, and no mistake can be ruled out.
       if (PACKS[pack].rules.length === 0) expect(packs[pack].benign, pack).toBe(0);
@@ -196,6 +196,7 @@ describe("the corpus", () => {
       "search engine's crawler",
       "visitor of a map",
       "viewer of a film",
+      "screen on a wall",
     ]) {
       expect(personas).toContain(persona);
     }

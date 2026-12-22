@@ -2,7 +2,11 @@
 //
 // An object is what the parameters of a route name: `/orders/5001` of `/orders/:id`. A client that walks from one to
 // the next asks for a new one each time; a page that asks for the same missing one again and again does not. The Event
-// says which of the two it was (`request.new_object`), and never which object.
+// says which of the two it was (`request.new_object`), and never which object. For an object that the application gave
+// it carries a tag of 16 bits as well (`request.object_tag`, slice 37), so that somebody can count how many different ones
+// a client got in an hour, whichever process answered and however often it asked again. The tag is a piece of the hash
+// below: only who has the customer's actor key can compute it, and the client is part of it, so it does not say that two
+// clients got the same object.
 //
 // What is remembered is a use: the client, the method, the path and the status of the answer. The status belongs to it
 // because otherwise a request that is answered with 400 would make the refusal after it an old one. The client is the
@@ -12,8 +16,9 @@
 // A place holds 32 bits of a hash and the second of the last use. The hash picks a group of four places; a new use
 // takes the one of its group that was used longest ago. What is dropped is only a use that counts as new once more, and
 // one that comes back every few seconds is never the oldest unless thousands of new ones arrive each second. The hash is
-// keyed with 32 random bytes of the process, so that nobody outside can choose objects that share a group or a place.
-import { createHash, randomBytes } from "node:crypto";
+// keyed with a secret drawn from the actor key, or without one with 32 random bytes of the process, so that nobody outside
+// can choose objects that share a group or a place.
+import { createHash, createHmac, randomBytes } from "node:crypto";
 
 /** For how long after its last use an object is not new. */
 export const OBJECT_WINDOW_MS = 300_000;
@@ -47,28 +52,34 @@ function asRouted(path: string): string {
 }
 
 export interface ObjectMemory {
-  /** Whether the use is new at `now` (milliseconds). Either way it is remembered from then on. */
-  isNew(client: string, method: string, path: string, status: number, now: number): boolean;
+  /**
+   * The object's tag (0 to 65,535) when the use is new at `now` (milliseconds), else null. Either way it is remembered
+   * from then on.
+   */
+  newTag(client: string, method: string, path: string, status: number, now: number): number | null;
 }
 
-/** `secret`: given only by tests. */
-export function createObjectMemory(options: { secret?: Uint8Array } = {}): ObjectMemory {
-  const secret = options.secret ?? randomBytes(32);
+/** With the customer's actor key the tags of all processes agree; with null they are this memory's own. */
+export function createObjectMemory(actorKey: string | null): ObjectMemory {
+  const secret =
+    actorKey === null ? randomBytes(32) : createHmac("sha256", actorKey).update("airverse/objects/v1").digest();
   let marks: Uint32Array | undefined;
   /** Seconds since the epoch; 0 for an empty place. */
   let times: Uint32Array | undefined;
 
   return {
-    isNew(client, method, path, status, now) {
-      const second = Math.floor(now / 1_000);
-      // Without a time there is nothing to remember it by.
-      if (!(second > 0 && second <= 0xffffffff)) return true;
-      marks ??= new Uint32Array(OBJECT_PLACES);
-      times ??= new Uint32Array(OBJECT_PLACES);
+    newTag(client, method, path, status, now) {
       const digest = createHash("sha256")
         .update(secret)
         .update(`${status}\n${method}\n${client}\n${asRouted(path)}`, "utf8")
         .digest();
+      // No other piece of the hash leaves the process.
+      const tag = digest.readUInt16LE(8);
+      const second = Math.floor(now / 1_000);
+      // Without a time there is nothing to remember it by.
+      if (!(second > 0 && second <= 0xffffffff)) return tag;
+      marks ??= new Uint32Array(OBJECT_PLACES);
+      times ??= new Uint32Array(OBJECT_PLACES);
       const mark = digest.readUInt32LE(0);
       const start = (digest.readUInt32LE(4) % (OBJECT_PLACES / GROUP)) * GROUP;
       let oldest = start;
@@ -77,13 +88,13 @@ export function createObjectMemory(options: { secret?: Uint8Array } = {}): Objec
         if (used !== 0 && marks[place] === mark) {
           times[place] = second;
           // A clock that stepped back does not make it new.
-          return (second - used) * 1_000 >= OBJECT_WINDOW_MS;
+          return (second - used) * 1_000 >= OBJECT_WINDOW_MS ? tag : null;
         }
         if (used < (times[oldest] as number)) oldest = place;
       }
       marks[oldest] = mark;
       times[oldest] = second;
-      return true;
+      return tag;
     },
   };
 }

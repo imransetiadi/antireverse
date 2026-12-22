@@ -199,17 +199,22 @@ describe("the detection replay", () => {
       client: string,
       count: number,
       target: "shop" | "plain" = "shop",
+      start = 2 * 3_600_000,
     ): BenignSession => ({
       persona,
       target,
-      start: 0,
+      start,
       steps: Array.from({ length: count }, (_, n) => ({
         ...failedLogin(n * 100, client),
         method: "GET",
         path: `/api/invoices/${n}`,
       })),
     });
+    const visitors = (["shop", "plain"] as const).flatMap((target) =>
+      Array.from({ length: 20 }, (_, n) => reads("visitor", `10.7.${n}.1`, 3, target, n * 1_000)),
+    );
     const outcomes = await world.benignDay([
+      ...visitors,
       reads("reads all", "10.6.1.1", 1_000),
       reads("its neighbour", "10.6.1.2", 5),
       reads("partner", "203.0.113.20", 1_000),
@@ -217,6 +222,7 @@ describe("the detection replay", () => {
       reads("partner that nobody allowed", "203.0.113.20", 1_000, "plain"),
     ]);
     expect(Object.fromEntries(outcomes.map(({ persona, rules }) => [persona, rules]))).toEqual({
+      visitor: [],
       "reads all": ["scraping"],
       "its neighbour": ["scraping"],
       partner: [],
