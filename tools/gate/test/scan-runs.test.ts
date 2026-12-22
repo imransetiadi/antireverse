@@ -11,6 +11,7 @@ import {
   SCAN_MAX_AGE_DAYS,
   SCAN_WORKFLOW,
 } from "../src/scan-runs.ts";
+import { loadAccepted } from "../src/scans.ts";
 
 const COMMIT = "4ace0731d5e63920f1f5dd3bae76fe95574ac472";
 const NOW = new Date("2026-12-22T12:00:00Z");
@@ -89,9 +90,20 @@ describe("the scans of the released commit", () => {
 });
 
 describe("the workflow", () => {
+  const workflow = readFileSync(join(REPO_ROOT, SCAN_WORKFLOW), "utf8");
+
   it("names the jobs the gate asks for", () => {
-    const workflow = readFileSync(join(REPO_ROOT, SCAN_WORKFLOW), "utf8");
     const names = [...workflow.matchAll(/^ {4}name: (.+)$/gm)].map((m) => m[1]);
     expect(names).toEqual([...SCAN_JOBS]);
+  });
+
+  // Slice 31c: the CodeQL action reports only the changed lines of a pull request, so that main could turn red after a
+  // green one. The variable turns that off. It is the action's own, so the accepted list is the proof that it still
+  // works: a report that leaves out unchanged lines lacks these findings, and a stale entry of `code` fails the check.
+  it("reads all code on a pull request too, and would notice if it did not", () => {
+    const code = workflow.slice(workflow.indexOf("\n  code:\n"), workflow.indexOf("\n  images:\n"));
+    expect(code).toMatch(/^ {4}env:\n(?: {6}.*\n)*? {6}CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"$/m);
+    const accepted = loadAccepted(REPO_ROOT).code;
+    expect(accepted.map(({ rule, file }) => `${rule} ${file}`)).toContain("js/reflected-xss apps/range/src/server.ts");
   });
 });
