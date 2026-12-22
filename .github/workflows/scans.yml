@@ -94,11 +94,12 @@ jobs:
         run: |
           docker build --pull -f deploy/Dockerfile --target api -t airverse-api .
           docker build -f deploy/Dockerfile --target console -t airverse-console .
+          docker build --pull -f deploy/Dockerfile --target backup -t airverse-backup .
       # From a saved file, not through the Docker socket: whoever holds the socket holds the machine.
       - name: Grype
         run: |
           mkdir -p "$RUNNER_TEMP/scan" "$RUNNER_TEMP/db"
-          for image in airverse-api airverse-console; do
+          for image in airverse-api airverse-console airverse-backup; do
             docker save "$image" -o "$RUNNER_TEMP/scan/$image.tar"
             docker run --rm --user "$(id -u):$(id -g)" -e GRYPE_DB_CACHE_DIR=/db -e TMPDIR=/db -e HOME=/db \
               -v "$RUNNER_TEMP/scan:/scan:ro" -v "$RUNNER_TEMP/db:/db" \
@@ -106,4 +107,4 @@ jobs:
             rm "$RUNNER_TEMP/scan/$image.tar"
           done
       - name: Judge the findings
-        run: node tools/gate/src/scan-cli.ts images "$RUNNER_TEMP/airverse-api.json" "$RUNNER_TEMP/airverse-console.json"
+        run: node tools/gate/src/scan-cli.ts images "$RUNNER_TEMP/airverse-api.json" "$RUNNER_TEMP/airverse-console.json" "$RUNNER_TEMP/airverse-backup.json"

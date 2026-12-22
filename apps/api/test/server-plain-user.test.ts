@@ -2,7 +2,7 @@
 // managed services give one. Found by hand: the migrations passed, then every request failed ("permission denied to set
 // role"), and with that granted every admin key answered 401, because the tables forced row-level security on their own
 // owner. Runs only where a server is given (AR_TEST_DATABASE_URL, an administrator's connection).
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CreateOrganizationResponseSchema } from "@antireverse/protocol";
@@ -10,6 +10,7 @@ import { newId } from "@antireverse/protocol/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { backupServer, restoreServer } from "../src/backup/server-backup.ts";
 import { type OwnedDb, openDb } from "../src/db/db.ts";
+import { SIGNING_KEY_FILE } from "../src/key-files.ts";
 import { bearer, json, makeTestApi } from "./helpers.ts";
 import { asAdministrator, createRole, urlFor } from "./plain-user.ts";
 
@@ -68,8 +69,9 @@ describe.skipIf(ADMIN_URL === "" || !FRESH)("a server that never held ar_app", (
     const dir = mkdtempSync(join(tmpdir(), "ar-plain-restore-"));
     try {
       mkdirSync(join(dir, "keys"));
+      writeFileSync(join(dir, "keys", SIGNING_KEY_FILE), "{}");
       backupServer({ url, keyDir: join(dir, "keys"), to: join(dir, "backup") });
-      expect(() => restoreServer({ url, keyDir: join(dir, "keys"), from: join(dir, "backup") })).toThrow(
+      await expect(restoreServer({ url, keyDir: join(dir, "keys"), from: join(dir, "backup") })).rejects.toThrow(
         `The database user "${user}" may not create the role ar_app. As an administrator, run: CREATE ROLE ar_app NOLOGIN; GRANT ar_app TO "${user}";`,
       );
     } finally {
@@ -224,11 +226,12 @@ describe.skipIf(ADMIN_URL === "")("an ordinary database user", () => {
     try {
       const keyDir = join(dir, "keys");
       mkdirSync(keyDir);
+      writeFileSync(join(keyDir, SIGNING_KEY_FILE), "{}");
       backupServer({ url, keyDir, to: join(dir, "backup") });
       const other = await userWithDatabase("restorer");
       await admin(`GRANT ar_app TO ${other.user}`);
-      restoreServer({ url: other.url, keyDir: join(dir, "keys-2"), from: join(dir, "backup") });
-      restoreServer({ url: other.url, keyDir: join(dir, "keys-2"), from: join(dir, "backup"), force: true });
+      await restoreServer({ url: other.url, keyDir: join(dir, "keys-2"), from: join(dir, "backup") });
+      await restoreServer({ url: other.url, keyDir: join(dir, "keys-2"), from: join(dir, "backup"), force: true });
       const restored = await openDb({ databaseUrl: other.url });
       try {
         const { rows } = await restored.tx({ organizationId: id }, (q) => q.query("SELECT name FROM organizations"));
