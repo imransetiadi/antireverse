@@ -1,7 +1,7 @@
 {
-  "decision": "D-285",
+  "decision": "D-287",
   "recorded": "2026-12-22",
-  "corpusVersion": 2,
+  "corpusVersion": 3,
   "packs": {
     "credential-stuffing": {
       "variants": {
@@ -108,19 +108,23 @@
         "lodash, merged query": "2/2",
         "lodash, merged form": "2/2",
         "lodash, path: __proto__.polluted": "2/2",
-        "lodash, path: a list": "0/2",
-        "lodash, path: __proto__[polluted]": "0/2",
-        "lodash, path: a.__proto__.polluted": "0/2",
+        "lodash, path: a list": "2/2",
+        "lodash, path: __proto__[polluted]": "2/2",
+        "lodash, path: a.__proto__.polluted": "2/2",
         "lodash, path: constructor.prototype.polluted": "2/2",
-        "lodash, path: [\"__proto__\"].polluted": "0/2",
-        "lodash, path in a form": "0/2",
+        "lodash, path: [\"__proto__\"].polluted": "2/2",
+        "lodash, path in a form": "2/2",
+        "lodash, path in a query": "2/2",
+        "lodash, path in a query: a list": "2/2",
+        "lodash, path: a backslash in the word": "2/2",
+        "lodash, path that the app makes of two fields": "0/2",
         "xml2js, root element": "2/2"
       },
       "benign": 1500,
       "flagged": {
-        "campus: writer": 4,
+        "campus: writer": 2,
         "mobile carrier: writer": 1,
-        "writer": 3
+        "writer": 6
       }
     },
     "clone": {

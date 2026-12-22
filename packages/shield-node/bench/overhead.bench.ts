@@ -27,8 +27,8 @@
 // no patch decides. 50 patches × 8 such conditions do not fit in the budget, so a last run applies exactly that
 // (built in the process, beyond what a bundle can carry) behind the middleware, with the 50 Rules, as the bound of
 // the cost (`PATCH_LIMITS`: at most 50 patches × 8 conditions per request).
-// A last run (amendment A6, F8) measures the body side: the nine patches of the first catalog (qs, lodash, xml2js;
-// copied here, the bench imports nothing of the API) in a bundle, and a benign 100 KB JSON body with `\u00e9`
+// A last run (amendment A6, F8) measures the body side: the patches of the catalog of 2026-12-22 (qs, lodash, xml2js;
+// copied here, the bench imports nothing of the API; without the conditions for older Shields) in a bundle, and a benign 100 KB JSON body with `\u00e9`
 // escapes (so the JSON-escape form is a second form to scan) through the middleware and `shield.verifyBody`. Each
 // distinct form of the body is lower-cased once and every body condition searches it with the native `indexOf`.
 // Held to PB-01 (p99 <= 1.5 ms; Jev native_indexof_latin1).
@@ -763,11 +763,11 @@ for (const run of ["built-in", "rules", "canaries", "containment", "attestation"
   console.log(`  Events: ${recorded.toLocaleString("en-US")} recorded, ${errors} internal errors`);
 }
 
-// The body side (A6, F8): the first catalog's patches against a 100 KB JSON body, middleware + verifyBody + close.
+// The body side (A6, F8): the catalog's patches against a 100 KB JSON body, middleware + verifyBody + close.
 {
   const CATALOG_PATCHES = [
     { id: "vp_qs_proto_query_key", conditions: [{ target: "query_key", op: "contains", value: "__proto__" }] },
-    { id: "vp_qs_proto_form_body", conditions: [{ target: "body", op: "contains", value: "[__proto__]" }] },
+    { id: "vp_qs_proto_form_body", conditions: [{ target: "body", op: "form_key", value: "[__proto__]" }] },
     {
       id: "vp_lodash_constructor_prototype",
       conditions: [
@@ -777,23 +777,28 @@ for (const run of ["built-in", "rules", "canaries", "containment", "attestation"
     },
     {
       id: "vp_lodash_constructor_prototype_query",
-      conditions: [{ target: "query_key", op: "contains", value: "constructor[prototype]" }],
+      conditions: [
+        { target: "query_key", op: "contains", value: "constructor" },
+        { target: "query_key", op: "contains", value: "[prototype]" },
+      ],
     },
     {
       id: "vp_lodash_constructor_prototype_form",
-      conditions: [{ target: "body", op: "contains", value: "constructor[prototype]" }],
-    },
-    {
-      id: "vp_lodash_proto_json",
       conditions: [
-        { target: "header", name: "content-type", op: "contains", value: "json" },
-        { target: "body", op: "json_key", value: "__proto__" },
+        { target: "body", op: "contains", value: "constructor" },
+        { target: "body", op: "contains", value: "[prototype]" },
       ],
     },
-    { id: "vp_lodash_proto_path", conditions: [{ target: "body", op: "contains", value: "__proto__." }] },
+    { id: "vp_lodash_proto_json", conditions: [{ target: "body", op: "json_key", value: "__proto__" }] },
+    { id: "vp_lodash_proto_path", conditions: [{ target: "body", op: "object_path", value: "__proto__" }] },
     {
       id: "vp_lodash_constructor_path",
-      conditions: [{ target: "body", op: "contains", value: "constructor.prototype" }],
+      conditions: [{ target: "body", op: "object_path", value: "constructor.prototype" }],
+    },
+    { id: "vp_lodash_proto_path_query", conditions: [{ target: "query", op: "object_path", value: "__proto__" }] },
+    {
+      id: "vp_lodash_constructor_path_query",
+      conditions: [{ target: "query", op: "object_path", value: "constructor.prototype" }],
     },
     { id: "vp_xml2js_proto_element", conditions: [{ target: "body", op: "contains", value: "<__proto__" }] },
   ].map((patch) => ({ ...patch, mode: "enforce", advisory: "CVE-2026-10001" }));
@@ -887,7 +892,7 @@ for (const run of ["built-in", "rules", "canaries", "containment", "attestation"
   let sum = 0;
   for (const value of nanos) sum += value;
   console.log(
-    `\nThe first catalog's ${CATALOG_PATCHES.length} patches and ${RULES} Rules; a benign ${(buffer.length / 1024).toFixed(1)} KB JSON body with \\u escapes through the middleware and verifyBody (${ROUNDS.toLocaleString("en-US")} calls; budget PB-01: p99 <= ${ATTESTED_BUDGET_P99_US} µs)`,
+    `\nThe catalog's ${CATALOG_PATCHES.length} patches and ${RULES} Rules; a benign ${(buffer.length / 1024).toFixed(1)} KB JSON body with \\u escapes through the middleware and verifyBody (${ROUNDS.toLocaleString("en-US")} calls; budget PB-01: p99 <= ${ATTESTED_BUDGET_P99_US} µs)`,
   );
   console.log(
     `  p50 ${at(0.5).toFixed(2)} µs   p99 ${at(0.99).toFixed(2)} µs   mean ${(sum / ROUNDS / 1_000).toFixed(2)} µs   max ${at(1).toFixed(2)} µs`,

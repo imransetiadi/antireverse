@@ -147,6 +147,22 @@ describe("readPatch: a bundle patch is accepted exactly when the protocol accept
       { ...BASE, conditions: [{ target: "query_key", op: "json_key", value: "constructor" }] },
     ],
     ["json_key without a value", { ...BASE, conditions: [{ target: "body", op: "json_key" }] }],
+    ["json_key on the query", { ...BASE, conditions: [{ target: "query", op: "json_key", value: "a" }] }],
+    ["form_key on the body", { ...BASE, conditions: [{ target: "body", op: "form_key", value: "[__proto__]" }] }],
+    ["form_key on a query key", { ...BASE, conditions: [{ target: "query_key", op: "form_key", value: "a" }] }],
+    ["form_key without a value", { ...BASE, conditions: [{ target: "body", op: "form_key" }] }],
+    ["object_path on the body", { ...BASE, conditions: [{ target: "body", op: "object_path", value: "a.b" }] }],
+    ["object_path on the query", { ...BASE, conditions: [{ target: "query", op: "object_path", value: "a" }] }],
+    ["object_path on the path", { ...BASE, conditions: [{ target: "path", op: "object_path", value: "a" }] }],
+    ["object_path without a value", { ...BASE, conditions: [{ target: "body", op: "object_path" }] }],
+    ["present on the query", { ...BASE, conditions: [{ target: "query", op: "present" }] }],
+    ["the query with a name", { ...BASE, conditions: [{ target: "query", name: "a", op: "object_path", value: "a" }] }],
+    ...["__proto__", "$a", "a.a", "a.ab", "a..b", "a.b.c", ".a", "a.", "1", "a.1", "a-b", "a b", "a[b]"].map(
+      (value): [string, unknown] => [
+        `object_path of ${value}`,
+        { ...BASE, conditions: [{ target: "body", op: "object_path", value }] },
+      ],
+    ),
     ["a number as value", { ...BASE, conditions: [{ target: "path", op: "equals", value: 1 }] }],
     ["not an object", "vp_qs_proto"],
     ["null", null],
@@ -230,6 +246,38 @@ describe("readPatches: tolerant of what this Shield cannot read (forward compati
     const read = readPatches([BASE, { ...BASE, mode: "enforce" }]);
     expect(read.patches.map((patch) => patch.mode)).toEqual(["monitor"]);
     expect(read.skipped).toBe(1);
+  });
+
+  describe("a patch with conditions for older Shields (slice 33d)", () => {
+    const now = { ...BASE, conditions: [{ target: "body", op: "form_key", value: "[__proto__]" }] } as BundlePatch;
+    const older = { ...BASE, conditions: [{ target: "body", op: "contains", value: "[__proto__]" }] } as BundlePatch;
+    const last = { ...BASE, id: "vp_last" };
+    const OPS_0_2_0 = PATCH_OPS.filter((op) => op !== "form_key" && op !== "object_path");
+    const read = (list: unknown[], ops?: readonly string[]) => {
+      const { patches, skipped } = readPatches(list, ops);
+      return [patches.map((patch) => `${patch.id} ${patch.conditions[0]?.op}`), skipped];
+    };
+
+    it("applies the first that it can read, and does not count the second as skipped", () => {
+      expect(shape(payload(KEY, { patches: [now, older, last] } as never)).success).toBe(true);
+      expect(read([now, older, last])).toEqual([["vp_qs_proto form_key", "vp_last contains"], 0]);
+      expect(read([now, older, last], OPS_0_2_0)).toEqual([["vp_qs_proto contains", "vp_last contains"], 1]);
+    });
+
+    it("counts any other repetition, which the protocol refuses", () => {
+      for (const list of [
+        [now, last, older],
+        [now, now],
+        [now, older, older],
+        [now, { ...older, mode: "enforce" }],
+        [now, { ...older, path: "/x" }],
+        [now, { ...older, advisory: "CVE-2022-1" }],
+      ]) {
+        expect(shape(payload(KEY, { patches: list } as never)).success, JSON.stringify(list)).toBe(false);
+        expect(readPatches(list).skipped, JSON.stringify(list)).toBe(1);
+        expect(readPatches(list).patches[0]?.conditions[0]?.op).toBe("form_key");
+      }
+    });
   });
 
   it("ignores a member that is not a list, as a member", () => {
@@ -435,8 +483,28 @@ const KEYS = [
   "a[b=c][__proto__]",
   "x[y=1]",
   "a=b]",
+  "path[]",
+  "path[]",
+  "path[1]",
+  "__proto__.x",
 ];
-const VALUES = ["1", "", "__proto__", "a+b", "%2B", "proto", "%00", "admin", "x%20y", "%E2%82%AC", "constructor", "+"];
+const PATHS = ["__proto__[x]", "a.__proto__.x", "['__proto__'].x", "constructor.prototype.x", "see obj.__proto__. No"];
+const VALUES = [
+  "constructor.prototype.x",
+  "a.__proto__.x",
+  "1",
+  "",
+  "__proto__",
+  "a+b",
+  "%2B",
+  "proto",
+  "%00",
+  "admin",
+  "x%20y",
+  "%E2%82%AC",
+  "constructor",
+  "+",
+];
 const HEADER_NAMES = ["x-a", "x-b", "user-agent", "x-forwarded-for", "x-proto", "accept"];
 const HEADER_VALUES = [
   "1",
@@ -462,6 +530,18 @@ const BODIES = [
   '{"name":"constructor"}',
   "a=1&__proto__[x]=1",
   "a=1&%5f%5fproto__=1",
+  ...PATHS.flatMap((path) => [
+    JSON.stringify({ path }),
+    `value=yes&path=${encodeURIComponent(path)}`,
+    `{"a":1}\n${JSON.stringify({ [path]: 1 })}`,
+  ]),
+  '{"path":["a",["__proto__"],"x"]}',
+  '{"path":"[\'__pro\\\\to__\'].x"}',
+  "path=['__pro\\to__'].x",
+  "path[]=__proto__&path[]=x",
+  "path[1]=x&path[0]=constructor&path[2]=prototype",
+  "text=see+obj%5B__proto__%5D+here",
+  "a+b[__proto__]=x",
   '{"emoji":"\\ud83d\\ude00"}',
   '{"bad":"\\u12"}',
   '{"tail":"\\u00',
@@ -615,7 +695,12 @@ function generatedBody(): { body: Uint8Array; contentType?: string } {
 
 function generatedCondition(): Condition {
   const op = pick(PROTOCOL_OPS);
-  const target = op === "json_key" ? "body" : pick(PROTOCOL_TARGETS);
+  const target =
+    op === "json_key" || op === "form_key"
+      ? "body"
+      : op === "object_path"
+        ? pick(["body", "query"] as const)
+        : pick(PROTOCOL_TARGETS.filter((name) => name !== "query"));
   const condition: { target: Condition["target"]; name?: string; op: Condition["op"]; value?: string } = {
     target,
     op,
@@ -623,6 +708,7 @@ function generatedCondition(): Condition {
   if (target === "header") condition.name = pick(HEADER_NAMES);
   if (target === "query_value" && chance(0.5)) condition.name = pick(KEYS.filter((key) => key !== ""));
   if (op === "length_over") condition.value = pick(LENGTHS);
+  else if (op === "object_path") condition.value = pick(["__proto__", "constructor.prototype", "x"]);
   else if (op !== "present") condition.value = chance(0.2) ? `${pick(TOKENS)}${pick(TOKENS)}` : pick(TOKENS);
   if (target === "method" && op === "equals") condition.value = pick(METHODS);
   return condition;

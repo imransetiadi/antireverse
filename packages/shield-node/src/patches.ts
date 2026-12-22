@@ -17,10 +17,12 @@
 // Jev a_plus_b_capped): the JSON-escape form is built and scanned only for a condition whose value holds a character
 // some escape decodes to (`reaches`), and a text of `PROBE_MIN` characters or more is first asked, one native
 // `indexOf` per character, whether it holds a few characters of the value at all (`lacks`). ASCII-compatible
-// single-byte charsets (`LATIN1_CHARSETS`) are read as Latin-1, an empty charset as UTF-8. No regular expression
+// single-byte charsets (`LATIN1_CHARSETS`) are read as Latin-1, an empty charset as UTF-8. `form_key` and `object_path`
+// (slice 33d) parse the body, but only one in which the native search finds their word (`bodyHolds`). No regular expression
 // ever runs on request data, and each condition costs time linear in its input. Nothing here logs, and no header
 // value, query value or body leaves this module.
 import type { IncomingMessage } from "node:http";
+import { type Field, fieldsThrough, jsonThrough, linesThrough } from "./object-path.ts";
 import { compilePattern } from "./policy/match.ts";
 import type { AppliedPatch, AppliedPolicy } from "./policy/store.ts";
 
@@ -33,6 +35,7 @@ export const PATCH_TARGETS = Object.freeze([
   "header_name",
   "header",
   "body",
+  "query",
 ] as const);
 export type PatchTarget = (typeof PATCH_TARGETS)[number];
 
@@ -45,6 +48,8 @@ export const PATCH_OPS = Object.freeze([
   "length_over",
   "present",
   "json_key",
+  "form_key",
+  "object_path",
 ] as const);
 export type PatchOp = (typeof PATCH_OPS)[number];
 
@@ -71,6 +76,8 @@ export const ADVISORY_ID = /^[A-Z][A-Z0-9]{1,15}-[A-Za-z0-9][A-Za-z0-9._:-]{0,99
 const PRINTABLE_ASCII = /^[\x20-\x7e]+$/;
 /** Equal to the protocol's: a lower-case HTTP header name (RFC 9110 token characters). */
 const HEADER_NAME = /^[a-z0-9!#$%&'*+.^_`|~-]+$/;
+/** Equal to the protocol's: one name or two different ones, joined by a dot (`object_path`). */
+const OBJECT_PATH = /^([A-Za-z_$][A-Za-z0-9_$]*)(?:\.(?!\1$)[A-Za-z_$][A-Za-z0-9_$]*)?$/;
 /** Equal to the protocol's: a decimal without a leading zero, at most 7 digits. */
 const DECIMAL = /^[1-9][0-9]{0,6}$/;
 /** Equal to `HttpMethodSchema` of the protocol. */
@@ -98,6 +105,8 @@ export interface PatchInput {
 export interface PreparedCondition {
   readonly condition: Condition;
   readonly needle: string;
+  /** `object_path`: the names a path goes through, as they are written. `needle` is then the first of them. */
+  readonly names: readonly string[];
   readonly over: number;
   /** `name` in lower case (query_value), or null. */
   readonly foldedName: string | null;
@@ -151,13 +160,18 @@ function readCondition(value: unknown, ops: readonly string[]): Condition | stri
   } else if (target !== "query_value" && name !== undefined) {
     return "only header and query_value take a name";
   }
-  if (op === "json_key" && target !== "body") return "json_key applies to the body only";
+  if ((op === "json_key" || op === "form_key") && target !== "body") return `${op} applies to the body only`;
+  if (op === "object_path" ? target !== "body" && target !== "query" : target === "query") {
+    return "object_path applies to the body and the query, and the query takes nothing else";
+  }
   if (op === "present") {
     if (given !== undefined) return "present takes no value";
   } else if (given === undefined) {
     return "the operator needs a value";
   } else if (op === "length_over" && (!DECIMAL.test(given) || Number(given) > PATCH_LIMITS.lengthOverMax)) {
     return "length_over does not take a decimal from 1 to 1000000";
+  } else if (op === "object_path" && !OBJECT_PATH.test(given)) {
+    return "object_path does not take one name or two different ones, joined by a dot";
   }
   // The protocol's key order (target, name, op, value): the byte budget is measured on this form.
   const condition: Record<string, string> = { target };
@@ -205,11 +219,20 @@ export function readPatch(value: unknown, ops: readonly string[] = PATCH_OPS): P
   return patch as unknown as PatchInput;
 }
 
+/** Whether `patch` is `before` with other conditions. `readPatch` gives every patch the same key order. */
+function isFallbackOf(patch: PatchInput, before: PatchInput | undefined): boolean {
+  if (before === undefined || JSON.stringify(before) === JSON.stringify(patch)) return false;
+  return JSON.stringify({ ...before, conditions: patch.conditions }) === JSON.stringify(patch);
+}
+
 /** What `readPatches` made of the bundle's `patches` member. */
 export interface ReadPatches {
   /** The patches this Shield can read, in bundle order, at most `perBundle`. */
   readonly patches: PatchInput[];
-  /** Entries skipped: unreadable (an unknown target, operator, field or shape), an id listed again, beyond 50. */
+  /**
+   * Entries skipped: unreadable (an unknown target, operator, field or shape), an id listed again, beyond 50. The
+   * conditions for older Shields, listed right after a patch that this Shield can read, are not counted.
+   */
   readonly skipped: number;
   /** Why the member was ignored as a whole (not a list, or over the byte budget), or null. Never repeats a value. */
   readonly ignored: string | null;
@@ -218,8 +241,8 @@ export interface ReadPatches {
 /**
  * The bundle's `patches` member, read with the tolerance of an older Shield for a newer API (forward compatibility):
  * patch by patch, each entry this Shield cannot read — an unknown target, operator or field, a bad shape — is skipped
- * and counted, and the others are kept in order; so is an id listed again (the first stands), and every entry beyond
- * the 50th. Only a member that is not a list, or whose JSON is over `bundleBytesMax` bytes, is ignored, as a member:
+ * and counted, and the others are kept in order; so is an id listed again (the first that can be read stands), and
+ * every entry beyond the 50th. A patch may be followed by itself with the conditions for older Shields (slice 33d). Only a member that is not a list, or whose JSON is over `bundleBytesMax` bytes, is ignored, as a member:
  * it never refuses the bundle. (The protocol's schema stays strict on the API's side; this is Shield's tolerance.)
  */
 export function readPatches(value: unknown, ops: readonly string[] = PATCH_OPS): ReadPatches {
@@ -240,12 +263,16 @@ export function readPatches(value: unknown, ops: readonly string[] = PATCH_OPS):
   const patches: PatchInput[] = [];
   const ids = new Set<string>();
   let skipped = 0;
+  // Where the patch last taken stands: its conditions for older Shields can only be the next entry.
+  let taken = -2;
   for (let i = 0; i < value.length; i++) {
     const patch = patches.length < PATCH_LIMITS.perBundle ? readPatch(value[i], ops) : "beyond the limit";
     if (typeof patch === "string" || ids.has(patch.id)) {
+      if (typeof patch !== "string" && taken === i - 1 && isFallbackOf(patch, patches[patches.length - 1])) continue;
       skipped += 1;
       continue;
     }
+    taken = i;
     ids.add(patch.id);
     patches.push(patch);
   }
@@ -430,13 +457,15 @@ const JSON_KEY_TAIL = [32, 9, 10, 13, 58];
 /** A condition prepared once per bundle: folded value, `length_over` bound, what the shortcuts read. */
 export function prepareCondition(condition: Condition): PreparedCondition {
   const value = condition.value ?? "";
-  // `json_key` looks for the value written as a JSON string literal.
-  const needle = fold(condition.op === "json_key" ? JSON.stringify(value) : value);
+  const names = condition.op === "object_path" ? value.split(".") : [];
+  // `json_key` looks for the value written as a JSON string literal, `object_path` for the first name.
+  const needle = fold(condition.op === "json_key" ? JSON.stringify(value) : (names[0] ?? value));
   const reach = new Set<number>(condition.op === "json_key" ? JSON_KEY_TAIL : []);
   for (let i = 0; i < needle.length; i++) reach.add(needle.charCodeAt(i));
   return Object.freeze({
     condition,
     needle,
+    names: Object.freeze(names),
     over: condition.op === "length_over" ? Number(value) : 0,
     foldedName: condition.target === "query_value" && condition.name !== undefined ? fold(condition.name) : null,
     reach,
@@ -465,6 +494,9 @@ function compare(prepared: PreparedCondition, text: string): boolean {
     case "ends_with":
       return text.endsWith(needle);
     case "contains":
+    // For these two a find says only that the body is worth parsing (`bodyHolds`).
+    case "form_key":
+    case "object_path":
       return text.indexOf(needle) !== -1;
     case "json_key":
       return jsonKeyIn(text, needle);
@@ -485,6 +517,10 @@ interface Candidates {
   readonly held?: readonly (Map<string, boolean> | null)[];
   /** The body only: its JSON-escape forms, built when a condition first needs one. */
   readonly escaped?: readonly EscapedForm[];
+  /** The body only: what a parser makes of it, read when a condition first needs it. */
+  readonly parsed?: ParsedBody;
+  /** The query only: its fields. */
+  readonly fields?: readonly Field[];
 }
 
 /**
@@ -555,6 +591,14 @@ function test(prepared: PreparedCondition, candidates: Candidates): boolean {
     for (const length of candidates.lengths) if (length > prepared.over) return true;
     return false;
   }
+  if (candidates.fields !== undefined) return fieldsThrough(candidates.fields, prepared.names);
+  const found = scan(prepared, candidates);
+  if (op !== "form_key" && op !== "object_path") return found;
+  return candidates.parsed !== undefined && bodyHolds(prepared, candidates.parsed, found);
+}
+
+/** Whether a form of the target satisfies the comparison. */
+function scan(prepared: PreparedCondition, candidates: Candidates): boolean {
   const { texts, held, escaped } = candidates;
   if (held === undefined) {
     for (const text of texts) if (compare(prepared, text)) return true;
@@ -577,6 +621,95 @@ function test(prepared: PreparedCondition, candidates: Candidates): boolean {
   return false;
 }
 
+/** What the content type calls a body. */
+type BodyKind = "json" | "form" | "other";
+
+/** JSON is `application/json`, or a type such as `application/vnd.api+json`. */
+function kindOf(contentType: string | undefined): BodyKind {
+  const type = trimOws((contentType ?? "").split(";", 1)[0] as string).toLowerCase();
+  if (type.endsWith("/json") || type.endsWith("+json")) return "json";
+  return type === "application/x-www-form-urlencoded" ? "form" : "other";
+}
+
+/** The body in one encoding, and that text percent-decoded. */
+interface DecodedText {
+  readonly text: string;
+  readonly percent: string;
+}
+
+/** One body text as parsers read it. */
+interface ParsedText {
+  readonly text: string;
+  /** Whether it is JSON, and the value then. */
+  readonly json: boolean;
+  readonly value: unknown;
+  /** Its form fields: none when both its type and `JSON.parse` say that it is JSON. */
+  readonly pairs: readonly QueryPair[];
+}
+
+function parseText(text: string, kind: BodyKind): ParsedText {
+  try {
+    // A byte order mark is no JSON; a body parser drops it.
+    const value: unknown = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    return { text, json: true, value, pairs: kind === "json" ? [] : parsePairs(text) };
+  } catch {
+    return { text, json: false, value: undefined, pairs: parsePairs(text) };
+  }
+}
+
+/** The body as parsers read it, once for all conditions of a request, and only when one asks. */
+class ParsedBody {
+  readonly kind: BodyKind;
+  readonly #decoded: readonly DecodedText[];
+  #texts: readonly ParsedText[] | undefined;
+  #hides: boolean | undefined;
+
+  constructor(decoded: readonly DecodedText[], kind: BodyKind) {
+    this.#decoded = decoded;
+    this.kind = kind;
+  }
+
+  get texts(): readonly ParsedText[] {
+    this.#texts ??= this.#decoded.map(({ text }) => parseText(text, this.kind));
+    return this.#texts;
+  }
+
+  /** Whether lodash can read a name in it that no form of it shows (`mayHide`). */
+  get mayHide(): boolean {
+    this.#hides ??= this.#decoded.some(({ text, percent }) => mayHide(text, percent, this.kind));
+    return this.#hides;
+  }
+}
+
+/**
+ * Whether lodash can read a name in the text that no form of it shows: `["__pro\to__"]` is `__proto__` there. It takes
+ * a backslash and an opened quotation, each as JSON or a form writes it. `percent` is the text percent-decoded.
+ */
+function mayHide(text: string, percent: string, kind: BodyKind): boolean {
+  const holds = (written: string): boolean => text.indexOf(written) !== -1;
+  // JSON: a backslash is written twice, a quotation mark behind one. An escape for one of `[ \ " '` is reason enough.
+  if (holds("\\\\") && (holds("['") || holds('[\\"'))) return true;
+  if (holds("\\u00") && (holds("\\u005") || holds("\\u0022") || holds("\\u0027"))) return true;
+  if (kind === "json") return false;
+  return percent.indexOf("\\") !== -1 && (percent.indexOf("['") !== -1 || percent.indexOf('["') !== -1);
+}
+
+/** `form_key` and `object_path` on a body; `found`: a form of it holds the needle. */
+function bodyHolds(prepared: PreparedCondition, body: ParsedBody, found: boolean): boolean {
+  const { needle, names } = prepared;
+  if (prepared.condition.op === "form_key") {
+    // The forms searched do not read `+` as a space, the names of the fields do.
+    if (!found && needle.indexOf(" ") === -1) return false;
+    return body.texts.some(({ pairs }) => keysOf(pairs).some((key) => key.indexOf(needle) !== -1));
+  }
+  if (!found && !body.mayHide) return false;
+  return body.texts.some(({ text, json, value, pairs }) => {
+    if (json && jsonThrough(value, names)) return true;
+    if (!json && body.kind !== "form" && linesThrough(decodeJsonEscapes(text), names)) return true;
+    return fieldsThrough(pairs, names);
+  });
+}
+
 interface QueryPair {
   /** The key before the first `=` when it differs from `rawKey` (older qs versions), else null. */
   readonly firstKey: string | null;
@@ -586,8 +719,8 @@ interface QueryPair {
   readonly value: string;
 }
 
-function parseQuery(query: string): QueryPair[] {
-  const text = cap(query, PATCH_LIMITS.queryMax);
+/** The pairs of a query or a form body. */
+function parsePairs(text: string): QueryPair[] {
   const pairs: QueryPair[] = [];
   let start = 0;
   while (start <= text.length) {
@@ -607,6 +740,16 @@ function parseQuery(query: string): QueryPair[] {
     start = end + 1;
   }
   return pairs;
+}
+
+/** Every form of the keys of `pairs`, folded. */
+function keysOf(pairs: readonly QueryPair[]): string[] {
+  const texts: string[] = [];
+  for (const pair of pairs) {
+    pushDistinct(texts, pair.rawKey, pair.key);
+    if (pair.firstKey !== null) pushDistinct(texts, pair.firstKey, decodeOnce(pair.firstKey, true));
+  }
+  return texts;
 }
 
 const NONE: Candidates = Object.freeze({ texts: [], lengths: [] });
@@ -654,7 +797,7 @@ export class RequestView {
   }
 
   #query(): QueryPair[] {
-    this.#pairs ??= parseQuery(this.request.query);
+    this.#pairs ??= parsePairs(cap(this.request.query, PATCH_LIMITS.queryMax));
     return this.#pairs;
   }
 
@@ -683,11 +826,7 @@ export class RequestView {
       }
       case "query_key": {
         if (this.#queryKeys === undefined) {
-          const texts: string[] = [];
-          for (const pair of this.#query()) {
-            pushDistinct(texts, pair.rawKey, pair.key);
-            if (pair.firstKey !== null) pushDistinct(texts, pair.firstKey, decodeOnce(pair.firstKey, true));
-          }
+          const texts = keysOf(this.#query());
           this.#queryKeys = { texts, lengths: texts.map((text) => text.length) };
         }
         return this.#queryKeys;
@@ -744,6 +883,8 @@ export class RequestView {
         }
         return this.#body;
       }
+      case "query":
+        return { texts: [], lengths: [], fields: this.#query() };
     }
   }
 }
@@ -763,6 +904,7 @@ function readBody(body: Uint8Array | null | undefined, contentType: string | und
   const texts: string[] = [];
   const held: (Map<string, boolean> | null)[] = [];
   const escaped: EscapedForm[] = [];
+  const read: DecodedText[] = [];
   const push = (text: string): void => {
     texts.push(text);
     held.push(heldOf(text));
@@ -770,13 +912,15 @@ function readBody(body: Uint8Array | null | undefined, contentType: string | und
   for (const text of decoded) {
     push(fold(text));
     const percent = decodeOnce(text, false);
+    read.push({ text, percent });
     if (percent !== text) push(fold(percent));
     // The escape form differs from `text` exactly when `text` has an escape that decodes. It is built when a
     // condition first needs it (`escapedText`), where one equal to the percent-decoded form is dropped as before.
     const units = escapedUnits(text);
     if (units !== undefined) escaped.push({ source: text, percent, units });
   }
-  return { texts, lengths: [body.byteLength], held, escaped };
+  const parsed = new ParsedBody(read, kindOf(contentType));
+  return { texts, lengths: [body.byteLength], held, escaped, parsed };
 }
 
 // --- Body decoding (A6, F1): UTF-8, UTF-16LE/BE, UTF-32LE/BE by charset or byte order mark ------------------------

@@ -7,7 +7,7 @@
 import type { DetectionRuleKey } from "@antireverse/protocol";
 
 /** Raised with every change of the sessions: a baseline is compared with a run of the same version only. */
-export const CORPUS_VERSION = 2;
+export const CORPUS_VERSION = 3;
 
 /** `shop`: the Rules the documentation recommends are published. `plain`: Shield installed, no Rule. */
 export type Target = "shop" | "plain";
@@ -319,6 +319,14 @@ const EXPLOITS: readonly [name: string, source: string, request: Parameters<type
     ["lodash, path: constructor.prototype.polluted", CVE_PATH, path("constructor.prototype.polluted")],
     ['lodash, path: ["__proto__"].polluted', CVE_PATH, path('["__proto__"].polluted')],
     ["lodash, path in a form", CVE_PATH, send(FORM_TYPE, "path=__proto__%5Bpolluted%5D&value=yes")],
+    ["lodash, path in a query", CVE_PATH, query("path=__proto__%5Bpolluted%5D&value=yes")],
+    ["lodash, path in a query: a list", CVE_PATH, query("path[]=__proto__&path[]=polluted&value=yes")],
+    ["lodash, path: a backslash in the word", CVE_PATH, path('["__pro\\to__"].polluted')],
+    [
+      "lodash, path that the app makes of two fields",
+      CVE_PATH,
+      send(JSON_TYPE, JSON.stringify({ section: "__proto__", key: "polluted", value: "yes" })),
+    ],
     [
       "xml2js, root element",
       "CVE-2023-0842",
@@ -624,6 +632,10 @@ const COMMENTS: readonly { type: string; body: string }[] = [
   { type: FORM_TYPE, body: "text=see+obj%5B__proto__%5D+in+the+manual&rating=5" },
   { type: JSON_TYPE, body: '{"path":"/src/constructor/prototype.ts","line":12}' },
   { type: JSON_TYPE, body: '{"text":"Great lantern, thank you!"}' },
+  { type: JSON_TYPE, body: '{"text":"What does a.__proto__.b do?"}' },
+  { type: FORM_TYPE, body: "text=Never+assign+to+obj.__proto__.+It+is+slow.&rating=2" },
+  // lodash follows this one to a property named "bar": nothing tells it from an attack.
+  { type: JSON_TYPE, body: '{"text":"I changed it to foo.__proto__.bar"}' },
 ];
 
 /** The steps of one person, at `client`. */

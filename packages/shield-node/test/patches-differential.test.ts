@@ -7,16 +7,19 @@
 import type { IncomingMessage } from "node:http";
 import { describe, expect, it } from "vitest";
 import {
-  type Condition,
   createPatchChecker,
   matchBody,
   matchPatch,
+  type PatchInput,
   type PatchState,
   preparePatch,
   RequestView,
 } from "../src/patches.ts";
 import type { AppliedPatch, AppliedPolicy } from "../src/policy/store.ts";
 import * as before from "./reference/patches-before-18f.ts";
+
+/** The targets and operators there were then. */
+type Condition = before.Condition;
 
 /** A small deterministic PRNG (mulberry32). */
 function random(seed: number): () => number {
@@ -563,8 +566,15 @@ describe("the body matcher against the matcher before slice 18f", () => {
 });
 
 describe("the body matcher's cost", () => {
+  /** The operators that parse the body (slice 33d). */
+  const PARSING: PatchInput["conditions"][] = [
+    [{ target: "body", op: "object_path", value: "__proto__" }],
+    [{ target: "body", op: "object_path", value: "constructor.prototype" }],
+    [{ target: "body", op: "form_key", value: "[__proto__]" }],
+  ];
+
   /** Every body condition of every patch on `text`, with one view as the checker has; the fastest of a few runs. */
-  function cost(conditionSets: Condition[][], text: string): number {
+  function cost(conditionSets: readonly PatchInput["conditions"][], text: string): number {
     const patches = conditionSets.map((conditions) => preparePatch({ conditions }));
     const bytes = new Uint8Array(Buffer.from(text, "utf8"));
     const request = { method: "POST", path: "/", rawPath: "/", query: "", headers: {} };
@@ -579,7 +589,7 @@ describe("the body matcher's cost", () => {
   }
 
   /** Bodies built to make each changed path as expensive as it gets, at `n` characters or a small multiple of it. */
-  const SHAPES: readonly (readonly [string, Condition[][], (n: number) => string])[] = [
+  const SHAPES: readonly (readonly [string, readonly PatchInput["conditions"][], (n: number) => string])[] = [
     [
       "escapes that decode to a needle's characters (the escape form is built and scanned)",
       [[body("contains", `${"a".repeat(255)}b`)], [body("json_key", "aaaaaaaa")], [body("ends_with", "ab")]],
@@ -629,6 +639,17 @@ describe("the body matcher's cost", () => {
       ],
       (n) => `{"items":[${'{"id":1,"name":"item\\u00e9 1","tags":["a","b"],"price":3},'.repeat(n / 62)}{}]}`,
     ],
+    ["paths that end in no name", PARSING, (n) => JSON.stringify({ text: "a.__proto__.b c ".repeat(n / 16) })],
+    [
+      "quotations of a path that are not closed",
+      PARSING,
+      (n) => JSON.stringify({ text: `__proto__${`["\\"['`.repeat(n / 8)}` }),
+    ],
+    ["quotation marks and the word", PARSING, (n) => `__proto__${'"'.repeat(n)}`],
+    ["empty lines and the word", PARSING, (n) => `__proto__${"\n".repeat(n)}`],
+    ["lists in lists of one", PARSING, (n) => `["a",${"[".repeat(n / 2)}"__proto__"${"]".repeat(n / 2)}]`],
+    ["many fields of one name", PARSING, (n) => `${"path[]=x&".repeat(n / 9)}a=__proto__`],
+    ["one field with a long name", PARSING, (n) => `a${"[1]".repeat(n / 3)}=__proto__`],
   ];
 
   it.each(SHAPES)("grows linearly with the body: %s", (_name, conditionSets, shape) => {

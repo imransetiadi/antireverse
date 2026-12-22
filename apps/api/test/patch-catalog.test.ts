@@ -257,14 +257,18 @@ describe("the patch catalog", () => {
     });
 
     it("adds __proto__. and constructor.prototype path patches for GHSA-p6mc-m468-83gw / CVE-2020-8203", () => {
-      for (const [id, needle] of [
-        ["vp_lodash_proto_path", "__proto__."],
-        ["vp_lodash_constructor_path", "constructor.prototype."],
+      for (const [id, value] of [
+        ["vp_lodash_proto_path", "__proto__"],
+        ["vp_lodash_constructor_path", "constructor.prototype"],
       ] as const) {
         const entry = patch(id);
         expect(entry.package).toBe("lodash");
         expect([...entry.advisories].sort()).toEqual(["CVE-2020-8203", "GHSA-p6mc-m468-83gw"]);
-        expect(entry.conditions).toEqual([{ target: "body", op: "contains", value: `"${needle}` }]);
+        expect(entry.conditions).toEqual([{ target: "body", op: "object_path", value }]);
+        // For a Shield of 0.2.0: the path starts a JSON string (plan A11 M3).
+        expect(entry.fallback).toEqual([{ target: "body", op: "contains", value: `"${value}.` }]);
+        expect(patch(`${id}_query`).conditions).toEqual([{ target: "query", op: "object_path", value }]);
+        expect([...patch(`${id}_query`).advisories].sort()).toEqual(["CVE-2020-8203", "GHSA-p6mc-m468-83gw"]);
         expect(entry.methods).toBeUndefined();
       }
       expect(matchPatch(patch("vp_lodash_proto_path"), body('{"paths":["__proto__.polluted"]}')).matched).toBe(true);
@@ -345,13 +349,7 @@ describe("the patch catalog", () => {
       expect(matchPatch(entry, json('{"__proto__":{"polluted":"yes"}}', "text/plain")).matched).toBe(true);
     });
 
-    it("M3: the path patches need the path to start a JSON string", () => {
-      expect(patch("vp_lodash_proto_path").conditions).toEqual([
-        { target: "body", op: "contains", value: '"__proto__.' },
-      ]);
-      expect(patch("vp_lodash_constructor_path").conditions).toEqual([
-        { target: "body", op: "contains", value: '"constructor.prototype.' },
-      ]);
+    it("M3: sentences do not match the path patches", () => {
       expect(patch("vp_lodash_proto_path").reference.exploit.body).toBe(
         '{"paths":["__proto__.polluted"],"values":["yes"]}',
       );
@@ -364,13 +362,58 @@ describe("the patch catalog", () => {
       );
       const benign = [
         json('{"text":"Never assign to obj.__proto__."}'),
-        form("text=see+obj.__proto__.x"),
+        form("text=see+obj.__proto__.x+for+more"),
         json('{"text":"In JS, Foo.constructor.prototype is Function.prototype"}'),
       ];
       for (const request of benign) {
         expect(matchPatch(patch("vp_lodash_proto_path"), request).matched).toBe(false);
         expect(matchPatch(patch("vp_lodash_constructor_path"), request).matched).toBe(false);
       }
+    });
+  });
+
+  describe("slice 33d: patches that read a request as the library does", () => {
+    const post = (body: string, content_type: string) =>
+      patchRequestOf({ method: "POST", target: "/x", content_type, body });
+    const query = (text: string) => patchRequestOf({ method: "GET", target: `/x?${text}` });
+    const matching = (request: ReturnType<typeof query>) =>
+      PATCH_CATALOG.patches.filter((patch) => matchPatch(patch, request).matched).map((patch) => patch.id);
+
+    it("recognise a path in every place it can stand", () => {
+      const JSON_TYPE = "application/json";
+      const FORM_TYPE = "application/x-www-form-urlencoded";
+      for (const request of [
+        post('{"path":"a.__proto__[x]"}', JSON_TYPE),
+        post('{"path":["__proto__","x"]}', JSON_TYPE),
+        post("path[]=__proto__&path[]=x", FORM_TYPE),
+        post("path=__proto__%5Bx%5D", FORM_TYPE),
+      ]) {
+        expect(matching(request)).toEqual(["vp_lodash_proto_path"]);
+      }
+      expect(matching(query("path=a.constructor.prototype.x"))).toEqual(["vp_lodash_constructor_path_query"]);
+      expect(matching(query("path[]=__proto__&path[]=x"))).toEqual(["vp_lodash_proto_path_query"]);
+    });
+
+    it("leave comments about JavaScript alone", () => {
+      for (const request of [
+        post("text=see+obj%5B__proto__%5D+in+the+manual&rating=5", "application/x-www-form-urlencoded"),
+        post("text=Never+assign+to+obj.__proto__.+It+is+slow.", "application/x-www-form-urlencoded"),
+        post('{"text":"(never write to obj.__proto__.)","tags":["constructor","prototype"]}', "application/json"),
+        post('{"path":"/src/constructor/prototype.ts","line":12}', "application/json"),
+        query("q=what+does+a.__proto__.b+do"),
+        query("q=__proto__&page=2"),
+      ]) {
+        expect(matching(request)).toEqual([]);
+      }
+    });
+
+    it("carry the conditions of catalog 2026-11-11.4 for a Shield of 0.2.0, where they changed", () => {
+      const withFallback = PATCH_CATALOG.patches.filter((patch) => patch.fallback !== undefined);
+      expect(withFallback.map((patch) => [patch.id, patch.fallback])).toEqual([
+        ["vp_qs_proto_form_body", [{ target: "body", op: "contains", value: "[__proto__]" }]],
+        ["vp_lodash_proto_path", [{ target: "body", op: "contains", value: '"__proto__.' }]],
+        ["vp_lodash_constructor_path", [{ target: "body", op: "contains", value: '"constructor.prototype.' }]],
+      ]);
     });
   });
 
@@ -398,6 +441,13 @@ describe("the patch catalog", () => {
         reference: { ...ENTRY.reference, benign: ENTRY.reference.exploit },
       };
       expect(() => createPatchCatalog("2026-11-11.1", [broken])).toThrow(/benign/);
+    });
+
+    it("holds the fallback of an entry to the same references", () => {
+      const fallback = (value: string) => ({ ...ENTRY, fallback: [{ target: "query_key", op: "contains", value }] });
+      expect(createPatchCatalog("2026-11-11.1", [fallback("__proto__")]).patches[0]?.fallback).toHaveLength(1);
+      expect(() => createPatchCatalog("2026-11-11.1", [fallback("nothing")])).toThrow(/exploit/);
+      expect(() => createPatchCatalog("2026-11-11.1", [fallback("q")])).toThrow(/benign/);
     });
 
     it("refuses a duplicate id and an invalid entry", () => {

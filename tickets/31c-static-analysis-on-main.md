@@ -24,7 +24,7 @@
 **Acceptance**
 
 - [x] The pull request that only sets the variable is red with the 15 findings and knows the two accepted ones (run of the first commit of PR 80).
-- [ ] The same pull request with the corrections is green, and so is main after the merge.
+- [x] The same pull request with the corrections is green, and so is main after the merge (PR 80, run 51137715506 on 101b7ad).
 - [x] The rewritten functions give the same result as before: for every text of up to five characters over the characters that matter (the two helpers and the path segment), 211,704 random IPv6 addresses, and 300,000 random submitted endpoints. Two differences, both where a line break follows the cut: a query is dropped then too, and so is what follows a directive of the practice range.
 - [x] A long text is read once: each test takes most of a minute with the old expression and fails.
 

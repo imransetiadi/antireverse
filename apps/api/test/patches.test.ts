@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import {
   type AdvisoryInput,
+  type BundlePatch,
   BundlePatchSchema,
   type Component,
   EXAMPLE_SHIELD_EVENT,
@@ -13,6 +14,7 @@ import {
   ListFindingsResponseSchema,
   ListIncidentsResponseSchema,
   ListPatchesResponseSchema,
+  listsPatchesOnce,
   PATCH_LIMITS,
   PatchModeResponseSchema,
   type PatchSummary,
@@ -184,6 +186,46 @@ describe("selectShipped", () => {
     const { shipped, notShipped } = selectShipped(states);
     expect(shipped).toHaveLength(PATCH_LIMITS.perBundle);
     expect(notShipped).toHaveLength(5);
+  });
+
+  describe("a patch with conditions for older Shields (slice 33d)", () => {
+    const fallback: VirtualPatch["conditions"] = [{ target: "body", op: "contains", value: "[__proto__]" }];
+    const withFallback = (i: number) => state({ ...EXAMPLE_VIRTUAL_PATCH, id: `vp_both_${i}`, fallback });
+
+    it("is listed twice in a row, first by its own conditions, in a bundle the protocol accepts", () => {
+      const { shipped, notShipped } = selectShipped([withFallback(0), state(EXAMPLE_VIRTUAL_PATCH)]);
+      expect(notShipped).toEqual([]);
+      expect(shipped.map((patch) => patch.id)).toEqual(["vp_both_0", "vp_both_0", EXAMPLE_VIRTUAL_PATCH.id]);
+      expect(shipped.map((patch) => patch.conditions)).toEqual([
+        EXAMPLE_VIRTUAL_PATCH.conditions,
+        fallback,
+        EXAMPLE_VIRTUAL_PATCH.conditions,
+      ]);
+      const { conditions: _first, ...first } = shipped[0] as BundlePatch;
+      const { conditions: _second, ...second } = shipped[1] as BundlePatch;
+      expect(second).toEqual(first);
+      expect(listsPatchesOnce(shipped)).toBe(true);
+    });
+
+    it("ships whole or not at all, by count and by bytes", () => {
+      const small = (i: number) => state({ ...EXAMPLE_VIRTUAL_PATCH, id: `vp_small_${String(i).padStart(3, "0")}` });
+      const byCount = selectShipped([
+        ...Array.from({ length: PATCH_LIMITS.perBundle - 1 }, (_, i) => small(i)),
+        withFallback(0),
+        small(90),
+      ]);
+      expect(byCount.notShipped).toEqual(["vp_both_0"]);
+      expect(byCount.shipped).toHaveLength(PATCH_LIMITS.perBundle);
+      const wide = state({ ...big(50), fallback: big(50).conditions });
+      // Room for six of these: five and one half of the last.
+      const byBytes = selectShipped([...Array.from({ length: 5 }, (_, i) => state(big(i))), wide]);
+      expect(byBytes.notShipped).toEqual(["vp_big_050"]);
+      expect(selectShipped([...Array.from({ length: 4 }, (_, i) => state(big(i))), wide]).shipped).toHaveLength(6);
+      for (const { shipped } of [byCount, byBytes]) {
+        const bytes = new TextEncoder().encode(JSON.stringify(shipped)).length;
+        expect(bytes).toBeLessThanOrEqual(PATCH_LIMITS.bundleBytesMax);
+      }
+    });
   });
 
   it("never ships an inactive patch", () => {

@@ -51,8 +51,20 @@ const PROTO_KEY: Condition = { target: "query_key", op: "contains", value: "__pr
 
 describe("constants", () => {
   it("has the targets, operators and limits of the plan's Global Constraints", () => {
-    expect(PATCH_TARGETS).toEqual(["method", "path", "query_key", "query_value", "header_name", "header", "body"]);
-    expect(PATCH_OPS).toEqual(["equals", "contains", "starts_with", "ends_with", "length_over", "present", "json_key"]);
+    expect(PATCH_TARGETS).toEqual([
+      "method",
+      "path",
+      "query_key",
+      "query_value",
+      "header_name",
+      "header",
+      "body",
+      "query",
+    ]);
+    expect(PATCH_OPS).toEqual([
+      ...["equals", "contains", "starts_with", "ends_with", "length_over", "present"],
+      ...["json_key", "form_key", "object_path"],
+    ]);
     expect(PATCH_LIMITS).toEqual({
       conditionsMax: 8,
       perBundle: 50,
@@ -102,8 +114,8 @@ describe("PatchIdSchema", () => {
 });
 
 describe("ConditionSchema", () => {
-  it("accepts every target with a value operator", () => {
-    for (const target of PATCH_TARGETS) {
+  it("accepts every target but query with a value operator", () => {
+    for (const target of PATCH_TARGETS.filter((target) => target !== "query")) {
       const name = target === "header" ? { name: "x-test" } : {};
       for (const op of ["equals", "contains", "starts_with", "ends_with"] as const) {
         expect(ok(ConditionSchema, { target, op, value: "abc", ...name }), `${target} ${op}`).toBe(true);

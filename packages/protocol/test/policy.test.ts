@@ -1261,6 +1261,24 @@ describe("BundlePayloadSchema patches (slice 20)", () => {
 
   it("rejects a patch id listed twice", () => {
     expect(accepts({ patches: [entry(1), entry(1)] })).toBe(false);
+    expect(accepts({ patches: [entry(1), entry(2), entry(1)] })).toBe(false);
+  });
+
+  it("accepts a patch twice in a row with other conditions, for older Shields (slice 33d)", () => {
+    const older = { ...entry(1), conditions: [{ target: "body", op: "contains", value: "[__proto__]" }] };
+    expect(accepts({ patches: [entry(1), older] })).toBe(true);
+    expect(accepts({ patches: [entry(0), entry(1), older, entry(2)] })).toBe(true);
+    for (const patches of [
+      [entry(1), entry(2), older],
+      [entry(1), older, older],
+      [entry(1), older, entry(1)],
+      [entry(1), { ...older, mode: "enforce" }],
+      [entry(1), { ...older, methods: ["POST"] }],
+      [entry(1), { ...older, path: "/x" }],
+      [entry(1), { ...older, advisory: "CVE-2026-10001" }],
+    ]) {
+      expect(accepts({ patches }), JSON.stringify(patches)).toBe(false);
+    }
   });
 
   it("rejects an invalid patch entry", () => {
