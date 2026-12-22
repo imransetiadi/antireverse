@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
+import { noAppAccessPage } from "@/components/no-app-access.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
 import { FindingFilters } from "@/features/findings/finding-filters.tsx";
 import { FindingList } from "@/features/findings/finding-list.tsx";
@@ -19,7 +20,7 @@ export default async function FindingsPage({ searchParams }: PageProps<"/finding
     loaded = await Promise.all([listFindings(key, findingFilterFrom(query)), listApps(key)]);
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
-    throw error;
+    return noAppAccessPage(organization, error, { current: "findings", title: t("findings.title") });
   }
   const [{ findings }, { apps }] = loaded;
 

@@ -219,7 +219,7 @@ export async function authorizeMember(
  * Rules of Engagement without other Apps' targets and without the contacts (slice 26i). Each handler filters.
  */
 const SCOPED_READ_PATHS =
-  /^\/v1\/(?:(?:incidents|findings|targets)(?:\/[a-z0-9_]+)?|containments|allowlist|alert-channels|rules-of-engagement\/current|campaigns(?:\/[a-z0-9_]+(?:\/(?:requests|findings|report))?)?)\/?$/;
+  /^\/v1\/(?:(?:incidents|findings|targets)(?:\/[a-z0-9_]+)?|containments|allowlist|alert-channels|rules-of-engagement\/current|switches|campaigns(?:\/[a-z0-9_]+(?:\/(?:requests|findings|report))?)?)\/?$/;
 
 /**
  * Slice 26e: the writes on those resources a Member with an admin grant may make: acknowledge or resolve an Incident,

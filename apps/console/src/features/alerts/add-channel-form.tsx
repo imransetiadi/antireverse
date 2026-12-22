@@ -8,6 +8,7 @@ import { ErrorSummary, fieldError, type SummaryError } from "@/components/error-
 import { Input, Select, Textarea } from "@/components/input.tsx";
 import { KeyReveal } from "@/components/key-reveal.tsx";
 import { type AppChoice, AppSelect } from "@/features/apps/app-scope.tsx";
+import { roundOf } from "@/lib/action-round.ts";
 import { t } from "@/lib/t.ts";
 import { KIND_LABEL } from "./channel-list.tsx";
 
@@ -168,12 +169,7 @@ export function AddChannelForm({
   return (
     // A refusal remounts the fields with what was sent back: the chosen kind and App, the name and any recipients, and
     // an empty URL.
-    <form
-      key={values ? `${values.kind}\u0000${values.name}\u0000${values.app}\u0000${values.recipients ?? ""}` : ""}
-      action={formAction}
-      noValidate
-      className="flex max-w-xl flex-col gap-4"
-    >
+    <form key={roundOf(state)} action={formAction} noValidate className="flex max-w-xl flex-col gap-4">
       <ChannelFields
         errors={errors}
         values={values}

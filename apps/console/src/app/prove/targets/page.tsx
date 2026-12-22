@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
+import { noAppAccessPage } from "@/components/no-app-access.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
 import { AddTargetForm } from "@/features/prove/add-target-form.tsx";
 import { TargetList } from "@/features/prove/target-list.tsx";
@@ -21,7 +22,7 @@ export default async function TargetsPage() {
     ({ targets } = await listTargets(key));
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
-    throw error;
+    return noAppAccessPage(organization, error, { current: "targets", title: t("targets.title") });
   }
 
   const apps = await loadAppChoices(key);

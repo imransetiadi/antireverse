@@ -1,6 +1,7 @@
 import { ID_PATTERNS, INCIDENT_LIMITS } from "@antireverse/protocol";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
+import { noAppAccessPage } from "@/components/no-app-access.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
 import { AddChannelForm } from "@/features/alerts/add-channel-form.tsx";
 import { ChannelList } from "@/features/alerts/channel-list.tsx";
@@ -24,7 +25,7 @@ export default async function AlertSettingsPage({ searchParams }: PageProps<"/se
     ({ channels, smtp_configured: smtpConfigured } = await listAlertChannels(key));
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
-    throw error;
+    return noAppAccessPage(organization, error, { current: "alerts", title: t("alerts.title") });
   }
   const apps = await loadAppChoices(key);
   const confirmRemoveId =

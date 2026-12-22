@@ -7,6 +7,7 @@ import { Button } from "@/components/button.tsx";
 import { ErrorSummary, fieldError } from "@/components/error-summary.tsx";
 import { Input } from "@/components/input.tsx";
 import { type AppChoice, AppSelect } from "@/features/apps/app-scope.tsx";
+import { roundOf } from "@/lib/action-round.ts";
 import { t } from "@/lib/t.ts";
 
 const CIDR_ID = "allowlist-cidr";
@@ -29,12 +30,7 @@ export function AddRangeForm({ apps = [], scoped = false }: { apps?: readonly Ap
         {state?.ok ? t("allowlist.added", { cidr: state.entry.cidr }) : null}
       </p>
       {/* A new key after each submit: a refusal refills the fields, a success empties them. */}
-      <form
-        key={values ? `${values.cidr}\u0000${values.note}\u0000${values.app}` : state?.ok ? state.entry.id : ""}
-        action={formAction}
-        noValidate
-        className="flex flex-col gap-4"
-      >
+      <form key={roundOf(state)} action={formAction} noValidate className="flex flex-col gap-4">
         <ErrorSummary
           errors={errors}
           fields={{

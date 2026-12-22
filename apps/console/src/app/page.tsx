@@ -34,7 +34,8 @@ export default async function OnboardingPage({ searchParams }: HomeProps) {
     throw error;
   }
 
-  const switching = (await searchParams).switch === "1";
+  const { switch: switched, closed } = await searchParams;
+  const switching = switched === "1";
   const chosen = await readChosenOrganization();
   if (!action && !switching && me.organizations.some((organization) => organization.id === chosen)) {
     redirect(ROUTES.apps);
@@ -44,6 +45,11 @@ export default async function OnboardingPage({ searchParams }: HomeProps) {
     <AppShell width="narrow">
       <PageHeader title={t("onboarding.title")} />
       <p className="text-fg-muted">{t("onboarding.lead")}</p>
+      {closed === "deletion" ? (
+        <p role="status" data-testid="organization-closed">
+          {t("onboarding.closed.deletion")}
+        </p>
+      ) : null}
       <p data-testid="signed-in-as" className="break-words text-fg-muted">
         {t("onboarding.signed_in", { email: me.user.email })}
       </p>

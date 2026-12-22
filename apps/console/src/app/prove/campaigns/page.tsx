@@ -2,6 +2,7 @@ import { CAMPAIGN_LIMITS, type ListCampaignsResponse, STAND_IN_ENGINE } from "@a
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
 import { ButtonLink } from "@/components/button.tsx";
+import { noAppAccessPage } from "@/components/no-app-access.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
 import { CampaignList, CampaignsAvailability } from "@/features/campaigns/campaign-list.tsx";
 import { CampaignNotice } from "@/features/campaigns/campaign-notice.tsx";
@@ -22,7 +23,7 @@ export default async function CampaignsPage() {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
     // A deletion requested since the session was read (D-084): Data controls shows it, with why.
     if (error instanceof DeletionPendingError) redirect(ROUTES.dataControls({ blocked: true }));
-    throw error;
+    return noAppAccessPage(organization, error, { current: "campaigns", title: t("campaigns.title") });
   }
   const canCreate = list.enabled && list.blocked === null;
 

@@ -167,6 +167,8 @@ export const ROUTES = {
   home: "/",
   /** `/` even when an Organization is open: to switch to another. */
   chooseOrganization: "/?switch=1",
+  /** The same, saying that the Organization the person had open is closed while its deletion is pending. */
+  organizationClosed: "/?switch=1&closed=deletion",
   signIn: "/sign-in",
   /** Sign-in after the API stopped accepting the session. */
   signInExpired: "/sign-in?reason=expired",

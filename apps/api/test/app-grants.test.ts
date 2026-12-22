@@ -4,11 +4,12 @@ import {
   MeResponseSchema,
   ORGANIZATION_HEADER,
   SessionResponseSchema,
+  SwitchesResponseSchema,
 } from "@antireverse/protocol";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { memberAppGate, stillAuthorized } from "../src/auth/authenticate.ts";
 import type { CodeSink } from "../src/auth/sign-in.ts";
-import { bearer, createAppFor, expectProblem, json, makeTestApi, put, type TestApi } from "./helpers.ts";
+import { bearer, createAppFor, expectProblem, json, makeTestApi, put, type TestApi, withReason } from "./helpers.ts";
 
 // Slice 26a: roles per App. A `member` has no access by itself; an Owner grants one App at a time, as viewer or admin.
 // Owner, Admin and Viewer keep what they had.
@@ -164,6 +165,33 @@ describe("roles per App (slice 26a)", () => {
     });
     expect(removed.status).toBe(204);
     await expectProblem(await get(member.token, w.org, "/v1/organization"), 403);
+  });
+
+  // Slice 26i: an App in safe mode blocks nothing, and its Member was not told.
+  it("shows a Member the switches of their Apps, never another App's", async () => {
+    const w = await world();
+    const member = await scopedMember(w);
+    const switches = async (token: string) => {
+      const res = await get(token, w.org, "/v1/switches");
+      expect(res.status).toBe(200);
+      return SwitchesResponseSchema.parse(await res.json());
+    };
+    for (const appId of [w.a, w.b]) {
+      const headers = { ...as(w.owner.token, w.org), ...withReason() };
+      const safe = `/v1/apps/${appId}/environments/production/safe-mode`;
+      expect((await api.app.request(safe, put({ on: true }, headers))).status).toBe(200);
+      const guard = await api.app.request(`/v1/apps/${appId}/guard-switch`, put({ level: "off" }, headers));
+      expect(guard.status, await guard.clone().text()).toBe(200);
+    }
+    await expectProblem(await get(member.token, w.org, "/v1/switches"), 403);
+    await grant(w, member.userId, w.a, "viewer");
+    const theirs = await switches(member.token);
+    expect(theirs.safe_mode.app_environments.map((row) => row.app_id)).toEqual([w.a]);
+    expect(theirs.guard.apps.map((row) => row.app_id)).toEqual([w.a]);
+    const all = await switches(w.owner.token);
+    expect(all.safe_mode.app_environments.map((row) => row.app_id).sort()).toEqual([w.a, w.b].sort());
+    expect(all.guard.apps.map((row) => row.app_id).sort()).toEqual([w.a, w.b].sort());
+    expect(theirs.safe_mode.global).toEqual(all.safe_mode.global);
   });
 
   it("an admin grant writes on that App, still not on another, and never deletes the App", async () => {

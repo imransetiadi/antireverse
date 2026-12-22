@@ -18,6 +18,7 @@ import { ErrorSummary, fieldError, type SummaryError } from "@/components/error-
 import { Input } from "@/components/input.tsx";
 import { SubmitButton } from "@/components/submit-button.tsx";
 import { windowText } from "@/features/prove/labels.ts";
+import { roundOf } from "@/lib/action-round.ts";
 import { formatDateTime } from "@/lib/format.ts";
 import { t } from "@/lib/t.ts";
 import { CampaignNotice } from "./campaign-notice.tsx";
@@ -38,20 +39,6 @@ const BOX = "size-4 accent-primary";
 const LEGEND = "title-4 text-fg";
 const HELP = "body-5 text-fg-muted";
 const ERROR = "body-5 text-sev-critical-text";
-
-/** A number per action state, so that every answer mounts the fields anew — also two equal refusals in a row. */
-const rounds = new WeakMap<object, number>();
-let lastRound = 0;
-function roundOf(state: object | null): number {
-  if (state === null) return 0;
-  let round = rounds.get(state);
-  if (round === undefined) {
-    lastRound += 1;
-    round = lastRound;
-    rounds.set(state, round);
-  }
-  return round;
-}
 
 function FieldsetError({ id, message }: { id: string; message: string | undefined }) {
   return message ? (

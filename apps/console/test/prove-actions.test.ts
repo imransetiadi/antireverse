@@ -251,7 +251,7 @@ describe("deleteTargetAction", () => {
         {
           path: "",
           message:
-            "This host is in the current Rules of Engagement, so it was not removed. Sign a new version without it first.",
+            "This host is in the current Rules of Engagement, so it was not removed. An Owner or an Admin signs a new version without it first.",
         },
       ],
     });

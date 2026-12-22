@@ -104,6 +104,33 @@ describe("Applies to, after a refusal", () => {
     expect(vi.mocked(api.createAlertChannel).mock.calls[0]?.[1]).toMatchObject({ kind, name: "team b", app_id: B });
   });
 
+  // The URL is never sent back, so two refusals of one can be equal in everything the action returns.
+  it("keeps the kind and the App of a Slack channel over two equal refusals", async () => {
+    const { container } = render(<AddChannelForm smtpConfigured apps={APPS} />);
+    fill(container, { kind: "slack" });
+    fill(container, { name: "team b", app: B, url: "ftp://hooks.example.com/b" });
+    submit(container);
+    const first = await screen.findByTestId("error-summary");
+    fill(container, { url: "ftp://hooks.example.com/c" });
+    submit(container);
+    await waitFor(() => expect(screen.getByTestId("error-summary")).not.toBe(first));
+    expect(field(container, "kind").value).toBe("slack");
+    fill(container, { url: "https://hooks.example.com/b" });
+    submit(container);
+    await waitFor(() => expect(api.createAlertChannel).toHaveBeenCalled());
+    expect(vi.mocked(api.createAlertChannel).mock.calls[0]?.[1]).toMatchObject({ kind: "slack", app_id: B });
+  });
+
+  it("gives the focus to the refusal of an admin key", async () => {
+    const { container } = render(<MakeKeyForm apps={APPS} />);
+    for (let round = 0; round < 2; round += 1) {
+      fill(container, { name: "   " });
+      container.querySelector<HTMLButtonElement>("button[type=submit]")?.focus();
+      submit(container);
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("make-key-error")));
+    }
+  });
+
   it("keeps the App and the expiry of an admin key", async () => {
     const { container } = render(<MakeKeyForm apps={APPS} />);
     fill(container, { name: "   ", app: B, expiry: "30" });

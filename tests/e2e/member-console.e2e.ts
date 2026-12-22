@@ -149,8 +149,20 @@ test("a Member of one App opens every page offered, launches a Campaign on their
   await member.waitForURL(/\/prove\/campaigns\/cmp_[0-9a-f]{24}$/);
   await expect(member.getByRole("heading", { level: 1 })).toHaveText(`Campaign against ${ALPHA_HOST}`);
 
-  // 7. Removed from the Organization: the next page asks them to choose again.
+  // 7. Their only grant revoked: every page still opens and says so, none claims that the API is down.
   await page.goto("/settings/members");
+  const access = page.getByTestId("member-apps");
+  await access.locator("summary").click();
+  await access.getByLabel(`Role of ${address} on Alpha`).selectOption("none");
+  await access.getByRole("listitem").filter({ hasText: "Alpha" }).getByRole("button").click();
+  await expect(access.locator("summary")).toContainText("0");
+  for (const href of sections) {
+    await member.goto(href);
+    await expectOpen(member, new RegExp(`${href}$`));
+    if (href !== "/settings/security") await expect(member.getByTestId("no-app-access")).toBeVisible();
+  }
+
+  // 8. Removed from the Organization: the next page asks them to choose again.
   await page.getByRole("button", { name: `Remove ${address}` }).click();
   await expect(page.getByTestId("member-row").filter({ hasText: address })).toHaveCount(0);
   await member.goto("/apps");

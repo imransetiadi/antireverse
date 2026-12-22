@@ -37,7 +37,10 @@ language: en
 1. A signed-in Member, with or without a grant, reads the id, name and creation time of their own Organization (`GET /v1/organization`), and nothing below it; removed from the Organization, they are refused.
 2. In a browser, a Member with an admin grant on one App opens every page their bar offers, verifies a host, launches a Campaign on it, and is asked to choose an Organization once removed.
 3. `GET /v1/rules-of-engagement/current` answers a Member (and an admin key made for one App) with the limits, the targets of their Apps only, no contacts, and `partial: true`; an Owner's, Admin's and Viewer's answer is unchanged.
-4. After a refusal the never-block, alert channel, target and admin key forms keep the chosen App, and the key form keeps the expiry.
+4. After a refusal the never-block, alert channel, target and admin key forms keep the chosen App, and the key form keeps the expiry; also after two equal refusals, and the alert channel form keeps its kind.
+5. A Member without a grant reads "No App of this Organization is shared with you yet" on every list page and on Apps, never the outage screen, and is offered no New App.
+6. A Member sees safe mode and the Guard switch of their own Apps, of no other App.
+7. Data controls shows a Member no control. While a deletion is pending they land on the Organization chooser, which says why.
 
 ## Acceptance of 26a
 
