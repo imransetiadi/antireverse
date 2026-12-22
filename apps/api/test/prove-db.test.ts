@@ -72,17 +72,17 @@ describe("Prove tables", () => {
     await db.close();
   });
 
-  it("forces row-level security on every Prove table", async () => {
+  it("puts row-level security on every Prove table", async () => {
     const { rows } = await db.tx("none", (q) =>
-      q.query<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>(
-        `SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
+      q.query<{ relname: string; relrowsecurity: boolean }>(
+        `SELECT relname, relrowsecurity FROM pg_class
          WHERE relname IN ('targets', 'rules_of_engagement', 'verify_limits') ORDER BY relname`,
       ),
     );
     expect(rows).toEqual([
-      { relname: "rules_of_engagement", relrowsecurity: true, relforcerowsecurity: true },
-      { relname: "targets", relrowsecurity: true, relforcerowsecurity: true },
-      { relname: "verify_limits", relrowsecurity: true, relforcerowsecurity: true },
+      { relname: "rules_of_engagement", relrowsecurity: true },
+      { relname: "targets", relrowsecurity: true },
+      { relname: "verify_limits", relrowsecurity: true },
     ]);
   });
 

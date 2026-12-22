@@ -69,15 +69,13 @@ describe("migration 0036: usage", () => {
   });
 
   describe("tables and rights", () => {
-    it("forces row-level security on the tenant usage tables", async () => {
-      const rows = await owner<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>(
-        `SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
+    it("puts row-level security on the tenant usage tables", async () => {
+      const rows = await owner<{ relname: string; relrowsecurity: boolean }>(
+        `SELECT relname, relrowsecurity FROM pg_class
          WHERE relname = ANY($1) AND relkind = 'r' ORDER BY relname`,
         [TENANT_TABLES],
       );
-      expect(rows).toEqual(
-        TENANT_TABLES.map((relname) => ({ relname, relrowsecurity: true, relforcerowsecurity: true })),
-      );
+      expect(rows).toEqual(TENANT_TABLES.map((relname) => ({ relname, relrowsecurity: true })));
     });
 
     it("keeps no salt in the database: no salt table, no HMAC function", async () => {

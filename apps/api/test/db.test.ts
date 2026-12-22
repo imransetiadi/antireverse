@@ -320,6 +320,7 @@ describe("data directory", () => {
         { version: "0065_admin_key_app_scope.sql" },
         { version: "0066_campaign_production.sql" },
         { version: "0067_plans_and_subscriptions.sql" },
+        { version: "0068_owner_reads_own_tables.sql" },
       ]);
     } finally {
       await second.close();

@@ -93,10 +93,17 @@ jobs:
             chmod +x "$RUNNER_TEMP/pg16/$tool"
           done
           echo "$RUNNER_TEMP/pg16" >> "$GITHUB_PATH"
+      # First, while the server has never held the role ar_app: an ordinary user, as managed services give one, makes it
+      # and serves with it, or is refused at the start with the statement to run (slice 28h).
+      - name: Vitest, an ordinary database user on a fresh server
+        env:
+          AR_TEST_FRESH_SERVER: "1"
+        run: node node_modules/vitest/vitest.mjs run --project api apps/api/test/server-plain-user.test.ts
       - name: Vitest, the server backend's tests
         run: node node_modules/vitest/vitest.mjs run apps/api/test/db-server.test.ts apps/api/test/server-backup.test.ts apps/api/test/upgrade-server.test.ts
-      # Every route test of the API, on a database of its own on the server (helpers.ts, AR_TEST_ALL_ON_SERVER). It
-      # found a real difference from PGlite once: concurrent creation of a Campaign answered 500 (slice 28b).
+      # Every route test of the API, on a database of its own on the server (helpers.ts, AR_TEST_ALL_ON_SERVER), owned
+      # by an ordinary user (on PGlite the same tests run as a superuser). It found a real difference from PGlite once:
+      # concurrent creation of a Campaign answered 500 (slice 28b).
       - name: Vitest, the API's route tests on the server
         env:
           AR_TEST_ALL_ON_SERVER: "1"

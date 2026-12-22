@@ -86,7 +86,7 @@ describe("Build registration with a logic file", () => {
     expect(other.status).toBe(404);
   });
 
-  it("gives the request role no UPDATE and no DELETE on stored logic, under FORCE row-level security", async () => {
+  it("gives the request role no UPDATE and no DELETE on stored logic, under row-level security", async () => {
     const { rows } = await api.db.tx("none", (q) =>
       q.query<{ privilege_type: string }>(
         `SELECT privilege_type FROM information_schema.role_table_grants
@@ -95,11 +95,9 @@ describe("Build registration with a logic file", () => {
     );
     expect(rows.map((row) => row.privilege_type)).toEqual(["INSERT", "SELECT"]);
     const security = await api.db.tx("none", (q) =>
-      q.query<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>(
-        "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = 'build_logic'",
-      ),
+      q.query<{ relrowsecurity: boolean }>("SELECT relrowsecurity FROM pg_class WHERE relname = 'build_logic'"),
     );
-    expect(security.rows).toEqual([{ relrowsecurity: true, relforcerowsecurity: true }]);
+    expect(security.rows).toEqual([{ relrowsecurity: true }]);
   });
 
   it("refuses a logic file whose digest differs from logic_digest with 400 and registers nothing", async () => {

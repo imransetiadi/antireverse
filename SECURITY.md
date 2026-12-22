@@ -199,6 +199,8 @@ Prove contains a reverse-engineering toolbelt and an autonomous pentest engine. 
 | SC-ISO-04 | Caches, log partitions, rate limits and quotas are namespaced per tenant. |
 | SC-ISO-05 | One sandbox per Assessment or Campaign, never reused, in a cloud account with no route to the core. |
 
+> **As built (slice 28h, 2026-12-22).** SC-ISO-01: every table with a tenant's rows that a request can touch has row-level security, and every request runs as the role `ar_app`, which owns no table and may not bypass it. The user that owns the tables is exempt from the policies by PostgreSQL's own rule (migration 0068; before it the tables forced the policies on their owner too, which had no effect while the owner was a superuser and hid every row from an ordinary one). Work that spans Organizations is that user's: the lookup of a key, the retention sweep, the probes, the health report. On a server the API checks at every start that `ar_app` is neither superuser nor BYPASSRLS, and neither owns a table nor is a member of the owner of any, and does not start otherwise.
+
 ### Cryptography and keys
 
 | ID | Control |

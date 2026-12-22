@@ -105,6 +105,6 @@ All were fixed test-first, together with a locked read for PUT and subject erasu
 - **The audit log is kept for the Organization's lifetime.** That meets "at least one year"; pruning would need a verify checkpoint.
 - **Network mode is not built,** so there are no full addresses to truncate.
 - **Old Incidents lose their evidence.** Incident evidence reads Events by time span, so an older Incident shows no evidence once its Events age out. The Incident page says so.
-- **Owner functions bypass row-level security.** The sweep, the purge and subject erasure write tables with forced row-level security as the database owner, which works because the owner bypasses it (true in PGlite, where the owner is the superuser). A managed Postgres needs the owner role to have BYPASSRLS.
+- **Owner functions bypass row-level security.** The sweep, the purge and subject erasure write tables with forced row-level security as the database owner, which works because the owner bypasses it (true in PGlite, where the owner is the superuser). Since slice 28h (migration 0068) the tables no longer force row-level security on their owner, so an ordinary owner works too.
 - **Artifact expiry is not batched** and also covers Organizations with a pending deletion, as before this slice.
 - **Backups** expire after 35 days (as in 18b).
