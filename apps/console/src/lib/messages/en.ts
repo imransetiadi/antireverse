@@ -2237,6 +2237,7 @@ export const en = {
     "The current Rules of Engagement exclude {path}, the ownership file every Campaign reads at its start. Sign a version that does not exclude it first.",
   "campaign.new.toTargets": "Go to Targets",
   "campaign.new.toRules": "Go to Rules of Engagement",
+  "campaign.new.askOwner": "Only an Owner or an Admin can sign Rules of Engagement. Ask one of them.",
   "error.campaign.target.required": "Nothing was launched. Choose a target.",
   "error.campaign.target.gone": "Nothing was launched. This target is no longer one of the Organization.",
   "error.campaign.target.notVerified":

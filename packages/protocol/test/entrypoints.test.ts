@@ -197,6 +197,7 @@ describe("entry points", () => {
       "CreateOrganizationResponseSchema",
       "CreateTargetRequestSchema",
       "CurrentRulesOfEngagementResponseSchema",
+      "CurrentRulesOfEngagementSchema",
       "DATA_EXPORT_CONTENT_TYPE",
       "DATA_EXPORT_FORMAT",
       "DECISION_ACTIONS",

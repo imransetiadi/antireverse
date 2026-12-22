@@ -1096,7 +1096,7 @@ export async function updateIncidentAction(
 
 export type CreateAlertChannelState =
   | null
-  | { ok: false; errors: FieldError[]; values: { kind: string; name: string; recipients?: string } }
+  | { ok: false; errors: FieldError[]; values: { kind: string; name: string; app: string; recipients?: string } }
   | { ok: true; channel: AlertChannel; signingSecret?: string };
 
 export type AlertChannelChangeState = null | { ok: false; errors: FieldError[] };
@@ -1198,7 +1198,7 @@ export async function createAlertChannelAction(
     return typeof value === "string" ? value : "";
   })();
   // The URL is deliberately not among the values sent back to the form.
-  const values = email ? { kind, name, recipients: rawRecipients } : { kind, name };
+  const values = email ? { kind, name, app, recipients: rawRecipients } : { kind, name, app };
 
   const invalid: FieldError[] = [];
   if (!isChannelKind(kind)) invalid.push({ path: "kind", message: t("error.alerts.kind") });
@@ -1634,7 +1634,7 @@ async function setPatchModeChange(_previous: PatchModeState, formData: FormData)
 
 export type CreateAllowlistEntryState =
   | null
-  | { ok: false; errors: FieldError[]; values: { cidr: string; note: string } }
+  | { ok: false; errors: FieldError[]; values: { cidr: string; note: string; app: string } }
   | { ok: true; entry: AllowlistEntry };
 
 export type AllowlistChangeState = null | { ok: false; errors: FieldError[] };
@@ -1667,7 +1667,7 @@ export async function createAllowlistEntryAction(
   const cidr = text(formData, "cidr");
   const note = text(formData, "note");
   const app = text(formData, "app");
-  const values = { cidr, note };
+  const values = { cidr, note, app };
   const invalid: FieldError[] = [];
   const badCidr = cidrError(cidr);
   // Slice 26f1: a range can apply to one App only; an id that is not an App's is refused here.
@@ -1724,7 +1724,7 @@ export async function deleteAllowlistEntryAction(
 // alone decides. The API's own words are never shown: each refusal is explained in the Console's words. A
 // verification token never travels in an action state — the target's page reads it from the API.
 
-export type CreateTargetState = null | { ok: false; errors: FieldError[]; values: { host: string } };
+export type CreateTargetState = null | { ok: false; errors: FieldError[]; values: { host: string; app: string } };
 
 export type VerifyTargetState = null | { ok: true; result: VerifyResult } | { ok: false; message: string };
 
@@ -1737,7 +1737,7 @@ export async function createTargetAction(_previous: CreateTargetState, formData:
 
   const host = text(formData, "host");
   const app = text(formData, "app");
-  const values = { host };
+  const values = { host, app };
   if (host.length === 0) return failedWith("host", t("error.target.host.required"), values);
   if (normaliseHost(host) === null) return failedWith("host", t("error.target.host.invalid"), values);
   if (app !== "" && !ID_PATTERNS.app.test(app)) return failedWith("app", t("error.api.failed"), values);

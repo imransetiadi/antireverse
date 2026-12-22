@@ -30,7 +30,7 @@ export function AddRangeForm({ apps = [], scoped = false }: { apps?: readonly Ap
       </p>
       {/* A new key after each submit: a refusal refills the fields, a success empties them. */}
       <form
-        key={values ? `${values.cidr}\u0000${values.note}` : state?.ok ? state.entry.id : ""}
+        key={values ? `${values.cidr}\u0000${values.note}\u0000${values.app}` : state?.ok ? state.entry.id : ""}
         action={formAction}
         noValidate
         className="flex flex-col gap-4"
@@ -68,7 +68,13 @@ export function AddRangeForm({ apps = [], scoped = false }: { apps?: readonly Ap
           autoComplete="off"
           data-testid="allowlist-note-input"
         />
-        <AppSelect id="allowlist-app" apps={apps} help={t("allowlist.add.app.help")} orgOption={!scoped} />
+        <AppSelect
+          id="allowlist-app"
+          apps={apps}
+          help={t("allowlist.add.app.help")}
+          orgOption={!scoped}
+          defaultValue={values?.app}
+        />
         <div>
           <Button type="submit" disabled={pending} data-testid="allowlist-add">
             {pending ? t("allowlist.add.submitting") : t("allowlist.add.submit")}

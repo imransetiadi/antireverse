@@ -20,7 +20,12 @@ export function AddTargetForm({ apps = [], scoped = false }: { apps?: readonly A
   const values = state && !state.ok ? state.values : undefined;
 
   return (
-    <form key={values?.host ?? ""} action={formAction} noValidate className="flex max-w-xl flex-col gap-4">
+    <form
+      key={values ? `${values.host}\u0000${values.app}` : ""}
+      action={formAction}
+      noValidate
+      className="flex max-w-xl flex-col gap-4"
+    >
       <ErrorSummary errors={errors} fields={{ host: { id: HOST_ID, label: t("targets.add.host") } }} />
       <Input
         id={HOST_ID}
@@ -37,7 +42,13 @@ export function AddTargetForm({ apps = [], scoped = false }: { apps?: readonly A
         mono
         data-testid="target-host-input"
       />
-      <AppSelect id="target-app" apps={apps} help={t("targets.add.app.help")} orgOption={!scoped} />
+      <AppSelect
+        id="target-app"
+        apps={apps}
+        help={t("targets.add.app.help")}
+        orgOption={!scoped}
+        defaultValue={values?.app}
+      />
       <div>
         <Button type="submit" disabled={pending} data-testid="target-add">
           {pending ? t("targets.add.submitting") : t("targets.add.submit")}

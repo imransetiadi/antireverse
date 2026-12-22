@@ -118,13 +118,13 @@ describe("createTargetAction", () => {
     expect(await createTargetAction(null, form({ host: "" }))).toEqual({
       ok: false,
       errors: [{ path: "host", message: "Enter a host, for example shop.acme.io." }],
-      values: { host: "" },
+      values: { host: "", app: "" },
     });
     for (const host of ["203.0.113.7", "printer.local", "localhost", "https://shop.acme-shop.io/"]) {
       expect(await createTargetAction(null, form({ host }))).toEqual({
         ok: false,
         errors: [{ path: "host", message: HOST_INVALID }],
-        values: { host },
+        values: { host, app: "" },
       });
     }
     expect(api.createTarget).not.toHaveBeenCalled();
@@ -142,7 +142,7 @@ describe("createTargetAction", () => {
           message: "The API did not accept this host. It may already be a target, or it is not a public DNS name.",
         },
       ],
-      values: { host: "shop.acme-shop.io" },
+      values: { host: "shop.acme-shop.io", app: "" },
     });
   });
 

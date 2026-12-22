@@ -200,6 +200,30 @@ describe("/prove/campaigns/new", () => {
     }
   });
 
+  it("offers a Member their targets under Rules that leave out the rest, and tells them whom to ask (slice 26i)", async () => {
+    guard.session = { key: "k", organization: { ...organization, role: "member" } };
+    vi.mocked(api.listCampaigns).mockResolvedValue(list());
+    vi.mocked(api.listTargets).mockResolvedValue({ targets: [shop] });
+    vi.mocked(api.getCurrentRulesOfEngagement).mockResolvedValue({
+      version: { ...rules, contacts: [], partial: true },
+    });
+    const { unmount } = render(await NewCampaignPage());
+    expect(screen.getByRole("radio", { name: shop.host })).toBeTruthy();
+    expect(screen.getByTestId("campaign-rules-window")).toBeTruthy();
+    unmount();
+    // Only an Owner or an Admin signs: no link to a page that is closed to a Member.
+    vi.mocked(api.getCurrentRulesOfEngagement).mockResolvedValue({
+      version: { ...rules, scope: [], contacts: [], partial: true },
+    });
+    render(await NewCampaignPage());
+    const none = screen.getByTestId("campaign-none");
+    expect(none.getAttribute("data-why")).toBe("none-in-scope");
+    expect(within(none).queryByRole("link")).toBeNull();
+    expect(within(none).getByTestId("campaign-ask-owner").textContent).toBe(
+      "Only an Owner or an Admin can sign Rules of Engagement. Ask one of them.",
+    );
+  });
+
   it("shows no form while Campaigns are switched off, stopped or suspended, and says which", async () => {
     given([shop], rules, list({ enabled: false }));
     const first = await open();

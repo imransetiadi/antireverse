@@ -653,7 +653,7 @@ describe("never block list", () => {
     vi.mocked(actions.createAllowlistEntryAction).mockResolvedValueOnce({
       ok: false,
       errors: [{ path: "cidr", message }],
-      values: { cidr: "203.0.113.7/24", note: "VPN" },
+      values: { cidr: "203.0.113.7/24", note: "VPN", app: "" },
     });
     render(<AddRangeForm />);
     await submit(screen.getByTestId("allowlist-add"));
@@ -668,7 +668,7 @@ describe("never block list", () => {
 describe("navigation", () => {
   const organization = { id: "org_0123456789abcdef01234567", name: "Acme", created_at: "2026-11-10T08:00:00.000Z" };
 
-  it("leaves the Organization's own pages out of a Member's bar, and keeps the App pages (slice 26h3)", () => {
+  it("leaves the Organization's own pages out of a Member's bar, keeps the App pages and their own Security (26h3, 26i)", () => {
     render(
       <AppShell organization={{ ...organization, role: "member" }} current="allowlist">
         <p>content</p>
@@ -679,7 +679,7 @@ describe("navigation", () => {
       within(settings)
         .getAllByRole("link")
         .map((link) => link.textContent),
-    ).toEqual(["Alerts", "Never block"]);
+    ).toEqual(["Alerts", "Never block", "Security"]);
     expect(screen.queryByRole("navigation", { name: "Prove" })?.textContent).not.toContain("Rules");
     expect(screen.getByTestId("nav-apps")).toBeTruthy();
     expect(screen.getByTestId("nav-incidents")).toBeTruthy();

@@ -210,7 +210,7 @@ describe("add a host", () => {
     vi.mocked(actions.createTargetAction).mockResolvedValueOnce({
       ok: false,
       errors: [{ path: "host", message: "The API did not accept this host." }],
-      values: { host: "shop.acme-shop.io" },
+      values: { host: "shop.acme-shop.io", app: "" },
     });
     render(<AddTargetForm />);
     await submit(screen.getByRole("button", { name: "Add host" }));

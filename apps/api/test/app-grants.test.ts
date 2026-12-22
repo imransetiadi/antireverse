@@ -136,7 +136,7 @@ describe("roles per App (slice 26a)", () => {
     expect(await appsSeenBy(member.token, w.org)).toEqual([w.a]);
     expect((await get(member.token, w.org, `/v1/apps/${w.a}`)).status).toBe(200);
     await expectProblem(await get(member.token, w.org, `/v1/apps/${w.b}`), 403);
-    for (const path of ["/v1/keys", "/v1/rules-of-engagement", "/v1/audit", "/v1/members", "/v1/organization"]) {
+    for (const path of ["/v1/keys", "/v1/rules-of-engagement", "/v1/audit", "/v1/members", "/v1/organization/export"]) {
       await expectProblem(await get(member.token, w.org, path), 403);
     }
     // A viewer grant changes nothing.
@@ -144,6 +144,26 @@ describe("roles per App (slice 26a)", () => {
       await api.app.request(`/v1/apps/${w.a}/policies/development`, put({ rules: [] }, as(member.token, w.org))),
       403,
     );
+  });
+
+  // Slice 26i: the Console opens every page with this read; refused, no page opened for a Member.
+  it("reads the name of the Organization it belongs to, with or without a grant, and nothing below it", async () => {
+    const w = await world();
+    const member = await scopedMember(w);
+    const answer = await get(member.token, w.org, "/v1/organization");
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual(await (await get(w.owner.token, w.org, "/v1/organization")).json());
+    for (const path of ["/v1/organization/export", "/v1/organization/deletion", "/v1/organization/retention"])
+      await expectProblem(await get(member.token, w.org, path), 403);
+    const other = await world();
+    await expectProblem(await get(member.token, other.org, "/v1/organization"), 403);
+    // Removed from the Organization: the next read is refused, which the Console takes for "choose again".
+    const removed = await api.app.request(`/v1/members/${member.userId}`, {
+      method: "DELETE",
+      headers: as(w.owner.token, w.org),
+    });
+    expect(removed.status).toBe(204);
+    await expectProblem(await get(member.token, w.org, "/v1/organization"), 403);
   });
 
   it("an admin grant writes on that App, still not on another, and never deletes the App", async () => {

@@ -350,7 +350,7 @@ describe("createAllowlistEntryAction", () => {
     expect(await createAllowlistEntryAction(null, form({ cidr: "", note: "" }))).toEqual({
       ok: false,
       errors: [{ path: "cidr", message: "Enter a range, for example 203.0.113.0/24." }],
-      values: { cidr: "", note: "" },
+      values: { cidr: "", note: "", app: "" },
     });
   });
 
@@ -365,7 +365,7 @@ describe("createAllowlistEntryAction", () => {
       errors: [
         { path: "cidr", message: `Write this range as ${canonical}: the network address with its host bits zero.` },
       ],
-      values: { cidr, note: "" },
+      values: { cidr, note: "", app: "" },
     });
     expect(api.createAllowlistEntry).not.toHaveBeenCalled();
   });
@@ -381,7 +381,7 @@ describe("createAllowlistEntryAction", () => {
             message: "Enter a range in CIDR form: IPv4 /8 to /32 or IPv6 /16 to /128, for example 203.0.113.0/24.",
           },
         ],
-        values: { cidr, note: "" },
+        values: { cidr, note: "", app: "" },
       });
     },
   );
@@ -391,7 +391,7 @@ describe("createAllowlistEntryAction", () => {
     expect(await createAllowlistEntryAction(null, form({ cidr: "198.51.100.0/24", note }))).toEqual({
       ok: false,
       errors: [{ path: "note", message: "Use 80 characters or fewer." }],
-      values: { cidr: "198.51.100.0/24", note },
+      values: { cidr: "198.51.100.0/24", note, app: "" },
     });
   });
 
@@ -414,7 +414,7 @@ describe("createAllowlistEntryAction", () => {
     expect(await createAllowlistEntryAction(null, form({ cidr: "198.51.100.0/24", note: "" }))).toEqual({
       ok: false,
       errors: [error],
-      values: { cidr: "198.51.100.0/24", note: "" },
+      values: { cidr: "198.51.100.0/24", note: "", app: "" },
     });
     expect(api.createAllowlistEntry).toHaveBeenCalledTimes(1);
     expect(api.listAllowlist).not.toHaveBeenCalled();
@@ -433,7 +433,7 @@ describe("createAllowlistEntryAction", () => {
           message: "Enter a range in CIDR form: IPv4 /8 to /32 or IPv6 /16 to /128, for example 203.0.113.0/24.",
         },
       ],
-      values: { cidr: "198.51.100.0/24", note: "" },
+      values: { cidr: "198.51.100.0/24", note: "", app: "" },
     });
   });
 });

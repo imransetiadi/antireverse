@@ -29,6 +29,15 @@ language: en
 - **26d** Invitations that carry grants (done: `member` is invitable with a list of grants, copied on accepting).
 - **26e** Member writes (done): acknowledge an Incident, reopen a Finding, lift a Containment, with an admin grant on the row's App.
 - **26f** Member manages Campaigns, alert channels and the allowlist (owner approved 2026-12-20). Jev 0.9 (D-261): tag each resource to an App so a Member never reaches another App. 26f1 allowlist (done), 26f2 alert channels (done), 26f3 Campaigns and targets (done: migration 0064). **26g** admin keys per App (done: migration 0065). **26h** Console: 26h1 keys page (done), 26h2 App select and "Applies to" column on allowlist, channels and targets (done), 26h3 scoped Member shell (done).
+- **26i** (done) What the catch-up review of 26a to 26h found in the Console (2026-12-22): no page opened for a Member (the session guard reads `GET /v1/organization`, which the gate refused); two Prove pages could not load the Rules of Engagement; four forms lost the chosen App after a refusal and then made an Organization-wide row or key. D-267, D-268.
+- **26j** The same review's findings in the API: access is checked again after a DNS lookup (alert channel, target verification); a duplicate host does not reveal a hidden target; the audit log filtered by App shows every change on that App's rows; reopening a Finding is a step-up act.
+
+## Acceptance of 26i
+
+1. A signed-in Member, with or without a grant, reads the id, name and creation time of their own Organization (`GET /v1/organization`), and nothing below it; removed from the Organization, they are refused.
+2. In a browser, a Member with an admin grant on one App opens every page their bar offers, verifies a host, launches a Campaign on it, and is asked to choose an Organization once removed.
+3. `GET /v1/rules-of-engagement/current` answers a Member (and an admin key made for one App) with the limits, the targets of their Apps only, no contacts, and `partial: true`; an Owner's, Admin's and Viewer's answer is unchanged.
+4. After a refusal the never-block, alert channel, target and admin key forms keep the chosen App, and the key form keeps the expiry.
 
 ## Acceptance of 26a
 

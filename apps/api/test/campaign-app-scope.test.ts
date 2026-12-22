@@ -1,4 +1,5 @@
 import {
+  CurrentRulesOfEngagementResponseSchema,
   campaignAuthorisationPhrase,
   confirmationPhrase,
   MeResponseSchema,
@@ -248,6 +249,44 @@ describe("targets and Campaigns scoped to an App (slice 26f3)", () => {
       await send(member.token, w.org, "POST", "/v1/campaigns", campaignBody("tgt_000000000000000000000000", "x.io")),
       403,
     );
+  });
+
+  // Slice 26i: the person who launches a test sees the limits it runs under, and nothing of other Apps or people.
+  it("shows a Member the current Rules without other Apps' targets and without the contacts", async () => {
+    const w = await world();
+    const member = await scopedMember(w);
+    const orgTarget = await ownerTarget(w, "org-wide.acme-shop.io");
+    const aTarget = await ownerTarget(w, "alpha.acme-shop.io", w.a);
+    const bTarget = await ownerTarget(w, "beta.acme-shop.io", w.b);
+    const path = "/v1/rules-of-engagement/current";
+    const read = async (token: string) => {
+      const res = await get(token, w.org, path);
+      expect(res.status, await res.clone().text()).toBe(200);
+      const text = await res.text();
+      return { text, version: CurrentRulesOfEngagementResponseSchema.parse(JSON.parse(text)).version };
+    };
+    // No grant: closed. With one: null before the first version, as for everyone.
+    await expectProblem(await get(member.token, w.org, path), 403);
+    expect((await grant(w, member.userId, w.a, "viewer")).status).toBe(200);
+    expect((await read(member.token)).version).toBeNull();
+
+    await sign(w, [orgTarget, aTarget, bTarget]);
+    const whole = await read(w.owner.token);
+    expect(whole.version).toMatchObject({ scope: [orgTarget, aTarget, bTarget], contacts: ["security@acme.test"] });
+    expect(whole.version).not.toHaveProperty("partial");
+    const theirs = await read(member.token);
+    expect(theirs.version).toEqual({ ...whole.version, scope: [aTarget], contacts: [], partial: true });
+    for (const hidden of [orgTarget, bTarget, "security@acme.test"]) expect(theirs.text).not.toContain(hidden);
+
+    // Signed without any target of theirs: the limits, and an empty scope.
+    await sign(w, [orgTarget]);
+    expect((await read(member.token)).version).toMatchObject({ scope: [], contacts: [], partial: true });
+    // Every other method and the list of versions stay closed, and so does a Member of another Organization.
+    for (const method of ["POST", "PUT", "DELETE"])
+      expect((await send(member.token, w.org, method, path)).status, method).not.toBe(200);
+    await expectProblem(await get(member.token, w.org, "/v1/rules-of-engagement"), 403);
+    const other = await world();
+    await expectProblem(await get(member.token, other.org, path), 403);
   });
 
   it("lets a Member create, read and stop the Campaigns of their App only", async () => {

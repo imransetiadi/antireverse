@@ -761,7 +761,7 @@ describe("AddChannelForm", () => {
     vi.mocked(actions.createAlertChannelAction).mockResolvedValue({
       ok: false,
       errors: [{ path: "url", message: "This address cannot receive alerts. Use an https:// URL on a public host." }],
-      values: { kind: "slack", name: "Ops" },
+      values: { kind: "slack", name: "Ops", app: "" },
     });
     render(<AddChannelForm smtpConfigured />);
     fill("slack", "Ops", FULL_URL);
@@ -784,7 +784,7 @@ describe("AddChannelForm", () => {
       errors: [
         { path: "", message: "An organization holds at most 10 alert channels. Remove one before adding another." },
       ],
-      values: { kind: "webhook", name: "Ops" },
+      values: { kind: "webhook", name: "Ops", app: "" },
     });
     render(<AddChannelForm smtpConfigured />);
     fill("webhook", "Ops", FULL_URL);

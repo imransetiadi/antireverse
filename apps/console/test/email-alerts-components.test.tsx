@@ -113,7 +113,7 @@ describe("AddChannelForm — email", () => {
     vi.mocked(actions.createAlertChannelAction).mockResolvedValue({
       ok: false,
       errors: [{ path: "recipients", message: "Line 2 is not a valid email address." }],
-      values: { kind: "email", name: "Mail", recipients: "a@example.com\nnope" },
+      values: { kind: "email", name: "Mail", recipients: "a@example.com\nnope", app: "" },
     });
     render(<AddChannelForm smtpConfigured />);
     fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "email" } });
@@ -130,7 +130,7 @@ describe("AddChannelForm — email", () => {
     vi.mocked(actions.createAlertChannelAction).mockResolvedValue({
       ok: false,
       errors: [{ path: "kind", message: SMTP_OFF }],
-      values: { kind: "email", name: "Mail", recipients: "a@example.com" },
+      values: { kind: "email", name: "Mail", recipients: "a@example.com", app: "" },
     });
     render(<AddChannelForm smtpConfigured />);
     await submit(screen.getByTestId("channel-add"));

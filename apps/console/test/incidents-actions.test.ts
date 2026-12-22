@@ -183,7 +183,7 @@ describe("createAlertChannelAction", () => {
         { path: "name", message: "Enter a name." },
         { path: "url", message: "Enter a full URL, for example https://hooks.example.com/alerts." },
       ],
-      values: { kind: "pager", name: "" },
+      values: { kind: "pager", name: "", app: "" },
     });
     expect(await createAlertChannelAction(null, form({ kind: "slack", name: "x".repeat(81), url: "" }))).toMatchObject({
       errors: [
@@ -210,7 +210,7 @@ describe("createAlertChannelAction", () => {
     expect(state).toEqual({
       ok: false,
       errors: [{ path: "url", message: URL_REFUSED }],
-      values: { kind: "slack", name: "Ops" },
+      values: { kind: "slack", name: "Ops", app: "" },
     });
     expect(JSON.stringify(state)).not.toContain("hooks.slack.com");
   });
@@ -220,7 +220,7 @@ describe("createAlertChannelAction", () => {
     expect(await createAlertChannelAction(null, form(webhook))).toEqual({
       ok: false,
       errors: [{ path: "", message: CAP }],
-      values: { kind: "webhook", name: "Ops webhook" },
+      values: { kind: "webhook", name: "Ops webhook", app: "" },
     });
   });
 

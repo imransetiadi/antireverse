@@ -49,6 +49,8 @@ export default async function NewCampaignPage() {
   const [{ targets }, { version }, { enabled, blocked, engine, provider }] = loaded;
   const available = enabled && blocked === null;
   const offer = eligibility(targets, version, Date.now());
+  // Slice 26i: the Rules are signed by an Owner or an Admin; a Member is told whom to ask, not sent to a closed page.
+  const scoped = organization.role === "member";
 
   return (
     <AppShell organization={organization} current="campaigns" width="narrow">
@@ -63,12 +65,16 @@ export default async function NewCampaignPage() {
           {offer.kind === "none" ? (
             <EmptyState
               action={
-                <ButtonLink
-                  href={FIX[offer.why] === "targets" ? ROUTES.targets : ROUTES.rulesOfEngagement}
-                  variant="secondary"
-                >
-                  {t(FIX[offer.why] === "targets" ? "campaign.new.toTargets" : "campaign.new.toRules")}
-                </ButtonLink>
+                scoped && FIX[offer.why] === "rules" ? (
+                  <p data-testid="campaign-ask-owner">{t("campaign.new.askOwner")}</p>
+                ) : (
+                  <ButtonLink
+                    href={FIX[offer.why] === "targets" ? ROUTES.targets : ROUTES.rulesOfEngagement}
+                    variant="secondary"
+                  >
+                    {t(FIX[offer.why] === "targets" ? "campaign.new.toTargets" : "campaign.new.toRules")}
+                  </ButtonLink>
+                )
               }
             >
               {t(`campaign.new.none.${offer.why}`, {
