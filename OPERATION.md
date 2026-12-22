@@ -67,6 +67,7 @@ Production data never leaves production. Tests use synthetic data only.
 - **The API's volume `/data` holds the key files** (the API writes them beside its data directory, `/data/pg`, which stays empty on a server): the Policy Bundle signing key, the attestation keys and the mail hash key. The database is on PostgreSQL, but a new `/data` is a new identity: Shields stop trusting new bundles. Back it up with the database (`npm run data:backup-server`, §10) and never share one volume between two API processes.
 - **Start-up** is the same path as everywhere: the API migrates the database under an advisory lock, so a rolling start of several API containers is safe; one container per `/data` volume.
 - **Upgrade** is a rebuild and a restart; the images are never patched in place.
+- **What the images hold** (slice 31a): Node, the source and the runtime dependencies. No npm, npx or yarn, no compiler and no test tool: start a command inside a container with `node` (the API's own commands with `node --import tsx <file>`). The backup command needs `pg_dump`, which the API image does not hold.
 - Still to decide with the owner (not in the package): where it runs, the domain, mail sending, and the managed PostgreSQL service if not the container.
 
 ## 4. Development workflow
