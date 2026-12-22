@@ -6,6 +6,7 @@ import { Button } from "@/components/button.tsx";
 import { ErrorSummary, fieldError } from "@/components/error-summary.tsx";
 import { Input } from "@/components/input.tsx";
 import { type AppChoice, AppSelect } from "@/features/apps/app-scope.tsx";
+import { roundOf } from "@/lib/action-round.ts";
 import { t } from "@/lib/t.ts";
 
 const HOST_ID = "target-host-input";
@@ -20,7 +21,7 @@ export function AddTargetForm({ apps = [], scoped = false }: { apps?: readonly A
   const values = state && !state.ok ? state.values : undefined;
 
   return (
-    <form key={values?.host ?? ""} action={formAction} noValidate className="flex max-w-xl flex-col gap-4">
+    <form key={roundOf(state)} action={formAction} noValidate className="flex max-w-xl flex-col gap-4">
       <ErrorSummary errors={errors} fields={{ host: { id: HOST_ID, label: t("targets.add.host") } }} />
       <Input
         id={HOST_ID}
@@ -37,7 +38,13 @@ export function AddTargetForm({ apps = [], scoped = false }: { apps?: readonly A
         mono
         data-testid="target-host-input"
       />
-      <AppSelect id="target-app" apps={apps} help={t("targets.add.app.help")} orgOption={!scoped} />
+      <AppSelect
+        id="target-app"
+        apps={apps}
+        help={t("targets.add.app.help")}
+        orgOption={!scoped}
+        defaultValue={values?.app}
+      />
       <div>
         <Button type="submit" disabled={pending} data-testid="target-add">
           {pending ? t("targets.add.submitting") : t("targets.add.submit")}

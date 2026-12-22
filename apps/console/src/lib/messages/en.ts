@@ -28,6 +28,8 @@ export const en = {
   "onboarding.title": "Choose an organization",
   "onboarding.lead":
     "An organization holds your Apps and their keys. Open one of yours, create one, or claim one made before accounts.",
+  "onboarding.closed.deletion":
+    "The Organization you had open is scheduled for deletion, so its pages are closed. An Owner or an Admin can still cancel the deletion.",
   "onboarding.mine": "Your organizations",
   "onboarding.open": "Open {organization}",
   "onboarding.role.owner": "Owner",
@@ -257,6 +259,7 @@ export const en = {
   // Apps (/apps, /apps/new)
   "apps.title": "Apps",
   "apps.empty": "No Apps yet. Create one to get a Shield key.",
+  noAppAccess: "No App of this Organization is shared with you yet. Ask an Owner to give you access to one.",
   "apps.new": "New App",
   "apps.live": "Live",
   "apps.live.for": "Live feed of {app}",
@@ -1173,8 +1176,10 @@ export const en = {
   "target.confirm.note": "Its token is discarded. Adding the host again gives a new token to publish.",
   "target.confirm.required": "Nothing was removed. Confirm the change first.",
   "target.inScope":
-    "This host is in the current Rules of Engagement, so it cannot be removed. Sign a new version without it first.",
+    "This host is in the current Rules of Engagement, so it cannot be removed. An Owner or an Admin signs a new version without it first.",
   "target.back": "All targets",
+  "target.closed.title": "Host",
+  "target.closed": "You can see this host in the list. Opening it takes Admin access to its App.",
   "error.target.host.required": "Enter a host, for example shop.acme.io.",
   "error.target.host.invalid":
     "Enter a public DNS name such as shop.acme.io. IP addresses and private names such as localhost are not accepted.",
@@ -1186,7 +1191,7 @@ export const en = {
     "This change conflicts with what the API holds, so nothing was saved. Reload the page and try again.",
   "error.target.gone": "This target no longer exists. Reload the page.",
   "error.target.inScope":
-    "This host is in the current Rules of Engagement, so it was not removed. Sign a new version without it first.",
+    "This host is in the current Rules of Engagement, so it was not removed. An Owner or an Admin signs a new version without it first.",
 
   "roe.title": "Rules of Engagement",
   "roe.lead":
@@ -1563,6 +1568,7 @@ export const en = {
   "data.title": "Data controls",
   "data.lead":
     "Take a copy of everything Airverse holds for this Organization, answer an end user's request for their records, or delete the Organization.",
+  "data.ownerOnly": "Only an Owner or an Admin of this Organization uses these controls. Ask one of them.",
   "data.blocked":
     "This Organization is scheduled for deletion. Other Console pages are unavailable while the deletion is pending; cancel it below to use them again.",
   "data.done.requested":
@@ -2237,6 +2243,7 @@ export const en = {
     "The current Rules of Engagement exclude {path}, the ownership file every Campaign reads at its start. Sign a version that does not exclude it first.",
   "campaign.new.toTargets": "Go to Targets",
   "campaign.new.toRules": "Go to Rules of Engagement",
+  "campaign.new.askOwner": "Only an Owner or an Admin can sign Rules of Engagement. Ask one of them.",
   "error.campaign.target.required": "Nothing was launched. Choose a target.",
   "error.campaign.target.gone": "Nothing was launched. This target is no longer one of the Organization.",
   "error.campaign.target.notVerified":

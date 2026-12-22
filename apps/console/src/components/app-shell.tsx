@@ -126,7 +126,12 @@ export function AppShell({ organization, deletion, switches, width = "wide", cur
                 <>
                   <NavLink section="members" current={current} href={ROUTES.members} label={t("nav.members")} />
                   <NavLink section="keys" current={current} href={ROUTES.keys} label={t("nav.keys")} />
-                  <NavLink section="security" current={current} href={ROUTES.security} label={t("nav.security")} />
+                </>
+              )}
+              {/* A person's own passkeys and sessions: everyone's, whatever their role (slice 26i). */}
+              <NavLink section="security" current={current} href={ROUTES.security} label={t("nav.security")} />
+              {scoped ? null : (
+                <>
                   <NavLink section="audit" current={current} href={ROUTES.audit()} label={t("nav.audit")} />
                   <NavLink section="usage" current={current} href={ROUTES.usage()} label={t("nav.usage")} />
                   <NavLink section="billing" current={current} href={ROUTES.billing} label={t("nav.billing")} />

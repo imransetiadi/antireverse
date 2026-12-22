@@ -8,6 +8,7 @@ import { ErrorSummary, fieldError, type SummaryError } from "@/components/error-
 import { Input, Select, Textarea } from "@/components/input.tsx";
 import { KeyReveal } from "@/components/key-reveal.tsx";
 import { type AppChoice, AppSelect } from "@/features/apps/app-scope.tsx";
+import { roundOf } from "@/lib/action-round.ts";
 import { t } from "@/lib/t.ts";
 import { KIND_LABEL } from "./channel-list.tsx";
 
@@ -101,7 +102,13 @@ function ChannelFields({ errors, values, smtpConfigured, apps, scoped, pending }
           mono
         />
       )}
-      <AppSelect id="channel-app" apps={apps} help={t("alerts.add.app.help")} orgOption={!scoped} />
+      <AppSelect
+        id="channel-app"
+        apps={apps}
+        help={t("alerts.add.app.help")}
+        orgOption={!scoped}
+        defaultValue={values?.app}
+      />
       <div>
         <Button type="submit" disabled={pending} data-testid="channel-add">
           {pending ? t("alerts.add.submitting") : t("alerts.add.submit")}
@@ -160,14 +167,9 @@ export function AddChannelForm({
   const errors = state && !state.ok ? state.errors : [];
   const values = state && !state.ok ? state.values : undefined;
   return (
-    // A refusal remounts the fields with what was sent back: the chosen kind, the name and any recipients, and an
-    // empty URL.
-    <form
-      key={values ? `${values.kind}\u0000${values.name}\u0000${values.recipients ?? ""}` : ""}
-      action={formAction}
-      noValidate
-      className="flex max-w-xl flex-col gap-4"
-    >
+    // A refusal remounts the fields with what was sent back: the chosen kind and App, the name and any recipients, and
+    // an empty URL.
+    <form key={roundOf(state)} action={formAction} noValidate className="flex max-w-xl flex-col gap-4">
       <ChannelFields
         errors={errors}
         values={values}

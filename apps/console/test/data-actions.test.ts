@@ -10,6 +10,8 @@ vi.mock("next/headers", () => ({ headers: async () => requestHeaders.current }))
 vi.mock("@/lib/api.ts", async (original) => ({
   ...(await original<typeof import("@/lib/api.ts")>()),
   getOrganization: vi.fn(),
+  // The role is a hint: when it cannot be read the session has none.
+  getMe: vi.fn(async () => Promise.reject(new Error("no API in a unit test"))),
   claimOrganization: vi.fn(),
   getDeletionStatus: vi.fn(),
   requestDeletion: vi.fn(),
@@ -98,6 +100,26 @@ describe("session guard while a deletion is pending", () => {
     vi.mocked(api.getOrganization).mockRejectedValueOnce(pendingError());
     vi.mocked(api.getDeletionStatus).mockResolvedValueOnce({ deletion: PENDING });
     expect(await requireSessionDuringDeletion()).toEqual({ key: credential, organization: null, deletion: PENDING });
+  });
+
+  // Slice 26i: without the role, Data controls showed a Member the Owner's bar and controls.
+  it("requireSessionDuringDeletion adds the person's role, as requireSession does", async () => {
+    vi.mocked(api.getOrganization).mockResolvedValueOnce({ organization });
+    vi.mocked(api.getMe).mockResolvedValueOnce({
+      user: { id: newId("usr"), email: "m@example.com", created_at: organization.created_at },
+      organizations: [{ id: organizationId, name: "Acme", role: "member" }],
+      invitations: [],
+    });
+    expect((await requireSessionDuringDeletion()).organization).toEqual({ ...organization, role: "member" });
+  });
+
+  it("requireSessionDuringDeletion sends a Member, who may not read the deletion, to choose again and says why", async () => {
+    vi.mocked(api.getOrganization).mockRejectedValueOnce(pendingError());
+    vi.mocked(api.getDeletionStatus).mockRejectedValueOnce(new api.ApiError("forbidden", 403));
+    await expect(requireSessionDuringDeletion()).rejects.toThrow("REDIRECT /?switch=1&closed=deletion");
+    // Someone who left the Organization is not told that: the API never says what became of it.
+    vi.mocked(api.getOrganization).mockRejectedValueOnce(new api.ApiError("forbidden", 403));
+    await expect(requireSessionDuringDeletion()).rejects.toThrow(/^REDIRECT \/\?switch=1$/);
   });
 
   it("requireSessionDuringDeletion goes to sign-in without a session and for a session no longer accepted", async () => {

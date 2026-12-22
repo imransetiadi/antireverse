@@ -36,6 +36,13 @@ function leftOrganization(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403 && !(error instanceof DeletionPendingError);
 }
 
+/** The Organization as the API names it, with the person's role in it when that could be read. */
+async function organizationOf(key: string): Promise<SessionOrganization> {
+  const { organization } = await getOrganization(key);
+  const role = await roleIn(organization.id);
+  return role === undefined ? organization : { ...organization, role };
+}
+
 /**
  * The role of the signed-in person in the Organization, to shape the navigation (slice 26h3). Only a hint for the
  * screen: the API decides what is allowed. Undefined when it cannot be read (a legacy admin key has no session token).
@@ -61,9 +68,7 @@ async function roleIn(organizationId: string): Promise<MemberRole | undefined> {
 export async function requireSession(): Promise<Session> {
   const key = await requireCredential();
   try {
-    const { organization } = await getOrganization(key);
-    const role = await roleIn(organization.id);
-    return { key, organization: role === undefined ? organization : { ...organization, role } };
+    return { key, organization: await organizationOf(key) };
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
     if (leftOrganization(error)) redirect(ROUTES.chooseOrganization);
@@ -74,33 +79,32 @@ export async function requireSession(): Promise<Session> {
 
 /** The session of Data controls (slice 18b): the Organization, or — while its deletion is pending — that deletion. */
 export type DeletionSession =
-  | { key: string; organization: Organization; deletion: null }
+  | { key: string; organization: SessionOrganization; deletion: null }
   | { key: string; organization: null; deletion: OrganizationDeletion };
 
 /**
  * The session guard of the one page that stays open while a deletion is pending. Without a pending deletion it costs
- * the same single call as `requireSession`; with one, the API refuses to name the Organization and the deletion is
- * read instead. No session → sign-in, no Organization chosen → `/`; a session the API no longer accepts → sign-in.
+ * the same calls as `requireSession`; with one, the API refuses to name the Organization and the deletion is read
+ * instead. No session → sign-in, no Organization chosen → `/`; a session the API no longer accepts → sign-in. A Member
+ * may not read the deletion: they go to `/`, which says why the Organization does not open (slice 26i).
  */
 export async function requireSessionDuringDeletion(): Promise<DeletionSession> {
   const key = await requireCredential();
+  let pending = false;
   try {
     try {
-      const { organization } = await getOrganization(key);
-      return { key, organization, deletion: null };
+      return { key, organization: await organizationOf(key), deletion: null };
     } catch (error) {
       if (!(error instanceof DeletionPendingError)) throw error;
+      pending = true;
     }
     const { deletion } = await getDeletionStatus(key);
     // Cancelled between the two calls: the Organization can be read again.
-    if (deletion === null) {
-      const { organization } = await getOrganization(key);
-      return { key, organization, deletion: null };
-    }
+    if (deletion === null) return { key, organization: await organizationOf(key), deletion: null };
     return { key, organization: null, deletion };
   } catch (error) {
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
-    if (leftOrganization(error)) redirect(ROUTES.chooseOrganization);
+    if (leftOrganization(error)) redirect(pending ? ROUTES.organizationClosed : ROUTES.chooseOrganization);
     throw error;
   }
 }

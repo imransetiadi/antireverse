@@ -1,10 +1,11 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef } from "react";
 import { type MakeKeyState, makeKeyAction } from "@/app/actions.ts";
 import { Button } from "@/components/button.tsx";
 import { Input } from "@/components/input.tsx";
 import { KeyReveal } from "@/components/key-reveal.tsx";
+import { roundOf } from "@/lib/action-round.ts";
 import { t } from "@/lib/t.ts";
 
 const DAYS = [30, 90, 365] as const;
@@ -15,6 +16,12 @@ const DAYS = [30, 90, 365] as const;
  */
 export function MakeKeyForm({ apps = [] }: { apps?: { id: string; name: string }[] }) {
   const [state, formAction, pending] = useActionState<MakeKeyState, FormData>(makeKeyAction, null);
+  const values = state?.ok === false ? state.values : undefined;
+  const refusal = useRef<HTMLParagraphElement>(null);
+  // The answer mounts the form anew, so the button that had the focus is gone: the refusal takes it.
+  useEffect(() => {
+    if (state?.ok === false) refusal.current?.focus();
+  }, [state]);
 
   return (
     <section aria-labelledby="make-key" className="flex flex-col gap-3">
@@ -35,9 +42,11 @@ export function MakeKeyForm({ apps = [] }: { apps?: { id: string; name: string }
           />
         </div>
       ) : null}
-      <form action={formAction} className="flex flex-col gap-4" data-testid="make-key-form">
+      {/* A new key after a refusal: a select that stays mounted keeps its first default, and the App and the expiry
+          chosen would fall back to the whole Organization and never. */}
+      <form key={roundOf(state)} action={formAction} className="flex flex-col gap-4" data-testid="make-key-form">
         {state?.ok === false ? (
-          <p data-testid="make-key-error" role="alert" className="text-danger">
+          <p ref={refusal} tabIndex={-1} data-testid="make-key-error" role="alert" className="text-danger">
             {state.message}
           </p>
         ) : null}
@@ -46,7 +55,7 @@ export function MakeKeyForm({ apps = [] }: { apps?: { id: string; name: string }
           name="name"
           label={t("keys.make.name")}
           hint={t("keys.make.name.help")}
-          defaultValue={state?.ok === false ? state.values.name : ""}
+          defaultValue={values?.name ?? ""}
           autoComplete="off"
           spellCheck={false}
           maxLength={64}
@@ -59,7 +68,7 @@ export function MakeKeyForm({ apps = [] }: { apps?: { id: string; name: string }
           <select
             id="key-app"
             name="app"
-            defaultValue={state?.ok === false ? state.values.app : ""}
+            defaultValue={values?.app ?? ""}
             aria-describedby="key-app-help"
             className="rounded-control border border-border-strong bg-bg px-3 py-2 text-fg"
           >
@@ -81,7 +90,7 @@ export function MakeKeyForm({ apps = [] }: { apps?: { id: string; name: string }
           <select
             id="key-expiry"
             name="expiry"
-            defaultValue={state?.ok === false ? state.values.days : ""}
+            defaultValue={values?.days ?? ""}
             className="rounded-control border border-border-strong bg-bg px-3 py-2 text-fg"
           >
             <option value="">{t("keys.make.expiry.never")}</option>

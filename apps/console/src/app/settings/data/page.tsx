@@ -45,6 +45,17 @@ export default async function DataControlsPage({ searchParams }: DataPageProps) 
   const query = dataQueryFrom(params);
   const exportNotice = exportNoticeFrom(params);
   const { organization, deletion } = session;
+  // Slice 26i: every control here is an Owner's or an Admin's; the API refuses a Member all of them.
+  if (organization?.role === "member") {
+    return (
+      <AppShell organization={organization} current="data">
+        <PageHeader title={t("data.title")} />
+        <p data-testid="data-owner-only" className="max-w-3xl text-fg-muted">
+          {t("data.ownerOnly")}
+        </p>
+      </AppShell>
+    );
+  }
   // Shown before the request, as "about": the time the data would be erased if the deletion were asked for now.
   const erasedIfNow = new Date(Date.now() + DELETION_GRACE_DAYS * DAY_MS).toISOString();
   // While pending, the API refuses subject requests and the retention: those sections are not offered.

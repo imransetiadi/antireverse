@@ -210,7 +210,7 @@ describe("add a host", () => {
     vi.mocked(actions.createTargetAction).mockResolvedValueOnce({
       ok: false,
       errors: [{ path: "host", message: "The API did not accept this host." }],
-      values: { host: "shop.acme-shop.io" },
+      values: { host: "shop.acme-shop.io", app: "" },
     });
     render(<AddTargetForm />);
     await submit(screen.getByRole("button", { name: "Add host" }));
@@ -334,7 +334,7 @@ describe("one target", () => {
     expect(screen.queryByRole("link", { name: "Remove" })).toBeNull();
     expect(screen.queryByTestId("target-confirm")).toBeNull();
     expect(screen.getByTestId("target-in-scope").textContent).toBe(
-      "This host is in the current Rules of Engagement, so it cannot be removed. Sign a new version without it first.",
+      "This host is in the current Rules of Engagement, so it cannot be removed. An Owner or an Admin signs a new version without it first.",
     );
   });
 });

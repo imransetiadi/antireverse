@@ -248,7 +248,14 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
 
   routes.get("/v1/rules-of-engagement/current", admin, async (c) => {
     const { organizationId } = c.var.principal;
-    const version = await db.tx({ organizationId }, (q) => currentVersion(q));
+    const version = await db.tx({ organizationId }, async (q) => {
+      const current = await currentVersion(q);
+      const appIds = await appScope(q, c.var.principal);
+      if (current === null || appIds === null) return current;
+      // Slice 26i: a Member sees the limits their Campaign runs under, not other Apps' targets nor anyone's address.
+      const theirs = new Set((await listTargets(q, { appIds })).map((target) => target.id));
+      return { ...current, scope: current.scope.filter((id) => theirs.has(id)), contacts: [], partial: true as const };
+    });
     return c.json({ version } satisfies CurrentRulesOfEngagementResponse);
   });
 

@@ -115,7 +115,7 @@ describe("admin keys scoped to an App (slice 26g)", () => {
     expect(apps.apps.map((app) => app.id)).toEqual([w.a]);
     expect((await get(k.key, `/v1/apps/${w.a}`)).status).toBe(200);
     await expectProblem(await get(k.key, `/v1/apps/${w.b}`), 403);
-    for (const path of ["/v1/keys", "/v1/members", "/v1/audit", "/v1/rules-of-engagement", "/v1/organization"]) {
+    for (const path of ["/v1/keys", "/v1/members", "/v1/audit", "/v1/rules-of-engagement", "/v1/organization/export"]) {
       await expectProblem(await get(k.key, path), 403);
     }
     // The organization-wide admin key still reaches everything.

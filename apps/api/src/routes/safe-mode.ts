@@ -8,7 +8,7 @@ import {
 } from "@antireverse/protocol";
 import { Hono } from "hono";
 import { audit, auditActor, reasonMissing } from "../audit.ts";
-import { type AppEnv, requireKey, requireStepUp } from "../auth/authenticate.ts";
+import { type AppEnv, appScope, requireKey, requireStepUp } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import type { Db, Queryable } from "../db/db.ts";
 import { problem } from "../problem.ts";
@@ -160,17 +160,23 @@ export function safeModeRoutes(deps: { db: Db; now?: (() => Date) | undefined })
 
   routes.get("/v1/switches", admin, async (c) => {
     const { organizationId } = c.var.principal;
-    const read = await db.tx({ organizationId }, async (q) => ({
-      safe_mode: {
-        global: await globalSafeMode(q, organizationId),
-        app_environments: await listActiveSafeModes(q, organizationId),
-      },
-      // Slice 18i, step D: the Guard switches, global (null for the probe's Organization) and the Apps' own.
-      guard: {
-        global: await globalGuardSwitch(q, organizationId),
-        apps: await listAppGuardSwitches(q, organizationId),
-      },
-    }));
+    const read = await db.tx({ organizationId }, async (q) => {
+      // Slice 26i: a Member sees the global switches, and of the Apps' own those of the Apps granted to them.
+      const scope = await appScope(q, c.var.principal);
+      const visible = <T extends { app_id: string }>(rows: T[]): T[] =>
+        scope === null ? rows : rows.filter((row) => scope.includes(row.app_id));
+      return {
+        safe_mode: {
+          global: await globalSafeMode(q, organizationId),
+          app_environments: visible(await listActiveSafeModes(q, organizationId)),
+        },
+        // Slice 18i, step D: the Guard switches, global (null for the probe's Organization) and the Apps' own.
+        guard: {
+          global: await globalGuardSwitch(q, organizationId),
+          apps: visible(await listAppGuardSwitches(q, organizationId)),
+        },
+      };
+    });
     return c.json(read satisfies SwitchesResponse);
   });
 

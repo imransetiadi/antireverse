@@ -2,6 +2,7 @@ import { ID_PATTERNS } from "@antireverse/protocol";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
+import { refusedToMember } from "@/components/no-app-access.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
 import { TargetView } from "@/features/prove/target-detail.tsx";
 import { getCurrentRulesOfEngagement, getTarget, NotFoundError, UnauthorizedError } from "@/lib/api.ts";
@@ -30,6 +31,20 @@ export default async function TargetPage({ params, searchParams }: TargetPagePro
     // An unknown target and a target of another Organization look the same.
     if (error instanceof NotFoundError) notFound();
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
+    // The page holds the host's verification token: a Member needs an admin grant on its App (slice 26f3).
+    if (refusedToMember(organization, error)) {
+      return (
+        <AppShell organization={organization} current="targets">
+          <PageHeader
+            eyebrow={<Link href={ROUTES.targets}>{t("target.back")}</Link>}
+            title={t("target.closed.title")}
+          />
+          <p data-testid="target-closed" className="text-fg-muted">
+            {t("target.closed")}
+          </p>
+        </AppShell>
+      );
+    }
     throw error;
   }
   const [{ target, verification }, { version }] = loaded;

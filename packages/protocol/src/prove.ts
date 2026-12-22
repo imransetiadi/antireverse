@@ -465,8 +465,20 @@ export type RulesOfEngagementResponse = z.infer<typeof RulesOfEngagementResponse
 export const ListRulesOfEngagementResponseSchema = z.object({ versions: z.array(RulesOfEngagementVersionSchema) });
 export type ListRulesOfEngagementResponse = z.infer<typeof ListRulesOfEngagementResponseSchema>;
 
+/**
+ * The current version as its reader may see it. A principal held to some Apps (a Member, an admin key made for one App)
+ * gets `partial: true`: `scope` names the targets of their Apps only and `contacts` is empty, so either list can be
+ * empty and `content_sha256` is the hash of the whole signed content, not of what is shown (slice 26i).
+ */
+export const CurrentRulesOfEngagementSchema = RulesOfEngagementVersionSchema.extend({
+  scope: z.array(z.string().regex(ID_PATTERNS.tgt)).max(ROE_LIMITS.scopeMax),
+  contacts: z.array(z.email().max(ROE_LIMITS.emailMax)).max(ROE_LIMITS.contactsMax),
+  partial: z.literal(true).optional(),
+});
+export type CurrentRulesOfEngagement = z.infer<typeof CurrentRulesOfEngagementSchema>;
+
 /** 200 of `GET /v1/rules-of-engagement/current`: the newest version, or null before the first is signed. */
-export const CurrentRulesOfEngagementResponseSchema = z.object({ version: RulesOfEngagementVersionSchema.nullable() });
+export const CurrentRulesOfEngagementResponseSchema = z.object({ version: CurrentRulesOfEngagementSchema.nullable() });
 export type CurrentRulesOfEngagementResponse = z.infer<typeof CurrentRulesOfEngagementResponseSchema>;
 
 /**

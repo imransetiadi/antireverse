@@ -2,6 +2,7 @@ import Link from "next/link";
 import { AppShell } from "@/components/app-shell.tsx";
 import { ButtonLink } from "@/components/button.tsx";
 import { EmptyState } from "@/components/empty-state.tsx";
+import { NoAppAccess } from "@/components/no-app-access.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
 import { loadSetupDone } from "@/features/setup/load.ts";
 import { SetupProgressLink } from "@/features/setup/setup-progress.tsx";
@@ -22,14 +23,20 @@ export default async function AppsPage() {
     shellSwitches(key),
   ]);
   const caption = t("apps.caption", { organization: organization.name });
-  const newApp = <ButtonLink href={ROUTES.newApp}>{t("apps.new")}</ButtonLink>;
+  // An App is the Organization's to create: a Member, who reaches only the Apps shared with them, is not offered it.
+  const scoped = organization.role === "member";
+  const newApp = scoped ? undefined : <ButtonLink href={ROUTES.newApp}>{t("apps.new")}</ButtonLink>;
 
   return (
     <AppShell organization={organization} current="apps" switches={switches}>
       {/* Exactly one "New App": inside the empty state while there is no App, in the header afterwards. */}
       <PageHeader title={t("apps.title")} actions={apps.length === 0 ? undefined : newApp} />
       {apps.length === 0 ? (
-        <EmptyState action={newApp}>{t("apps.empty")}</EmptyState>
+        scoped ? (
+          <NoAppAccess />
+        ) : (
+          <EmptyState action={newApp}>{t("apps.empty")}</EmptyState>
+        )
       ) : (
         <section aria-label={caption} className="overflow-x-auto">
           <table className="w-full border-collapse text-start body-5">

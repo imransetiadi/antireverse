@@ -27,7 +27,7 @@ export function AppSelect({
   apps: readonly AppChoice[];
   help: string;
   orgOption?: boolean;
-  defaultValue?: string;
+  defaultValue?: string | undefined;
 }) {
   return (
     <div className="flex flex-col gap-1">

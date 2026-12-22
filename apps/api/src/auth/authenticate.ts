@@ -214,9 +214,12 @@ export async function authorizeMember(
   };
 }
 
-/** The App-keyed read routes a Member reaches by grants (slice 26c): lists and details of these three resources. */
+/**
+ * The App-keyed read routes a Member reaches by grants (slice 26c): lists and details of these resources, and the current
+ * Rules of Engagement without other Apps' targets and without the contacts (slice 26i). Each handler filters.
+ */
 const SCOPED_READ_PATHS =
-  /^\/v1\/(?:(?:incidents|findings|targets)(?:\/[a-z0-9_]+)?|containments|allowlist|alert-channels|campaigns(?:\/[a-z0-9_]+(?:\/(?:requests|findings|report))?)?)\/?$/;
+  /^\/v1\/(?:(?:incidents|findings|targets)(?:\/[a-z0-9_]+)?|containments|allowlist|alert-channels|rules-of-engagement\/current|switches|campaigns(?:\/[a-z0-9_]+(?:\/(?:requests|findings|report))?)?)\/?$/;
 
 /**
  * Slice 26e: the writes on those resources a Member with an admin grant may make: acknowledge or resolve an Incident,
@@ -244,7 +247,7 @@ const SCOPED_WRITE_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
 
 /**
  * Slice 26a: what a member whose Organization-wide role is `member` may do on this request. Closed unless the request
- * is the list of Apps (the handler lists the granted ones) or is under `/v1/apps/:appId` with a grant on that App: a
+ * is the list of Apps (the handler lists the granted ones), reads their own Organization's name, or is under `/v1/apps/:appId` with a grant on that App: a
  * viewer grant reads (GET, HEAD), an admin grant also writes, and deleting the App itself stays with the Organization's
  * Owner and Admin. `"viewer"` and `"admin"` are the grant that opened the request; `"refused"` is a 403.
  */
@@ -266,6 +269,8 @@ export async function memberAppGate(
       return admin ? "admin" : "refused";
     }
     if (path === "/v1/apps") return "list";
+    // Slice 26i: the id, name and creation time of their own Organization, which the Console reads for every page.
+    if (path === "/v1/organization") return "list";
     // Slice 26c: the read routes of Incidents, Findings and Containments open to a Member with any grant. The handlers
     // filter to the granted Apps (`grantedAppIds`); every write and every other route stays closed.
     if (!SCOPED_READ_PATHS.test(path)) return "refused";

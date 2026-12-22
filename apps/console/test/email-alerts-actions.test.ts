@@ -113,7 +113,7 @@ describe("createAlertChannelAction — email", () => {
     expect(await refused(" \n \n")).toEqual({
       ok: false,
       errors: [{ path: "recipients", message: "Enter at least one email address, one per line." }],
-      values: { kind: "email", name: "Mail", recipients: " \n \n" },
+      values: { kind: "email", name: "Mail", app: "", recipients: " \n \n" },
     });
     expect(
       await refused("a@example.com\nb@example.com\nc@example.com\nd@example.com\ne@example.com\nf@example.com"),
@@ -151,7 +151,7 @@ describe("createAlertChannelAction — email", () => {
     expect(await createAlertChannelAction(null, form(fields))).toEqual({
       ok: false,
       errors: [{ path: "kind", message: SMTP_OFF }],
-      values: { kind: "email", name: "Mail", recipients: "a@example.com" },
+      values: { kind: "email", name: "Mail", app: "", recipients: "a@example.com" },
     });
     vi.mocked(api.createAlertChannel).mockRejectedValueOnce(new api.ConflictError("409"));
     expect(await createAlertChannelAction(null, form(fields))).toMatchObject({ errors: [{ path: "", message: CAP }] });
