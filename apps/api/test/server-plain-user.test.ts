@@ -63,6 +63,20 @@ describe.skipIf(ADMIN_URL === "" || !FRESH)("a server that never held ar_app", (
     );
   });
 
+  it("refuses a restore in the same words", async () => {
+    const { user, url } = await userWithDatabase("norestore");
+    const dir = mkdtempSync(join(tmpdir(), "ar-plain-restore-"));
+    try {
+      mkdirSync(join(dir, "keys"));
+      backupServer({ url, keyDir: join(dir, "keys"), to: join(dir, "backup") });
+      expect(() => restoreServer({ url, keyDir: join(dir, "keys"), from: join(dir, "backup") })).toThrow(
+        `The database user "${user}" may not create the role ar_app. As an administrator, run: CREATE ROLE ar_app NOLOGIN; GRANT ar_app TO "${user}";`,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("lets a user that may create roles make it and take it on, with nothing done by hand", async () => {
     const { url } = await userWithDatabase("creator", "CREATEROLE");
     const db = await openDb({ databaseUrl: url });
@@ -122,7 +136,71 @@ describe.skipIf(ADMIN_URL === "")("an ordinary database user", () => {
     await admin(`GRANT ar_app TO ${other.user}`);
     await expect(
       openDb({ databaseUrl: urlFor(ADMIN_URL, user, { name: other.user, password: PASSWORD }) }),
-    ).rejects.toThrow(`The tables of this database belong to "${user}", not to "${other.user}".`);
+    ).rejects.toThrow(
+      `The tables of this database belong to "${user}", not to "${other.user}". Connect as their owner, or restore a backup into a database of "${other.user}".`,
+    );
+  });
+
+  /** A migrated database of a new ordinary user. */
+  async function migrated(name: string) {
+    const other = await userWithDatabase(name);
+    await admin(`GRANT ar_app TO ${other.user}`);
+    await (await openDb({ databaseUrl: other.url })).close();
+    return { ...other, asAdmin: urlFor(ADMIN_URL, other.user) };
+  }
+
+  it("is refused at the start when some tables belong to somebody else, whose rows it would not see", async () => {
+    // What a version leaves that was started once with a superuser's URL.
+    const other = await migrated("mixed");
+    const adminUser = new URL(ADMIN_URL).username;
+    await asAdministrator(other.asAdmin, [
+      `ALTER TABLE plans OWNER TO "${adminUser}"`,
+      `ALTER TABLE subscriptions OWNER TO "${adminUser}"`,
+    ]);
+    const refused = await openDb({ databaseUrl: other.url }).then(
+      () => new Error("started"),
+      (error: Error) => error,
+    );
+    const repair = `ALTER TABLE public.plans OWNER TO "${other.user}"; ALTER TABLE public.subscriptions OWNER TO "${other.user}";`;
+    expect(refused.message).toBe(
+      `Some tables of this database do not belong to "${other.user}", which would not see their rows. As an administrator, run: ${repair}`,
+    );
+    await asAdministrator(other.asAdmin, [repair]);
+    await (await openDb({ databaseUrl: other.url })).close();
+  });
+
+  it("is refused at the start when requests are a member of the tables' owner, whoever the URL names", async () => {
+    // The tables are a group's; the user and ar_app are both in it.
+    const group = `${stem}_group`;
+    const other = await migrated("in_group");
+    await admin(`CREATE ROLE ${group} NOLOGIN`, `GRANT ${group} TO ${other.user}`, `GRANT ${group} TO ar_app`);
+    created.roles.push(group);
+    await asAdministrator(other.asAdmin, [`REASSIGN OWNED BY ${other.user} TO ${group}`]);
+    const problem = `The role ar_app is a member of "${group}", which owns tables, so requests could see every Organization. As an administrator, run: REVOKE "${group}" FROM ar_app;`;
+    try {
+      await expect(openDb({ databaseUrl: other.url })).rejects.toThrow(problem);
+      // A superuser's start is refused as well.
+      await expect(openDb({ databaseUrl: other.asAdmin })).rejects.toThrow(problem);
+      await admin(`REVOKE "${group}" FROM ar_app;`);
+      const works = await openDb({ databaseUrl: other.url });
+      await expectWorking(works);
+      await works.close();
+    } finally {
+      await admin(`REVOKE ${group} FROM ar_app`);
+      await asAdministrator(other.asAdmin, [`REASSIGN OWNED BY ${group} TO ${other.user}`]);
+    }
+  });
+
+  it("is refused at the start when requests own the tables themselves", async () => {
+    const other = await migrated("gave_tables");
+    await asAdministrator(other.asAdmin, [`REASSIGN OWNED BY ${other.user} TO ar_app`]);
+    try {
+      await expect(openDb({ databaseUrl: other.url })).rejects.toThrow(
+        `The role ar_app owns tables, so requests could see every Organization. As an administrator, run: REASSIGN OWNED BY ar_app TO "${other.user}";`,
+      );
+    } finally {
+      await asAdministrator(other.asAdmin, [`REASSIGN OWNED BY ar_app TO ${other.user}`]);
+    }
   });
 
   it("is refused at the start when requests would act with its own rights", async () => {
@@ -130,7 +208,7 @@ describe.skipIf(ADMIN_URL === "")("an ordinary database user", () => {
     await admin(`GRANT ${other.user} TO ar_app`);
     try {
       await expect(openDb({ databaseUrl: other.url })).rejects.toThrow(
-        `The role ar_app has the rights of the database user "${other.user}", so requests would see every Organization. As an administrator, run: REVOKE "${other.user}" FROM ar_app;`,
+        `The role ar_app is a member of "${other.user}", which owns tables, so requests could see every Organization. As an administrator, run: REVOKE "${other.user}" FROM ar_app;`,
       );
     } finally {
       await admin(`REVOKE ${other.user} FROM ar_app`);
@@ -170,21 +248,25 @@ describe("the tables at the head, on either backend", () => {
     const db = await openDb();
     try {
       const { rows } = await db.owner((q) =>
-        q.query<{ relname: string; forced: boolean; bound: boolean; mine: boolean; tenant: boolean }>(
+        q.query<{ relname: string; forced: boolean; bound: boolean; mine: boolean; touched: boolean }>(
           `SELECT c.relname, c.relforcerowsecurity AS forced, c.relrowsecurity AS bound,
                   pg_get_userbyid(c.relowner) = current_user AS mine,
-                  EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'organization_id' AND NOT a.attisdropped)
-                    AND (has_any_column_privilege('ar_app', c.oid, 'SELECT') OR has_any_column_privilege('ar_app', c.oid, 'INSERT')
-                      OR has_any_column_privilege('ar_app', c.oid, 'UPDATE') OR has_table_privilege('ar_app', c.oid, 'DELETE')) AS tenant
+                  has_any_column_privilege('ar_app', c.oid, 'SELECT') OR has_any_column_privilege('ar_app', c.oid, 'INSERT')
+                    OR has_any_column_privilege('ar_app', c.oid, 'UPDATE') OR has_table_privilege('ar_app', c.oid, 'DELETE') AS touched
              FROM pg_class c WHERE c.relkind IN ('r', 'p') AND c.relnamespace = 'public'::regnamespace ORDER BY 1`,
         ),
       );
       expect(rows.length).toBeGreaterThan(60);
       expect(rows.filter((row) => row.forced).map((row) => row.relname)).toEqual([]);
       expect(rows.filter((row) => !row.mine).map((row) => row.relname)).toEqual([]);
-      // Every table with a tenant's rows that a request can touch.
-      expect(rows.filter((row) => row.tenant).length).toBeGreaterThan(30);
-      expect(rows.filter((row) => row.tenant && !row.bound).map((row) => row.relname)).toEqual([]);
+      // What a request can touch without a policy: nothing of a tenant's. A new name here needs that reason.
+      expect(rows.filter((row) => row.touched && !row.bound).map((row) => row.relname)).toEqual([
+        "advisories",
+        "advisory_packages",
+        "database_epoch",
+        "plans",
+        "schema_migrations",
+      ]);
     } finally {
       await db.close();
     }

@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { MAKE_ROLE_ONCE } from "../db/request-role.ts";
+import { MAKE_ROLE_ONCE, mayNotCreateRole, ROLE_WITHIN_REACH } from "../db/request-role.ts";
 import { KEY_FILES } from "../key-files.ts";
 
 export const SERVER_MANIFEST_FILE = "manifest.json";
@@ -166,6 +166,8 @@ export function restoreServer(options: {
     }
   }
   // Roles belong to the server, not to a dump: the request role must exist before the grants in the dump apply.
+  const reach = run("psql", ["--no-psqlrc", "--tuples-only", "--no-align", "--command", ROLE_WITHIN_REACH], url).trim();
+  if (reach !== "t") throw new ServerBackupError(mayNotCreateRole(libpqEnvironment(url).PGUSER ?? "<user>"));
   run("psql", ["--no-psqlrc", "--command", MAKE_ROLE_ONCE], url);
   run(
     "pg_restore",

@@ -35,7 +35,7 @@ export const createRole = (name: string, attributes: string): string =>
 /** Makes `database`, owned by the ordinary user, as an administrator would prepare it. Returns that user's URL. */
 export async function createPlainDatabase(adminUrl: string, database: string): Promise<string> {
   await asAdministrator(adminUrl, [
-    // One worker at a time: two grants of one role at the same moment fail with "tuple concurrently updated".
+    // One worker at a time: several change the same two roles here.
     "SELECT pg_advisory_lock(28008)",
     createRole("ar_app", "NOLOGIN"),
     createRole(USER, `LOGIN PASSWORD '${PASSWORD}'`),
