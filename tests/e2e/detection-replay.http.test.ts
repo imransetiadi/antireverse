@@ -188,6 +188,7 @@ describe("the detection replay", () => {
   it("finds a client that copies the catalogue, fast or slowly, once there are visitors to compare it with", async () => {
     expect(await rulesOf(session("every product, fast"))).toEqual(["scraping"]);
     expect(await rulesOf(session("every product, slowly"))).toEqual(["scraping"]);
+    expect(await rulesOf(session("every product, fast, on a shop with forty visitors"))).toEqual([]);
     expect(await rulesOf(session("every product, fast, where nobody was before"))).toEqual([]);
     expect(await rulesOf(session("every product, homes"))).toEqual([]);
     expect(await rulesOf(session("every page of the list, data centres"))).toEqual([]);
@@ -211,7 +212,7 @@ describe("the detection replay", () => {
       })),
     });
     const visitors = (["shop", "plain"] as const).flatMap((target) =>
-      Array.from({ length: 20 }, (_, n) => reads("visitor", `10.7.${n}.1`, 3, target, n * 1_000)),
+      Array.from({ length: 100 }, (_, n) => reads("visitor", `10.7.${n}.1`, 3, target, n * 1_000)),
     );
     const outcomes = await world.benignDay([
       ...visitors,

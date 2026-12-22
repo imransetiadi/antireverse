@@ -168,8 +168,8 @@ describe("an object that is new to the client", () => {
     expect(one).toEqual([expect.any(Number), expect.any(Number), undefined, undefined, undefined, undefined]);
     expect(one[0]).not.toBe(one[1]);
     expect(two).toEqual(one);
-    // Without the key no other process, and nobody else, can say which tag an object has.
-    expect(await tags({})).not.toEqual(one);
+    // Without the key it says nothing that could tell one client of a network from another.
+    expect(await tags({})).toEqual(Array(6).fill(undefined));
   });
 
   it("is named by nothing in the Event", async () => {

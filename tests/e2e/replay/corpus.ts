@@ -258,16 +258,16 @@ const amongLogins =
  * begins eight days after the one before, so without them it would meet a shop that nobody has used.
  */
 const afterVisitors =
-  (attack: Make): Make =>
+  (attack: Make, visitors = 120): Make =>
   (random, networks) => {
-    const visits = Array.from({ length: 40 }, () => {
+    const visits = Array.from({ length: visitors }, () => {
       const from = random.int(0, HOUR);
       return browse(random, networks.v4()(), "").map((step) => ({ ...step, at: from + step.at }));
     });
     const later = attack(random, networks).map((step) => ({ ...step, at: 2.5 * HOUR + step.at }));
     return [...visits.flat(), ...later].sort((a, b) => a.at - b.at);
   };
-const VISITED = "and the forty visitors before it";
+const VISITED = "and the 120 visitors before it";
 
 /** One stolen pair after another; 1 % of them work (Shape Security: 0.2 to 2 %). */
 const stolenPair = (at: number, client: string, n: number, random: Random) =>
@@ -469,6 +469,14 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
       source: `OWASP OAT-011; rate, count and addresses, ${VISITED}: ${OWN}`,
       make: afterVisitors(
         spread(600, 600, 4 * SECOND, 1, (at, client, n) => get(at, client, `/api/products/${n + 1}`)),
+      ),
+    },
+    {
+      name: "every product, fast, on a shop with forty visitors",
+      source: `OWASP OAT-011; rate, count, addresses and visitors: ${OWN}`,
+      make: afterVisitors(
+        spread(600, 600, 200, 1, (at, client, n) => get(at, client, `/api/products/${n + 1}`)),
+        40,
       ),
     },
     {
@@ -905,6 +913,8 @@ const filmViewer: Persona = (random, client) => {
   const film = random.int(1, 500);
   return Array.from({ length: 1_200 }, (_, n) => get(3 * SECOND * n, client, `/api/films/${film}/${n}`));
 };
+/** Opens a film and leaves it at once. */
+const filmGlance: Persona = (random, client) => filmViewer(random, client, "").slice(0, 3);
 /** A screen on a wall that shows the prices of forty products and asks for all of them every six minutes, all day. */
 const wallScreen: Persona = (random, client) => {
   const first = random.int(1, 400);
@@ -915,7 +925,9 @@ const wallScreen: Persona = (random, client) => {
 /** What reads a lot and means no harm, on each target over the day: own choice. */
 const READERS: readonly [name: string, persona: Persona, people: number][] = [
   ["visitor of a map", mapVisitor, 40],
-  ["viewer of a film", filmViewer, 5],
+  // Nine of ten who open a film do not stay.
+  ["viewer of a film", filmViewer, 11],
+  ["glance at a film", filmGlance, 100],
   ["screen on a wall", wallScreen, 1],
 ];
 

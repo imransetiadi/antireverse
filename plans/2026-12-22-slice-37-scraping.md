@@ -6,13 +6,15 @@ Ticket: `tickets/37-scraping.md`.
 |---|---|
 | `packages/protocol/src/incidents.ts`, `events.ts` | The rule in the table, what it counts; the tag of an object |
 | `packages/shield-node/src/objects.ts`, `express.ts` | The tag, from the hash that Shield makes anyway |
-| `apps/api/migrations/0071_scraping.sql` | The rule in the checks of `incidents` and `detections`, the index `events_given` |
+| `apps/api/migrations/0071_scraping.sql` | The rule in the checks of `incidents` and `detections`; the column `given_route` and its index |
+| `apps/api/src/stores/events.ts` | Writes `given_route` with an Event |
+| `apps/api/src/detect/windows.ts` | Bounds by what windows hold, and who gives way |
 | `apps/api/src/detect/reading.ts` | The counters in memory (an hour in steps of five minutes) and the question to the database |
 | `apps/api/src/detect/crawlers.ts`, `apps/api/scripts/crawlers.ts` | The published networks, and the script that renews them |
 | `apps/api/src/detect/rules.ts`, `detector.ts` | What counts, and one call for it |
 | `apps/api/src/stores/incidents.ts` | The Detection's route, the Incident's evidence |
 | `apps/console/…/incident-detail.tsx`, `messages/en.ts` | The text of a Detection and what to do |
-| `tests/e2e/replay/*` | Version 7: visitors before a scraper, known readers, a map, a film and a screen on a wall |
+| `tests/e2e/replay/*` | Version 7: visitors before a scraper, known readers, a map, a film that some watch and most leave, a screen on a wall |
 
 **Order.** Protocol and migration, counters, question, Detector, evidence, Console, replay and baseline, cost on PostgreSQL 16, documents, review. Each with its test first.
 

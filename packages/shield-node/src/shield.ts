@@ -340,7 +340,7 @@ function activeShield(
         signature: (request) => signatures.check(request, bindings.get(request) ?? null, now()),
         patches: (request, method, recordMonitor) =>
           patchChecker.evaluate(store.current(), request, method, hasBody(request), recordMonitor),
-        newObject: (client, method, path, status) => objects.newTag(client, method, path, status, now()),
+        newObject: (client, method, path, status) => objects.use(client, method, path, status, now()),
         ...(bodyTypes === null ? {} : { bodyTypes }),
         routeOf: routeOfDecision,
         instanceId,

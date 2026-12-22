@@ -170,9 +170,11 @@ const refusedObject = (event: StoredEvent) =>
 
 /**
  * An object new to the client that the app gave it (slice 37). A redirect or "not modified" gives nothing. Without a tag
- * nobody can say how many different ones they are.
+ * nobody can say how many different ones they are, and without a hash of the client whose they are.
  */
-const givenObject = (event: Pick<StoredEvent, "request">) =>
+const givenObject = (event: Pick<StoredEvent, "request" | "actor">) =>
+  event.actor.ip_prefix !== null &&
+  typeof event.actor.ip_hash === "string" &&
   event.request.new_object === true &&
   event.request.object_tag !== undefined &&
   event.request.method === "GET" &&
@@ -182,8 +184,8 @@ const givenObject = (event: Pick<StoredEvent, "request">) =>
 /** The route of an Event as "METHOD /route/template". */
 export const walkedRoute = ({ request }: Pick<StoredEvent, "request">): string => `${request.method} ${request.route}`;
 
-/** The column `given_route` of an Event: the route whose object `scraping` counts, else null. */
-export const givenRoute = (event: Pick<StoredEvent, "request">): string | null =>
+/** The column `given_route` of an Event: the route of an object that `scraping` counts, or compares with, else null. */
+export const givenRoute = (event: Pick<StoredEvent, "request" | "actor">): string | null =>
   givenObject(event) ? walkedRoute(event) : null;
 
 /** `legacy`: what the coverage guess says of an Event of an older Shield; only two rules ask. */
@@ -294,6 +296,7 @@ export const OBJECT_SQL = {
   served: "(payload->'request'->>'new_object' = 'true' AND payload->'request'->>'status' ~ '^[23]')",
   /** `givenObject`. */
   given: `(payload->'request'->>'new_object' = 'true' AND payload->'request'->>'object_tag' IS NOT NULL
+    AND payload->'actor'->>'ip_hash' IS NOT NULL
     AND payload->'request'->>'method' = 'GET' AND payload->'request'->>'status' ~ '^2')`,
   route: "(payload->'request'->>'method' || ' ' || (payload->'request'->>'route'))",
 } as const;

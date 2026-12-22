@@ -43,8 +43,8 @@ const RequestSchema = z.object({
   /**
    * With `new_object: true`, for a GET answered with 2xx (slice 37): 16 bits of a hash of the client and the object under
    * the customer's actor key, which Airverse never has. The same client and object give the same tag in every process, so
-   * different ones can be counted; it names no object, and says of no two clients that they got the same one. Without an
-   * actor key each process has tags of its own.
+   * different ones can be counted; it names no object, and says of no two clients that they got the same one. Never sent
+   * without an actor key.
    */
   object_tag: z.int().min(0).max(65_535).optional(),
 });

@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { createObjectMemory, hasParameter, OBJECT_PLACES, OBJECT_WINDOW_MS } from "../src/objects.ts";
 
 const T0 = 1_800_000_000_000;
-const memory = (secret: string | null = "0123456789abcdef0123456789abcdef") => {
-  const { newTag } = createObjectMemory(secret);
-  return { newTag, isNew: (...use: Parameters<typeof newTag>) => newTag(...use) !== null };
+const memory = (actorKey: string | null = "0123456789abcdef0123456789abcdef") => {
+  const { use } = createObjectMemory(actorKey);
+  return { use, isNew: (...given: Parameters<typeof use>) => use(...given).isNew };
 };
 
 describe("a route with a parameter", () => {
@@ -28,7 +28,7 @@ describe("a route with a parameter", () => {
 
 describe("the tag of an object", () => {
   const tagOf = (seen: ReturnType<typeof memory>, client: string, path: string, at = T0) =>
-    seen.newTag(client, "GET", path, 200, at);
+    seen.use(client, "GET", path, 200, at).tag;
 
   it("is the same in every process with the customer's key, and after a restart", () => {
     const [one, other] = [memory(), memory()];
@@ -50,11 +50,13 @@ describe("the tag of an object", () => {
     expect(a.filter((tag, n) => tag === b[n]).length).toBeLessThan(5);
   });
 
-  it("is another one with another key, and without a key in each process", () => {
+  it("is another one with another key, and there is none without a key", () => {
     const tags = (seen: ReturnType<typeof memory>) => [1, 2, 3, 4].map((n) => tagOf(seen, "a", `/orders/${n}`));
     const own = tags(memory());
     expect(tags(memory("another key of thirty-two letters"))).not.toEqual(own);
-    expect(tags(memory(null))).not.toEqual(tags(memory(null)));
+    // Then Airverse knows no client, and a tag would tell the visits of one from those of another.
+    expect(tags(memory(null))).toEqual([null, null, null, null]);
+    expect(memory(null).isNew("a", "GET", "/orders/1", 200, T0)).toBe(true);
   });
 });
 

@@ -141,8 +141,7 @@ describe("slice 01 journey over HTTP", () => {
     expect(event.actor.ip_prefix).toBe("127.0.0.0/24");
 
     // Nothing from the concrete URL leaves the customer's server.
-    // (The tag of the object is a generated value and could contain the number by chance.)
-    const serialised = JSON.stringify({ ...event, request: { ...event.request, object_tag: 0 } });
+    const serialised = JSON.stringify(event);
     expect(serialised).not.toContain("4711");
     expect(serialised).not.toContain("token");
     expect(serialised).not.toContain("secret-value");

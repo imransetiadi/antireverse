@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Db } from "../src/db/db.ts";
 import { CRAWLER_NETWORKS, isCrawlerNetwork } from "../src/detect/crawlers.ts";
 import { createDetector, type Detector } from "../src/detect/detector.ts";
-import { createReadingCheck, USUAL_SQL } from "../src/detect/reading.ts";
+import { addRead, createReadingCheck, type Reader, readWithinHour, USUAL_SQL } from "../src/detect/reading.ts";
 import {
   batchOf,
   bearer,
@@ -55,6 +55,11 @@ const reads = (count: number, over: Read = {}): Read[] => Array.from({ length: c
 /** So many clients, each from a network of its own, that got `each` objects. */
 const visitors = (clients: number, each: number, over: Read = {}, from = 100): Read[] =>
   Array.from({ length: clients }, (_, n) => reads(each, { network: from + n, ...over })).flat();
+/** A hundred networks: three objects for most, and so many for five of them. */
+const fiveGot = (each: number, over: Read = {}): Read[] => [
+  ...visitors(95, 3, over),
+  ...visitors(5, each, over, 1_000),
+];
 
 describe("Scraping", () => {
   let api: TestApi;
@@ -140,8 +145,8 @@ describe("Scraping", () => {
       },
       decision: { ...EXAMPLE_SHIELD_EVENT.decision, limit_rule_id: null },
       actor: {
-        ip_prefix: `10.0.${network}.0/24`,
-        ip_hash: actorHash(a.key, `10.0.${network}.${host}`),
+        ip_prefix: `10.${network >> 8}.${network & 255}.0/24`,
+        ip_hash: actorHash(a.key, `10.${network >> 8}.${network & 255}.${host}`),
         ...read.actor,
       },
     };
@@ -156,10 +161,10 @@ describe("Scraping", () => {
     }
     await detector.flush();
   }
-  /** An App whose clients got three objects each, more than an hour ago. */
+  /** An App whose hundred clients got three objects each, more than an hour ago. */
   async function shop(...earlier: Read[][]): Promise<App> {
     const a = await app();
-    await got(a, earlier.length === 0 ? visitors(20, 3) : earlier.flat());
+    await got(a, earlier.length === 0 ? visitors(100, 3) : earlier.flat());
     clock.ms += 61 * MINUTE;
     return a;
   }
@@ -274,11 +279,16 @@ describe("Scraping", () => {
     await got(a, [...reads(200), ...reads(200, { host: 8 }), ...reads(200, { route: "/api/articles/:id" })]);
     await got(a, reads(200), 61 * MINUTE);
     expect(await incidentsOf(a)).toEqual([]);
-    // Without an actor key there is only the network.
+    // Who comes back after more than an hour begins again.
+    await got(a, reads(200), 61 * MINUTE);
+    await got(a, reads(99));
+    expect(await incidentsOf(a)).toEqual([]);
+    await got(a, reads(1));
+    expect(await rulesOf(a)).toEqual(["scraping"]);
+    // Without an actor key nobody knows whose they are.
     const b = await shop();
-    const nobody = { actor: { ip_hash: null } };
-    await got(b, [...reads(150, nobody), ...reads(150, { host: 8, ...nobody })]);
-    expect(await rulesOf(b)).toEqual(["scraping"]);
+    await got(b, reads(400, { actor: { ip_hash: null } }));
+    expect(await incidentsOf(b)).toEqual([]);
   });
 
   it("finds a slow one: six a minute", async () => {
@@ -315,6 +325,31 @@ describe("Scraping", () => {
     expect(await incidentsOf(a)).toEqual([]);
     await got(a, reads(1, { earlier: 50 * MINUTE }));
     expect(await rulesOf(a)).toEqual(["scraping"]);
+    // Got again out of order, an object belongs to the last time.
+    const c = await shop();
+    const page = Array.from({ length: 200 }, (_, n): Read => ({ object: n }));
+    await got(c, page);
+    await got(
+      c,
+      page.map((read) => ({ ...read, earlier: 50 * MINUTE })),
+    );
+    await got(
+      c,
+      reads(99, { object: 500 }).map((read, n) => ({ ...read, object: 500 + n })),
+      30 * MINUTE,
+    );
+    expect(await incidentsOf(c)).toEqual([]);
+    await got(c, [{ object: 700 }]);
+    const [detection] = (await detail((await incidentsOf(c))[0])).detections;
+    expect(detection?.count).toBe(300);
+    const span = (one: typeof detection) => Date.parse(one?.window_end ?? "") - Date.parse(one?.window_start ?? "");
+    expect(span(detection)).toBeGreaterThan(30 * MINUTE);
+    expect(span(detection)).toBeLessThan(31 * MINUTE);
+    // The time of the first of them, whichever arrives first.
+    const d = await shop();
+    await got(d, reads(299));
+    await got(d, reads(1, { earlier: 3_000 }));
+    expect(span((await detail((await incidentsOf(d))[0])).detections[0])).toBeGreaterThan(2_000);
     // A clock that runs ahead does not make the past long ago.
     const b = await shop();
     await got(b, reads(150, { earlier: -5 * HOUR }));
@@ -322,101 +357,135 @@ describe("Scraping", () => {
     expect(await rulesOf(b)).toEqual(["scraping"]);
   });
 
-  it("wants a hundred times what half of the networks stay under on the route", async () => {
-    const a = await shop(visitors(20, 5));
+  it("wants ten times what five networks got on the route", async () => {
+    const a = await shop(fiveGot(50));
     await got(a, reads(499));
     expect(await incidentsOf(a)).toEqual([]);
     await got(a, reads(1));
     expect(await rulesOf(a)).toEqual(["scraping"]);
     // Another route of the same App has a measure of its own.
-    const b = await shop(visitors(20, 5), visitors(20, 3, { route: "/api/articles/:id" }));
+    const b = await shop(fiveGot(50), visitors(100, 3, { route: "/api/articles/:id" }));
     await got(b, reads(300, { route: "/api/articles/:id" }));
     expect(await rulesOf(b)).toEqual(["scraping"]);
-    // Five in each of three hours are five.
+    // Fifty in each of three hours are fifty, by the time they happened, also when they arrived together.
     const c = await app();
-    for (let hour = 0; hour < 3; hour++) await got(c, visitors(20, 5), HOUR);
+    await got(
+      c,
+      [2, 1, 0].flatMap((hour) => fiveGot(50, { earlier: hour * HOUR })),
+    );
     await got(c, reads(499), 61 * MINUTE);
     expect(await incidentsOf(c)).toEqual([]);
     await got(c, reads(1));
     expect(await rulesOf(c)).toEqual(["scraping"]);
+    // One object many times is one.
+    const d = await shop(visitors(95, 3), visitors(5, 200, { object: 1 }, 1_000));
+    await got(d, reads(300));
+    expect(await rulesOf(d)).toEqual(["scraping"]);
   });
 
-  it("cannot be made to want more by fewer than half of the networks", async () => {
-    const a = await shop(visitors(11, 3), visitors(9, 299, {}, 200));
+  it("looks back a week, and no further", async () => {
+    const a = await shop(fiveGot(50));
+    clock.ms += 6 * 24 * HOUR;
+    await got(a, reads(499));
+    expect(await incidentsOf(a)).toEqual([]);
+    const b = await shop(fiveGot(400));
+    clock.ms += 7 * 24 * HOUR;
+    await got(b, visitors(100, 3), -2 * HOUR);
+    await got(b, reads(300), 2 * HOUR);
+    expect(await rulesOf(b)).toEqual(["scraping"]);
+  });
+
+  it("cannot be made to want more by four networks, nor by less than 5 % of many", async () => {
+    // Sixty clients of one network are one network.
+    const crowd = Array.from({ length: 60 }, (_, host) => reads(100, { network: 9, host })).flat();
+    const a = await shop(visitors(96, 3), visitors(3, 299, {}, 1_000), crowd);
     await got(a, reads(300));
     expect(await rulesOf(a)).toEqual(["scraping"]);
     // Step by step neither: what the first got is no measure for the second.
     await got(a, reads(2_900, { network: 1 }), 61 * MINUTE);
     expect(await rulesOf(a)).toEqual(["scraping", "scraping"]);
-    // Sixty clients of one network are one network.
-    const crowd = Array.from({ length: 60 }, (_, host) => reads(100, { network: 9, host })).flat();
-    const b = await shop(visitors(20, 3), crowd);
+    const b = await shop(visitors(191, 3), visitors(9, 200, {}, 1_000));
     await got(b, reads(300));
     expect(await rulesOf(b)).toEqual(["scraping"]);
+    const c = await shop(visitors(190, 3), visitors(10, 200, {}, 1_000));
+    await got(c, reads(1_999));
+    expect(await incidentsOf(c)).toEqual([]);
   });
 
-  it("goes quiet where everybody reads that much, those it told of included", async () => {
+  it("cannot be made to tell of honest visitors by others that ask for one thing", async () => {
+    // Ten look at a map, ninety send one request each.
+    const a = await shop(visitors(10, 250, {}, 1_000), visitors(90, 1));
+    await got(a, visitors(4, 600, {}, 1_010));
+    expect(await incidentsOf(a)).toEqual([]);
+  });
+
+  it("goes quiet where some read that much, those it told of included", async () => {
     const a = await shop();
-    await got(a, visitors(21, 300, {}, 200));
-    expect(await incidentsOf(a)).toHaveLength(21);
+    await got(a, visitors(6, 300, {}, 1_000));
+    expect(await incidentsOf(a)).toHaveLength(6);
     clock.ms += 61 * MINUTE;
     await got(a, reads(2_000));
-    expect(await incidentsOf(a)).toHaveLength(21);
+    expect(await incidentsOf(a)).toHaveLength(6);
   });
 
-  it("takes twenty networks to go by: those before, or else those until now", async () => {
-    const a = await app();
-    await got(a, visitors(20, 5));
-    await got(a, reads(499));
+  it("wants three thousand objects where fewer than a hundred networks came before", async () => {
+    const a = await shop(visitors(99, 3));
+    // Those that come at the same time say nothing.
+    await got(a, [...visitors(10, 3, {}, 2_000), ...reads(2_999)]);
     expect(await incidentsOf(a)).toEqual([]);
     await got(a, reads(1));
     expect(await rulesOf(a)).toEqual(["scraping"]);
-    // With fewer it wants three thousand objects.
-    const b = await shop(visitors(18, 3));
-    await got(b, reads(2_999));
+    // What it got itself is no measure for it.
+    const b = await app();
+    await got(b, reads(2_900));
+    await got(b, reads(2_999), 2 * HOUR);
     expect(await incidentsOf(b)).toEqual([]);
     await got(b, reads(1));
     expect(await rulesOf(b)).toEqual(["scraping"]);
-    // Where nobody was at all, too: neither what it got itself nor who reads beside it is a measure.
-    const c = await app();
-    await got(c, [...visitors(4, 200), ...reads(2_999)]);
+    // More where five came before that got a lot.
+    const c = await shop(visitors(5, 400));
+    await got(c, reads(3_999));
     expect(await incidentsOf(c)).toEqual([]);
     await got(c, reads(1));
     expect(await rulesOf(c)).toEqual(["scraping"]);
-    // And more where the few that came before got a lot.
-    const d = await shop(visitors(3, 50));
-    await got(d, reads(4_999));
-    expect(await incidentsOf(d)).toEqual([]);
-    await got(d, reads(1));
-    expect(await rulesOf(d)).toEqual(["scraping"]);
   });
 
-  it("finds ten thousand too many on any route", async () => {
-    const a = await shop(visitors(20, 150));
+  it("finds ten thousand too many on any route, and remembers no more", async () => {
+    const a = await shop(fiveGot(1_100));
     await got(a, reads(9_999));
     expect(await incidentsOf(a)).toEqual([]);
     await got(a, reads(1));
     expect(await rulesOf(a)).toEqual(["scraping"]);
+    const reader = { objects: new Map(), slots: new Map(), newest: 0 } as unknown as Reader;
+    for (let n = 0; n < 12_000; n++) addRead(reader, clock.ms, n);
+    expect([reader.objects.size, readWithinHour(reader).count]).toEqual([10_000, 10_000]);
   });
 
   it("sees a short time of a very busy route for what it is", async () => {
     const a = await shop();
-    // Five thousand visitors that got one piece a minute, for eleven minutes: the newest 50,000 are ten minutes of it.
+    // Five thousand visitors that got one piece a minute, for eleven minutes: the newest 50,000 are nine minutes of it, and
+    // ten pieces for each. In an hour that is 66.
     await store(a, { networks: 5_000, each: 11, everyMs: MINUTE });
-    await got(a, reads(1_500));
+    await got(a, reads(650));
     expect(await incidentsOf(a)).toEqual([]);
-    await got(a, reads(5_500));
+    await got(a, reads(50));
     expect(await rulesOf(a)).toEqual(["scraping"]);
+    // Twelve times as much at most: a flood of five seconds says little about an hour. Eleven pieces make 132.
+    const b = await shop();
+    await store(b, { networks: 5_000, each: 11, everyMs: 1 });
+    await got(b, reads(1_319));
+    expect(await incidentsOf(b)).toEqual([]);
+    await got(b, reads(1));
+    expect(await rulesOf(b)).toEqual(["scraping"]);
   });
 
   it("compares only with the same App, Environment and route, also for those who ask at the same time", async () => {
-    const [one, other] = [await shop(), await shop()];
+    const [one, other] = [await app(), await app()];
     // Of one the same hour as of the other.
-    await got(one, visitors(20, 3));
-    await got(other, visitors(20, 20));
-    await got(one, visitors(20, 40, { route: "/api/articles/:id" }));
-    const staging = visitors(20, 60, { route: "/api/tests/:id" });
-    await got(one, staging);
+    await got(one, visitors(100, 3));
+    await got(other, fiveGot(100));
+    await got(one, fiveGot(200, { route: "/api/articles/:id" }));
+    await got(one, fiveGot(60, { route: "/api/tests/:id" }));
     await api.db.owner((q) =>
       q.query("UPDATE events SET environment = 'staging' WHERE app_id = $1 AND payload->'request'->>'route' = $2", [
         one.appId,
@@ -429,10 +498,10 @@ describe("Scraping", () => {
     const needed = (a: App, environment: string, route: string) =>
       check(organizationId, { appId: a.appId, environment: environment as "production", route: `GET ${route}` }, now());
     const environment = await environmentOf(one);
-    expect(await needed(one, environment, PRODUCTS)).toBe(300);
-    expect(await needed(other, environment, PRODUCTS)).toBe(2_000);
-    expect(await needed(one, environment, "/api/articles/:id")).toBe(4_000);
-    expect(await needed(one, "staging", "/api/tests/:id")).toBe(6_000);
+    expect(await needed(one, environment, PRODUCTS)).toBe(30);
+    expect(await needed(other, environment, PRODUCTS)).toBe(1_000);
+    expect(await needed(one, environment, "/api/articles/:id")).toBe(2_000);
+    expect(await needed(one, "staging", "/api/tests/:id")).toBe(600);
     expect(await needed(one, environment, "/api/tests/:id")).toBe(3_000);
     expect(await needed(one, "staging", PRODUCTS)).toBe(3_000);
   });
@@ -459,7 +528,7 @@ describe("Scraping", () => {
       ]),
     );
     expect(rows).toEqual([
-      { given_route: `GET ${PRODUCTS}`, events: 60 },
+      { given_route: `GET ${PRODUCTS}`, events: 300 },
       { given_route: null, events: 5 },
     ]);
   });
@@ -469,14 +538,14 @@ describe("Scraping", () => {
     for (const ip_prefix of ["66.249.66.0/24", "157.55.39.0/24", "2001:4860:4801::/48"]) {
       expect(isCrawlerNetwork(ip_prefix), ip_prefix).toBe(true);
       const before = transactions;
-      await got(a, reads(300, { actor: { ip_prefix, ip_hash: null } }));
+      await got(a, reads(300, { actor: { ip_prefix } }));
       expect(transactions).toBe(before);
     }
     expect(await incidentsOf(a)).toEqual([]);
     // Microsoft rents out the rest of this network.
     expect(isCrawlerNetwork("13.67.10.0/24")).toBe(false);
     expect(CRAWLER_NETWORKS.size).toBeGreaterThan(20);
-    await got(a, reads(300, { actor: { ip_prefix: "13.67.10.0/24", ip_hash: null } }));
+    await got(a, reads(300, { actor: { ip_prefix: "13.67.10.0/24" } }));
     expect(await rulesOf(a)).toEqual(["scraping"]);
   });
 
@@ -556,7 +625,7 @@ describe("Scraping", () => {
   });
 
   it("asks a client of a busy route again when it got as much as it takes, or ten minutes later", async () => {
-    const a = await shop(visitors(20, 10));
+    const a = await shop(fiveGot(100));
     await got(a, reads(300));
     const before = transactions;
     for (let n = 0; n < 6; n++) await got(a, reads(100));
@@ -564,11 +633,11 @@ describe("Scraping", () => {
     await got(a, reads(100));
     expect(await rulesOf(a)).toEqual(["scraping"]);
     // What was usual then says nothing about another week.
-    const b = await shop(visitors(20, 20));
+    const b = await shop(fiveGot(200));
     await got(b, reads(300));
     expect(await incidentsOf(b)).toEqual([]);
     clock.ms += 9 * 24 * HOUR;
-    await got(b, visitors(20, 3));
+    await got(b, visitors(100, 3));
     await got(b, reads(300), 61 * MINUTE);
     expect(await rulesOf(b)).toEqual(["scraping"]);
   });
@@ -605,6 +674,18 @@ describe("Scraping", () => {
       await got(a, batch);
     }
     expect(await rulesOf(a)).toEqual(["failed-signin-burst", "scraping"]);
+    startDetector();
+  });
+
+  it("lets who got nothing for an hour give way first, whatever it got before", async () => {
+    startDetector({ maxKeys: 50, maxKeysPerOrg: 9 });
+    const a = await app();
+    await got(a, reads(200, { network: 1 }));
+    await got(a, visitors(8, 20, {}, 2_000), 2 * HOUR);
+    // One more: the first of the nine is over, the others are not.
+    await got(a, visitors(1, 1, {}, 3_000));
+    await got(a, visitors(8, 2_980, {}, 2_000), 50 * MINUTE);
+    expect(await rulesOf(a)).toHaveLength(8);
     startDetector();
   });
 

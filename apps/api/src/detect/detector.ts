@@ -253,6 +253,9 @@ const SCRAPING = DETECTION_RULES.find((rule) => rule.key === "scraping") as Dete
 /** Clients that `scraping` counts at once, all Organizations together and for one. Most take less than a kilobyte. */
 export const MAX_READERS = 50_000;
 export const MAX_READERS_PER_ORG = 10_000;
+/** Objects that it remembers of them, likewise. One takes about 30 bytes. */
+const MAX_OBJECTS = 3_000_000;
+const MAX_OBJECTS_PER_ORG = 1_000_000;
 const HOUR_MS = 3_600_000;
 /** After a Detection of `scraping`, or an answer that says none is due, how long its client is not asked about. */
 const READING_REST_MS = 600_000;
@@ -304,7 +307,10 @@ export function createDetector(deps: DetectorDeps): Detector {
    */
   const readers = createWindows<Reader>(
     { inAll: deps.maxKeys ?? MAX_READERS, perOrganization: deps.maxKeysPerOrg ?? MAX_READERS_PER_ORG },
-    { weigh: ({ objects, seenAt }) => (now().getTime() - seenAt > HOUR_MS ? 0 : objects.size) },
+    {
+      weigh: ({ objects, seenAt }) => (now().getTime() - seenAt > HOUR_MS ? 0 : objects.size),
+      size: { of: ({ objects }) => objects.size, inAll: MAX_OBJECTS, perOrganization: MAX_OBJECTS_PER_ORG },
+    },
   );
   const writes = new Set<Promise<void>>();
   const isWalk = createWalkCheck();
@@ -418,9 +424,9 @@ export function createDetector(deps: DetectorDeps): Detector {
 
   /** Counts an object that the app gave, and asks about the client when it got enough of them. */
   function countRead(event: StoredEvent, at: Date): void {
-    const { ip_prefix: ipPrefix, ip_hash: ipHash = null } = event.actor;
+    const { ip_prefix: ipPrefix, ip_hash: ipHash } = event.actor;
     const { object_tag: tag } = event.request;
-    if (ipPrefix === null || tag === undefined || isCrawlerNetwork(ipPrefix)) return;
+    if (ipPrefix === null || typeof ipHash !== "string" || tag === undefined || isCrawlerNetwork(ipPrefix)) return;
     const ms = at.getTime();
     const organizationId = event.organization_id;
     const reader = { appId: event.app_id, environment: event.environment, ipPrefix, ipHash, route: walkedRoute(event) };

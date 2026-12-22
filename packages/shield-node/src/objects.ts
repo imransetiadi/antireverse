@@ -6,7 +6,8 @@
 // it carries a tag of 16 bits as well (`request.object_tag`, slice 37), so that somebody can count how many different ones
 // a client got in an hour, whichever process answered and however often it asked again. The tag is a piece of the hash
 // below: only who has the customer's actor key can compute it, and the client is part of it, so it does not say that two
-// clients got the same object.
+// clients got the same object. Without an actor key there is no tag: Airverse knows no client then, and the tag would tell
+// the visits of one from those of another.
 //
 // What is remembered is a use: the client, the method, the path and the status of the answer. The status belongs to it
 // because otherwise a request that is answered with 400 would make the refusal after it an old one. The client is the
@@ -52,14 +53,16 @@ function asRouted(path: string): string {
 }
 
 export interface ObjectMemory {
-  /**
-   * The object's tag (0 to 65,535) when the use is new at `now` (milliseconds), else null. Either way it is remembered
-   * from then on.
-   */
-  newTag(client: string, method: string, path: string, status: number, now: number): number | null;
+  /** Whether the use is new at `now` (milliseconds), and the object's tag. Either way it is remembered from then on. */
+  use(client: string, method: string, path: string, status: number, now: number): ObjectUse;
 }
 
-/** With the customer's actor key the tags of all processes agree; with null they are this memory's own. */
+export interface ObjectUse {
+  isNew: boolean;
+  /** 0 to 65,535, the same in every process; null without an actor key: then nobody can count them. */
+  tag: number | null;
+}
+
 export function createObjectMemory(actorKey: string | null): ObjectMemory {
   const secret =
     actorKey === null ? randomBytes(32) : createHmac("sha256", actorKey).update("airverse/objects/v1").digest();
@@ -68,16 +71,16 @@ export function createObjectMemory(actorKey: string | null): ObjectMemory {
   let times: Uint32Array | undefined;
 
   return {
-    newTag(client, method, path, status, now) {
+    use(client, method, path, status, now) {
       const digest = createHash("sha256")
         .update(secret)
         .update(`${status}\n${method}\n${client}\n${asRouted(path)}`, "utf8")
         .digest();
       // No other piece of the hash leaves the process.
-      const tag = digest.readUInt16LE(8);
+      const tag = actorKey === null ? null : digest.readUInt16LE(8);
       const second = Math.floor(now / 1_000);
       // Without a time there is nothing to remember it by.
-      if (!(second > 0 && second <= 0xffffffff)) return tag;
+      if (!(second > 0 && second <= 0xffffffff)) return { isNew: true, tag };
       marks ??= new Uint32Array(OBJECT_PLACES);
       times ??= new Uint32Array(OBJECT_PLACES);
       const mark = digest.readUInt32LE(0);
@@ -88,13 +91,13 @@ export function createObjectMemory(actorKey: string | null): ObjectMemory {
         if (used !== 0 && marks[place] === mark) {
           times[place] = second;
           // A clock that stepped back does not make it new.
-          return (second - used) * 1_000 >= OBJECT_WINDOW_MS ? tag : null;
+          return { isNew: (second - used) * 1_000 >= OBJECT_WINDOW_MS, tag };
         }
         if (used < (times[oldest] as number)) oldest = place;
       }
       marks[oldest] = mark;
       times[oldest] = second;
-      return tag;
+      return { isNew: true, tag };
     },
   };
 }

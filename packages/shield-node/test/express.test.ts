@@ -112,14 +112,14 @@ describe("shield.express(): one Event per request, from the allowlist only", () 
     expect(event.request.latency_ms).toBeLessThan(5_000);
 
     // Nothing of the concrete URL: not the identifier, not the query string.
-    // (Identifier, time, latency, the actor hash, the object's tag and the Shield instance id are generated values and
-    // could contain "42" by chance.)
+    // (Identifier, time, latency, the actor hash and the Shield instance id are generated values and could contain
+    // "42" by chance.)
     const fromRequest = JSON.stringify({
       ...event,
       event_id: "",
       ts: "",
       instance_id: event.instance_id === undefined ? undefined : "",
-      request: { ...event.request, latency_ms: 0, object_tag: 0 },
+      request: { ...event.request, latency_ms: 0 },
       actor: { ...event.actor, ip_hash: event.actor.ip_hash === null ? null : "" },
     });
     for (const forbidden of ["42", "token", "secret"]) expect(fromRequest).not.toContain(forbidden);
@@ -157,16 +157,8 @@ describe("shield.express(): one Event per request, from the allowlist only", () 
     expect(event.instance_id).toMatch(/^[0-9a-f]{32}$/); // the Shield's random id, nothing of the client
     expect(event.attestation).toEqual({ status: "missing", verdict: null, risk: null });
     expect(event.signature).toEqual({ status: "missing", body: null });
-    expect(Object.keys(event.request ?? {}).sort()).toEqual([
-      "latency_ms",
-      "method",
-      "new_object",
-      "object_tag",
-      "route",
-      "status",
-    ]);
-    // Whether the client asked for this product a short time ago (slice 34), and a tag that only the holder of the
-    // actor key could tell the product from (slice 37).
+    expect(Object.keys(event.request ?? {}).sort()).toEqual(["latency_ms", "method", "new_object", "route", "status"]);
+    // Whether the client asked for this product a short time ago, not which one it was (slice 34).
     expect(event.request?.new_object).toBe(true);
     expect(Object.keys(event.decision ?? {}).sort()).toEqual([
       "action",
