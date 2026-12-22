@@ -817,6 +817,17 @@ Next step for whoever continues:
 - Jev on the diff: gate *escalate* and review *escalate*, for low confidence (composite 0.72 and 0.67, lowest for `ssrf.ts`, 0.31 safe to apply); no defect named. For `ssrf.ts` the old and the new function agree on 971,000 random IPv6 addresses. The four claims verified (0.40 to 0.76).
 - Owner: branch protection with ten checks and "up to date before merging" is still the only thing that would stop a red merge.
 
+**2026-12-22, slice 35, a page read through Google Translate is no clone**
+
+- Done: `g` in the beacon's report (`packages/protocol/src/beacon.ts`, `packages/harden/src/beacon.ts`), `isTranslationOf` in the API (`apps/api/src/detect/translated.ts`), corpus version 5. Ticket 35, D-289.
+- **Numbers:** Clone Beacon found 21 of 21, flagged 0 of 1,000 page reports (3 before). The first of the ten packs that meets both targets.
+- **It needs a new Harden release to reach anybody:** 0.2.0 on npm plants the old statement, and its reports are judged as before.
+- **Lesson:** the owner of a service decides what a name there means. "Google calls it `brand-com.translate.goog`" was right, and yet the name was not unique: one request to the live service with a changed parameter showed it, the documentation did not.
+- **Lesson:** a text from the page's address in a report needs a bound at the sender. The API drops what is too large unread, so an address could have silenced the report.
+- **Lesson:** a change to the planted statement breaks fake browsers in `packages/harden/test/cli-beacon.test.ts` as well: run the whole `harden` project.
+- Jev on the diff: gate *escalate* and review *escalate*, for low confidence (composite 0.69 and 0.72, lowest safe to apply 0.26 for Harden's `beacon.ts`); no defect named. Three claims verified (0.62, 0.94, 0.43); "a report of an older bundle is judged as before" came back contradicted (0.38) without a run of the old code in the evidence, and verified (0.61) with one. Checked besides: 400,000 random links against Google's sample decoder, none hidden.
+- Next: rules for scraping (a walk that is served) and fake accounts, a Canary in a cookie or a body.
+
 **2026-12-22, slice 34, a client that asks for one object after another**
 
 - Done: `request.new_object` (`packages/shield-node/src/objects.ts`, a table of half a megabyte), the rule `enumeration` (`walk.ts`, `windows.ts`, `detector.ts`, migration 0070), the route of a Detection in the Console, corpus version 4. Ticket 34, D-288.
@@ -824,7 +835,6 @@ Next step for whoever continues:
 - The independent review had twelve findings, three of them severe. **Lesson:** a condition that keeps a rule silent ("everybody is refused here") is a switch in the attacker's hand: count what it costs to press it, and let the rule say something once even then. **Lesson:** a rule that opens a window in memory for ordinary traffic needs a bound of its own, or it evicts the windows of the others. **Lesson:** `IS NOT DISTINCT FROM` uses no index; for one client of a network PostgreSQL read the whole network.
 - **Lesson:** before a push, run `tests/e2e/detection-replay.http.test.ts` and `tools/gate/test/timing-list.test.ts` as well: CI found both red in PR 81.
 - Jev on the diff: gate *escalate* and review *review*, for low confidence (composite 0.73 and 0.77, lowest safe to apply 0.21 for `detector.ts`, most of which was written again after the review); no defect named. The four claims verified (0.86, 0.60, 0.83, 0.91).
-- Next: rules for scraping (a walk that is served) and fake accounts, a Canary in a cookie or a body, pages under `translate.goog`.
 
 **2026-12-22, slice 33d, Virtual patches that read a request as the library does**
 
