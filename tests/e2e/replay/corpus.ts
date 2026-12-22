@@ -322,6 +322,8 @@ const EXPLOITS: readonly [name: string, source: string, request: Parameters<type
     ["lodash, path in a query", CVE_PATH, query("path=__proto__%5Bpolluted%5D&value=yes")],
     ["lodash, path in a query: a list", CVE_PATH, query("path[]=__proto__&path[]=polluted&value=yes")],
     ["lodash, path: a backslash in the word", CVE_PATH, path('["__pro\\to__"].polluted')],
+    ["lodash, path: a line feed in a quotation", CVE_PATH, path("['\n['].__proto__.polluted.']")],
+    ["lodash, path in a form with = behind it", CVE_PATH, send(FORM_TYPE, "path=__proto__[polluted]=&value=yes")],
     [
       "lodash, path that the app makes of two fields",
       CVE_PATH,
@@ -634,6 +636,8 @@ const COMMENTS: readonly { type: string; body: string }[] = [
   { type: JSON_TYPE, body: '{"text":"Great lantern, thank you!"}' },
   { type: JSON_TYPE, body: '{"text":"What does a.__proto__.b do?"}' },
   { type: FORM_TYPE, body: "text=Never+assign+to+obj.__proto__.+It+is+slow.&rating=2" },
+  { type: JSON_TYPE, body: '{"html":"<p>Never assign to obj.__proto__.</p><p>It is slow.</p>"}' },
+  { type: FORM_TYPE, body: "text=See+[obj.__proto__](https://developer.mozilla.org/)+for+why&rating=4" },
   // lodash follows this one to a property named "bar": nothing tells it from an attack.
   { type: JSON_TYPE, body: '{"text":"I changed it to foo.__proto__.bar"}' },
 ];

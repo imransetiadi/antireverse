@@ -117,12 +117,14 @@
         "lodash, path in a query": "2/2",
         "lodash, path in a query: a list": "2/2",
         "lodash, path: a backslash in the word": "2/2",
+        "lodash, path: a line feed in a quotation": "2/2",
+        "lodash, path in a form with = behind it": "2/2",
         "lodash, path that the app makes of two fields": "0/2",
         "xml2js, root element": "2/2"
       },
       "benign": 1500,
       "flagged": {
-        "campus: writer": 2,
+        "campus: writer": 1,
         "mobile carrier: writer": 1,
         "writer": 6
       }

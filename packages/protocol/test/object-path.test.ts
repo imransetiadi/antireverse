@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { type Condition, ConditionSchema, matchPatch, type PatchRequest, patchRequestOf } from "../src/index.ts";
 
 // Slice 33d: a path that lodash follows into Object.prototype. Every spelling in WORKS was tried against lodash
-// 4.17.11 (`_.set`, with qs 6.10.1 for the fields) and changed a prototype; every one in NOTHING did not, or sets a
-// property that no program reads. `lodashPath` below repeats lodash's own rule for a path.
+// 4.17.11 or 3.10.1 (`_.set`, with qs 6.10.1 for the fields) and changed a prototype; every one in NOTHING did not, or
+// sets a property that no program reads. `lodashPath` below repeats lodash's own rule for a path.
 
 const PROTO: Condition = { target: "body", op: "object_path", value: "__proto__" };
 const CONSTRUCTOR: Condition = { target: "body", op: "object_path", value: "constructor.prototype" };
@@ -30,6 +30,8 @@ const WORKS = [
   "__proto__.a.b",
   "__proto__.content-type",
   "__proto__.*",
+  "__proto__['*']",
+  '__proto__["*"]',
   "__proto__./",
   "__proto__.$",
   "__proto__..x",
@@ -49,6 +51,15 @@ const WORKS = [
   '["a.__proto__.x',
   '["a\n.__proto__.x"]',
   '["\\\n.__proto__.x.a"]',
+  // A line end inside a quotation: lodash 4 allows it, lodash 3 does not.
+  "['\n['].__proto__.x.']",
+  "['\r['].__proto__.x.']",
+  "['\\\u2028.__proto__.x.']",
+  "['\\\u2029.__proto__.x.']",
+  "['\\\r.__proto__.x.']",
+  '__proto__[".html"]',
+  "__proto__['[x]']",
+  '__proto__[";.b"]',
 ];
 const NOTHING = [
   "__proto__",
@@ -61,22 +72,41 @@ const NOTHING = [
   "proto.x",
   "constructor.x",
   "constructor.prototype",
-  "['a.__proto__.x']",
-  "['__pro\\\\to__'].x",
   "__proto__.",
+  "a.__proto__'.x",
+  'a.__proto__".x',
   '__proto__[""]',
+  "__proto__[' .x']",
 ];
+/** One property with an odd name to lodash. What a quotation hides is reported all the same: see `pathThrough`. */
+const IN_QUOTATION = ["['a.__proto__.x']", '["a.__proto__.x"]', "['a[__proto__][x]']", "['__pro\\\\to__'].x"];
 /** Sentences. lodash would set a property for some of them; its name is none that a program reads. */
 const SENTENCES = [
   "How do I read __proto__ in JavaScript?",
   "Never assign to obj.__proto__.",
   "Never assign to obj.__proto__. It is slow.",
   "What does a.__proto__.b do?",
+  "Use '__proto__.b'",
   "(never write to obj.__proto__.)",
   '"see obj.__proto__."',
   "obj.__proto__.?!",
   "In JS, Foo.constructor.prototype is Function.prototype",
   "Foo.constructor.prototype. Then",
+  "<p>Never assign to obj.__proto__.</p>",
+  "Never use obj.__proto__.<br>It is slow.",
+  "See [obj.__proto__](https://developer.mozilla.org/en-US/docs/Web) for why",
+  "**Never use obj.__proto__.** It is slow.",
+  "Use Object.getPrototypeOf(x), not x.__proto__.toString()",
+  "(never obj.__proto__.). See foo.bar",
+  "Never assign to obj.__proto__.\nfoo.bar is fine",
+  "Never assign to obj.__proto__.\r\nfoo.bar is fine",
+  '"obj.__proto__.", "x"',
+];
+/** The same for `constructor.prototype`. */
+const CONSTRUCTOR_SENTENCES = [
+  "<p>In JS, look at Foo.constructor.prototype.</p><p>Bye</p>",
+  "See [Foo.constructor.prototype](https://developer.mozilla.org/docs)",
+  "In JS, Foo.constructor.prototype is Function.prototype",
 ];
 
 describe("object_path: the text of a path", () => {
@@ -99,6 +129,37 @@ describe("object_path: the text of a path", () => {
     expect(inJson(path)).toBe(false);
     expect(inForm(`value=yes&path=${encodeURIComponent(path)}`)).toBe(false);
     expect(queried(`value=yes&path=${encodeURIComponent(path)}`)).toBe(false);
+  });
+
+  it.each(IN_QUOTATION)("holds for %j, which harms nothing, whatever a quotation hides", (path) => {
+    expect(inJson({ path })).toBe(true);
+    expect(inForm(`path=${encodeURIComponent(path)}`)).toBe(true);
+  });
+
+  it.each(CONSTRUCTOR_SENTENCES)("does not hold for a path of two names in %j", (text) => {
+    expect(inJson({ text }, CONSTRUCTOR)).toBe(false);
+    expect(inForm(`text=${encodeURIComponent(text)}`, CONSTRUCTOR)).toBe(false);
+  });
+
+  it("holds for a path that starts a line, and ends a name at a line end", () => {
+    expect(inJson("first\n__proto__.x")).toBe(true);
+    expect(inJson("a.__proto__.x\r\ntwo words")).toBe(true);
+    expect(inJson("first __proto__.x")).toBe(false);
+  });
+
+  it("undoes escapes, one inside another", () => {
+    for (const path of [
+      '["__pro\\to__"].x',
+      "a.\\u005f_proto__.x",
+      '{"path":"\\u005f_proto__.x"}',
+      '{"path":"[\\"__proto__\\"].x"}',
+      JSON.stringify(JSON.stringify({ path: '["__pro\\to__"].x' })),
+    ]) {
+      expect(inJson({ path }), path).toBe(true);
+      expect(inForm(`path=${encodeURIComponent(path)}`), path).toBe(true);
+    }
+    expect(inJson("\\")).toBe(false);
+    expect(inJson("__proto__.\\")).toBe(false);
   });
 
   it("holds for a path of two names only when both are passed, in order", () => {
@@ -149,6 +210,7 @@ describe("object_path: a list as a path", () => {
       ["x", "__proto__"],
       ["__proto__", ""],
       ["__proto__", "two words"],
+      ["__proto__", '"'],
       ["__proto__", {}],
       ["__proto__", ["a", "b"]],
       [["__proto__", "a"].join(), "x"],
@@ -169,17 +231,27 @@ describe("object_path: a list as a path", () => {
       "path%5B%5D=%5F_proto__&value=yes&path%5B%5D=x",
       "a[path][]=__proto__&a[path][]=x",
       "path[0][]=__proto__&path[1][]=x",
+      // qs: a name in brackets is that name, and what stands behind the last bracket is dropped.
+      "[path]=__proto__&path=x",
+      "[path][]=__proto__&path[]=x",
+      "a[path]=__proto__&[a][path]=x",
+      "path[]z=__proto__&path[]=x",
+      "path[a]z[]=__proto__&path[a]=x",
     ]) {
       expect(inForm(fields), fields).toBe(true);
       expect(queried(fields), fields).toBe(true);
     }
     expect(inForm("path[]=constructor&path[]=prototype&path[]=x", CONSTRUCTOR)).toBe(true);
+    // The property may have one of the names itself.
+    expect(inForm("path[]=prototype&path[]=constructor&path[]=prototype", CONSTRUCTOR)).toBe(true);
     for (const fields of [
       "path[]=__proto__",
       "path[]=__proto__&path[]=",
       "path[]=__proto__&path[]=two+words",
       "path=__proto__&value=x",
       "path[a]=__proto__&path[b]=x",
+      "path]=__proto__&path=x",
+      "path[a][b]=__proto__&path[a[b]=x",
       "path=__proto__,x",
       "text=__proto__&rating=5",
     ]) {
@@ -198,10 +270,40 @@ describe("object_path: a list as a path", () => {
   });
 });
 
+describe("object_path: how a parser splits and decodes a field", () => {
+  it("splits it at the first = as well as at ]=", () => {
+    for (const fields of ["path=__proto__[x]=&value=yes", "path=a.__proto__[x]=y", "path=['__proto__'][x]="]) {
+      expect(inForm(fields), fields).toBe(true);
+      expect(queried(fields), fields).toBe(true);
+    }
+    expect(inForm("path=constructor.prototype[x]=&value=yes", CONSTRUCTOR)).toBe(true);
+  });
+
+  it("holds for a value that the parser decodes otherwise, or not at all", () => {
+    for (const fields of [
+      "path=%5B'.__proto__.x.'%5D%FF&value=yes",
+      "path=['\\%E2%80%A8.__proto__.x.']&value=yes",
+      "path=%5B'%0A%5B'%5D.__proto__.x.'%5D",
+    ]) {
+      expect(inForm(fields), fields).toBe(true);
+      expect(queried(fields), fields).toBe(true);
+    }
+  });
+
+  it("reads JSON inside a field, escapes included", () => {
+    for (const data of ['{"path":"__proto__.x"}', '{"path":"\\u005f_proto__.x"}', '{"path":"[\\"__proto__\\"].x"}']) {
+      expect(inForm(`data=${data}`), data).toBe(true);
+      expect(inForm(`data=${encodeURIComponent(data)}`), data).toBe(true);
+      expect(queried(`data=${data}`), data).toBe(true);
+    }
+    expect(inForm(`data=${encodeURIComponent('{"text":"__proto__","rating":5}')}`)).toBe(false);
+  });
+});
+
 describe("object_path: which body is read as what", () => {
   it("reads JSON escapes, a byte order mark and every character set", () => {
     expect(holds(PROTO, post('{"path":"\\u005f\\u005fproto__\\u002ex"}', JSON_TYPE))).toBe(true);
-    expect(holds(PROTO, post('\ufeff{"path":"a.__proto__.x"}', JSON_TYPE))).toBe(true);
+    expect(holds(PROTO, post('\ufeff{"path":["__proto__","x"]}', JSON_TYPE))).toBe(true);
     const text = '{"path":"a.__proto__.x"}';
     const utf16 = new Uint8Array(Buffer.from(text, "utf16le"));
     const request = post("", `${JSON_TYPE}; charset=utf-16`);
@@ -235,6 +337,12 @@ describe("object_path: which body is read as what", () => {
       [JSON.stringify({ query: 'mutation { set(path: "a.__proto__.x") { ok } }' }), JSON_TYPE],
       [JSON.stringify({ data: JSON.stringify({ path: "__proto__.x" }) }), JSON_TYPE],
       [`data=${encodeURIComponent('{"path":"__proto__.x"}')}`, FORM_TYPE],
+      // Lines of JSON that are called a form.
+      ['{"path":"__proto__.x","value":"yes"}\n{"a":1}\n', FORM_TYPE],
+      ['{"path":"\\u005f_proto__.x","value":"yes"}\n{"a":1}\n', FORM_TYPE],
+      ['{"path":"[\\"__proto__\\"].x"}\n{"a":1}\n', "application/x-ndjson"],
+      // Neither a name of `&` nor one of `=` is cut away.
+      ['{"path":"__proto__.&"}\n{}', "application/x-ndjson"],
     ] as const) {
       expect(holds(PROTO, post(body, type)), body).toBe(true);
     }
@@ -299,6 +407,24 @@ describe("form_key", () => {
     expect(holds(KEY, post('{"text":"a[__proto__]=b"}', JSON_TYPE))).toBe(false);
   });
 
+  it("holds for the name of a multipart field, however its header is written", () => {
+    const part = (header: string, value = "x") => `--b\r\n${header}\r\n\r\n${value}\r\n--b--\r\n`;
+    const type = "multipart/form-data; boundary=b";
+    for (const header of [
+      'Content-Disposition: form-data; name="a[__proto__][x]"',
+      "content-disposition: form-data; name=a[__proto__][x]",
+      'Content-Disposition: form-data;\r\n\tname="a[__proto__][x]"',
+      "CONTENT-DISPOSITION: form-data; name*=utf-8''a%5B__proto__%5D",
+      'Content-Type: text/plain\r\nContent-Disposition: form-data; name="a[__PROTO__]"',
+    ]) {
+      expect(holds(KEY, post(part(header), type)), header).toBe(true);
+    }
+    expect(inForm(part('Content-Disposition: form-data; name="a[__proto__][x]"'), KEY)).toBe(false);
+    const text = 'Content-Disposition: form-data; name="text"';
+    expect(holds(KEY, post(part(text, "see obj[__proto__] in the manual"), type))).toBe(false);
+    expect(holds(KEY, post(part(text, " obj[__proto__]\r\n obj[__proto__]"), type))).toBe(false);
+  });
+
   it("reads a form whatever the content type says, unless the body is JSON", () => {
     for (const type of [undefined, "text/plain", JSON_TYPE]) {
       expect(holds(KEY, post("a[__proto__]=b", type)), String(type)).toBe(true);
@@ -313,10 +439,12 @@ describe("form_key", () => {
 });
 
 describe("object_path against lodash's own rule", () => {
-  /** `stringToPath` of lodash 4.17.11 (`rePropName`, `reEscapeChar`; MIT licence), for a test only. */
-  function lodashPath(text: string): string[] {
-    const segments: string[] = text.startsWith(".") ? [""] : [];
-    const name = /[^.[\]]+|\[(?:(-?\d+(?:\.\d+)?)|(["'])((?:(?!\2)[^\\]|\\.)*?)\2)\]|(?=(?:\.|\[\])(?:\.|\[\]|$))/g;
+  /** `rePropName` of lodash 4.17.11 and of 3.10.1 (MIT licence), for a test only: 3 has no line feed in a quotation. */
+  const LODASH_4 = /[^.[\]]+|\[(?:(-?\d+(?:\.\d+)?)|(["'])((?:(?!\2)[^\\]|\\.)*?)\2)\]|(?=(?:\.|\[\])(?:\.|\[\]|$))/g;
+  const LODASH_3 = /[^.[\]]+|\[(?:(-?\d+(?:\.\d+)?)|(["'])((?:(?!\2)[^\n\\]|\\.)*?)\2)\]/g;
+  /** `stringToPath` of lodash, with its `reEscapeChar`. */
+  function lodashPath(text: string, name: RegExp): string[] {
+    const segments: string[] = [];
     text.replace(name, (match: string, number: string, quote: string, quoted: string) => {
       segments.push(quote ? quoted.replace(/\\(\\)?/g, "$1") : number || match);
       return "";
@@ -329,7 +457,8 @@ describe("object_path against lodash's own rule", () => {
       (_, at) =>
         names.every((name, n) => segments[at + n] === name) &&
         /^[^\0- ]+$/.test(segments[at + names.length] ?? "") &&
-        /[^)\]}>"'`,;:!?]/.test(segments[at + names.length] ?? ""),
+        !/[()<>"]/.test(segments[at + names.length] ?? "") &&
+        /[^.[\]}'`,;:!?\\*]|^\*$/.test(segments[at + names.length] ?? ""),
     );
 
   it("misses no generated path that reaches a prototype", () => {
@@ -353,6 +482,10 @@ describe("object_path against lodash's own rule", () => {
       "é",
       "['__pro\\to__']",
       '["\\__proto__"]',
+      "\u2028",
+      "'",
+      '"',
+      ";",
     );
     let reached = 0;
     for (let n = 0; n < 40_000; n++) {
@@ -362,7 +495,7 @@ describe("object_path against lodash's own rule", () => {
         [["__proto__"], PROTO],
         [["constructor", "prototype"], CONSTRUCTOR],
       ] as const) {
-        if (!pollutes(lodashPath(path), [...names])) continue;
+        if (![LODASH_3, LODASH_4].some((name) => pollutes(lodashPath(path, name), [...names]))) continue;
         reached += 1;
         // As JSON and as a form write it, plain and with every character escaped.
         const escaped = [...path].map((char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");

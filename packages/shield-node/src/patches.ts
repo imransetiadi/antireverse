@@ -22,7 +22,7 @@
 // ever runs on request data, and each condition costs time linear in its input. Nothing here logs, and no header
 // value, query value or body leaves this module.
 import type { IncomingMessage } from "node:http";
-import { type Field, fieldsThrough, jsonThrough, linesThrough } from "./object-path.ts";
+import { type Field, fieldsThrough, hexValue, jsonThrough, textThrough } from "./object-path.ts";
 import { compilePattern } from "./policy/match.ts";
 import type { AppliedPatch, AppliedPolicy } from "./policy/store.ts";
 
@@ -281,8 +281,6 @@ export function readPatches(value: unknown, ops: readonly string[] = PATCH_OPS):
 
 // --- Matcher: the protocol's `matchPatch`, by hand ---------------------------------------------------------------
 
-const PERCENT = 37;
-const PLUS = 43;
 const SPACE = 32;
 const TAB = 9;
 const SLASH = 47;
@@ -290,13 +288,6 @@ const SLASH = 47;
 const CHUNK = 8192;
 
 const lower = (code: number): number => (code >= 65 && code <= 90 ? code + 32 : code);
-
-function hexValue(code: number): number {
-  if (code >= 48 && code <= 57) return code - 48;
-  if (code >= 65 && code <= 70) return code - 55;
-  if (code >= 97 && code <= 102) return code - 87;
-  return -1;
-}
 
 function fromCodes(codes: Uint16Array, written: number): string {
   let out = "";
@@ -308,24 +299,18 @@ function fromCodes(codes: Uint16Array, written: number): string {
 
 /** One pass of percent-decoding, byte by byte; with `plus`, `+` becomes a space. Returns `text` when unchanged. */
 export function decodeOnce(text: string, plus: boolean): string {
-  if (text.indexOf("%") === -1 && (!plus || text.indexOf("+") === -1)) return text;
-  const length = text.length;
-  const codes = new Uint16Array(length);
-  let written = 0;
-  for (let i = 0; i < length; i++) {
-    const code = text.charCodeAt(i);
-    if (code === PERCENT && i + 2 < length) {
-      const high = hexValue(text.charCodeAt(i + 1));
-      const low = high === -1 ? -1 : hexValue(text.charCodeAt(i + 2));
-      if (low !== -1) {
-        codes[written++] = high * 16 + low;
-        i += 2;
-        continue;
-      }
-    }
-    codes[written++] = plus && code === PLUS ? SPACE : code;
+  const spaced = plus && text.indexOf("+") !== -1 ? text.replaceAll("+", " ") : text;
+  // From one `%` to the next with the native `indexOf`: a form of 100 KB can have thousands of short fields.
+  let read = "";
+  let copied = 0;
+  for (let at = spaced.indexOf("%"); at !== -1; at = spaced.indexOf("%", Math.max(copied, at + 1))) {
+    const high = hexValue(spaced.charCodeAt(at + 1));
+    const low = high === -1 ? -1 : hexValue(spaced.charCodeAt(at + 2));
+    if (low === -1) continue;
+    read += spaced.slice(copied, at) + String.fromCharCode(high * 16 + low);
+    copied = at + 3;
   }
-  return fromCodes(codes, written);
+  return copied === 0 ? spaced : read + spaced.slice(copied);
 }
 
 /** JSON `\uXXXX` escapes decoded, each to its UTF-16 code unit; a malformed escape stays. */
@@ -623,6 +608,7 @@ function scan(prepared: PreparedCondition, candidates: Candidates): boolean {
 
 /** What the content type calls a body. */
 type BodyKind = "json" | "form" | "other";
+const DISPOSITION = "content-disposition";
 
 /** JSON is `application/json`, or a type such as `application/vnd.api+json`. */
 function kindOf(contentType: string | undefined): BodyKind {
@@ -644,16 +630,15 @@ interface ParsedText {
   readonly json: boolean;
   readonly value: unknown;
   /** Its form fields: none when both its type and `JSON.parse` say that it is JSON. */
-  readonly pairs: readonly QueryPair[];
+  readonly fields: readonly QueryPair[];
 }
 
 function parseText(text: string, kind: BodyKind): ParsedText {
   try {
-    // A byte order mark is no JSON; a body parser drops it.
-    const value: unknown = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
-    return { text, json: true, value, pairs: kind === "json" ? [] : parsePairs(text) };
+    const value: unknown = JSON.parse(text);
+    return { text, json: true, value, fields: kind === "json" ? [] : fieldsOf(parsePairs(text)) };
   } catch {
-    return { text, json: false, value: undefined, pairs: parsePairs(text) };
+    return { text, json: false, value: undefined, fields: fieldsOf(parsePairs(text)) };
   }
 }
 
@@ -683,15 +668,17 @@ class ParsedBody {
 
 /**
  * Whether lodash can read a name in the text that no form of it shows: `["__pro\to__"]` is `__proto__` there. It takes
- * a backslash and an opened quotation, each as JSON or a form writes it. `percent` is the text percent-decoded.
+ * a backslash and an opened quotation, each as JSON or a form writes it, or JSON in a form that is encoded whole.
+ * `percent` is the text percent-decoded.
  */
 function mayHide(text: string, percent: string, kind: BodyKind): boolean {
   const holds = (written: string): boolean => text.indexOf(written) !== -1;
   // JSON: a backslash is written twice, a quotation mark behind one. An escape for one of `[ \ " '` is reason enough.
-  if (holds("\\\\") && (holds("['") || holds('[\\"'))) return true;
+  if (holds("\\\\") && (holds("['") || holds("[\\"))) return true;
   if (holds("\\u00") && (holds("\\u005") || holds("\\u0022") || holds("\\u0027"))) return true;
   if (kind === "json") return false;
-  return percent.indexOf("\\") !== -1 && (percent.indexOf("['") !== -1 || percent.indexOf('["') !== -1);
+  if (percent.indexOf("\\") === -1) return false;
+  return ["['", '["', "[\\", "\\u00"].some((written) => percent.indexOf(written) !== -1);
 }
 
 /** `form_key` and `object_path` on a body; `found`: a form of it holds the needle. */
@@ -700,23 +687,48 @@ function bodyHolds(prepared: PreparedCondition, body: ParsedBody, found: boolean
   if (prepared.condition.op === "form_key") {
     // The forms searched do not read `+` as a space, the names of the fields do.
     if (!found && needle.indexOf(" ") === -1) return false;
-    return body.texts.some(({ pairs }) => keysOf(pairs).some((key) => key.indexOf(needle) !== -1));
+    return body.texts.some(({ text, fields }) => {
+      const names = keysOf(fields);
+      if (body.kind === "other") {
+        for (const header of partHeaders(text)) pushDistinct(names, header, decodeOnce(header, false));
+      }
+      return names.some((name) => name.indexOf(needle) !== -1);
+    });
   }
   if (!found && !body.mayHide) return false;
-  return body.texts.some(({ text, json, value, pairs }) => {
-    if (json && jsonThrough(value, names)) return true;
-    if (!json && body.kind !== "form" && linesThrough(decodeJsonEscapes(text), names)) return true;
-    return fieldsThrough(pairs, names);
+  return body.texts.some(({ text, json, value, fields }) => {
+    if (json ? jsonThrough(value, names) : body.kind !== "form" && textThrough(text, names)) return true;
+    return fieldsThrough(fields, names);
   });
 }
 
+/** The `Content-Disposition` headers in a multipart body, each with the lines that continue it: they name its fields. */
+function partHeaders(text: string): string[] {
+  const headers: string[] = [];
+  let open = false;
+  for (const line of text.split("\n")) {
+    open =
+      (open && (line.startsWith(" ") || line.startsWith("\t"))) ||
+      fold(line.slice(0, DISPOSITION.length)) === DISPOSITION;
+    if (open) headers.push(line);
+  }
+  return headers;
+}
+
 interface QueryPair {
-  /** The key before the first `=` when it differs from `rawKey` (older qs versions), else null. */
-  readonly firstKey: string | null;
   readonly rawKey: string;
   readonly key: string;
   readonly rawValue: string;
   readonly value: string;
+  /** The pair split at its first `=` when that is another one (older qs versions, `querystring`), else null. */
+  readonly first: QueryPair | null;
+}
+
+/** `segment` as a pair, split at its `=` at `equals` (-1: it has none). */
+function pairAt(segment: string, equals: number, first: QueryPair | null): QueryPair {
+  const rawKey = equals === -1 ? segment : segment.slice(0, equals);
+  const rawValue = equals === -1 ? "" : segment.slice(equals + 1);
+  return { rawKey, key: decodeOnce(rawKey, true), rawValue, value: decodeOnce(rawValue, true), first };
 }
 
 /** The pairs of a query or a form body. */
@@ -731,24 +743,24 @@ function parsePairs(text: string): QueryPair[] {
       // As qs splits: at `]=` when present (the `=` after the `]`), else at the first `=`.
       const bracket = segment.indexOf("]=");
       const equals = bracket === -1 ? segment.indexOf("=") : bracket + 1;
-      const rawKey = equals === -1 ? segment : segment.slice(0, equals);
-      const rawValue = equals === -1 ? "" : segment.slice(equals + 1);
       const first = bracket === -1 ? -1 : segment.indexOf("=");
-      const firstKey = first !== -1 && first !== equals ? segment.slice(0, first) : null;
-      pairs.push({ firstKey, rawKey, key: decodeOnce(rawKey, true), rawValue, value: decodeOnce(rawValue, true) });
+      pairs.push(pairAt(segment, equals, first === -1 || first === equals ? null : pairAt(segment, first, null)));
     }
     start = end + 1;
   }
   return pairs;
 }
 
-/** Every form of the keys of `pairs`, folded. */
-function keysOf(pairs: readonly QueryPair[]): string[] {
+/** The pairs, those split at their first `=` among them. */
+const fieldsOf = (pairs: readonly QueryPair[]): readonly QueryPair[] =>
+  pairs.some((pair) => pair.first !== null)
+    ? pairs.flatMap((pair) => (pair.first === null ? [pair] : [pair, pair.first]))
+    : pairs;
+
+/** Every form of the keys of `fields` (`fieldsOf`), folded. */
+function keysOf(fields: readonly QueryPair[]): string[] {
   const texts: string[] = [];
-  for (const pair of pairs) {
-    pushDistinct(texts, pair.rawKey, pair.key);
-    if (pair.firstKey !== null) pushDistinct(texts, pair.firstKey, decodeOnce(pair.firstKey, true));
-  }
+  for (const field of fields) pushDistinct(texts, field.rawKey, field.key);
   return texts;
 }
 
@@ -786,6 +798,7 @@ export class RequestView {
   #pairs: QueryPair[] | undefined;
   #path: Candidates | undefined;
   #queryKeys: Candidates | undefined;
+  #fields: Candidates | undefined;
   #headerNames: Candidates | undefined;
   #headers: Map<string, Candidates> | undefined;
   #values: Map<string | null, Candidates> | undefined;
@@ -826,7 +839,7 @@ export class RequestView {
       }
       case "query_key": {
         if (this.#queryKeys === undefined) {
-          const texts = keysOf(this.#query());
+          const texts = keysOf(fieldsOf(this.#query()));
           this.#queryKeys = { texts, lengths: texts.map((text) => text.length) };
         }
         return this.#queryKeys;
@@ -884,7 +897,8 @@ export class RequestView {
         return this.#body;
       }
       case "query":
-        return { texts: [], lengths: [], fields: this.#query() };
+        this.#fields ??= { texts: [], lengths: [], fields: fieldsOf(this.#query()) };
+        return this.#fields;
     }
   }
 }

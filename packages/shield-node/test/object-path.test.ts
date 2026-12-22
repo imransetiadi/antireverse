@@ -71,6 +71,7 @@ describe("object_path and form_key decide as the protocol does", () => {
       '"]',
     ];
     PIECES.push(" ", "\\", "\n", "a b", "0", ")", '"', "é", "__PROTO__", "constructor.prototype.", "__pro\\to__");
+    PIECES.push("\\u005f_proto__", "'", "\r\n", "<b>", "(", "*", "&", "=", "\u2028", '\\"', "{");
     const text = () => Array.from({ length: 1 + next(6) }, () => pick(PIECES)).join("");
     const value = (depth: number): unknown => {
       const kind = next(depth > 3 ? 2 : 5);
@@ -82,14 +83,40 @@ describe("object_path and form_key decide as the protocol does", () => {
     const encode = (part: string) => (next(3) === 0 ? part : encodeURIComponent(part));
     const fields = () =>
       Array.from({ length: 1 + next(4) }, () => {
-        const key = pick(["path", "path[]", "path[1]", "a[path][]", "a[__proto__]", "a+b", text()]);
-        return `${encode(key)}=${encode(pick([text(), "__proto__", "constructor", "prototype", "x"]))}`;
+        const key = pick([
+          "path",
+          "path[]",
+          "path[1]",
+          "a[path][]",
+          "[path]",
+          "path[]z",
+          "[a][path]",
+          "a[__proto__]",
+          "a+b",
+          text(),
+        ]);
+        const mark = pick(["=", "=", "=", "[x]=", "=__proto__[x]="]);
+        return `${encode(key)}${mark}${encode(pick([text(), "__proto__", "constructor", "prototype", "x"]))}`;
       }).join("&");
     const json = () => {
       const written = JSON.stringify(value(0));
       return next(4) === 0 ? written.replaceAll("_", "\\u005f") : written;
     };
-    const bodies = [json, json, fields, () => `${json()}\n${json()}`, () => `path: ${text()}`, () => `\ufeff${json()}`];
+    const multipart = () => {
+      const header = pick(["Content-Disposition", "content-disposition", "Content-Type"]);
+      const name = pick(["a[__proto__]", "a%5B__proto__%5D", "path", "a b"]);
+      const fold = pick(["", "\r\n ", "\n\t", "\r\n"]);
+      return `--b\r\n${header}: form-data;${fold} name="${name}"\r\n\r\n${text()}\r\n--b--`;
+    };
+    const bodies = [
+      json,
+      json,
+      fields,
+      () => `${json()}\n${json()}`,
+      () => `path: ${text()}`,
+      multipart,
+      () => `\ufeff${json()}`,
+    ];
     const held = CONDITIONS.map(() => 0);
     for (let n = 0; n < 12_000; n++) {
       const request = requestOf(pick(bodies)(), pick(TYPES), fields());
@@ -106,7 +133,7 @@ describe("object_path and form_key decide as the protocol does", () => {
     }
     // Each condition held often, and failed often.
     for (const count of held) {
-      expect(count).toBeGreaterThan(300);
+      expect(count).toBeGreaterThan(200);
       expect(count).toBeLessThan(11_000);
     }
   });
