@@ -274,6 +274,8 @@ export function alertChannelRoutes(deps: {
         allowPrivate: deps.allowPrivateAlertUrls,
       });
       if (!destination.ok) return problem(c, "validation", [{ path: "url", message: destination.reason }]);
+      const ended = await c.get("stillAllowed")?.();
+      if (ended) return problem(c, ended);
 
       const signingSecret = kind === "webhook" ? generateSigningSecret() : null;
       const channel = await db.tx<AlertChannel | "conflict" | "not-found" | "forbidden">(

@@ -34,7 +34,8 @@ export async function discard(reader: ReadableStreamDefaultReader<Uint8Array>, c
  * Refuses a request body larger than `maxBytes` with a 413 problem, whether or not the client declared
  * its length. An accepted body is buffered (it is bounded) and handed on unchanged. A body whose upload fails (the
  * client aborted or reset it) is the client's doing: a 400 `malformed-json` (an incomplete body is no valid JSON),
- * never a 500 (slice 18d review H1). Once the body is read, the SLO middleware is told (`bodyRead`).
+ * never a 500 (slice 18d review H1). Once the body is read, the SLO middleware is told (`bodyRead`), and an
+ * administrative caller is asked for again (`stillAllowed`, slice 26j): access that ended meanwhile is refused.
  */
 export function limitBody(
   maxBytes: number = LIMITS.bodyBytesMax,
@@ -73,6 +74,9 @@ export function limitBody(
       if (!(await discard(reader, DRAIN_CAP_BYTES))) c.header("Connection", "close");
       return problem(c, kind);
     }
+    // Slice 26j: the caller was let in before the body arrived, and decided how long that took. Asked again now.
+    const refused = await c.get("stillAllowed")?.();
+    if (refused) return problem(c, refused);
     c.req.raw = new Request(raw, { body: Buffer.concat(chunks) });
     return next();
   };

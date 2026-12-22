@@ -222,6 +222,8 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
     }
     const checked = await runCheck(network, taken.host, taken.token, now());
     const at = new Date(checked.result.checked_at);
+    const ended = await c.get("stillAllowed")?.();
+    if (ended) return problem(c, ended);
     const recorded = await db.tx({ organizationId }, async (q) => {
       // Slice 26j: the access can end while the check runs; then its outcome is nobody's to record.
       const current = await findTarget(q, targetId);

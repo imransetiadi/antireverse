@@ -8,4 +8,6 @@ Source: independent review of 26a to 26h (2026-12-22), findings 4 to 8 and one o
 4. `appId` in every audit entry about a row that belongs to an App: allowlist, alert channels, targets, Campaigns (routes and runner), admin keys.
 5. `claim` refuses a key made for one App.
 
-Known and kept: a person with a role in the whole Organization is checked once per request (all routes; the lookup makes that window up to five seconds long). Audit entries written before this slice carry no App and stay as they are.
+6. After the independent review (D-271): `requireKey` keeps its decision as a function (`stillAllowed`); `limitBody` and the two lookup routes ask it again. A body limit on `POST /v1/campaigns` and the operator routes.
+
+Known and kept: see the handoff in MEMORY.md §12 and SECURITY.md, "As built (slice 26j)".

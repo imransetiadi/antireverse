@@ -1,6 +1,7 @@
 import {
   campaignAuthorisationPhrase,
   confirmationPhrase,
+  LIMITS,
   ListAlertChannelsResponseSchema,
   ListAuditResponseSchema,
   MeResponseSchema,
@@ -8,11 +9,14 @@ import {
   SessionResponseSchema,
   TargetResponseSchema,
 } from "@antireverse/protocol";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CodeSink } from "../src/auth/sign-in.ts";
 import type { CampaignService } from "../src/campaign/runner.ts";
+import { openDb } from "../src/db/db.ts";
+import { createNotifier } from "../src/notify/notifier.ts";
 import { CONFLICT_DETAILS } from "../src/problem.ts";
 import type { Fetcher, Resolver } from "../src/prove/verify.ts";
+import { claimCampaign } from "../src/stores/campaigns.ts";
 import { bearer, createAppFor, expectProblem, json, makeTestApi, put, type TestApi, withReason } from "./helpers.ts";
 
 // Slice 26j, what the review of slices 26a to 26h found in the API: access is checked again after a network lookup, a
@@ -21,6 +25,7 @@ import { bearer, createAppFor, expectProblem, json, makeTestApi, put, type TestA
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
+const OPS = "o".repeat(43);
 const T0 = Date.parse("2026-11-16T10:00:00.000Z"); // a Monday
 
 function recordingSink(): CodeSink & { codeFor(address: string): string } {
@@ -97,9 +102,9 @@ describe("the access of a Member and of an App key, checked where it counts (sli
     const body = (await made.json()) as { organization: { id: string }; admin_key: { key: string } };
     api.issuedKeys.push(body.admin_key.key);
     const org = body.organization.id;
-    const a = (await createAppFor(api, body.admin_key.key, { name: "Alpha" })).app.id;
+    const alpha = await createAppFor(api, body.admin_key.key, { name: "Alpha" });
     const b = (await createAppFor(api, body.admin_key.key, { name: "Beta" })).app.id;
-    return { owner, org, a, b, adminKey: body.admin_key.key };
+    return { owner, org, a: alpha.app.id, b, env: alpha.shield_key.environment, adminKey: body.admin_key.key };
   }
   type World = Awaited<ReturnType<typeof world>>;
 
@@ -178,6 +183,9 @@ describe("the access of a Member and of an App key, checked where it counts (sli
     during = null;
     await run?.();
   };
+  /** Runs before the `at`-th transaction from now (0 is the next), once. */
+  let before: { at: number; act: () => Promise<void> } | null = null;
+  const clock = { ms: T0 };
   const revoke = (w: World, userId: string, appId: string) =>
     api.app.request(`/v1/members/${userId}/apps/${appId}`, { method: "DELETE", headers: as(w.owner.token, w.org) });
   async function adminOf(w: World, appId: string) {
@@ -186,10 +194,13 @@ describe("the access of a Member and of an App key, checked where it counts (sli
     await stepUp(member);
     return member;
   }
-  async function appKey(w: World, appId: string): Promise<{ id: string; key: string }> {
+  async function appKey(w: World, appId: string, days?: number): Promise<{ id: string; key: string }> {
     const res = await api.app.request(
       "/v1/keys",
-      json({ name: "ci", app_id: appId }, withReason(as(w.owner.token, w.org))),
+      json(
+        { name: "ci", app_id: appId, ...(days === undefined ? {} : { expires_in_days: days }) },
+        withReason(as(w.owner.token, w.org)),
+      ),
     );
     expect(res.status, await res.clone().text()).toBe(201);
     const { admin_key } = (await res.json()) as { admin_key: { id: string; key: string } };
@@ -212,8 +223,32 @@ describe("the access of a Member and of an App key, checked where it counts (sli
     ).target;
 
   beforeAll(async () => {
+    const db = await openDb();
+    const tx = db.tx.bind(db);
+    db.tx = (async (scope: never, run: never) => {
+      const planned = before;
+      if (planned !== null && planned.at-- === 0) {
+        before = null;
+        await planned.act();
+      }
+      return tx(scope, run);
+    }) as typeof db.tx;
+    const now = () => new Date(clock.ms);
+    const resolve = async () => {
+      await lookup();
+      return [{ address: "93.184.216.34", family: 4 as const }];
+    };
+    const email = {
+      mailer: { send: async (mails: readonly unknown[]) => mails.map(() => ({ ok: true as const, code: 250 })) },
+      sender: { address: "alerts@airverse.example", name: "Airverse" },
+    };
     api = await makeTestApi({
-      now: () => new Date(T0),
+      db,
+      now,
+      email,
+      opsToken: OPS,
+      // A stand-in transport: a test alert leaves no socket open and reaches nobody.
+      notifier: createNotifier({ db, now, resolve, email, fetch: async () => ({ status: 200, body: null }) }),
       prove: {
         resolver: {
           ...resolver,
@@ -224,10 +259,7 @@ describe("the access of a Member and of an App key, checked where it counts (sli
         },
         fetcher,
       },
-      resolve: async () => {
-        await lookup();
-        return [{ address: "93.184.216.34", family: 4 }];
-      },
+      resolve,
       campaigns: service,
       signIn: { sink, codesPerDay: 500, codesPerClientPerDay: 1_000, codesPerAddressPerDay: 100 },
     });
@@ -236,42 +268,151 @@ describe("the access of a Member and of an App key, checked where it counts (sli
     await api.close();
   });
 
-  describe("access that ends during a network lookup", () => {
-    it("makes no alert channel for a Member whose grant was removed meanwhile", async () => {
+  describe("access that ends while the request is under way", () => {
+    const revokeKey = async (w: World, id: string) =>
+      expect(
+        (await api.app.request(`/v1/keys/${id}`, { method: "DELETE", headers: withReason(as(w.owner.token, w.org)) }))
+          .status,
+      ).toBe(204);
+    const signOut = async (token: string) =>
+      expect((await api.app.request("/v1/auth/sign-out", { method: "POST", headers: bearer(token) })).status).toBe(204);
+    const roleOf = async (w: World, userId: string, role: string) =>
+      expect((await api.app.request(`/v1/members/${userId}`, patch({ role }, as(w.owner.token, w.org)))).status).toBe(
+        200,
+      );
+
+    /** How the access of the one who asks ends, and what they are told. */
+    const ways: [
+      string,
+      number,
+      (w: World) => Promise<{ headers: Record<string, string>; end: () => Promise<unknown> }>,
+    ][] = [
+      [
+        "a Member's grant is removed",
+        403,
+        async (w) => {
+          const member = await adminOf(w, w.a);
+          return {
+            headers: as(member.token, w.org),
+            end: async () => expect((await revoke(w, member.userId, w.a)).status).toBe(204),
+          };
+        },
+      ],
+      [
+        "a Member's grant becomes a viewer's",
+        403,
+        async (w) => {
+          const member = await adminOf(w, w.a);
+          return {
+            headers: as(member.token, w.org),
+            end: async () => expect((await grant(w, member.userId, w.a, "viewer")).status).toBe(200),
+          };
+        },
+      ],
+      [
+        "a Member signs out",
+        401,
+        async (w) => {
+          const member = await adminOf(w, w.a);
+          return { headers: as(member.token, w.org), end: () => signOut(member.token) };
+        },
+      ],
+      [
+        "an App's admin key is revoked",
+        401,
+        async (w) => {
+          const key = await appKey(w, w.a);
+          return { headers: bearer(key.key), end: () => revokeKey(w, key.id) };
+        },
+      ],
+      [
+        "an App's admin key expires",
+        401,
+        async (w) => {
+          const key = await appKey(w, w.a, 1);
+          return {
+            headers: bearer(key.key),
+            end: async () => {
+              clock.ms += 86_401_000;
+            },
+          };
+        },
+      ],
+      [
+        "an Admin becomes a Viewer",
+        403,
+        async (w) => {
+          const admin = await scopedMember(w);
+          await roleOf(w, admin.userId, "admin");
+          await stepUp(admin);
+          return { headers: as(admin.token, w.org), end: () => roleOf(w, admin.userId, "viewer") };
+        },
+      ],
+      [
+        "an Admin becomes a Member with a grant on the App",
+        403,
+        async (w) => {
+          const admin = await scopedMember(w);
+          await roleOf(w, admin.userId, "admin");
+          await stepUp(admin);
+          return {
+            headers: as(admin.token, w.org),
+            end: async () => {
+              await roleOf(w, admin.userId, "member");
+              expect((await grant(w, admin.userId, w.a, "admin")).status).toBe(200);
+            },
+          };
+        },
+      ],
+    ];
+    afterEach(() => {
+      clock.ms = T0;
+    });
+
+    it.each(ways)("makes no alert channel when, during the lookup, %s", async (_name, status, setUp) => {
+      const w = await world();
+      const { headers, end } = await setUp(w);
+      during = async () => void (await end());
+      await expectProblem(await api.app.request("/v1/alert-channels", json(webhook(w.a), headers)), status);
+      clock.ms = T0;
+      expect(await channelsOf(w)).toBe(0);
+    });
+
+    it.each(ways)("publishes no Policy when, while the body arrives, %s", async (_name, status, setUp) => {
+      const w = await world();
+      const { headers, end } = await setUp(w);
+      const text = JSON.stringify({ rules: [{ name: "late", path: "/late", methods: ["POST"], mode: "monitor" }] });
+      let pulls = 0;
+      const body = new ReadableStream<Uint8Array>(
+        {
+          async pull(controller) {
+            if (pulls++ === 0) return controller.enqueue(new TextEncoder().encode(text.slice(0, 10)));
+            await end();
+            controller.enqueue(new TextEncoder().encode(text.slice(10)));
+            controller.close();
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      const path = `/v1/apps/${w.a}/policies/${w.env}`;
+      const init = { method: "PUT", headers: { "content-type": "application/json", ...withReason(headers) }, body };
+      await expectProblem(await api.app.request(path, { ...init, duplex: "half" } as RequestInit), status);
+      expect(pulls).toBe(2);
+      clock.ms = T0;
+      const kept = await api.db.owner((q) => q.query("SELECT 1 FROM policy_versions WHERE app_id = $1", [w.a]));
+      expect(kept.rows).toEqual([]);
+    });
+
+    // The caller is still let in, by the other App: the grant is asked again in the transaction that writes.
+    it("answers a Member who still administers another App like one who cannot see this one", async () => {
       const w = await world();
       const member = await adminOf(w, w.a);
+      expect((await grant(w, member.userId, w.b, "admin")).status).toBe(200);
       during = async () => expect((await revoke(w, member.userId, w.a)).status).toBe(204);
       await expectProblem(await send(member.token, w.org, "POST", "/v1/alert-channels", webhook(w.a)), 404);
       expect(await channelsOf(w)).toBe(0);
-    });
 
-    it("makes no alert channel for a Member whose grant became a viewer's meanwhile", async () => {
-      const w = await world();
-      const member = await adminOf(w, w.a);
-      during = async () => expect((await grant(w, member.userId, w.a, "viewer")).status).toBe(200);
-      await expectProblem(await send(member.token, w.org, "POST", "/v1/alert-channels", webhook(w.a)), 403);
-      expect(await channelsOf(w)).toBe(0);
-    });
-
-    it("makes no alert channel for an App's admin key that was revoked meanwhile", async () => {
-      const w = await world();
-      const key = await appKey(w, w.a);
-      during = async () =>
-        expect(
-          (
-            await api.app.request(`/v1/keys/${key.id}`, {
-              method: "DELETE",
-              headers: withReason(as(w.owner.token, w.org)),
-            })
-          ).status,
-        ).toBe(204);
-      await expectProblem(await api.app.request("/v1/alert-channels", json(webhook(w.a), bearer(key.key))), 404);
-      expect(await channelsOf(w)).toBe(0);
-    });
-
-    it("records no verification for a Member whose grant was removed meanwhile", async () => {
-      const w = await world();
-      const member = await adminOf(w, w.a);
+      expect((await grant(w, member.userId, w.a, "admin")).status).toBe(200);
       const created = TargetResponseSchema.parse(
         await (
           await send(member.token, w.org, "POST", "/v1/targets", { host: "alpha.acme-shop.io", app_id: w.a })
@@ -281,6 +422,61 @@ describe("the access of a Member and of an App key, checked where it counts (sli
       during = async () => expect((await revoke(w, member.userId, w.a)).status).toBe(204);
       await expectProblem(await send(member.token, w.org, "POST", `/v1/targets/${created.target.id}/verify`), 404);
       expect(await targetOf(w, created.target.id)).toMatchObject({ status: "pending", last_checked_at: null });
+    });
+
+    it("asks again before every transaction of the writes a Member makes outside /v1/apps/:appId", async () => {
+      const w = await world();
+      const member = await adminOf(w, w.a);
+      expect((await grant(w, member.userId, w.b, "admin")).status).toBe(200);
+      const target = await ownerTarget(w, "swept.acme-shop.io", w.a);
+      await sign(w, [target]);
+      const running = async () => {
+        const res = await send(
+          w.owner.token,
+          w.org,
+          "POST",
+          "/v1/campaigns",
+          campaignBody(target, "swept.acme-shop.io"),
+        );
+        expect(res.status, await res.clone().text()).toBe(202);
+        return ((await res.json()) as { campaign: { id: string } }).campaign.id;
+      };
+      const campaign = await running();
+      const email = { kind: "email", name: "Team", recipients: ["team@example.com"], app_id: w.a };
+      const head = async () =>
+        Number(
+          (
+            await api.db.owner((q) =>
+              q.query<{ s: string }>("SELECT max(seq) AS s FROM audit_entries WHERE organization_id = $1", [w.org]),
+            )
+          ).rows[0]?.s,
+        );
+      for (const [path, body] of [
+        ["/v1/alert-channels", email],
+        [`/v1/campaigns/${campaign}/stop`, {}],
+      ] as const) {
+        for (let at = 0; ; at++) {
+          expect((await grant(w, member.userId, w.a, "admin")).status).toBe(200);
+          let seq = -1;
+          before = {
+            at,
+            act: async () => {
+              expect((await revoke(w, member.userId, w.a)).status).toBe(204);
+              seq = await head();
+            },
+          };
+          const res = await send(member.token, w.org, "POST", path, body);
+          before = null;
+          // Written before the grant ended, or never interrupted: the sweep of this route is over.
+          if (res.status < 300) {
+            expect(at).toBeGreaterThan(2);
+            if (seq !== -1) expect(await head()).toBe(seq);
+            break;
+          }
+          expect([403, 404]).toContain(res.status);
+          expect([path, at, await head()]).toEqual([path, at, seq]);
+        }
+      }
     });
   });
 
@@ -330,6 +526,21 @@ describe("the access of a Member and of an App key, checked where it counts (sli
     expect((await send(member.token, w.org, "POST", `/v1/campaigns/${campaign}/stop`)).status).toBe(200);
     expect((await send(member.token, w.org, "DELETE", `/v1/allowlist/${entry}`)).status).toBe(204);
     expect((await send(member.token, w.org, "DELETE", `/v1/alert-channels/${channel}`)).status).toBe(204);
+    const mail = await made(
+      "/v1/alert-channels",
+      { kind: "email", name: "Team", recipients: ["team@example.com"], app_id: w.a },
+      "channel",
+    );
+    const { channels } = ListAlertChannelsResponseSchema.parse(
+      await (await send(member.token, w.org, "GET", "/v1/alert-channels")).json(),
+    );
+    const recipient = channels.flatMap((item) => (item.kind === "email" ? item.recipients : []))[0]?.id;
+    const resent = await send(member.token, w.org, "POST", `/v1/alert-channels/${mail}/recipients/${recipient}/resend`);
+    expect(resent.status, await resent.clone().text()).toBe(202);
+    // A Campaign whose run this process lost: the stop writes its end.
+    const lost = await made("/v1/campaigns", campaignBody(target, host), "campaign");
+    await api.db.tx({ organizationId: w.org }, (q) => claimCampaign(q, lost, new Date(T0), "203.0.113.10"));
+    expect((await send(member.token, w.org, "POST", `/v1/campaigns/${lost}/stop`)).status).toBe(200);
     const key = await appKey(w, w.a);
     expect(
       (
@@ -350,11 +561,16 @@ describe("the access of a Member and of an App key, checked where it counts (sli
     expect(await actions(w.a)).toEqual(
       [
         "alert_channel.create",
+        "alert_channel.create",
         "alert_channel.delete",
         "alert_channel.test",
+        "alert_recipient.resend",
         "allowlist_entry.create",
         "allowlist_entry.delete",
         "campaign.create",
+        "campaign.create",
+        "campaign.end",
+        "campaign.stop",
         "campaign.stop",
         "key.create",
         "key.revoke",
@@ -366,6 +582,27 @@ describe("the access of a Member and of an App key, checked where it counts (sli
       ].sort(),
     );
     expect(await actions(w.b)).toEqual([]);
+  });
+
+  it("bounds the body of the Campaign and operator routes like every other route's", async () => {
+    const w = await world();
+    const body = `{"padding":"${"x".repeat(LIMITS.bodyBytesMax)}"}`;
+    const status = async (method: string, path: string, headers: Record<string, string>) =>
+      (
+        await api.app.request(path, {
+          method,
+          headers: { "content-type": "application/json", ...withReason(headers) },
+          body,
+        })
+      ).status;
+    expect(await status("POST", "/v1/campaigns", as(w.owner.token, w.org))).toBe(413);
+    const operator = api.app.routes
+      .filter(
+        (route) => route.method === "POST" && route.path.startsWith("/v1/ops/") && route.path !== "/v1/ops/vitals",
+      )
+      .map((route) => route.path.replace(":appId", w.a));
+    expect(new Set(operator).size).toBeGreaterThan(6);
+    for (const path of new Set(operator)) expect([path, await status("POST", path, bearer(OPS))]).toEqual([path, 413]);
   });
 
   it("does not let an admin key made for one App claim the Organization", async () => {
