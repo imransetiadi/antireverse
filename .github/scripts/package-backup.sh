@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Slice 30d: proves the packaged deployment's backup on the running package (deploy/compose.yml, already up, with
 # AR_PUBLIC_ORGANIZATIONS=1 in deploy/.env): a backup, the loss of the database and of the key files, a restore into
-# nothing, and a restore over newer data. "Restored" means: the same admin key works, and the same key signs policies.
+# nothing, and a restore over newer data and other keys. "Restored" means: the same admin key works, and the same key
+# signs policies.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 API=http://127.0.0.1:8787
@@ -40,10 +41,15 @@ start
 [ "$(signing_key)" = "$identity" ] || fail "the signing key is another one"
 [ "$(status "$later")" = 401 ] || fail "a key made after the backup still works"
 
-echo "== a restore over newer data"
+echo "== only the key files are lost, the API makes new ones, and a restore puts the old ones back over newer data"
+compose down
+docker volume rm airverse_apidata
+start
+[ "$(signing_key)" != "$identity" ] || fail "a new key volume should have given a new signing key"
 organization newer "after the restore"
-if compose run --rm restore --from "/backups/$backup"; then fail "a restore replaced data without --force"; fi
 compose stop api console
+refusal=$(compose run --rm restore --from "/backups/$backup" 2>&1) && fail "a restore replaced data without --force"
+[[ $refusal == *"the database already holds tables"* ]] || fail "refused for another reason: $refusal"
 compose run --rm restore --from "/backups/$backup" --force
 start
 [ "$(name_of "$first")" = "before the backup" ] || fail "the Organization of the backup is not back"

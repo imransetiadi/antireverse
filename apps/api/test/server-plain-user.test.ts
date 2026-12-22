@@ -246,36 +246,6 @@ describe.skipIf(ADMIN_URL === "")("an ordinary database user", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
-});
-
-describe("the tables at the head, on either backend", () => {
-  it("bind the request role by row-level security, own nothing of it, and do not bind their owner", async () => {
-    const db = await openDb();
-    try {
-      const { rows } = await db.owner((q) =>
-        q.query<{ relname: string; forced: boolean; bound: boolean; mine: boolean; touched: boolean }>(
-          `SELECT c.relname, c.relforcerowsecurity AS forced, c.relrowsecurity AS bound,
-                  pg_get_userbyid(c.relowner) = current_user AS mine,
-                  has_any_column_privilege('ar_app', c.oid, 'SELECT') OR has_any_column_privilege('ar_app', c.oid, 'INSERT')
-                    OR has_any_column_privilege('ar_app', c.oid, 'UPDATE') OR has_table_privilege('ar_app', c.oid, 'DELETE') AS touched
-             FROM pg_class c WHERE c.relkind IN ('r', 'p') AND c.relnamespace = 'public'::regnamespace ORDER BY 1`,
-        ),
-      );
-      expect(rows.length).toBeGreaterThan(60);
-      expect(rows.filter((row) => row.forced).map((row) => row.relname)).toEqual([]);
-      expect(rows.filter((row) => !row.mine).map((row) => row.relname)).toEqual([]);
-      // What a request can touch without a policy: nothing of a tenant's. A new name here needs that reason.
-      expect(rows.filter((row) => row.touched && !row.bound).map((row) => row.relname)).toEqual([
-        "advisories",
-        "advisory_packages",
-        "database_epoch",
-        "plans",
-        "schema_migrations",
-      ]);
-    } finally {
-      await db.close();
-    }
-  });
 
   // Slice 30d: the way back from an upgrade, for a user that owns the database and its tables but not the schema. The
   // next version is made up here: what it adds hangs on what the backup holds.
@@ -324,6 +294,71 @@ describe("the tables at the head, on either backend", () => {
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("restores its database although an administrator put an extension and default rights of their own into it", async () => {
+    const { user, url } = await userWithDatabase("managed");
+    await admin(`GRANT ar_app TO ${user}`);
+    const inside = urlFor(ADMIN_URL, user);
+    await asAdministrator(inside, [
+      "CREATE EXTENSION pg_stat_statements",
+      `CREATE ROLE ${user}_ro`,
+      `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO ${user}_ro`,
+    ]);
+    created.roles.push(`${user}_ro`);
+    const dir = mkdtempSync(join(tmpdir(), "ar-plain-managed-"));
+    try {
+      const own = await openDb({ databaseUrl: url });
+      await own.close();
+      const keyDir = join(dir, "keys");
+      mkdirSync(keyDir);
+      writeFileSync(join(keyDir, SIGNING_KEY_FILE), "{}");
+      backupServer({ url, keyDir, to: join(dir, "backup") });
+      await restoreServer({ url, keyDir, from: join(dir, "backup"), force: true });
+      const empty = await userWithDatabase("managed_empty");
+      await admin(`GRANT ar_app TO ${empty.user}`);
+      await restoreServer({ url: empty.url, keyDir: join(dir, "keys-2"), from: join(dir, "backup") });
+      for (const one of [url, empty.url]) {
+        const again = await openDb({ databaseUrl: one });
+        try {
+          await expectWorking(again);
+        } finally {
+          await again.close();
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the tables at the head, on either backend", () => {
+  it("bind the request role by row-level security, own nothing of it, and do not bind their owner", async () => {
+    const db = await openDb();
+    try {
+      const { rows } = await db.owner((q) =>
+        q.query<{ relname: string; forced: boolean; bound: boolean; mine: boolean; touched: boolean }>(
+          `SELECT c.relname, c.relforcerowsecurity AS forced, c.relrowsecurity AS bound,
+                  pg_get_userbyid(c.relowner) = current_user AS mine,
+                  has_any_column_privilege('ar_app', c.oid, 'SELECT') OR has_any_column_privilege('ar_app', c.oid, 'INSERT')
+                    OR has_any_column_privilege('ar_app', c.oid, 'UPDATE') OR has_table_privilege('ar_app', c.oid, 'DELETE') AS touched
+             FROM pg_class c WHERE c.relkind IN ('r', 'p') AND c.relnamespace = 'public'::regnamespace ORDER BY 1`,
+        ),
+      );
+      expect(rows.length).toBeGreaterThan(60);
+      expect(rows.filter((row) => row.forced).map((row) => row.relname)).toEqual([]);
+      expect(rows.filter((row) => !row.mine).map((row) => row.relname)).toEqual([]);
+      // What a request can touch without a policy: nothing of a tenant's. A new name here needs that reason.
+      expect(rows.filter((row) => row.touched && !row.bound).map((row) => row.relname)).toEqual([
+        "advisories",
+        "advisory_packages",
+        "database_epoch",
+        "plans",
+        "schema_migrations",
+      ]);
+    } finally {
+      await db.close();
     }
   });
 });

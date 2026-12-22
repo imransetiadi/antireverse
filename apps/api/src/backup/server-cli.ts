@@ -4,9 +4,9 @@
 // The URL is read from the environment only. Output: names, counts, sizes; never a URL or a key.
 // In the package (deploy/compose.yml, slice 30d) the services `backup` and `restore` run the same commands.
 import { mkdirSync, realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { backupName, backupServer, removeOldBackups, restoreServer } from "./server-backup.ts";
+import { backupName, backupServer, interruptedBackups, removeOldBackups, restoreServer } from "./server-backup.ts";
 
 const USAGE = `npm run data:backup-server -- --to <directory> --key-dir <directory>
 npm run data:backup-server -- --into <directory> [--keep <days>] --key-dir <directory>
@@ -16,9 +16,9 @@ Backs up, or restores, the PostgreSQL database named by AR_DATABASE_URL, with th
 that holds signing-key.json and its siblings: the parent of AR_DATA_DIR). Needs pg_dump, pg_restore and psql of the
 same major version as the server on PATH (a dump of a newer pg_dump may not restore on an older server).
 backup: --to names a new directory. --into makes one in it, named by the time (UTC); --keep then removes this command's
-own complete backups in it that are older than so many days, never the newest.
-restore: stop the API first. It goes into an empty database; --force replaces what Airverse's database and the key
-directory hold. It is one transaction: a restore that fails leaves everything as it was.
+own complete backups of this installation in it that are older than so many days, never the newest three.
+restore: stop the API first. It goes into an empty database; --force replaces what the schema public of Airverse's
+database and the key directory hold. It is one transaction: a restore that fails leaves everything as it was.
 Exit: 0 done · 1 refused or failed · 2 usage.`;
 
 /** A usage error: said as it is, exit code 2. */
@@ -91,9 +91,17 @@ export async function runServerBackupCli(
     const to = join(into, backupName(now));
     mkdirSync(into, { recursive: true, mode: 0o700 });
     say("Backed up to", to, backupServer({ url, keyDir, to, now: () => now }));
+    const left = interruptedBackups(into);
+    if (left.length > 0) io.print(`Left by a backup that was interrupted, remove by hand: ${left.join(", ")}`);
     if (values["--keep"] !== undefined) {
-      const removed = removeOldBackups(into, Number(values["--keep"]), now);
-      if (removed.length > 0) io.print(`Removed, older than ${values["--keep"]} days: ${removed.join(", ")}`);
+      try {
+        const removed = removeOldBackups({ into, days: Number(values["--keep"]), just: basename(to), now });
+        if (removed.length > 0) io.print(`Removed, older than ${values["--keep"]} days: ${removed.join(", ")}`);
+      } catch (error) {
+        const why = error instanceof Error ? error.message : String(error);
+        io.error(`The backup is complete, but the older ones could not be cleared: ${why}`);
+        return 1;
+      }
     }
     return 0;
   } catch (error) {

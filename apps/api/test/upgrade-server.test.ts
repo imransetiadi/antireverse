@@ -105,7 +105,11 @@ describe.skipIf(!ADMIN_URL)("upgrade on a PostgreSQL server", () => {
           await client.end();
         }
       };
-      /** Every row, and what is not a row: functions, triggers, policies, indexes and rights. */
+      // Who may do what: a dump writes an owner's own rights as the default they are. (And it writes a condition with fewer
+      // brackets than it was given: they are left out below.)
+      const rights = (acl: string) =>
+        `(SELECT string_agg(grantee::regrole::text || '=' || privilege_type, ',' ORDER BY grantee::regrole::text, privilege_type) FROM aclexplode(${acl}))`;
+      /** Every row, and what is not a row: functions, triggers, policies, indexes, constraints and rights. */
       const everything = () =>
         withClient(async (client) => {
           const shape = await client.query(`SELECT
@@ -113,7 +117,14 @@ describe.skipIf(!ADMIN_URL)("upgrade on a PostgreSQL server", () => {
           (SELECT json_agg(t.tgname ORDER BY t.tgname) FROM pg_trigger t WHERE NOT t.tgisinternal) AS triggers,
           (SELECT json_agg(p.tablename || '.' || p.policyname ORDER BY p.tablename, p.policyname) FROM pg_policies p) AS policies,
           (SELECT json_agg(i.indexname ORDER BY i.indexname) FROM pg_indexes i WHERE i.schemaname = 'public') AS indexes,
-          (SELECT json_agg(g.table_name || ':' || g.privilege_type ORDER BY g.table_name, g.privilege_type) FROM information_schema.role_table_grants g WHERE g.grantee = 'ar_app') AS rights`);
+          (SELECT json_agg(c.relname || ' ' || c.relrowsecurity || c.relforcerowsecurity || ' ' || ${rights("coalesce(c.relacl, acldefault('r', c.relowner))")} ORDER BY c.relname)
+            FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace) AS relations,
+          (SELECT json_agg(a.attrelid::regclass::text || '.' || a.attname || ' ' || ${rights("a.attacl")} ORDER BY a.attrelid::regclass::text, a.attname)
+            FROM pg_attribute a WHERE a.attacl IS NOT NULL AND NOT a.attisdropped AND a.attrelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace)) AS column_rights,
+          (SELECT json_agg(p.oid::regprocedure::text || ' ' || ${rights("coalesce(p.proacl, acldefault('f', p.proowner))")} || ' ' || p.prosecdef || ' ' || coalesce(obj_description(p.oid, 'pg_proc'), '') ORDER BY p.oid::regprocedure::text)
+            FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace) AS function_rights,
+          (SELECT json_agg(c.conrelid::regclass::text || ' ' || c.conname || ' ' || translate(pg_get_constraintdef(c.oid), '()', '') ORDER BY c.conrelid::regclass::text, c.conname)
+            FROM pg_constraint c WHERE c.connamespace = 'public'::regnamespace) AS constraints`);
           return { rows: await snapshotTables(client as never), shape: shape.rows };
         });
 

@@ -184,8 +184,9 @@ jobs:
       # Slice 30d. deploy/.env lies in the folder the images are built from: it must not be in them.
       - name: No settings file in the images
         run: |
-          for service in api console; do
-            found=$(docker compose -f deploy/compose.yml exec -T "$service" find /app -name '.env*' -not -path '*/node_modules/*')
+          docker compose -f deploy/compose.yml --env-file deploy/.env --profile backup build --quiet
+          for service in api console backup; do
+            found=$(docker compose -f deploy/compose.yml --env-file deploy/.env run --rm -T --no-deps --entrypoint find "$service" /app -name '.env*' -not -path '*/node_modules/*')
             [ -z "$found" ] || { echo "In the image of $service: $found"; exit 1; }
           done
       - name: Backup, loss of both volumes, restore
