@@ -10,7 +10,9 @@ import { newId } from "@antireverse/protocol/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { backupServer, restoreServer } from "../src/backup/server-backup.ts";
 import { type OwnedDb, openDb } from "../src/db/db.ts";
+import { openServerDb } from "../src/db/server.ts";
 import { SIGNING_KEY_FILE } from "../src/key-files.ts";
+import { migrationFiles, migrationSql } from "./era-seed.ts";
 import { bearer, json, makeTestApi } from "./helpers.ts";
 import { asAdministrator, createRole, urlFor } from "./plain-user.ts";
 
@@ -71,7 +73,7 @@ describe.skipIf(ADMIN_URL === "" || !FRESH)("a server that never held ar_app", (
       mkdirSync(join(dir, "keys"));
       writeFileSync(join(dir, "keys", SIGNING_KEY_FILE), "{}");
       backupServer({ url, keyDir: join(dir, "keys"), to: join(dir, "backup") });
-      await expect(restoreServer({ url, keyDir: join(dir, "keys"), from: join(dir, "backup") })).rejects.toThrow(
+      await expect(restoreServer({ url, keyDir: join(dir, "keys-2"), from: join(dir, "backup") })).rejects.toThrow(
         `The database user "${user}" may not create the role ar_app. As an administrator, run: CREATE ROLE ar_app NOLOGIN; GRANT ar_app TO "${user}";`,
       );
     } finally {
@@ -272,6 +274,56 @@ describe("the tables at the head, on either backend", () => {
       ]);
     } finally {
       await db.close();
+    }
+  });
+
+  // Slice 30d: the way back from an upgrade, for a user that owns the database and its tables but not the schema. The
+  // next version is made up here: what it adds hangs on what the backup holds.
+  it("a backup goes back over the database after the next upgrade", async () => {
+    const { user, url } = await userWithDatabase("wayback");
+    await admin(`GRANT ar_app TO ${user}`);
+    const dir = mkdtempSync(join(tmpdir(), "ar-plain-wayback-"));
+    try {
+      const next = join(dir, "migrations");
+      mkdirSync(next);
+      for (const file of migrationFiles()) writeFileSync(join(next, file), migrationSql(file));
+      writeFileSync(
+        join(next, "9999_next.sql"),
+        `CREATE TABLE next_things (organization_id text REFERENCES organizations (id), note text);
+         CREATE FUNCTION next_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.name := NEW.name || '!'; RETURN NEW; END $$;
+         CREATE TRIGGER next_note BEFORE UPDATE ON organizations FOR EACH ROW EXECUTE FUNCTION next_note();`,
+      );
+      const id = newId("org");
+      const before = await openDb({ databaseUrl: url });
+      await before.tx({ organizationId: id }, (q) =>
+        q.query("INSERT INTO organizations (id, name) VALUES ($1, 'kept')", [id]),
+      );
+      await before.close();
+      const keyDir = join(dir, "keys");
+      mkdirSync(keyDir);
+      writeFileSync(join(keyDir, SIGNING_KEY_FILE), "{}");
+      backupServer({ url, keyDir, to: join(dir, "backup") });
+
+      const upgraded = await openServerDb({ url, migrationsDirectory: next });
+      await upgraded.tx({ organizationId: id }, (q) => q.query("UPDATE organizations SET name = 'changed'"));
+      await upgraded.owner((q) => q.query("INSERT INTO next_things VALUES ($1, 'new')", [id]));
+      await upgraded.close();
+      await restoreServer({ url, keyDir, from: join(dir, "backup"), force: true });
+
+      const again = await openDb({ databaseUrl: url });
+      try {
+        const { rows } = await again.tx({ organizationId: id }, (q) => q.query("SELECT name FROM organizations"));
+        expect(rows).toEqual([{ name: "kept" }]);
+        const left = await again.owner((q) =>
+          q.query("SELECT to_regclass('next_things') AS t, to_regproc('next_note') AS f"),
+        );
+        expect(left.rows).toEqual([{ t: null, f: null }]);
+        await expectWorking(again);
+      } finally {
+        await again.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

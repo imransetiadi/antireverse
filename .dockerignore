@@ -9,6 +9,8 @@ dist
 reports
 test-results
 playwright-report
-.env*
+# At every depth: deploy/.env holds the database password.
+**/.env*
+deploy/backups
 **/*.tsbuildinfo
 releases
