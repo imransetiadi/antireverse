@@ -1,6 +1,6 @@
 # 33. Detection replay: recall and false positives, measured
 
-**Status:** 33a built 2026-12-22, D-283. 33b (`tickets/33b-distributed-stuffing.md`, D-284) added the first rule for what was missed, and corpus version 2; its numbers are there.
+**Status:** 33a built 2026-12-22, D-283. 33b (`tickets/33b-distributed-stuffing.md`, D-284) added the first rule for what was missed, and corpus version 2; 33c (`tickets/33c-held-back-client.md`, D-285) a client that a login protection holds back. Their numbers are there.
 
 **Goal:** PRD goal G3, QASUITE TC-RDR-002 and the release checklist ask for at least 95 % recall and at most 0.1 % false positives per rule pack. Nothing has measured either. After 33a a command does, on every pull request, and the release gate reads its answer.
 

@@ -1,11 +1,11 @@
 {
-  "decision": "D-284",
+  "decision": "D-285",
   "recorded": "2026-12-22",
   "corpusVersion": 2,
   "packs": {
     "credential-stuffing": {
       "variants": {
-        "one address, fast": "0/2",
+        "one address, fast": "2/2",
         "one address, fast (no Rule)": "2/2",
         "4 days, 18,300 addresses: ten minutes of it": "2/2",
         "4 days, 18,300 addresses: ten minutes of it (no Rule)": "2/2",
@@ -21,7 +21,7 @@
         "ten minutes, routers, 3 per address (no Rule)": "2/2",
         "one address, once a minute": "0/2",
         "one address, once a minute (no Rule)": "0/2",
-        "one account, guesses": "0/2",
+        "one account, guesses": "2/2",
         "one account, guesses (no Rule)": "2/2",
         "4 days, 18,300 addresses, among as many real logins: two minutes of it": "2/2",
         "4 days, 18,300 addresses, among as many real logins: two minutes of it (no Rule)": "2/2",
