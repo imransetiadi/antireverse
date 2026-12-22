@@ -98,6 +98,8 @@ export const CONFIRMATION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
  * (`decision.action` throttle), and those with status 401, 403 or 429 on a route a limit Rule of the published
  * Policy covers. Like `blocked-burst` it records its Detection on reaching `threshold`: the 50th such Event in
  * 5 minutes from one network prefix.
+ * `failed-signin-burst` leaves those failures out, and counts instead what a client tries after a login protection
+ * throttled it for the first time in 5 minutes (slice 33c): one client that goes on is no wave, but it is told.
  * `tampered-build` (slice 21a) counts integrity reports of an attestation, not Events, per (App, Environment, Build):
  * one report whose observed hash of a protected file differs from the registered Build's records the Detection, once
  * the Build is armed by its first fully matching report.

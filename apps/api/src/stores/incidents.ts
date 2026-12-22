@@ -14,7 +14,13 @@ import {
 import { newId } from "@antireverse/protocol/server";
 import type { Queryable } from "../db/db.ts";
 import { type CoverageEntry, coverageEntries } from "../detect/coverage.ts";
-import { NEEDS_COVERAGE_SQL, ruleConditionSql } from "../detect/rules.ts";
+import {
+  type LoginScope,
+  NEEDS_COVERAGE_SQL,
+  ruleConditionSql,
+  STUFFING_WINDOW_S,
+  WAVE_COVERS_MS,
+} from "../detect/rules.ts";
 import type { PatchCatalog } from "../patches/catalog.ts";
 import { RECORDED_IN_SAFE_MODE_SQL } from "./safe-mode.ts";
 
@@ -423,11 +429,11 @@ async function evidenceScope(
     condition = ruleConditionSql(incident.rule, "$6");
   } else if (incident.rule === "credential-stuffing" || incident.rule === "failed-signin-burst") {
     // The one counts the failures a login protection matched (stamped by Shield, or guessed by coverage for an older
-    // Shield), the other leaves exactly those out. A throttle is evidence only as its client's first in its window,
-    // as the Detector counted it.
+    // Shield), the other leaves exactly those out. A throttle is evidence of the one as its client's first in its
+    // window, of the other from the second on and outside a wave, as the Detector counted it.
     const entries = await coveredBy(q, params);
     params.push(JSON.stringify(entries));
-    condition = ruleConditionSql(incident.rule, "$6", "events");
+    condition = ruleConditionSql(incident.rule, "$6", LOGIN_SCOPE);
   } else {
     condition = ruleConditionSql(incident.rule);
   }
@@ -438,6 +444,19 @@ async function evidenceScope(
     params,
   };
 }
+
+/**
+ * `LoginScope` over the parameters of `evidenceScope`. A wave is taken from a second before its Detection, because the
+ * Events that arrived in the same batch were received a moment before it, to `WAVE_COVERS_MS` after it. The Detector may
+ * have renewed the time without a Detection; then the evidence shows more of the network's logins than were counted.
+ */
+const LOGIN_SCOPE: LoginScope = {
+  events: `app_id = $1 AND environment = $2 AND payload->'actor'->>'ip_prefix' = $3
+      AND ts BETWEEN $4::timestamptz - interval '${STUFFING_WINDOW_S} seconds' AND $5::timestamptz`,
+  waves: `(SELECT range_agg(tstzrange(detected_at - interval '1 second', detected_at + interval '${WAVE_COVERS_MS} milliseconds'))
+      FROM detections WHERE incident_id IN (SELECT id FROM incidents
+        WHERE app_id = $1 AND environment = $2 AND rule = 'credential-stuffing' AND ip_prefix = $3))`,
+};
 
 /** Policy versions whose limit Rules one evidence query takes: the newest that its Events name. */
 export const EVIDENCE_POLICY_VERSIONS = 20;

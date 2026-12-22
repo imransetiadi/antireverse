@@ -82,6 +82,7 @@ const LOGIN_PREFIX = "203.0.113.0/24";
 const WAVE = ["203.0.113.21", "203.0.113.22", "203.0.113.23", "203.0.113.24", "203.0.113.25"];
 /** The client of the parallel guesses (plan A7 F1), in a /24 that sends no other login. */
 const PARALLEL = "198.51.100.30";
+const PARALLEL_PREFIX = "198.51.100.0/24";
 const PARALLEL_GUESSES = 1_000;
 /** 192.0.2.0/24: the login client of the monitor phase, and the address put on the never-block list. */
 const MONITORED_LOGIN = "192.0.2.20";
@@ -121,6 +122,8 @@ let enforced: Policy;
 /** Rule ids by Rule name. */
 const ruleIds: Record<string, string> = {};
 let incident: Incident;
+/** The Incident of the attacker alone, before others joined. */
+let burst: Incident;
 const received: Received[] = [];
 /** Every handler call of the customer's app, as `METHOD route`. */
 const handled: string[] = [];
@@ -581,17 +584,20 @@ describe("slice 08 abuse rules over HTTP", () => {
     expect(calls("POST /login")).toBe(before + 13);
   });
 
-  it("does not take one throttled client retrying for a wave", async () => {
+  it("does not take one throttled client retrying for a wave, but tells of it at Medium", async () => {
     // So far from the network: the attacker's 10 failures and 2 throttles, the bystander's 1 failure. The attacker
-    // keeps trying: 40 more attempts, every one refused. Shield's own 429s count once per client per window
-    // (plan A7, D-064), so this is 12 counted Events, far below 50: no Incident.
+    // keeps trying: 40 more attempts, every one refused. For the wave Shield's own 429s count once per client per
+    // window (plan A7, D-064), so this is 12 counted Events, far below 50. A client that tries on opens the Incident it
+    // would open without a login protection (slice 33c).
     for (let i = 0; i < 40; i++) expect((await login(ATTACKER, `retry-${i}`)).status).toBe(429);
     const retries = await eventsOf(ATTACKER, "/login", (all) => all.length >= 53, "attacker Events");
     // Every login Event names the login-protection Rule that matched it, throttled or not.
     for (const event of retries) expect(event.decision.limit_rule_id).toBe(ruleIds["Login protection"]);
+    burst = await until("Incident opened", DETECTION_BUDGET_MS, async () => (await listIncidents())[0]);
+    expect(burst).toMatchObject({ rule: "failed-signin-burst", severity: "medium", ip_prefix: LOGIN_PREFIX });
     await pause(QUIET_MS);
-    expect(await listIncidents()).toEqual([]);
-    expect(openedAlerts()).toEqual([]);
+    expect((await listIncidents()).map((i) => i.id)).toEqual([burst.id]);
+    expect(openedAlerts().map((a) => a.payload.incident?.rule)).toEqual(["failed-signin-burst"]);
   });
 
   it("opens one High Credential stuffing Incident for a wave from one network, with a signed alert and no other Incident", async () => {
@@ -605,7 +611,8 @@ describe("slice 08 abuse rules over HTTP", () => {
       expectThrottled(await login(client, "wave-10"), 2 * LOGIN.window_s + 1);
     }
 
-    incident = await until("Incident opened", DETECTION_BUDGET_MS, async () => (await listIncidents())[0]);
+    const wave = (i: { rule: string } | null | undefined) => i?.rule === "credential-stuffing";
+    incident = await until("Incident opened", DETECTION_BUDGET_MS, async () => (await listIncidents()).find(wave));
     expect(incident).toMatchObject({
       app_id: appId,
       environment: "development",
@@ -617,7 +624,9 @@ describe("slice 08 abuse rules over HTTP", () => {
       detection_count: 1,
     });
 
-    const alert = await until("alert received", ALERT_BUDGET_MS, async () => openedAlerts()[0]);
+    const alert = await until("alert received", ALERT_BUDGET_MS, async () =>
+      openedAlerts().find((a) => wave(a.payload.incident)),
+    );
     const nowS = Math.floor(Date.now() / 1000);
     expect(alert.signature).toMatch(/^t=\d+,v1=[0-9a-f]{64}$/);
     expect(verifyWebhookSignature(signingSecret, alert.signature, alert.rawBody, nowS)).toBe(true);
@@ -652,14 +661,14 @@ describe("slice 08 abuse rules over HTTP", () => {
     const hashes = actors.map((actor) => actor.ip_hash);
     for (const client of [ATTACKER, ...WAVE.slice(0, 3)]) expect(hashes, client).toContain(hashOf(client));
 
-    // One wave, one Incident: no "Failed sign-in burst" (the 61 failures are on a login-protection Rule), no
-    // "Blocked burst" (a throttle is not a block), and the request-limit scenarios and the monitor phase of the
-    // other networks stay below every threshold.
+    // One wave, one more Incident: nothing new for the "Failed sign-in burst" of before (the 61 failures are on a
+    // login-protection Rule), no "Blocked burst" (a throttle is not a block), and the request-limit scenarios and the
+    // monitor phase of the other networks stay below every threshold.
     await pause(QUIET_MS);
     const all = await listIncidents();
-    expect(all.map((i) => [i.id, i.rule])).toEqual([[incident.id, "credential-stuffing"]]);
-    expect(all.filter((i) => i.rule === "failed-signin-burst" || i.rule === "blocked-burst")).toEqual([]);
-    expect(openedAlerts().map((a) => a.payload.incident?.rule)).toEqual(["credential-stuffing"]);
+    expect(all.map((i) => i.id).sort()).toEqual([burst.id, incident.id].sort());
+    expect(all.find((i) => i.id === burst.id)?.detection_count).toBe(burst.detection_count);
+    expect(openedAlerts().map((a) => a.payload.incident?.rule)).toEqual(["failed-signin-burst", "credential-stuffing"]);
   }, 60_000);
 
   it("lets at most 10 of 1,000 parallel wrong passwords from one address reach the handler", async () => {
@@ -738,9 +747,10 @@ describe("slice 08 abuse rules over HTTP", () => {
     expect((await send(BYSTANDER, "GET", "/health")).status).toBe(200);
     expect((await login(BYSTANDER, PASSWORD)).status).toBe(200);
 
-    // The contained requests open nothing new.
+    // The contained requests open nothing new. The thousand guesses did, for their own network.
     await pause(QUIET_MS);
-    expect((await listIncidents()).map((i) => i.id)).toEqual([incident.id]);
+    const others = (await listIncidents()).filter((i) => i.id !== incident.id && i.id !== burst.id);
+    expect(others.map((i) => [i.rule, i.ip_prefix])).toEqual([["failed-signin-burst", PARALLEL_PREFIX]]);
   });
 
   it("never throttles an address on the never-block list", async () => {
@@ -839,6 +849,6 @@ describe("slice 08 abuse rules over HTTP", () => {
     // Nothing changed for the owner.
     const mine = await call(policyPath, { key: adminKey });
     expect(PolicyResponseSchema.parse(await mine.json()).policy).toEqual(enforced);
-    expect((await listIncidents()).map((i) => [i.id, i.status])).toEqual([[incident.id, "open"]]);
+    expect((await listIncidents()).find((i) => i.id === incident.id)?.status).toBe("open");
   });
 });
