@@ -120,7 +120,7 @@ Rules:
 | Check | Scanner | Fails on |
 |---|---|---|
 | Secret scan | gitleaks, over every file version in the git history of what is checked out: also in merge commits, in files marked as binary and in lines or files the repository asks scanners to skip. Before each scan a self-test plants keys in those places | Any key, token or password that is not in the accepted list; a history that is not whole |
-| Static analysis | CodeQL, over our TypeScript and JavaScript and the workflow files | A finding of severity 7.0 (High) or more that is not in the list; an entry of the list that matches nothing |
+| Static analysis | CodeQL, over our TypeScript and JavaScript and the workflow files: all of them on a pull request too, not only the changed lines | A finding of severity 7.0 (High) or more that is not in the list; an entry of the list that matches nothing |
 | Image scan | Grype, over the API and the Console image | A High or Critical vulnerability with a published fix that is not in the list |
 
 `tools/gate/src/scan-cli.ts` judges the three reports against one list, `tools/gate/baselines/scan-accepted.json`. The log and the run's summary show what is new, what is below the bar and which entries can go. Pull requests also run `npm audit` ("Lint and type-check").
@@ -130,6 +130,8 @@ When a check fails:
 1. **A real key:** revoke it where it was issued, at once. The repository is public, and deleting the line does not take the key out of the history or out of a copy. Then remove it from the code, and accept the dead value in the list with a reason that says when it was revoked.
 2. **A weakness in our code:** fix it test-first (SC-SDL-05). If it is not one, accept it: the log prints the entry to add, and the reason says why the code is safe.
 3. **A vulnerable package in an image:** rebuild on the current base image, or update the package. Accept it only when it cannot be reached here, and say why.
+
+If "Static analysis" of a pull request says that the entries of `apps/range` and the stub API match nothing although nobody touched those files, the scan read the changed lines only: a new version of the CodeQL action no longer obeys `CODEQL_ACTION_DIFF_INFORMED_QUERIES`. Correct the workflow and keep the entries.
 
 An accepted secret is one exact value in one file; an accepted code finding is one exact line in one file, as many times as `count` says. Moving the line keeps it accepted, changing it does not.
 

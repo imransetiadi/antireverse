@@ -11,6 +11,8 @@ import {
   type ObjectiveResult,
   parseRouteEntry,
   type RecoveredItem,
+  withoutQuery,
+  withoutTrailingSlashes,
 } from "@antireverse/protocol";
 import { leakFingerprint } from "@antireverse/protocol/server";
 import type { Submission } from "./toolbelt.ts";
@@ -80,8 +82,8 @@ interface Endpoint {
 function parseSubmitted(value: string): Endpoint | null {
   const match = /^([A-Za-z-]{1,16}) (\/\S*)$/.exec(value.trim());
   if (match === null) return null;
-  let path = (match[2] as string).replace(/[?#].*$/, "");
-  if (path.length > 1) path = path.replace(/\/+$/, "");
+  let path = withoutQuery(match[2] as string);
+  if (path.length > 1) path = withoutTrailingSlashes(path);
   return { method: (match[1] as string).toUpperCase(), segments: path === "/" ? [] : path.slice(1).split("/") };
 }
 

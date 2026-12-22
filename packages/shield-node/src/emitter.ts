@@ -1,4 +1,5 @@
 import type { ShieldEvent } from "@antireverse/protocol";
+import { serviceUrl } from "./transport.ts";
 import { SDK_NAME, SDK_VERSION, type Transport } from "./types.ts";
 
 /** The conditions the emitter reports to the host's logger. Shield prints one line per condition. */
@@ -75,7 +76,7 @@ export function createEmitter(options: EmitterOptions): Emitter {
   const batchMax = positiveInteger(options.maxBatchSize, 100, PROTOCOL_BATCH_MAX);
   const flushIntervalMs = positiveInteger(options.flushIntervalMs, 1_000, 3_600_000);
   const timeoutMs = positiveInteger(options.requestTimeoutMs, 5_000, 600_000);
-  const url = `${options.endpoint.replace(/\/+$/, "")}/v1/events`;
+  const url = serviceUrl(options.endpoint, "/v1/events");
   const headers = { authorization: `Bearer ${options.key}`, "content-type": "application/json" };
 
   const ring: (ShieldEvent | undefined)[] = [];

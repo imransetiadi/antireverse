@@ -6,6 +6,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { describeError } from "./emitter.ts";
+import { serviceUrl } from "./transport.ts";
 import type { Transport } from "./types.ts";
 
 /** One installed package, as the protocol's `ComponentSchema`. */
@@ -236,7 +237,7 @@ export interface InventorySender {
  * fails only waits for the next one. `close()` cancels every timer.
  */
 export function createInventorySender(options: InventorySenderOptions): InventorySender {
-  const url = `${options.endpoint.replace(/\/+$/, "")}/v1/inventory`;
+  const url = serviceUrl(options.endpoint, "/v1/inventory");
   const instanceId =
     typeof options.instanceId === "string" && /^[0-9a-f]{32}$/.test(options.instanceId)
       ? options.instanceId

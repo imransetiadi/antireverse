@@ -1,5 +1,6 @@
 import type { KeyObject } from "node:crypto";
 import { describeError } from "../emitter.ts";
+import { serviceUrl } from "../transport.ts";
 import type { Transport } from "../types.ts";
 import type { AppliedPolicy, PolicyStore } from "./store.ts";
 import { type RefusalReason, verifyBody } from "./verify.ts";
@@ -71,7 +72,7 @@ export function createPoller(options: PollerOptions): Poller {
     Number.isFinite(options.intervalMs) && options.intervalMs >= 1
       ? Math.min(Math.max(Math.floor(options.intervalMs), MIN_INTERVAL_MS), MAX_INTERVAL_MS)
       : DEFAULT_INTERVAL_MS;
-  const url = `${options.endpoint.replace(/\/+$/, "")}/v1/policy-bundle`;
+  const url = serviceUrl(options.endpoint, "/v1/policy-bundle");
 
   let timer: NodeJS.Timeout | undefined;
   let inFlight: Promise<void> | undefined;

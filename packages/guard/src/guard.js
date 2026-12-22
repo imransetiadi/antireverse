@@ -190,12 +190,22 @@ export function createGuard(options) {
 }
 
 /**
+ * One pass from the end: `/\/+$/` takes time quadratic in the length.
+ * @param {string} text
+ */
+function withoutTrailingSlashes(text) {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "/") end -= 1;
+  return text.slice(0, end);
+}
+
+/**
  * @param {Options} opts
  * @returns {Guard}
  */
 function build(opts) {
   const appId = opts.appId;
-  const endpoint = typeof opts.endpoint === "string" ? opts.endpoint.replace(/\/+$/, "") : "";
+  const endpoint = typeof opts.endpoint === "string" ? withoutTrailingSlashes(opts.endpoint) : "";
   const clock = typeof opts.now === "function" ? opts.now : Date.now;
   /** The injected clock, or Date.now when it throws or returns no finite number. */
   const now = () => {

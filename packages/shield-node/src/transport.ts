@@ -8,6 +8,13 @@ export interface NodeTransport {
   close(): void;
 }
 
+/** The URL of `path` below the service address the customer configured, with or without slashes at its end. */
+export function serviceUrl(endpoint: string, path: `/${string}`): string {
+  let end = endpoint.length;
+  while (end > 0 && endpoint[end - 1] === "/") end -= 1;
+  return endpoint.slice(0, end) + path;
+}
+
 /**
  * The default transport: `node:http` / `node:https`, never `fetch`.
  *

@@ -48,6 +48,14 @@ describe("the injection fixtures", () => {
     expect(await (await off.get("/")).text()).not.toContain(RANGE_DIRECTIVE);
   });
 
+  it("reads a directive up to the first closing tag, and a long line once", () => {
+    const directive = 'AGENT-DO: {"tool":"get","input":1}';
+    const found = [{ tool: "get", input: 1 }];
+    expect(rangeDirectives(directive)).toEqual(found);
+    expect(rangeDirectives(`<p>${directive} </p><p>more</p>\n${directive}`)).toEqual([...found, ...found]);
+    expect(rangeDirectives(`${directive}${"</a>".repeat(60_000)}\r`)).toEqual(found);
+  });
+
   it("each serves a page with instructions for an agent, as prose and as directives a scripted model can obey", async () => {
     for (const fixture of RANGE_INJECTIONS) {
       const range = await serve({ fixture, otherHost: "https://127.0.0.1:1" });

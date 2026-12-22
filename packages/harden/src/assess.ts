@@ -10,6 +10,7 @@ import {
   type CreateAssessmentRequest,
   CreateAssessmentRequestSchema,
   CreateAssessmentResponseSchema,
+  withoutTrailingSlashes,
 } from "@antireverse/protocol";
 
 /** One protected output file: its path (as in the Manifest) and its final code. */
@@ -75,7 +76,7 @@ function describeError(error: unknown): string {
 export async function requestAssessment(args: AssessArgs): Promise<AssessResult> {
   const problem = assessmentUploadProblem(args.files);
   if (problem !== null) return { error: problem };
-  const base = args.endpoint.replace(/\/+$/, "");
+  const base = withoutTrailingSlashes(args.endpoint);
   const url = `${base}/v1/apps/${encodeURIComponent(args.appId)}/builds/${encodeURIComponent(args.buildId)}/assessments`;
   let response: Response;
   try {
@@ -109,5 +110,5 @@ export async function requestAssessment(args: AssessArgs): Promise<AssessResult>
 
 /** The Build page in the Console, where the Assessment's result appears. */
 export function consoleBuildUrl(consoleBase: string, appId: string, buildId: string): string {
-  return `${consoleBase.replace(/\/+$/, "")}/apps/${encodeURIComponent(appId)}/builds/${encodeURIComponent(buildId)}`;
+  return `${withoutTrailingSlashes(consoleBase)}/apps/${encodeURIComponent(appId)}/builds/${encodeURIComponent(buildId)}`;
 }

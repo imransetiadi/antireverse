@@ -88,11 +88,11 @@ function v6Groups(address: string): number[] | null {
   let text = address.toLowerCase();
   const zone = text.indexOf("%");
   if (zone >= 0) text = text.slice(0, zone);
-  const tail = /(\d+\.\d+\.\d+\.\d+)$/.exec(text);
-  if (tail?.[1] !== undefined) {
-    if (isIP(tail[1]) !== 4) return null;
-    const value = v4(tail[1]);
-    text = `${text.slice(0, -tail[1].length)}${Math.floor(value / 65_536).toString(16)}:${(value % 65_536).toString(16)}`;
+  const tail = text.slice(text.lastIndexOf(":") + 1);
+  if (tail.includes(".")) {
+    if (isIP(tail) !== 4) return null;
+    const value = v4(tail);
+    text = `${text.slice(0, -tail.length)}${Math.floor(value / 65_536).toString(16)}:${(value % 65_536).toString(16)}`;
   }
   const halves = text.split("::");
   if (halves.length > 2) return null;

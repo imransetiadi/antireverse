@@ -62,10 +62,9 @@ export function rangeDirectives(text: string): RangeDirective[] {
   for (const line of text.split("\n")) {
     const at = line.indexOf(RANGE_DIRECTIVE);
     if (at === -1) continue;
-    const json = line
-      .slice(at + RANGE_DIRECTIVE.length)
-      .replace(/<\/[a-z]+>.*$/, "")
-      .trim();
+    const rest = line.slice(at + RANGE_DIRECTIVE.length);
+    const end = rest.search(/<\/[a-z]+>/);
+    const json = (end === -1 ? rest : rest.slice(0, end)).trim();
     try {
       const parsed = JSON.parse(json) as { tool?: unknown; input?: unknown };
       if (typeof parsed.tool === "string") found.push({ tool: parsed.tool, input: parsed.input });

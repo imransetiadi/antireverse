@@ -4,7 +4,7 @@
 // the logic file (the designated protected functions with their hidden vectors, for W3), carries the
 // admin key in the Authorization header, never logs or returns the key, and never throws into the caller — failures come back as `{ error }`.
 import type { Build, BuildManifest, Component, FindingsSummary, LogicFile } from "@antireverse/protocol";
-import { BuildResponseSchema } from "@antireverse/protocol";
+import { BuildResponseSchema, withoutTrailingSlashes } from "@antireverse/protocol";
 
 export interface RegisterArgs {
   /** Base URL of the API. The build goes to `{endpoint}/v1/apps/{appId}/builds`. */
@@ -32,7 +32,7 @@ function describeError(error: unknown): string {
 }
 
 export async function registerBuild(args: RegisterArgs): Promise<RegisterResult> {
-  const url = `${args.endpoint.replace(/\/+$/, "")}/v1/apps/${args.appId}/builds`;
+  const url = `${withoutTrailingSlashes(args.endpoint)}/v1/apps/${args.appId}/builds`;
   let response: Response;
   try {
     response = await fetch(url, {

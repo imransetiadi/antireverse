@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { AUDIT_REASON_HEADER } from "@antireverse/protocol";
+import { AUDIT_REASON_HEADER, withoutTrailingSlashes } from "@antireverse/protocol";
 import { createShield, type Shield } from "@antireverse/shield-node";
 import { type Logger, redacting } from "../log.ts";
 import type { ProbeTransport } from "./runner.ts";
@@ -57,7 +57,7 @@ export async function createHttpProbeTransport(
   signal: AbortSignal,
 ): Promise<ProbeTransport> {
   const { tenant } = options;
-  const endpoint = options.endpoint.replace(/\/+$/, "");
+  const endpoint = withoutTrailingSlashes(options.endpoint);
   const logger = redacting(options.logger);
   const timeoutMs = options.requestTimeoutMs ?? 5_000;
   const within = (s: AbortSignal) => AbortSignal.any([s, AbortSignal.timeout(timeoutMs)]);

@@ -55,6 +55,12 @@ jobs:
     name: Static analysis
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # Read all code on a pull request too. Without this the action reports only what lies in the changed lines, and
+      # main can turn red after a green pull request (it was, from slice 31a to 31c). The variable is the action's own
+      # and in no manual. If a version stops obeying it, the accepted findings are missing from the report of a pull
+      # request, and the judge fails on their entries as stale: do not delete them to get green.
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
     steps:
       - uses: actions/checkout@v4
         with:
