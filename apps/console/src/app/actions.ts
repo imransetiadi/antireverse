@@ -1752,6 +1752,7 @@ export async function createTargetAction(_previous: CreateTargetState, formData:
     if (error instanceof ConflictError) {
       if (error.reason === "target-limit") return failedWith("", t("error.target.max"), values);
       if (error.reason === "target-duplicate") return failedWith("host", t("error.target.duplicate"), values);
+      if (error.reason === "target-unavailable") return failedWith("host", t("error.target.unavailable"), values);
       return failedWith("", t("error.target.conflict"), values);
     }
     if (error instanceof ValidationError) {

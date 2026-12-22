@@ -26,17 +26,18 @@ export async function listGrants(q: Queryable, userId: string): Promise<AppGrant
 
 /**
  * Slice 26g: an admin key made for one App holds one `admin` grant on it, by its own row. `userId` below is then the
- * key's id (`key_…`, what `actorId` is for a key).
+ * key's id (`key_…`, what `actorId` is for a key). Slice 26j: a revoked key holds nothing. The gate refuses it; the
+ * queries below answer a request that was past the gate when the key was revoked and asks again before it writes.
  */
 const isKeyId = (id: string): boolean => id.startsWith("key_");
 
 /** The member's role on one App, or null when there is no grant. */
 export async function grantRole(q: Queryable, userId: string, appId: string): Promise<AppRole | null> {
   if (isKeyId(userId)) {
-    const { rows } = await q.query("SELECT 1 FROM api_keys WHERE id = $1 AND kind = 'admin' AND app_id = $2", [
-      userId,
-      appId,
-    ]);
+    const { rows } = await q.query(
+      "SELECT 1 FROM api_keys WHERE id = $1 AND kind = 'admin' AND app_id = $2 AND revoked_at IS NULL",
+      [userId, appId],
+    );
     return rows.length > 0 ? "admin" : null;
   }
   const { rows } = await q.query<{ role: AppRole }>("SELECT role FROM app_grants WHERE user_id = $1 AND app_id = $2", [
@@ -72,9 +73,10 @@ export async function setGrant(
 /** Whether the member holds an `admin` grant on any App of the transaction's Organization. */
 export async function hasAdminGrant(q: Queryable, userId: string): Promise<boolean> {
   if (isKeyId(userId)) {
-    const { rows } = await q.query("SELECT 1 FROM api_keys WHERE id = $1 AND kind = 'admin' AND app_id IS NOT NULL", [
-      userId,
-    ]);
+    const { rows } = await q.query(
+      "SELECT 1 FROM api_keys WHERE id = $1 AND kind = 'admin' AND app_id IS NOT NULL AND revoked_at IS NULL",
+      [userId],
+    );
     return rows.length > 0;
   }
   const { rows } = await q.query("SELECT 1 FROM app_grants WHERE user_id = $1 AND role = 'admin' LIMIT 1", [userId]);
@@ -99,7 +101,7 @@ export async function clearGrants(q: Queryable, userId: string): Promise<void> {
 export async function grantedAppIds(q: Queryable, userId: string): Promise<string[]> {
   if (isKeyId(userId)) {
     const { rows } = await q.query<{ app_id: string }>(
-      "SELECT app_id FROM api_keys WHERE id = $1 AND kind = 'admin' AND app_id IS NOT NULL",
+      "SELECT app_id FROM api_keys WHERE id = $1 AND kind = 'admin' AND app_id IS NOT NULL AND revoked_at IS NULL",
       [userId],
     );
     return rows.map((row) => row.app_id);

@@ -105,6 +105,7 @@ describe("conflict reasons", () => {
       "target-in-scope",
       "target-limit",
       "target-duplicate",
+      "target-unavailable",
       "smtp-not-configured",
       "recipient-confirmed",
       "no-confirmed-recipients",

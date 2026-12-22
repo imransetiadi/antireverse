@@ -79,6 +79,7 @@ export function keyRoutes(deps: { db: Db; now?: (() => Date) | undefined }): Hon
           { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
           {
             action: "key.create",
+            appId,
             target: { kind: "api_key", id },
             summary: `The user ${actorId} made the admin key ${id} named "${name}"${
               appId === undefined ? "" : ` for the App ${appId}`
@@ -107,6 +108,7 @@ export function keyRoutes(deps: { db: Db; now?: (() => Date) | undefined }): Hon
         { organizationId, kind: "user", userId: actorId, requestId: requestIdOf(c), reason: c.get("reason") },
         {
           action: "key.revoke",
+          appId: row.appId ?? undefined,
           target: { kind: "api_key", id },
           summary: `The user ${actorId} revoked the admin key ${id}${row.name === null ? "" : ` named "${row.name}"`}.`,
           at,

@@ -1187,6 +1187,7 @@ export const en = {
     "The API did not accept this host. It may already be a target, or it is not a public DNS name.",
   "error.target.max": "Your organization already has 50 targets. Remove one first.",
   "error.target.duplicate": "This host is already a target of your organization.",
+  "error.target.unavailable": "You can't add this host. Ask an Owner or Admin of your organization to add it.",
   "error.target.conflict":
     "This change conflicts with what the API holds, so nothing was saved. Reload the page and try again.",
   "error.target.gone": "This target no longer exists. Reload the page.",

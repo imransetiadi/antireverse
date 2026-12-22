@@ -30,7 +30,14 @@ language: en
 - **26e** Member writes (done): acknowledge an Incident, reopen a Finding, lift a Containment, with an admin grant on the row's App.
 - **26f** Member manages Campaigns, alert channels and the allowlist (owner approved 2026-12-20). Jev 0.9 (D-261): tag each resource to an App so a Member never reaches another App. 26f1 allowlist (done), 26f2 alert channels (done), 26f3 Campaigns and targets (done: migration 0064). **26g** admin keys per App (done: migration 0065). **26h** Console: 26h1 keys page (done), 26h2 App select and "Applies to" column on allowlist, channels and targets (done), 26h3 scoped Member shell (done).
 - **26i** (done) What the catch-up review of 26a to 26h found in the Console (2026-12-22): no page opened for a Member (the session guard reads `GET /v1/organization`, which the gate refused); two Prove pages could not load the Rules of Engagement; four forms lost the chosen App after a refusal and then made an Organization-wide row or key. D-267, D-268.
-- **26j** The same review's findings in the API: access is checked again after a DNS lookup (alert channel, target verification); a duplicate host does not reveal a hidden target; the audit log filtered by App shows every change on that App's rows; reopening a Finding is a step-up act.
+- **26j** (done) The same review's findings in the API: access is checked again after a DNS lookup (alert channel, target verification); a taken host does not say whose it is; the audit log filtered by App shows every change on that App's rows; an App's admin key claims no Organization; the document no longer says that reopening a Finding is a step-up act. D-270.
+
+## Acceptance of 26j
+
+1. A Member whose grant is removed or lowered, or an App key that is revoked, while `POST /v1/alert-channels` or `POST /v1/targets/:id/verify` is waiting for the network gets 404 (403 for a viewer grant), and nothing is written.
+2. Adding a host held by a target the Member cannot see answers 409 `target-unavailable`, with a text that says whom to ask; a host whose target they see, and any host for an Owner or Admin, stays `target-duplicate`. The Console shows the text beside the host field.
+3. `GET /v1/audit?app_id=A` lists every create, change and removal of App A's allowlist entries, alert channels, targets, Campaigns (start, end and refusal by the service included) and admin keys; App B's list holds none of them.
+4. `POST /v1/me/organizations/claim` refuses an admin key made for one App like a wrong key.
 
 ## Acceptance of 26i
 

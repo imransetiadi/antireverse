@@ -8,7 +8,7 @@ import { auditEntriesAfter } from "../src/stores/audit.ts";
 import { claimCampaign, findCampaign, insertCampaign, setKillSwitch, setSuspension } from "../src/stores/campaigns.ts";
 import { insertVersion } from "../src/stores/rules-of-engagement.ts";
 import { insertTarget, recordCheck } from "../src/stores/targets.ts";
-import { createOrganization, makeTestApi, type TestApi } from "./helpers.ts";
+import { createAppFor, createOrganization, makeTestApi, type TestApi } from "./helpers.ts";
 
 // Slice 15a: the runner's restart rule and start checks, without a network. A Campaign left running becomes
 // interrupted and is never resumed; a queued one stays queued across the restart and passes every start check again —
@@ -45,11 +45,14 @@ describe("the Campaign runner: restart and start checks", () => {
     targetId: string;
     roeId: string;
     campaignId: string;
+    appId: string | null;
   }
 
   /** An Organization with a verified target, Rules of Engagement signed `signedAgoMs` ago, and a queued Campaign. */
-  async function seed(options: { signedAgoMs?: number; host?: string } = {}): Promise<Seeded> {
-    const organizationId = (await createOrganization(api, `Runner ${++n}`)).organization.id;
+  async function seed(options: { signedAgoMs?: number; host?: string; app?: boolean } = {}): Promise<Seeded> {
+    const made = await createOrganization(api, `Runner ${++n}`);
+    const organizationId = made.organization.id;
+    const appId = options.app === true ? (await createAppFor(api, made.admin_key.key)).app.id : null;
     const targetId = newId("tgt");
     const roeId = newId("roe");
     const campaignId = newId("cmp");
@@ -88,9 +91,10 @@ describe("the Campaign runner: restart and start checks", () => {
         engine: STAND_IN_ENGINE,
         createdBy: KEY,
         createdAt: now(),
+        appId,
       });
     });
-    return { organizationId, targetId, roeId, campaignId };
+    return { organizationId, targetId, roeId, campaignId, appId };
   }
 
   const read = (s: Seeded) => api.db.tx({ organizationId: s.organizationId }, (q) => findCampaign(q, s.campaignId));
@@ -238,5 +242,25 @@ describe("the Campaign runner: restart and start checks", () => {
 
   it("nothing here ever ran an engine or resolved more than once per Campaign", () => {
     expect(engineRuns).toBe(0);
+  });
+
+  // Slice 26j: the audit log filtered by App shows what became of that App's Campaigns.
+  it("writes the App of a Campaign into the entries it writes itself", async () => {
+    const running = await seed({ app: true });
+    await api.db.tx({ organizationId: running.organizationId }, (q) =>
+      claimCampaign(q, running.campaignId, now(), "203.0.113.10"),
+    );
+    const queued = await seed({ app: true });
+    const untagged = await seed();
+    clock.ms += 5000;
+    await restart();
+    const entry = async (s: Seeded) =>
+      (await api.db.tx({ organizationId: s.organizationId }, (q) => auditEntriesAfter(q, 0, 100))).filter(
+        (item) => item.target.id === s.campaignId,
+      );
+    expect(running.appId).toMatch(/^app_/);
+    expect(await entry(running)).toMatchObject([{ action: "campaign.end", app_id: running.appId }]);
+    expect(await entry(queued)).toMatchObject([{ action: "campaign.refuse", app_id: queued.appId }]);
+    expect((await entry(untagged))[0]).not.toHaveProperty("app_id");
   });
 });

@@ -29,6 +29,8 @@ export const CONFLICT_REASONS = deepFreeze([
   "target-in-scope",
   "target-limit",
   "target-duplicate",
+  // Slice 26j: the same, for a Member who does not see the target that holds the host.
+  "target-unavailable",
   // Slice 06b (email alerts): the service has no SMTP settings, so email cannot be sent; a resend for a recipient
   // that has already confirmed; a test alert to an email channel none of whose recipients has confirmed yet.
   "smtp-not-configured",

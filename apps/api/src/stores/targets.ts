@@ -67,9 +67,9 @@ export async function countTargets(q: Queryable): Promise<number> {
   return rows[0]?.n ?? 0;
 }
 
-export async function hostTaken(q: Queryable, host: string): Promise<boolean> {
-  const { rows } = await q.query("SELECT 1 FROM targets WHERE host = $1", [host]);
-  return rows.length > 0;
+export async function hostTaken(q: Queryable, host: string): Promise<{ app_id: string | null } | null> {
+  const { rows } = await q.query<{ app_id: string | null }>("SELECT app_id FROM targets WHERE host = $1", [host]);
+  return rows[0] ?? null;
 }
 
 /** Stores a new pending target. A host already taken raises a unique violation (23505). */

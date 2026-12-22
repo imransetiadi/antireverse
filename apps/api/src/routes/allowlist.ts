@@ -123,6 +123,7 @@ export function allowlistRoutes(deps: { db: Db; now?: () => Date }): Hono<AppEnv
           if (cidr === null) return false;
           await audit(q, actor, {
             action: "allowlist_entry.delete",
+            appId: entry.app_id ?? undefined,
             target: { kind: "allowlist_entry", id: entryId },
             summary: `Removed ${cidr} from the never-block allowlist.`,
             at: now(),
