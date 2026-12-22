@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-// The whole configuration, not the half this run covers (VITEST_HOST, vitest.macos.ts): the files below belong to it.
+// The whole configuration, not the part this run covers (VITEST_HOST, vitest.macos.ts): the files below belong to it.
 import { allProjects } from "../../../vitest.config.ts";
 import { TIMING_FILES, TIMING_SUFFIX, timingFilesOf, timingProjectOf } from "../../../vitest.timing.ts";
 import { MATRICES, PROJECT_DIRS, selectMatrixFiles } from "../src/matrix.ts";

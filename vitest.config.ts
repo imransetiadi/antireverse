@@ -87,7 +87,7 @@ function e2eProjects() {
 }
 
 /**
- * Every project, whichever half of the CI split (vitest.macos.ts) a run covers: the configuration as a whole, for the
+ * Every project, whichever part of the CI split (vitest.macos.ts) a run covers: the configuration as a whole, for the
  * tests that inspect it (tools/gate/test/timing.test.ts). The default export below is this list for the run at hand.
  */
 export const allProjects = [
@@ -152,7 +152,7 @@ export default defineConfig({
   test: {
     // No test may reach a real model provider: the provider's variables are removed from every test worker.
     setupFiles: [abs("./vitest.provider-guard.ts")],
-    // CI runs half of the files on each of two hosts (vitest.macos.ts); with VITEST_HOST unset, all of them.
+    // Each CI job runs one part of the files (vitest.macos.ts); with VITEST_HOST unset, all of them.
     projects: forHost(allProjects, hostSplit()),
   },
 });

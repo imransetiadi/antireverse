@@ -20,6 +20,9 @@ const layout = layoutIn(base, "eq");
 const buildRoot = join(realpathSync(base), "eq/build");
 const vitest = join(REPO_ROOT, "node_modules/vitest/vitest.mjs");
 
+/** The build, both whole runs and a second run of single files: about 200 s on 4 cores, longer on a slower machine. */
+const WHOLE_RUNS_MS = 900_000;
+
 type Report = RunReport;
 
 /** file (relative to the repository) → "full name: status", sorted. */
@@ -90,7 +93,7 @@ beforeAll(async () => {
   firstRuns = { source: sourceRun.result, compiled: distRun.result };
   source = sourceRun.report;
   dist = distRun.report;
-});
+}, WHOLE_RUNS_MS);
 
 describe("the suites on the compiled output", () => {
   it("both runs finished, and every test of both passed: none failed, skipped or left as todo", () => {
