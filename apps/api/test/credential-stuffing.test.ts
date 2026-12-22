@@ -215,8 +215,11 @@ describe("managed rule credential-stuffing", () => {
 
   it("counts an older Shield's throttle only when it names a login protection of the Event's version", () => {
     const legacyThrottle = (mode: "enforce" | "monitor") => decision({ action: "throttle", mode, rule_id: RULE_ID });
-    expect(keysOf(event(429, { decision: legacyThrottle("enforce") }), false, true)).toEqual(["credential-stuffing"]);
-    expect(keysOf(event(401, { decision: legacyThrottle("monitor") }), true, true)).toEqual(["credential-stuffing"]);
+    // Both rules look at a refused one: the Detector gives a client's first to the one, the rest to the other.
+    const both = ["failed-signin-burst", "credential-stuffing"];
+    expect(keysOf(event(429, { decision: legacyThrottle("enforce") }), false, true)).toEqual(both);
+    expect(keysOf(event(401, { decision: legacyThrottle("monitor") }), true, true)).toEqual(both);
+    expect(keysOf(event(200, { decision: legacyThrottle("monitor") }), true, true)).toEqual(["credential-stuffing"]);
     // A plain request limit, or a Rule the version does not have: nothing, and no failed sign-in either.
     expect(keysOf(event(429, { decision: legacyThrottle("enforce") }), true, false)).toEqual([]);
     expect(keysOf(event(401, { decision: legacyThrottle("monitor") }), false, false)).toEqual([]);
@@ -225,8 +228,9 @@ describe("managed rule credential-stuffing", () => {
       keysOf(event(429, { decision: decision({ action: "throttle", mode: "enforce", rule_id: null }) }), true, true),
     ).toEqual([]);
     // Stamped by a Shield of A7: the stamp decides, whatever the guess would say.
-    expect(keysOf(event(429, { decision: THROTTLED }))).toEqual(["credential-stuffing"]);
-    expect(keysOf(event(401, { decision: THROTTLE_MONITORED }))).toEqual(["credential-stuffing"]);
+    expect(keysOf(event(429, { decision: THROTTLED }))).toEqual(both);
+    expect(keysOf(event(401, { decision: THROTTLE_MONITORED }))).toEqual(both);
+    expect(keysOf(event(200, { decision: THROTTLE_MONITORED }))).toEqual(["credential-stuffing"]);
   });
 
   it("counts an older Shield's 401 or 403 only on a covered route, and never the app's own 429", () => {

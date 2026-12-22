@@ -1,4 +1,4 @@
-import type { DetectionRule, StoredEvent } from "@antireverse/protocol";
+import type { DetectionRule, DetectionRuleKey, StoredEvent } from "@antireverse/protocol";
 import type { EventBus } from "../bus.ts";
 import type { Db } from "../db/db.ts";
 import { consoleLogger, type Logger, redacting } from "../log.ts";
@@ -16,9 +16,11 @@ import {
   matchingRules,
   needsCoverage,
   onceKey,
+  STUFFING_WINDOW_S,
   signInRoute,
   stuffingKind,
   touchedCanaries,
+  WAVE_COVERS_MS,
 } from "./rules.ts";
 import { findWave, WAVE_QUIET_MS, WAVE_SPAN_MIN_MS } from "./wave.ts";
 
@@ -30,6 +32,8 @@ import { findWave, WAVE_QUIET_MS, WAVE_SPAN_MIN_MS } from "./wave.ts";
 // `distributed-stuffing` (slice 33b) counts per sign-in route instead of per prefix, and each prefix once. At its
 // threshold the transaction reads how the route's sign-ins went as a whole (`wave.ts`) and records nothing when that
 // is no attack; then the route is not counted for `WAVE_QUIET_MS`, so that a large App costs one such read a minute.
+// `failed-signin-burst` (slice 33c) also counts a client that tries on after a login protection throttled it, unless
+// `credential-stuffing` was reached for its network a short time ago (`WAVE_COVERS_MS`): that wave has its Incident.
 // It runs on the bus, after the ingest transaction committed, and never on the ingest path: an error here is
 // logged without data and swallowed. Its memory is bounded: at most `maxKeysPerOrg` windows per Organization
 // (over it, that Organization's least recently updated window is evicted), at most `maxKeys` windows in all
@@ -172,6 +176,10 @@ interface Entry {
    * `distributed-stuffing` the network prefix.
    */
   once?: string | undefined;
+  /** The actor hash. */
+  by: string | null;
+  /** For `failed-signin-burst`: a throttled login of a client that a login protection holds back (`heldBack`). */
+  held?: boolean | undefined;
 }
 
 interface Window {
@@ -193,6 +201,8 @@ interface Window {
   entries: Entry[];
   /** For `distributed-stuffing`: nothing is counted before this time of arrival. */
   quietUntil?: number;
+  /** For `credential-stuffing`: when its threshold was last reached, or a wave was last seen to go on. */
+  reachedAt?: number;
 }
 
 export function createDetector(deps: DetectorDeps): Detector {
@@ -478,18 +488,35 @@ export function createDetector(deps: DetectorDeps): Detector {
         return [{ ...none, rule }];
       },
     );
-    for (const { rule, ...group } of counted) {
-      const key = JSON.stringify([
+    const keyOf = (rule: DetectionRuleKey, group: Pick<Window, "canaryId" | "patchId" | "route" | "ipPrefix">) =>
+      JSON.stringify([
         event.organization_id,
         event.app_id,
         event.environment,
-        rule.key,
+        rule,
         group.canaryId,
         group.patchId,
         group.ipPrefix,
         group.route,
       ]);
-      const organizationId = event.organization_id;
+    const organizationId = event.organization_id;
+    // What `credential-stuffing` knows of the network, before it counts this Event.
+    const stuffing = windows.get(organizationId)?.get(keyOf("credential-stuffing", none));
+    const by = event.actor.ip_hash ?? null;
+    const client = stuffingKind(event, legacy) === "throttle" ? onceKey(event, STUFFING_WINDOW_S) : undefined;
+    // The clients that were throttled in the last window.
+    const throttled = (stuffing?.entries ?? []).filter(
+      (entry) => entry.once !== undefined && entry.at > ms - STUFFING_WINDOW_S * 1_000,
+    );
+    const waveOn = stuffing?.reachedAt !== undefined && ms < stuffing.reachedAt + WAVE_COVERS_MS;
+    // Two clients that go on are still the wave: in monitor mode none gets back under its limit, so that few clients would
+    // not reach the threshold a second time. One alone is what the burst is for.
+    if (waveOn && client !== undefined && throttled.some((entry) => entry.by !== by)) stuffing.reachedAt = ms;
+    for (const { rule, ...group } of counted) {
+      const held = rule.key === "failed-signin-burst" && client !== undefined;
+      // A client's first throttle in its window is that rule's, and so is a wave.
+      if (held && (waveOn || !throttled.some((entry) => entry.once === client))) continue;
+      const key = keyOf(rule.key, group);
       const window: Window = windows.get(organizationId)?.get(key) ?? {
         organizationId: event.organization_id,
         appId: event.app_id,
@@ -504,9 +531,7 @@ export function createDetector(deps: DetectorDeps): Detector {
       // A throttle of a login protection counts once per client per window (D-064).
       let once: string | undefined;
       if (rule.key === "distributed-stuffing") once = ipPrefix ?? undefined;
-      else if (rule.key === "credential-stuffing" && stuffingKind(event, legacy) === "throttle") {
-        once = onceKey(event, rule.window_s);
-      }
+      else if (rule.key === "credential-stuffing") once = client;
       // A quiet window counts nothing, but stays the newest: an attack that fills the memory would push it out.
       const quiet = window.quietUntil !== undefined && ms < window.quietUntil;
       if (rule.key === "distributed-stuffing") {
@@ -514,14 +539,20 @@ export function createDetector(deps: DetectorDeps): Detector {
         window.entries = window.entries.filter((entry) => entry.once !== once);
       }
       if (!quiet && (once === undefined || !window.entries.some((entry) => entry.once === once))) {
-        window.entries.push({ at: ms, ts: Date.parse(event.ts), received: Date.parse(event.received_at), once });
+        const [ts, received] = [Date.parse(event.ts), Date.parse(event.received_at)];
+        window.entries.push({ at: ms, ts, received, once, by, held });
       }
       if (window.entries.length >= rule.threshold) {
         // One Detection per crossing: the window starts again from nothing.
         write(window, window.entries, at, Date.parse(event.received_at));
-        if (window.route === null) continue;
         window.entries = [];
-        window.quietUntil = ms + WAVE_QUIET_MS;
+        if (rule.key === "distributed-stuffing") window.quietUntil = ms + WAVE_QUIET_MS;
+        else if (rule.key === "credential-stuffing") {
+          window.reachedAt = ms;
+          // What its clients repeated so far is part of the wave.
+          const burst = windows.get(organizationId)?.get(keyOf("failed-signin-burst", none));
+          if (burst !== undefined) burst.entries = burst.entries.filter((entry) => entry.held !== true);
+        } else continue;
       }
       let own = windows.get(organizationId);
       if (own === undefined) {

@@ -152,7 +152,7 @@ describe("Credential stuffing from Events Shield stamps (A7, D-064)", () => {
     ]);
   });
 
-  it("a2 case 1: one client failing 10 times, then retrying 40 times against its own limit, is not a wave", async () => {
+  it("a2 case 1: one client failing 10 times, then retrying 40 times against its own limit, is not a wave but a burst", async () => {
     const a = await app([loginLimit()]);
     const [login] = a.ruleIds as [string];
     await ingest(a, [
@@ -167,7 +167,8 @@ describe("Credential stuffing from Events Shield stamps (A7, D-064)", () => {
         ),
       ),
     ]);
-    expect(await rulesOf(a)).toEqual([]);
+    // Slice 33c: told as on an App without a login protection, at Medium.
+    expect(await rulesOf(a)).toEqual(["failed-signin-burst"]);
   });
 
   it("a2 case 1 in Monitor mode: the same, though the app answered the retries itself", async () => {
@@ -185,7 +186,8 @@ describe("Credential stuffing from Events Shield stamps (A7, D-064)", () => {
         ),
       ),
     ]);
-    expect(await rulesOf(a)).toEqual([]);
+    // Slice 33c: told as on an App without a login protection, at Medium.
+    expect(await rulesOf(a)).toEqual(["failed-signin-burst"]);
   });
 
   it("a2 case 2: a plain request limit over its limit opens no Incident", async () => {

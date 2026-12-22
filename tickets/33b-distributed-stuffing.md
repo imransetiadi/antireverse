@@ -86,4 +86,4 @@ New in the corpus: a flash sale (on each target 1,000 customers in ten minutes, 
 
 A deliberate change to each part of the rule (38 of them) now fails a test.
 
-**Not here:** a single address that a login protection holds back (33c), one attempt a minute from one address.
+**Not here:** a single address that a login protection holds back (`tickets/33c-held-back-client.md`), one attempt a minute from one address.
