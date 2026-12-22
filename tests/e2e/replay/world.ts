@@ -39,8 +39,11 @@ const SHOP_ORIGIN = "https://shop.example";
 const DAY = 86_400_000;
 /** Shield's Events reach the API at most this much later on the replay's clock. */
 const FLUSH_EVERY_MS = 10_000;
-/** Before a day and before an attack session: more than a rule looks back (`distributed-stuffing`: a day), so that none is usual. */
-const BETWEEN_SESSIONS_MS = 25 * 3_600_000;
+/**
+ * Before a day and before an attack session: more than a rule looks back (`distributed-stuffing`: a week), so that no
+ * attack is what was usual before the next.
+ */
+const BETWEEN_SESSIONS_MS = 8 * DAY;
 /** An Attestation Token lives five minutes: a new one well before that. */
 const TOKEN_MS = 120_000;
 /** Versions the catalog's advisories cover, so that every Virtual patch is active. */

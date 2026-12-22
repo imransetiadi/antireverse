@@ -602,7 +602,7 @@ export const en = {
     "Containment does not apply to a tampered Build: the reports come from visitors who received changed files, not from an attacker's network. Check where the files are served from — the deployment, the CDN and any step that rewrites them after Harden.",
   "incident.fact.route": "Login route",
   "incident.wave.containment":
-    "Blocking networks does not stop this attack: each one sends only a few logins. A Rule on {route} that requires a signed request refuses scripts without Guard, and a second factor protects accounts whose password is known. Check the accounts that logged in during this time.",
+    "Blocking networks one by one does little against this attack: it comes from many at once. A Rule on {route} that requires a signed request refuses scripts without Guard, and a second factor protects accounts whose password is known. Check the accounts that logged in during this time.",
   "incident.wave.policy": "Open the Policy",
   "incident.time.utc": "{time} UTC",
   "incident.actions": "Status",

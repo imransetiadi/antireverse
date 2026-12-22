@@ -36,6 +36,10 @@ ALTER TABLE incidents ADD CONSTRAINT incidents_wave_check
 ALTER TABLE detections ADD CONSTRAINT detections_wave_check
   CHECK ((rule = 'distributed-stuffing') = (route IS NOT NULL) AND (route IS NULL) = (networks IS NULL));
 
+-- The rule asks which earlier times a Detection of the route covers.
+CREATE INDEX detections_of_route ON detections (organization_id, app_id, environment, route, detected_at)
+  WHERE route IS NOT NULL;
+
 -- One open or acknowledged Incident per group (0038), of which the route is now a part.
 DROP INDEX incidents_active_group;
 CREATE UNIQUE INDEX incidents_active_group

@@ -177,6 +177,7 @@ describe("the corpus", () => {
       "page report, translated",
       "flash sale",
       "app, signed out",
+      "app with an old password",
     ]) {
       expect(personas).toContain(persona);
     }
@@ -188,11 +189,11 @@ describe("the corpus", () => {
     expect(new Set(office.flatMap((session) => [...clients(session.steps)].map(network))).size).toBe(1);
   });
 
-  /** The most networks whose requests to `path` failed within five minutes on one target, and the failures' share. */
-  function wave(on: string, path: string, failed: (step: HttpStep) => boolean) {
-    const requests = benign.flatMap(({ target, start, steps }) =>
+  /** The most networks of a persona whose requests to `path` failed within five minutes on one target, and the share. */
+  function wave(who: string, on: string, path: string, failed: (step: HttpStep) => boolean) {
+    const requests = benign.flatMap(({ persona, target, start, steps }) =>
       steps.flatMap((step) =>
-        target === on && step.kind === "http" && step.method === "POST" && step.path === path
+        persona === who && target === on && step.kind === "http" && step.method === "POST" && step.path === path
           ? [{ at: start + step.at, network: network(step.client), failed: failed(step) }]
           : [],
       ),
@@ -209,7 +210,7 @@ describe("the corpus", () => {
 
   it("holds a flash sale: more than a hundred networks fail to log in within five minutes, and most people get in", () => {
     for (const on of ["shop", "plain"]) {
-      const { networks, share } = wave(on, "/api/login", (step) => String(step.body).includes('"wrong"'));
+      const { networks, share } = wave("flash sale", on, "/api/login", (step) => String(step.body).includes('"wrong"'));
       expect(networks, on).toBeGreaterThan(110);
       expect(share, on).toBeLessThan(0.35);
     }
@@ -217,7 +218,33 @@ describe("the corpus", () => {
 
   it("holds an app whose sessions all ended at once: every refresh of more than a hundred networks is refused", () => {
     for (const on of ["shop", "plain"]) {
-      expect(wave(on, "/api/session/refresh", () => true).networks, on).toBeGreaterThan(110);
+      expect(wave("app, signed out", on, "/api/session/refresh", () => true).networks, on).toBeGreaterThan(110);
+    }
+  });
+
+  it("holds apps that try an old password every hour: only the hours before tell them from an attack", () => {
+    for (const on of ["shop", "plain"]) {
+      const logins = benign
+        .filter((session) => session.target === on)
+        .flatMap(({ start, steps }) =>
+          steps.flatMap((step) =>
+            step.kind === "http" && step.path === "/api/login" && step.method === "POST"
+              ? [{ at: start + step.at, network: network(step.client), wrong: String(step.body).includes('"wrong"') }]
+              : [],
+          ),
+        );
+      const hours = Array.from({ length: 8 }, (_, hour) => {
+        const now = logins.filter(({ at }) => at >= hour * 3_600_000 && at < hour * 3_600_000 + 300_000);
+        const failed = new Set(now.filter(({ wrong }) => wrong).map((one) => one.network));
+        const right = new Set(now.filter(({ wrong }) => !wrong).map((one) => one.network));
+        return { failed: failed.size, share: failed.size / new Set([...failed, ...right]).size };
+      });
+      // More networks than the rule asks for, and in the morning nearly nobody else; but never many more than before.
+      expect(hours.filter(({ failed, share }) => failed > 100 && share > 0.9).length, on).toBeGreaterThanOrEqual(2);
+      expect(hours[0]?.failed, on).toBeLessThan(90);
+      for (const [n, { failed }] of hours.entries()) {
+        if (n > 0) expect(failed / (hours[n - 1]?.failed ?? 0), `${on} ${n}`).toBeLessThan(2);
+      }
     }
   });
 

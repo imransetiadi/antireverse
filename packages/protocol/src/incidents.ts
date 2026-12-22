@@ -103,7 +103,8 @@ export const CONFIRMATION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
  * the Build is armed by its first fully matching report.
  * `distributed-stuffing` (slice 33b) counts networks, not Events, per (App, Environment, sign-in route): `threshold`
  * different prefixes that were refused a sign-in within `window_s`. It records its Detection only when at least half
- * of the route's sign-ins were refused and at least three times as many networks as is usual there.
+ * of the networks that tried are kept out (more sign-ins refused than accepted), and at least three times as many as is
+ * usual there.
  * Deeply frozen: no consumer can change a threshold at run time.
  */
 export const DETECTION_RULES = deepFreeze([

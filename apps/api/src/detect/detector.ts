@@ -264,8 +264,10 @@ export function createDetector(deps: DetectorDeps): Detector {
       if (route !== null) {
         // As long as it took to see so many networks; at least as long as Shield's batches hide.
         const received = entries.map((entry) => entry.received);
-        const spanMs = Math.max(receivedAt - Math.min(...received), WAVE_SPAN_MIN_MS);
-        const wave = await findWave(q, { appId, environment, route }, new Date(receivedAt), spanMs);
+        // Batches may arrive here in another order than the API received them.
+        const until = Math.max(...received);
+        const spanMs = Math.max(until - Math.min(...received), WAVE_SPAN_MIN_MS);
+        const wave = await findWave(q, { appId, environment, route }, new Date(until), spanMs, window.rule);
         if (wave === null) return null;
         return recordDetection(q, {
           organizationId,
@@ -496,7 +498,6 @@ export function createDetector(deps: DetectorDeps): Detector {
         ...group,
         entries: [],
       };
-      if (window.quietUntil !== undefined && ms < window.quietUntil) continue;
       remove(organizationId, key);
       const horizon = ms - rule.window_s * 1_000;
       window.entries = window.entries.filter((entry) => entry.at > horizon);
@@ -506,7 +507,13 @@ export function createDetector(deps: DetectorDeps): Detector {
       else if (rule.key === "credential-stuffing" && stuffingKind(event, legacy) === "throttle") {
         once = onceKey(event, rule.window_s);
       }
-      if (once === undefined || !window.entries.some((entry) => entry.once === once)) {
+      // A quiet window counts nothing, but stays the newest: an attack that fills the memory would push it out.
+      const quiet = window.quietUntil !== undefined && ms < window.quietUntil;
+      if (rule.key === "distributed-stuffing") {
+        // A network counts from its last refusal on.
+        window.entries = window.entries.filter((entry) => entry.once !== once);
+      }
+      if (!quiet && (once === undefined || !window.entries.some((entry) => entry.once === once))) {
         window.entries.push({ at: ms, ts: Date.parse(event.ts), received: Date.parse(event.received_at), once });
       }
       if (window.entries.length >= rule.threshold) {

@@ -28,7 +28,7 @@
         "4 days, 18,300 addresses, among ten times as many real logins: two minutes of it": "0/2",
         "4 days, 18,300 addresses, among ten times as many real logins: two minutes of it (no Rule)": "0/2"
       },
-      "benign": 6000,
+      "benign": 6280,
       "flagged": {}
     },
     "scraping": {

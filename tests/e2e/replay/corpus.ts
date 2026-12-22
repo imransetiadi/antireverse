@@ -724,6 +724,10 @@ const signedOut: Persona = (random, client, user) => [
   ...(random.chance(0.5) ? [login(random.int(10, 60) * SECOND, client, user, !random.chance(MISTYPED))] : []),
 ];
 
+/** An app on a device that nobody looks at: it tries its old password on every full hour, until the day is over. */
+const oldPassword: Persona = (random, client, user) =>
+  Array.from({ length: DAY / HOUR }, (_, hour) => login(hour * HOUR + random.int(0, 20) * SECOND, client, user, false));
+
 /** Visits spread over the day, on both targets together. */
 const EVERYDAY_VISITS = 3_000;
 /**
@@ -732,8 +736,13 @@ const EVERYDAY_VISITS = 3_000;
  */
 const SALE = 1_000;
 const SIGNED_OUT = 500;
+/**
+ * Apps with an old password that have been switched on by each full hour of the day, on each target: more as the
+ * morning goes on, and from the fifth hour on more than a hundred networks, all refused. Own choice as well.
+ */
+const OLD_PASSWORDS = [70, 80, 90, 95, 110, 120, 130, 140] as const;
 /** Benign sessions that send requests, half of them to each target, and pages that only report. */
-export const VISITS = EVERYDAY_VISITS + 2 * (SALE + SIGNED_OUT);
+export const VISITS = EVERYDAY_VISITS + 2 * (SALE + SIGNED_OUT + OLD_PASSWORDS[7]);
 export const PAGE_REPORTS = 1_000;
 /** The share of page views through Google Translate, which serves the page under a name of its own: own choice. */
 const TRANSLATED = 0.005;
@@ -809,11 +818,19 @@ export function benignSessions(seed: number): BenignSession[] {
   }
   for (const on of ["shop", "plain"] as const) {
     for (const [name, persona, people, from] of [
-      ["flash sale", customer, SALE, 5 * HOUR],
+      ["flash sale", customer, SALE, 4.5 * HOUR],
       ["app, signed out", signedOut, SIGNED_OUT, 6.5 * HOUR],
     ] as const) {
       for (let n = 0; n < people; n++) {
         add(name, persona, networks.v4()(), from + random.int(0, 10 * MINUTE), on, "credential-stuffing");
+      }
+    }
+    for (const [hour, devices] of OLD_PASSWORDS.entries()) {
+      for (let n = OLD_PASSWORDS[hour - 1] ?? 0; n < devices; n++) {
+        // Not all in one second: their clocks differ, and each takes its time.
+        const start = hour * HOUR + random.int(0, 3 * MINUTE);
+        const until: Persona = (...of) => oldPassword(...of).slice(0, OLD_PASSWORDS.length - hour);
+        add("app with an old password", until, networks.v4()(), start, on, "credential-stuffing");
       }
     }
   }

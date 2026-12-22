@@ -79,7 +79,7 @@ describe("IncidentDetail: a Distributed credential stuffing Incident", () => {
     expect(screen.queryByTestId("containment-confirm")).toBeNull();
     const note = screen.getByTestId("containment-wave-note");
     expect(note.textContent).toBe(
-      `Blocking networks does not stop this attack: each one sends only a few logins. A Rule on ${ROUTE} that requires a signed request refuses scripts without Guard, and a second factor protects accounts whose password is known. Check the accounts that logged in during this time. Open the Policy`,
+      `Blocking networks one by one does little against this attack: it comes from many at once. A Rule on ${ROUTE} that requires a signed request refuses scripts without Guard, and a second factor protects accounts whose password is known. Check the accounts that logged in during this time. Open the Policy`,
     );
     expect(within(note).getByRole("link", { name: "Open the Policy" }).getAttribute("href")).toBe(
       `/apps/${wave.app_id}/policy?environment=${wave.environment}`,

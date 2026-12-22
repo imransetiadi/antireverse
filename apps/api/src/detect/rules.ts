@@ -64,6 +64,10 @@ const patchDecision = (event: StoredEvent) =>
 const stampOf = (event: StoredEvent): string | null | undefined =>
   (event.decision as { limit_rule_id?: string | null }).limit_rule_id;
 
+/** Shield answered the request itself with 429: the app never saw it. */
+const enforcedThrottle = (event: StoredEvent) =>
+  event.decision.action === "throttle" && event.decision.mode === "enforce";
+
 /** A limit Rule decided the request: the client was over the limit, and `rule_id` names the Rule. */
 const throttleDecision = (event: StoredEvent) =>
   event.decision.action === "throttle" && event.decision.rule_id !== null;
@@ -134,11 +138,14 @@ const SIGN_IN_NAME = /^(?:login|signin|logon|authenticate|sessions?)$/;
 export function signInRoute(event: StoredEvent): string | null {
   const { method, route } = event.request;
   const name = route.replace(/\/$/, "").split("/").at(-1)?.toLowerCase().replaceAll(/[-_]/g, "") ?? "";
-  const named = method === "POST" && route.startsWith("/") && SIGN_IN_NAME.test(name);
+  const named = method === "POST" && SIGN_IN_NAME.test(name);
   return named || (stampOf(event) ?? null) !== null ? `${method} ${route}` : null;
 }
 
-/** Answers that refuse a sign-in: the app's 401 or 403, and a 429 of its own or of Shield's login protection. */
+/**
+ * The app's answers that refuse a sign-in. Shield's own answers are left out: a network it holds back was refused by the
+ * app before, and Shield records its 429 under the Rule's path, which may be a pattern and no route.
+ */
 const REFUSED_SIGN_IN = [...LIMIT_FAILURE_STATUSES, 429] as const;
 
 /** `legacy`: what the coverage guess says of an Event of an older Shield; only two rules ask. */
@@ -171,6 +178,7 @@ const COUNTS: Record<DetectionRuleKey, (event: StoredEvent, legacy: LegacyCovera
   "distributed-stuffing": (event) =>
     (REFUSED_SIGN_IN as readonly number[]).includes(event.request.status) &&
     !enforcedBlock(event) &&
+    !enforcedThrottle(event) &&
     signInRoute(event) !== null,
 };
 
@@ -214,13 +222,19 @@ const sql = {
 };
 
 /**
- * The answers of one sign-in route, over the `payload` column of `events`: `answered` holds for every request the app
- * or the login protection answered there (the parameter `route` holds `signInRoute`), `refused` for those it refused.
+ * The app's answers on one sign-in route (the parameter `route` holds `signInRoute`), over the `payload` column of
+ * `events`: `answered` holds for all of them, and among those `refused`, and `accepted` for 2xx or 3xx. Any other
+ * answer, such as 400 or 500, is neither.
  */
 export const signInSql = (route: `$${number}`) => {
-  const answered = `(payload->'request'->>'method' || ' ' || (payload->'request'->>'route') = ${route} AND NOT ${sql.enforcedBlock("payload")})`;
-  const statuses = REFUSED_SIGN_IN.map((status) => `'${status}'`).join(", ");
-  return { answered, refused: `(${answered} AND payload->'request'->>'status' IN (${statuses}))` };
+  const own = `(${sql.enforcedBlock("payload")} OR (payload->'decision'->>'action' = 'throttle' AND payload->'decision'->>'mode' = 'enforce'))`;
+  const status = "payload->'request'->>'status'";
+  const statuses = REFUSED_SIGN_IN.map((code) => `'${code}'`).join(", ");
+  return {
+    answered: `(payload->'request'->>'method' || ' ' || (payload->'request'->>'route') = ${route} AND NOT ${own})`,
+    refused: `(${status} IN (${statuses}))`,
+    accepted: `(${status} ~ '^[23]')`,
+  };
 };
 
 /** The window `credential-stuffing` counts a client's throttles once in, in seconds. */
@@ -318,7 +332,8 @@ export function ruleConditionSql(rule: DetectionRuleKey, param?: `$${number}`, o
   }
   if (rule === "distributed-stuffing") {
     if (!isParam(param)) throw new TypeError("distributed-stuffing needs the parameter holding the route.");
-    return signInSql(param).refused;
+    const { answered, refused } = signInSql(param);
+    return `(${answered} AND ${refused})`;
   }
   if (rule !== "canary-touched") return COUNTS_SQL[rule];
   if (!isParam(param)) throw new TypeError("canary-touched needs the parameter holding the Canary's signal id.");
