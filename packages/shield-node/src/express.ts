@@ -21,6 +21,11 @@ export interface AdapterDeps {
    */
   signals?(request: IncomingMessage, path: string): Signal[];
   /**
+   * `signals` with those of the parsed body added (`bodyCanarySignals`). Synchronous, no I/O. Called once per request,
+   * when its response closes. Left out: none are added.
+   */
+  bodySignals?(request: IncomingMessage, signals: Signal[]): Signal[];
+  /**
    * The client of the request from its address: the parsed address and the actor hash. Synchronous, no I/O.
    * Called once per request, when it arrives. Left out: every client is unknown.
    */
@@ -329,6 +334,12 @@ export function createExpressMiddleware(deps: AdapterDeps): ShieldMiddleware {
             patchBody = patch.body;
           }
         }
+        let used = signals;
+        try {
+          if (deps.bodySignals !== undefined) used = deps.bodySignals(request, signals);
+        } catch {
+          contained();
+        }
         const template = routeOf?.() ?? UNMATCHED_ROUTE;
         const method = methodOf(request);
         const status = statusOf(response);
@@ -374,7 +385,7 @@ export function createExpressMiddleware(deps: AdapterDeps): ShieldMiddleware {
             limit_rule_id: limits?.failureRule?.id ?? null,
           },
           actor: { ip_prefix: ipPrefix, ip_hash: client.hash },
-          signals,
+          signals: used,
           attestation:
             attestation === null
               ? null

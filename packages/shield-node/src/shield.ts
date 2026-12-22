@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createAttestationChecker, HEADER_NAME } from "./attestation.ts";
-import { canarySignals } from "./canary.ts";
+import { bodyCanarySignals, canarySignals } from "./canary.ts";
 import { containmentOf, describeClient, resolveActorKey } from "./containment.ts";
 import { type CounterStore, MemoryCounterStore } from "./counters.ts";
 import { decide } from "./decide.ts";
@@ -307,6 +307,7 @@ function activeShield(
         // Looked up on the Shield at call time, so the Decision always comes from the public `decide`.
         decide: (input) => shield.decide(input),
         signals: (request, path) => canarySignals(store.current(), request, path),
+        bodySignals: (request, signals) => bodyCanarySignals(store.current(), request, signals),
         client: (address) => describeClient(actorKey, address),
         contain: (client) => containmentOf(store.current(), client, now),
         attest: (request) => {

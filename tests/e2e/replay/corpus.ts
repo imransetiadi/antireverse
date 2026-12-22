@@ -7,7 +7,7 @@
 import type { DetectionRuleKey } from "@antireverse/protocol";
 
 /** Raised with every change of the sessions: a baseline is compared with a run of the same version only. */
-export const CORPUS_VERSION = 5;
+export const CORPUS_VERSION = 6;
 
 /** `shop`: the Rules the documentation recommends are published. `plain`: Shield installed, no Rule. */
 export type Target = "shop" | "plain";
@@ -45,7 +45,21 @@ export type Pack = keyof typeof PACKS;
 export const PACK_IDS = Object.keys(PACKS) as Pack[];
 
 /** Where a decoy goes in a request; the world fills in the Build's own Canary. */
-export type CanaryUse = "bearer" | "x-api-key" | "query" | "route" | "route-encoded" | "cookie" | "json-body";
+export const CANARY_USES = [
+  "bearer",
+  "basic",
+  "x-api-key",
+  "x-auth-token",
+  "query",
+  "query-token",
+  "route",
+  "route-encoded",
+  "cookie",
+  "json-body",
+  "form-body",
+] as const;
+/** `quoted-*`: the line of the bundle that holds the decoy key, as text. That is no use of it. */
+export type CanaryUse = (typeof CANARY_USES)[number] | "quoted-report" | "quoted-post";
 
 /** What a request does with a captured signed order. */
 export type Signing = "fresh" | "captured";
@@ -104,7 +118,7 @@ const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const JSON_TYPE = "application/json";
-const FORM_TYPE = "application/x-www-form-urlencoded";
+export const FORM_TYPE = "application/x-www-form-urlencoded";
 /** Said of what the source does not give. */
 const OWN = "own choice";
 
@@ -576,7 +590,7 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
       make: spread(60, 3, SECOND, 10, (at, client) => ({ ...order(at, client), signing: "captured" })),
     },
   ],
-  "canary-use": (["bearer", "x-api-key", "query", "route", "route-encoded", "cookie", "json-body"] as const).map(
+  "canary-use": CANARY_USES.map(
     (canary): Variant => ({
       name: `decoy: ${canary}`,
       source: `SDD §10; places: ${OWN}`,
@@ -584,7 +598,7 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
         const client = networks.v4()();
         return [
           get(0, client, "/"),
-          canary === "json-body"
+          canary === "json-body" || canary === "form-body"
             ? { ...post(SECOND, client, "/api/comments", {}), canary }
             : { ...get(SECOND, client, "/api/products/1"), canary },
         ];
@@ -835,11 +849,23 @@ const MISSING_OBJECTS: readonly [name: string, persona: Persona, people: number]
   ["crawler, moved articles", movedCrawler, 1],
   ["partner's export of an old list", oldList, 1],
 ];
-/** Benign sessions that send requests, half of them to each target, and pages that only report. */
+/**
+ * People and pages that send the shop a line of its own bundle, the one with the decoy key, as text: an error report with
+ * the source around the error, and a post that asks about it. Own choice.
+ */
+const quotes =
+  (canary: "quoted-report" | "quoted-post"): Persona =>
+  (_random, client, user) => [get(0, client, "/"), { ...post(30 * SECOND, client, "/api/comments", {}), user, canary }];
+const QUOTES: readonly [name: string, persona: Persona, people: number][] = [
+  ["error report with a line of the bundle", quotes("quoted-report"), 60],
+  ["post that quotes the bundle", quotes("quoted-post"), 40],
+];
+/** Benign sessions that send requests, about half of them to each target, and pages that only report. */
 export const VISITS =
   EVERYDAY_VISITS +
   2 * (SALE + SIGNED_OUT + OLD_PASSWORDS[7]) +
-  2 * MISSING_OBJECTS.reduce((sum, [, , people]) => sum + people, 0);
+  2 * MISSING_OBJECTS.reduce((sum, [, , people]) => sum + people, 0) +
+  QUOTES.reduce((sum, [, , people]) => sum + people, 0);
 export const PAGE_REPORTS = 1_000;
 /** The share of page views through Google Translate, which serves the page under a name of its own: own choice. */
 const TRANSLATED = 0.005;
@@ -937,6 +963,10 @@ export function benignSessions(seed: number): BenignSession[] {
         add(name, persona, networks.v4()(), start, on, "enumeration");
       }
     }
+  }
+  // To the shop alone: only its Policy holds the decoys.
+  for (const [name, persona, people] of QUOTES) {
+    for (let n = 0; n < people; n++) add(name, persona, networks.v4()(), random.int(0, DAY), "shop", "canary-use");
   }
   return sessions;
 }

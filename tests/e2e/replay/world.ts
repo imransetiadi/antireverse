@@ -27,7 +27,15 @@ import {
 } from "@antireverse/protocol";
 import { jwkThumbprint, signRequestForTest } from "@antireverse/protocol/server";
 import { createShield, type Shield } from "@antireverse/shield-node";
-import type { AttackSession, AttestStep, BenignSession, HttpStep, Step, Target } from "./corpus.ts";
+import {
+  type AttackSession,
+  type AttestStep,
+  type BenignSession,
+  FORM_TYPE,
+  type HttpStep,
+  type Step,
+  type Target,
+} from "./corpus.ts";
 import type { AttackOutcome, BenignOutcome } from "./judge.ts";
 import { createShop } from "./shop.ts";
 
@@ -265,14 +273,20 @@ export async function createWorld(): Promise<World> {
     /** The request of a decoy: the Build's own Canary where the step wants it. */
     function withCanary(step: HttpStep): HttpStep & { headers: Record<string, string> } {
       const decoyKey = build.canaries.find((canary) => canary.kind === "key")?.value ?? "";
-      const route = build.canaries.find((canary) => canary.kind === "route")?.value ?? "";
+      const [route = "", exportRoute = ""] = build.canaries.flatMap((c) => (c.kind === "route" ? [c.value] : []));
+      const line = `void {apiKey:"${decoyKey}",internalApi:"${route}",exportUrl:"${exportRoute}"};`;
       switch (step.canary) {
         case "bearer":
           return { ...step, headers: { authorization: `Bearer ${decoyKey}` } };
+        case "basic":
+          return { ...step, headers: { authorization: `Basic ${Buffer.from(`${decoyKey}:`).toString("base64")}` } };
         case "x-api-key":
-          return { ...step, headers: { "x-api-key": decoyKey } };
+        case "x-auth-token":
+          return { ...step, headers: { [step.canary]: decoyKey } };
         case "query":
           return { ...step, path: `${step.path}?api_key=${encodeURIComponent(decoyKey)}`, headers: {} };
+        case "query-token":
+          return { ...step, path: `${step.path}?token=${decoyKey}`, headers: {} };
         case "route":
           return { ...step, path: route, headers: {} };
         case "route-encoded":
@@ -281,6 +295,12 @@ export async function createWorld(): Promise<World> {
           return { ...step, headers: { cookie: `key=${decoyKey}` } };
         case "json-body":
           return { ...step, body: JSON.stringify({ api_key: decoyKey }), headers: {} };
+        case "form-body":
+          return { ...step, type: FORM_TYPE, body: `api_key=${decoyKey}`, headers: {} };
+        case "quoted-report":
+          return { ...step, body: JSON.stringify({ error: "x is null", source: line, line: 1 }), headers: {} };
+        case "quoted-post":
+          return { ...step, type: FORM_TYPE, body: new URLSearchParams({ text: line }).toString(), headers: {} };
         default:
           return { ...step, headers: {} };
       }

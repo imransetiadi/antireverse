@@ -46,7 +46,7 @@ Canaries
 Detection
 
 - [x] Shield receives the active Canaries of its App and Environment in the signed Policy Bundle within 15 s of registration.
-- [x] A request carrying a decoy key (Authorization bearer, `x-api-key` header or `api_key` query parameter) or requesting a decoy route is recorded with a `canary.touched` signal naming the Canary; the key value never leaves the customer's server. Shield only observes: it does not change the response.
+- [x] A request carrying a decoy key (Authorization bearer, `x-api-key` header or `api_key` query parameter; since 2026-12-22 the whole value of any header, cookie, query parameter or body field, [ticket 36](36-canary-everywhere.md)) or requesting a decoy route is recorded with a `canary.touched` signal naming the Canary; the key value never leaves the customer's server. Shield only observes: it does not change the response.
 - [x] One such request opens a **High** "Canary used" Incident within 60 s (PB-17) that names the Canary and its Build, and alerts through the slice-06 channels. Repeated use while the Incident is open joins it.
 - [x] Shield's overhead stays within budget with Canaries loaded.
 

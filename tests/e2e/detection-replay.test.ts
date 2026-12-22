@@ -158,13 +158,14 @@ describe("the corpus", () => {
     const madeFor = (pack: string) => benign.filter((session) => session.madeFor === pack).length;
     expect(madeFor("credential-stuffing")).toBe(3_280);
     expect(madeFor("enumeration")).toBe(734);
+    expect(madeFor("canary-use")).toBe(100);
     for (const pack of PACK_IDS) {
       // Without a rule nothing can be flagged, and no mistake can be ruled out.
       if (PACKS[pack].rules.length === 0) expect(packs[pack].benign, pack).toBe(0);
       // The visits of an ordinary day, and those made for the pack.
       else if (PACKS[pack].evidence === "http" && PACKS[pack].on.length === 2)
         expect(packs[pack].benign, pack).toBe(3_000 + madeFor(pack));
-      else if (PACKS[pack].evidence === "http") expect(packs[pack].benign, pack).toBe(1_500);
+      else if (PACKS[pack].evidence === "http") expect(packs[pack].benign, pack).toBe(1_500 + madeFor(pack));
       else expect(packs[pack].benign, pack).toBeGreaterThanOrEqual(MIN_BENIGN_SESSIONS);
     }
   });
@@ -187,6 +188,8 @@ describe("the corpus", () => {
       "old link to a moved article",
       "crawler, moved articles",
       "partner's export of an old list",
+      "error report with a line of the bundle",
+      "post that quotes the bundle",
     ]) {
       expect(personas).toContain(persona);
     }
