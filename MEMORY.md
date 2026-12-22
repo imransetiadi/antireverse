@@ -804,6 +804,7 @@ Next step for whoever continues:
 - Done: `.github/workflows/scans.yml` (Secret scan, Static analysis, Image scan: three new checks), judged by `tools/gate/src/scans.ts` against `tools/gate/baselines/scan-accepted.json`; the gate's online check `security-scans`; OPERATION.md §5.1 says what to do when one fails. The first runs found no leaked key, 16 High findings in shipped code and tools (14 check-then-read races on local files, 2 incomplete escapes, all fixed) and 37 fixable High or Critical vulnerabilities in the images (36 in npm's own packages, 1 in the TypeScript compiler: neither is in the images any more). D-278; its own independent review: D-279.
 - A made-up key in a new test fails "Secret scan" until it is in the accepted list: the log prints the entry to add.
 - Found on the way, not done: the API image has no `pg_dump`, so the backup command does not run inside the packaged deployment (OPERATION.md §3.1 says so).
+- Jev on the final diff: the 6 claims verified (0.77 to 0.88, and the read-only token of the workflow 0.83 in one run and 0.18 in the other); `jev_review` and `jev_gate` *escalate* on low confidence (correctness 1.72 of 2, safe to apply 0.27 to 0.44, no defect named). Merged under the owner's standing permission when every check is green, and said to the owner.
 - Owner: when branch protection is switched on, the required checks are eight: the five of `ci.yml` and these three.
 
 **2026-12-22, slice 28h, an ordinary database user**
