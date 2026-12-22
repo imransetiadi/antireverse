@@ -21,12 +21,14 @@
 - After the review `report_front_part_old_as_before` 0.87 (0.85): the statement reports the front part, and a report without it, from a bundle hardened earlier, stays a clone. Over keeping the gap and saying so (0.01), trusting older bundles (0.04), a milder Incident (0.02) and dropping the slice (0.01).
 - `_x_tr_enc` too, and 720 bytes in place of 700 for the statement: `report_enc_too_limit_720` 0.74 (0.69). Without it `0.bcher-kva.de` has the same name as `xn--bcher-kva.de`.
 - Measured, the statement was 738 bytes, because the value has to be cut. Shorten it rather than raise the limit again: `stay_at_720_shortened` 0.53 (**0.41**, weak).
+- The statement is 79 bytes longer (64 with gzip), and in the small example shop of the browser tests the integrity marker found no room any more. `larger_example_shop` 0.91 (0.89), over a larger size budget for everybody, a shorter statement and planting the marker first.
 
 **Honest limits**
 
 - The false alarm ends with the next Build that is hardened with this version. Harden 0.2.0 on npm has the old statement.
 - Only Google Translate. Services that show every site under one origin (web archives, Yandex and Bing translation) report that origin, which says nothing about the page: a customer who wants them silent lists them with `--origin`, and then sees no clone read through them.
 - The scheme and the port that Google serves are parameters as well, and the beacon does not report them. An allowed origin with a port gets no exception, so its page stays a false alarm in Google Translate. A copy on the customer's own host name, without TLS or on another port, is reported at its own address and not in Google Translate.
+- Decoys, beacon and integrity marker go into one file, within 35 % of its size with gzip. For all three that file must have about 2.9 KB with gzip (2.7 KB before). In a smaller one the marker is left out, as before, and the report of the run says so.
 - Somebody who edits the copied bundle can remove the beacon or change what it says, as before.
 
 **Result** (baseline of 2026-12-22, corpus version 5)
