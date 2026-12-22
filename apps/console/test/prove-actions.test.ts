@@ -154,6 +154,10 @@ describe("createTargetAction", () => {
     ]);
     vi.mocked(api.createTarget).mockRejectedValueOnce(new api.ConflictError("409", "target-duplicate"));
     expect(await create()).toEqual([{ path: "host", message: "This host is already a target of your organization." }]);
+    vi.mocked(api.createTarget).mockRejectedValueOnce(new api.ConflictError("409", "target-unavailable"));
+    expect(await create()).toEqual([
+      { path: "host", message: "You can't add this host. Ask an Owner or Admin of your organization to add it." },
+    ]);
     // No reason, or one that is not about creating a target: never guessed.
     vi.mocked(api.createTarget).mockRejectedValueOnce(new api.ConflictError("409"));
     expect(await create()).toEqual([{ path: "", message: CONFLICT }]);

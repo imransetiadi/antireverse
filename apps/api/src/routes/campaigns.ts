@@ -31,6 +31,7 @@ import { newId } from "@antireverse/protocol/server";
 import { Hono } from "hono";
 import { audit, auditActor, reasonMissing, systemActor } from "../audit.ts";
 import { type AppEnv, appAccess, appScope, type PrincipalOf, requireKey, requireStepUp } from "../auth/authenticate.ts";
+import { limitBody } from "../body.ts";
 import { NO_MODEL_ENGINE } from "../campaign/model-engine.ts";
 import type { CampaignService } from "../campaign/runner.ts";
 import type { Db, Queryable } from "../db/db.ts";
@@ -99,7 +100,7 @@ export function campaignRoutes(deps: {
     return (await access(q, principal, campaign.app_id, "read")) === "ok" ? campaign : null;
   }
 
-  routes.post("/v1/campaigns", admin, stepUp, validateJson(CreateCampaignRequestSchema), async (c) => {
+  routes.post("/v1/campaigns", admin, stepUp, limitBody(), validateJson(CreateCampaignRequestSchema), async (c) => {
     const missing = reasonMissing(c);
     if (missing !== null) return missing;
     const { organizationId } = c.var.principal;
@@ -196,6 +197,7 @@ export function campaignRoutes(deps: {
       });
       await audit(q, actor, {
         action: "campaign.create",
+        appId: campaign.app_id ?? undefined,
         target: { kind: "campaign", id: campaign.id },
         summary: `Queued a ${body.intensity} Campaign against the target ${target.id} under the Rules of Engagement ${current.id}. The creator declared the target a ${
           body.staging
@@ -367,12 +369,16 @@ export function campaignRoutes(deps: {
       const at = now();
       const campaign = await findCampaign(q, id);
       if (campaign === null) return "not-found" as const;
+      // Slice 26j: asked again in the transaction that writes the stop.
+      const still = await access(q, c.var.principal, campaign.app_id, "write");
+      if (still !== "ok") return still === "hidden" ? ("not-found" as const) : ("forbidden" as const);
       if (campaign.status !== "queued" && campaign.status !== "running") return "ended" as const;
       // The durable request and its entry, once. A second stop of a Campaign that is still going writes neither
       // again; it cuts the run again, below.
       if (await requestStop(q, id, { actorId, reason: actor.reason ?? "", at })) {
         await audit(q, actor, {
           action: "campaign.stop",
+          appId: campaign.app_id ?? undefined,
           target: { kind: "campaign", id },
           summary: `Stopped the Campaign while it was ${campaign.status}. A stop is final.`,
           at,
@@ -384,7 +390,7 @@ export function campaignRoutes(deps: {
       }
       return campaign.status;
     });
-    if (outcome === "not-found") return problem(c, "not-found");
+    if (outcome === "not-found" || outcome === "forbidden") return problem(c, outcome);
     if (outcome === "ended") return problem(c, "conflict", undefined, "campaign-ended");
     // The run in this process, whether it is still in its start checks or sending: cut now (again, if asked again).
     await Promise.race([
@@ -400,6 +406,7 @@ export function campaignRoutes(deps: {
       if (await endCampaign(q, id, { reason: "owner_stop", started: true, checks: null, at })) {
         await audit(q, systemActor(organizationId), {
           action: "campaign.end",
+          appId: current.app_id ?? undefined,
           target: { kind: "campaign", id },
           summary: `The Campaign ended: stopped (owner_stop); ${current.requests_sent} ${
             current.requests_sent === 1 ? "request" : "requests"

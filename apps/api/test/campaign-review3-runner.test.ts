@@ -28,7 +28,7 @@ import {
 } from "../src/stores/campaigns.ts";
 import { insertVersion } from "../src/stores/rules-of-engagement.ts";
 import { insertTarget, recordCheck } from "../src/stores/targets.ts";
-import { createOrganization, makeTestApi, type TestApi } from "./helpers.ts";
+import { createAppFor, createOrganization, makeTestApi, type TestApi } from "./helpers.ts";
 
 // Slice 15a, third independent safety review: the runner against a real local TLS target (loopback, test CA). A
 // target that floods chunk framing (F1), Findings the runner rejects (F2), bodies that cannot be read (F3), a kill
@@ -75,11 +75,14 @@ describe("review3 15a: the runner", () => {
   interface Seeded {
     organizationId: string;
     campaignId: string;
+    appId: string;
   }
 
   /** An Organization with the host verified, Rules of Engagement that cover it, and a queued Campaign. */
   async function seed(): Promise<Seeded> {
-    const organizationId = (await createOrganization(api, `Review3 ${++n}`)).organization.id;
+    const made = await createOrganization(api, `Review3 ${++n}`);
+    const organizationId = made.organization.id;
+    const appId = (await createAppFor(api, made.admin_key.key)).app.id;
     const targetId = newId("tgt");
     const roeId = newId("roe");
     const campaignId = newId("cmp");
@@ -113,9 +116,10 @@ describe("review3 15a: the runner", () => {
         engine: STAND_IN_ENGINE,
         createdBy: KEY,
         createdAt: now(),
+        appId,
       });
     });
-    return { organizationId, campaignId };
+    return { organizationId, campaignId, appId };
   }
 
   const resolver: Resolver = { txt: async () => [], addresses: async () => ["127.0.0.1"] };
@@ -568,6 +572,12 @@ describe("review3 15a: the runner", () => {
     expect(await stopping).toBe(1);
     await started.stop();
     expect(await read(s)).toMatchObject({ status: "stopped", end_reason: "operator_kill" });
+    // Slice 26j: each entry the service writes about a Campaign names the Campaign's App.
+    expect((await audited(s)).map((entry) => [entry.action, entry.app_id]).sort()).toEqual([
+      ["campaign.end", s.appId],
+      ["campaign.operator_kill", s.appId],
+      ["campaign.start", s.appId],
+    ]);
   }, 30_000);
 
   it("F4: a suspension aborts that Organization's Campaign at once, and no other's", async () => {

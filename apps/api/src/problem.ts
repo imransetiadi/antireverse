@@ -319,6 +319,7 @@ export const CONFLICT_DETAILS: Readonly<Record<ConflictReason, string>> = {
     "The target is in the scope of the current Rules of Engagement. Sign a new version without it first.",
   "target-limit": `The Organization already has ${TARGET_LIMITS.targetsPerOrganization} targets. Delete one first.`,
   "target-duplicate": "This host is already a target of the Organization.",
+  "target-unavailable": "This host cannot be added here. Ask an Owner or Admin of the Organization.",
   "smtp-not-configured": "Email is not available: the service has no SMTP settings. Ask the operator to set them.",
   "recipient-confirmed": "This recipient has already confirmed.",
   "no-confirmed-recipients": "No recipient of this channel has confirmed yet. Alerts go to confirmed recipients only.",

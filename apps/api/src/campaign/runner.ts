@@ -483,6 +483,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
     if (await hasOperatorEntry(q, campaignId)) return false;
     await audit(q, operatorActor(organizationId, stop.requestId, stop.operatorReason), {
       action: "campaign.operator_kill",
+      appId: campaign.app_id ?? undefined,
       target: { kind: "campaign", id: campaignId },
       summary:
         stop.model === true
@@ -549,6 +550,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
             }`;
         await audit(q, systemActor(organizationId), {
           action: started ? "campaign.end" : "campaign.refuse",
+          appId: before.app_id ?? undefined,
           target: { kind: "campaign", id: campaign.id },
           summary,
           at,
@@ -728,6 +730,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
       if (!(await claimCampaign(q, campaign.id, startedAt, address))) return false;
       await audit(q, systemActor(organizationId), {
         action: "campaign.start",
+        appId: campaign.app_id ?? undefined,
         target: { kind: "campaign", id: campaign.id },
         summary: `The Campaign started: every start check passed, the target's address was resolved once and pinned, and the ownership file was served from it (engine ${campaign.engine.name} ${campaign.engine.version}, ${campaign.intensity}).`,
         at: startedAt,
@@ -1072,9 +1075,10 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
       const at = now();
       const interrupted = await db.tx("none", (q) => interruptRunningCampaigns(q, at));
       for (const { organizationId, campaignId } of interrupted) {
-        await db.tx({ organizationId }, (q) =>
+        await db.tx({ organizationId }, async (q) =>
           audit(q, systemActor(organizationId), {
             action: "campaign.end",
+            appId: (await findCampaign(q, campaignId))?.app_id ?? undefined,
             target: { kind: "campaign", id: campaignId },
             summary:
               "The Campaign ended: interrupted (api_restart). The API restarted while it was running; it is not resumed.",

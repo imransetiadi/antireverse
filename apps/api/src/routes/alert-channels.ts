@@ -186,22 +186,30 @@ export function alertChannelRoutes(deps: {
       const appId = request.app_id;
 
       // Slice 26f2: a channel can be tagged to an App of the Organization; a Member makes only tagged channels, for an
-      // App they administer.
+      // App they administer. Asked first, so that nobody else's request costs a lookup, and asked again in the
+      // transaction that writes (slice 26j): the access can end while the name is being resolved.
       if (c.var.principal.role === "member" && appId === undefined) return problem(c, "forbidden");
-      if (appId !== undefined) {
-        const access = await db.tx({ organizationId }, async (q) =>
-          (await findApp(q, appId)) === null ? ("hidden" as const) : appAccess(q, c.var.principal, appId, "write"),
-        );
-        if (access === "hidden") return problem(c, "not-found");
-        if (access === "forbidden") return problem(c, "forbidden");
-      }
+      const appRefusal = async (q: Queryable): Promise<"not-found" | "forbidden" | null> => {
+        if (appId === undefined) return null;
+        const access =
+          (await findApp(q, appId)) === null ? "hidden" : await appAccess(q, c.var.principal, appId, "write");
+        return access === "ok" ? null : access === "hidden" ? "not-found" : "forbidden";
+      };
+      const refusal = await db.tx({ organizationId }, appRefusal);
+      if (refusal !== null) return problem(c, refusal);
 
       if (request.kind === "email") {
         if (!smtpConfigured) return problem(c, "conflict", undefined, "smtp-not-configured");
         const created = await db.tx<
-          { channel: AlertChannel; mails: ConfirmationMail[] } | "conflict" | "too-many-email-channels"
+          | { channel: AlertChannel; mails: ConfirmationMail[] }
+          | "conflict"
+          | "too-many-email-channels"
+          | "not-found"
+          | "forbidden"
         >({ organizationId }, async (q) => {
           await lockOrganization(q, organizationId);
+          const refused = await appRefusal(q);
+          if (refused !== null) return refused;
           if ((await countChannels(q)) >= INCIDENT_LIMITS.channelsMax) return "conflict";
           // At most 20 email channels a day, deletions notwithstanding: each brings confirmation mails.
           const createdToday = await takeMailCaps(q, {
@@ -239,6 +247,7 @@ export function alertChannelRoutes(deps: {
           // The addresses stay out of the entry: it counts them.
           await audit(q, actor, {
             action: "alert_channel.create",
+            appId,
             target: { kind: "alert_channel", id },
             summary: `Created the email alert channel ${quoted(request.name)} with ${recipients.length} recipients.`,
             at: now(),
@@ -246,7 +255,7 @@ export function alertChannelRoutes(deps: {
           const channel = await findChannel(q, id);
           return channel === null ? "conflict" : { channel, mails };
         });
-        if (created === "conflict") return problem(c, "conflict");
+        if (created === "conflict" || created === "not-found" || created === "forbidden") return problem(c, created);
         if (created === "too-many-email-channels") {
           c.header("Retry-After", String(untilNextUtcDay(now())));
           return problem(c, "too-many-email-channels");
@@ -265,33 +274,41 @@ export function alertChannelRoutes(deps: {
         allowPrivate: deps.allowPrivateAlertUrls,
       });
       if (!destination.ok) return problem(c, "validation", [{ path: "url", message: destination.reason }]);
+      const ended = await c.get("stillAllowed")?.();
+      if (ended) return problem(c, ended);
 
       const signingSecret = kind === "webhook" ? generateSigningSecret() : null;
-      const channel = await db.tx<AlertChannel | null>({ organizationId }, async (q) => {
-        // Serialises creations per Organization, so that the limit holds under concurrent requests.
-        await lockOrganization(q, organizationId);
-        if ((await countChannels(q)) >= INCIDENT_LIMITS.channelsMax) return null;
-        const at = now();
-        const created = await insertChannel(q, {
-          id: newId("chn"),
-          organizationId,
-          kind,
-          name,
-          url,
-          signingSecret,
-          createdAt: at,
-          appId: appId ?? null,
-        });
-        // The URL and the signing secret stay out of the entry: a URL can itself be a secret.
-        await audit(q, actor, {
-          action: "alert_channel.create",
-          target: { kind: "alert_channel", id: created.id },
-          summary: `Created the ${kind} alert channel ${quoted(name)}.`,
-          at,
-        });
-        return created;
-      });
-      if (channel === null) return problem(c, "conflict");
+      const channel = await db.tx<AlertChannel | "conflict" | "not-found" | "forbidden">(
+        { organizationId },
+        async (q) => {
+          // Serialises creations per Organization, so that the limit holds under concurrent requests.
+          await lockOrganization(q, organizationId);
+          const refused = await appRefusal(q);
+          if (refused !== null) return refused;
+          if ((await countChannels(q)) >= INCIDENT_LIMITS.channelsMax) return "conflict";
+          const at = now();
+          const created = await insertChannel(q, {
+            id: newId("chn"),
+            organizationId,
+            kind,
+            name,
+            url,
+            signingSecret,
+            createdAt: at,
+            appId: appId ?? null,
+          });
+          // The URL and the signing secret stay out of the entry: a URL can itself be a secret.
+          await audit(q, actor, {
+            action: "alert_channel.create",
+            appId,
+            target: { kind: "alert_channel", id: created.id },
+            summary: `Created the ${kind} alert channel ${quoted(name)}.`,
+            at,
+          });
+          return created;
+        },
+      );
+      if (typeof channel === "string") return problem(c, channel);
       const body: CreateAlertChannelResponse =
         signingSecret === null ? { channel } : { channel, signing_secret: signingSecret };
       return c.json(body, 201);
@@ -311,6 +328,7 @@ export function alertChannelRoutes(deps: {
           if (!(await deleteChannel(q, channelId))) return false;
           await audit(q, actor, {
             action: "alert_channel.delete",
+            appId: channel.app_id ?? undefined,
             target: { kind: "alert_channel", id: channelId },
             summary: `Deleted the ${channel.kind} alert channel ${quoted(channel.name)}.`,
             at: now(),
@@ -344,6 +362,7 @@ export function alertChannelRoutes(deps: {
           }
           await audit(q, actor, {
             action: "alert_channel.test",
+            appId: channel.app_id ?? undefined,
             target: { kind: "alert_channel", id: channelId },
             summary: `Sent a test alert to the ${channel.kind} alert channel ${quoted(channel.name)}.`,
             at: now(),
@@ -381,6 +400,7 @@ export function alertChannelRoutes(deps: {
       // Recorded whether the mail went out or was silently held (review F6): the entry says the same either way.
       await audit(q, actor, {
         action: "alert_recipient.resend",
+        appId: (await findChannel(q, channelId))?.app_id ?? undefined,
         target: { kind: "alert_recipient", id: recipientId },
         summary: `Asked for a new confirmation mail to the recipient ${recipientId} of the channel ${channelId}.`,
         at: now(),

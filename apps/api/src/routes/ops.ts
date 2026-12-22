@@ -16,6 +16,7 @@ import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { audit, operatorActor, requestIdOf } from "../audit.ts";
 import type { AppEnv } from "../auth/authenticate.ts";
+import { limitBody } from "../body.ts";
 import { NO_MODEL_ENGINE } from "../campaign/model-engine.ts";
 import type { CampaignService } from "../campaign/runner.ts";
 import type { Db, Queryable } from "../db/db.ts";
@@ -177,7 +178,7 @@ export function opsRoutes(deps: {
 
     routes.get("/v1/ops/prove", proveGuard, async (c) => c.json(await state(0)));
 
-    routes.post("/v1/ops/prove/kill", proveGuard, body, async (c) => {
+    routes.post("/v1/ops/prove/kill", proveGuard, limitBody(), body, async (c) => {
       const { reason } = c.req.valid("json");
       const at = now();
       // The durable switch first: from here on the gate refuses every probe and nothing new starts.
@@ -201,7 +202,7 @@ export function opsRoutes(deps: {
       return c.json(await state(stopped));
     });
 
-    routes.post("/v1/ops/prove/enable", proveGuard, body, async (c) => {
+    routes.post("/v1/ops/prove/enable", proveGuard, limitBody(), body, async (c) => {
       const { reason } = c.req.valid("json");
       const at = now();
       await db.tx("none", async (q) => {
@@ -220,7 +221,7 @@ export function opsRoutes(deps: {
       return c.json(await state(0));
     });
 
-    routes.post("/v1/ops/prove/model/disable", proveGuard, body, async (c) => {
+    routes.post("/v1/ops/prove/model/disable", proveGuard, limitBody(), body, async (c) => {
       const { reason } = c.req.valid("json");
       const at = now();
       // The durable switch first: from here on the ledger reserves nothing, so no model call starts.
@@ -241,7 +242,7 @@ export function opsRoutes(deps: {
       return c.json(await state(stopped));
     });
 
-    routes.post("/v1/ops/prove/model/enable", proveGuard, body, async (c) => {
+    routes.post("/v1/ops/prove/model/enable", proveGuard, limitBody(), body, async (c) => {
       const { reason } = c.req.valid("json");
       const at = now();
       await db.tx("none", async (q) => {
@@ -263,7 +264,7 @@ export function opsRoutes(deps: {
 
     // The anomaly trip is cleared deliberately, with a reason. The engine of THIS process stays off (its broker
     // refuses for good): the API is restarted afterwards, and starts with the engine on only if the trip is clear.
-    routes.post("/v1/ops/prove/model/clear-anomaly", proveGuard, body, async (c) => {
+    routes.post("/v1/ops/prove/model/clear-anomaly", proveGuard, limitBody(), body, async (c) => {
       const { reason } = c.req.valid("json");
       const at = now();
       await db.tx("none", async (q) => {
@@ -287,6 +288,7 @@ export function opsRoutes(deps: {
       routes.post(
         `/v1/ops/prove/organizations/:id/${suspended ? "suspend" : "resume"}`,
         proveGuard,
+        limitBody(),
         body,
         async (c) => {
           const organizationId = c.req.param("id");
@@ -373,6 +375,7 @@ export function opsRoutes(deps: {
       routes.post(
         `/v1/ops/safe-mode/apps/:appId/environments/:environment/${on ? "enable" : "disable"}`,
         proveGuard,
+        limitBody(),
         body,
         async (c) => {
           const { reason } = c.req.valid("json");
@@ -427,7 +430,7 @@ export function opsRoutes(deps: {
     routes.get("/v1/ops/safe-mode", proveGuard, async (c) => c.json(await db.tx("none", globalState)));
 
     const globalSwitch = (on: boolean) =>
-      routes.post(`/v1/ops/safe-mode/${on ? "enable" : "disable"}`, proveGuard, body, async (c) => {
+      routes.post(`/v1/ops/safe-mode/${on ? "enable" : "disable"}`, proveGuard, limitBody(), body, async (c) => {
         const { reason } = c.req.valid("json");
         const requestId = requestIdOf(c);
         const at = now();
@@ -476,7 +479,7 @@ export function opsRoutes(deps: {
 
     const guardBody = validateJson(OpsGuardSwitchRequestSchema);
 
-    routes.post("/v1/ops/guard/apps/:appId", proveGuard, guardBody, async (c) => {
+    routes.post("/v1/ops/guard/apps/:appId", proveGuard, limitBody(), guardBody, async (c) => {
       const { level, reason } = c.req.valid("json");
       const appId = c.req.param("appId");
       if (!ID_PATTERNS.app.test(appId)) return problem(c, "not-found");
@@ -526,7 +529,7 @@ export function opsRoutes(deps: {
 
     routes.get("/v1/ops/guard", proveGuard, async (c) => c.json(await db.tx("none", guardState)));
 
-    routes.post("/v1/ops/guard", proveGuard, guardBody, async (c) => {
+    routes.post("/v1/ops/guard", proveGuard, limitBody(), guardBody, async (c) => {
       const { level, reason } = c.req.valid("json");
       const requestId = requestIdOf(c);
       const at = now();

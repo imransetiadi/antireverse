@@ -93,19 +93,24 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
     const actor = auditActor(c);
     // A target can be tagged to an App of the Organization; a Member adds only tagged ones, for an App they administer.
     if (c.var.principal.role === "member" && appId === undefined) return problem(c, "forbidden");
-    if (appId !== undefined) {
-      const access = await db.tx({ organizationId }, async (q) =>
-        (await findApp(q, appId)) === null ? ("hidden" as const) : appAccess(q, c.var.principal, appId, "write"),
-      );
-      if (access === "hidden") return problem(c, "not-found");
-      if (access === "forbidden") return problem(c, "forbidden");
-    }
-    let result: Target | "target-duplicate" | "target-limit";
+    let result: Target | "not-found" | "forbidden" | "target-duplicate" | "target-unavailable" | "target-limit";
     try {
       result = await db.tx({ organizationId }, async (q) => {
+        if (appId !== undefined) {
+          const access =
+            (await findApp(q, appId)) === null ? "hidden" : await appAccess(q, c.var.principal, appId, "write");
+          if (access !== "ok") return access === "hidden" ? "not-found" : "forbidden";
+        }
         // Serialises additions per Organization, so that the limit holds under concurrent requests.
         await lockOrganization(q, organizationId);
-        if (await hostTaken(q, host)) return "target-duplicate";
+        const taken = await hostTaken(q, host);
+        if (taken !== null) {
+          // Slice 26j: a Member is not told that a target they cannot see holds the host, only that it cannot be added.
+          const scope = await appScope(q, c.var.principal);
+          return scope === null || (taken.app_id !== null && scope.includes(taken.app_id))
+            ? "target-duplicate"
+            : "target-unavailable";
+        }
         if ((await countTargets(q)) >= TARGET_LIMITS.targetsPerOrganization) return "target-limit";
         const created = await insertTarget(q, {
           organizationId,
@@ -118,6 +123,7 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
         // The verification token stays out of the entry.
         await audit(q, actor, {
           action: "target.create",
+          appId,
           target: { kind: "target", id: created.id },
           summary: `Added the target ${host}, pending verification.`,
           at: now(),
@@ -126,8 +132,9 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
       });
     } catch (error) {
       if ((error as { code?: unknown }).code !== UNIQUE_VIOLATION) throw error;
-      result = "target-duplicate";
+      result = c.var.principal.role === "member" ? "target-unavailable" : "target-duplicate";
     }
+    if (result === "not-found" || result === "forbidden") return problem(c, result);
     if (typeof result === "string") return problem(c, "conflict", undefined, result);
     return c.json(
       { target: result, verification: verificationInstructions(host, token) } satisfies TargetResponse,
@@ -172,6 +179,7 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
       await deleteTarget(q, targetId);
       await audit(q, actor, {
         action: "target.delete",
+        appId: found.target.app_id ?? undefined,
         target: { kind: "target", id: targetId },
         summary: `Deleted the target ${found.target.host} (${found.target.status}).`,
         at: now(),
@@ -214,7 +222,14 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
     }
     const checked = await runCheck(network, taken.host, taken.token, now());
     const at = new Date(checked.result.checked_at);
+    const ended = await c.get("stillAllowed")?.();
+    if (ended) return problem(c, ended);
     const recorded = await db.tx({ organizationId }, async (q) => {
+      // Slice 26j: the access can end while the check runs; then its outcome is nobody's to record.
+      const current = await findTarget(q, targetId);
+      if (current === null) return "not-found" as const;
+      const still = await targetAccess(q, c.var.principal, current.target);
+      if (still !== "ok") return still === "hidden" ? ("not-found" as const) : ("forbidden" as const);
       const target = await recordCheck(q, targetId, checked.outcome, at, {
         guard: { lastCheckedAt: taken.lastCheckedAt },
       });
@@ -223,6 +238,7 @@ export function proveRoutes(deps: { db: Db; network: ProveNetwork; now?: (() => 
         // nothing but the attempt count, and writes none.
         await audit(q, actor, {
           action: "target.verify",
+          appId: target.app_id ?? undefined,
           target: { kind: "target", id: targetId },
           summary: `Checked the ownership of ${target.host}: ${
             checked.outcome.verified ? `verified by ${checked.outcome.method}` : "not verified"

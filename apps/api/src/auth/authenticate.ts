@@ -73,6 +73,12 @@ export type AppEnv = {
      * from there (a slow client's upload is not server time). Set by the SLO middleware only.
      */
     bodyRead?: (() => void) | undefined;
+    /**
+     * Slice 26j: set by `requireKey` for an administrative caller. Decides about the same request again, as it stands
+     * now: null while it would still be let in with the same role, else the refusal. `limitBody` asks it once the body
+     * has arrived, because the caller chooses how long that takes; a route asks it after it waited for the network.
+     */
+    stillAllowed?: (() => Promise<KeyRefusal | null>) | undefined;
   };
 };
 
@@ -133,43 +139,57 @@ export function requireKey<K extends KeyKind>(
   kind: K,
   options: RequireKeyOptions = {},
 ): MiddlewareHandler<{ Variables: { principal: PrincipalOf<K> } }> {
-  return createMiddleware<{ Variables: { principal: PrincipalOf<K> } }>(async (c, next) => {
+  /** The whole decision for this request. `touch`: whether it counts as use of the session. */
+  async function decide(c: Context, touch: boolean): Promise<{ principal: Principal } | { refused: KeyRefusal }> {
     const presented = presentedKey(c);
     // Slice 24a: an admin route also takes a member's session token, with the Organization it acts in.
     if (kind === "admin" && presented !== undefined && SESSION_TOKEN_PATTERN.test(presented)) {
-      const outcome = await authorizeMember(db, presented, c.req.header(ORGANIZATION_HEADER), options, now(c));
-      if (typeof outcome === "string") return problem(c, outcome);
+      const outcome = await authorizeMember(db, presented, c.req.header(ORGANIZATION_HEADER), options, now(c), touch);
+      if (typeof outcome === "string") return { refused: outcome };
       // Slice 24c1: a Viewer reads and changes nothing, on every admin route, by this one gate.
       if (outcome.role === "viewer" && c.req.method !== "GET" && c.req.method !== "HEAD")
-        return problem(c, "forbidden");
+        return { refused: "forbidden" };
       // Slice 26a: a member without an Organization-wide role reaches one App at a time, by its grant.
       let heldAdmin = false;
       if (outcome.role === "member") {
         const refused = await memberAppGate(db, outcome, c.req.param("appId"), c.req.method, c.req.path);
-        if (refused === "refused") return problem(c, "forbidden");
+        if (refused === "refused") return { refused: "forbidden" };
         heldAdmin = refused === "admin";
       }
       const requirePasskeys = (c.var as { requirePasskeys?: boolean }).requirePasskeys === true;
       if (requirePasskeys && (outcome.role === "owner" || outcome.role === "admin" || heldAdmin))
         outcome.passkeyOnly = true;
-      c.set("principal", outcome as PrincipalOf<K>);
-      return next();
+      return { principal: outcome };
     }
     // A key that is not well formed cannot exist: answer without asking the database.
-    if (presented === undefined || parseKey(presented) === null) return problem(c, "unauthorized");
+    if (presented === undefined || parseKey(presented) === null) return { refused: "unauthorized" };
 
     const found = await lookUpKey(db, hashKey(presented), now(c));
-    if (found === null) return problem(c, "unauthorized");
+    if (found === null) return { refused: "unauthorized" };
     const { key } = found;
-    if (found.pending && options.duringDeletion !== true) return problem(c, "organization-deletion-pending");
-    if (key.kind !== kind) return problem(c, "forbidden");
+    if (found.pending && options.duringDeletion !== true) return { refused: "organization-deletion-pending" };
+    if (key.kind !== kind) return { refused: "forbidden" };
     // Slice 26g: an admin key made for one App is held to its grant like a Member with an admin grant on it.
     if (key.kind === "admin" && key.role === "member") {
       const refused = await memberAppGate(db, key, c.req.param("appId"), c.req.method, c.req.path);
-      if (refused === "refused") return problem(c, "forbidden");
+      if (refused === "refused") return { refused: "forbidden" };
     }
+    return { principal: key };
+  }
 
-    c.set("principal", key as PrincipalOf<K>);
+  return createMiddleware<{ Variables: { principal: PrincipalOf<K> } }>(async (c, next) => {
+    const first = await decide(c, true);
+    if ("refused" in first) return problem(c, first.refused);
+    c.set("principal", first.principal as PrincipalOf<K>);
+    if (first.principal.kind === "admin") {
+      const { role } = first.principal;
+      (c as unknown as Context<AppEnv>).set("stillAllowed", async () => {
+        const again = await decide(c, false);
+        if ("refused" in again) return again.refused;
+        // Another role than the one the request was let in with: what was checked on the way in no longer holds.
+        return again.principal.kind === "admin" && again.principal.role === role ? null : "forbidden";
+      });
+    }
     return next();
   });
 }
@@ -183,6 +203,8 @@ function now(c: Context): Date {
 }
 
 type MemberRefusal = "unauthorized" | "organization-required" | "forbidden" | "organization-deletion-pending";
+/** Why `requireKey` refuses a request. */
+type KeyRefusal = MemberRefusal;
 
 /**
  * The principal of a member acting in the Organization named by `organizationHeader`, or why not: no live session
