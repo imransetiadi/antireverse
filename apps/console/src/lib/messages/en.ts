@@ -963,7 +963,7 @@ export const en = {
   "finding.ignored": "Ignored",
   "finding.ignored.reason": "Reason",
   "finding.ignored.until": "Until",
-  "finding.ignored.by": "Ignored with key",
+  "finding.ignored.by": "Ignored by",
   "finding.reopen": "Reopen",
   "finding.reopen.saving": "Reopening…",
   "finding.fixed.note": "Fixed: this version is no longer in the latest inventory of its source. Nothing to do.",
@@ -1213,7 +1213,7 @@ export const en = {
     "A Campaign run by an AI model may then add query strings to its GET and HEAD requests: fixed test values and short text it chooses. Left unticked, such a Campaign sends none.",
   "roe.window": "Window",
   "roe.contacts": "Contacts",
-  "roe.signedBy": "Signed by key",
+  "roe.signedBy": "Signed by",
   "roe.signedAt": "Signed at",
   "roe.hash": "Content hash",
   "roe.immutable": "A signed version cannot be changed. To change anything, sign a new version.",
@@ -1391,7 +1391,7 @@ export const en = {
   "reason.label": "Reason",
   "reason.label.optional": "Reason (optional)",
   "reason.help":
-    "Recorded in the audit log with this change and your key id. 1 to 500 characters, one line; no keys, secrets or email addresses.",
+    "Recorded in the audit log with this change and who made it. 1 to 500 characters, one line; no keys, secrets or email addresses.",
   "error.reason.required": "Nothing was saved. Give a reason for this change; it is recorded in the audit log.",
   "error.reason.long": "Nothing was saved. Keep the reason to 500 characters or fewer.",
   "error.reason.invalid":
@@ -1468,7 +1468,7 @@ export const en = {
   "audit.details.request": "Request id",
   "audit.details.prev": "Previous hash",
   "audit.details.hash": "Entry hash",
-  "audit.empty": "No entries yet. Every change made with an admin key will be listed here.",
+  "audit.empty": "No entries yet. Every change that a person or an admin key makes will be listed here.",
   "audit.empty.filtered": "No entries match these filters.",
   "audit.more": "Load more",
   "audit.more.loading": "Loading…",
@@ -2017,7 +2017,7 @@ export const en = {
   "campaign.end.checks_complete": "The engine ran every check it had.",
   "campaign.end.operator_kill": "The operator stopped all Campaigns.",
   "campaign.end.organization_suspended": "The operator suspended Campaigns for this Organization.",
-  "campaign.end.owner_stop": "Stopped with an admin key of this Organization.",
+  "campaign.end.owner_stop": "Stopped by this Organization.",
   "campaign.end.deletion_pending": "The Organization is scheduled for deletion.",
   "campaign.end.target_unknown": "The target no longer exists.",
   "campaign.end.target_not_verified":
@@ -2071,7 +2071,7 @@ export const en = {
   "campaign.end.api_shutdown": "The API shut down while the Campaign was running. It is never resumed.",
   "campaign.refusal.operator_kill": "Stopped by the operator",
   "campaign.refusal.organization_suspended": "Organization suspended",
-  "campaign.refusal.owner_stop": "Stopped by the owner",
+  "campaign.refusal.owner_stop": "Stopped by this Organization",
   "campaign.refusal.deletion_pending": "Deletion pending",
   "campaign.refusal.malformed_probe": "Malformed probe",
   "campaign.refusal.method_not_allowed": "Method not allowed",
@@ -2222,6 +2222,7 @@ export const en = {
   "campaign.new.effect.title": "What this Campaign does",
   "campaign.new.authorise.title": "Authorise",
   "campaign.new.authorise.lead": "To launch, type the phrase of the chosen target exactly:",
+  "campaign.new.authorise.listed": "the phrase listed with the chosen target above.",
   "campaign.new.confirm": "Type the phrase to authorise",
   "campaign.new.declaration": "What is this target?",
   "campaign.new.declaration.staging": "A staging or test system",
@@ -2229,7 +2230,11 @@ export const en = {
   "campaign.new.staging.help":
     "Your declaration is stored with the Campaign and its audit entry. It is not verified. A production system needs a second typed phrase.",
   "campaign.new.production.lead": "To accept a test against production, type this phrase exactly:",
+  "campaign.new.production.listed":
+    "To accept a test against production, type the phrase of the chosen target exactly:",
   "campaign.new.production.confirm": "Production phrase",
+  "campaign.new.production.confirm.help":
+    "Only for a production system. The phrase ends with the host of the chosen target.",
   "campaign.new.submit": "Launch Campaign",
   "campaign.new.submitting": "Launching…",
   "campaign.new.none.no-targets": "There are no targets yet. Add a host you own and verify it first.",

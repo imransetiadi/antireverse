@@ -353,7 +353,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     const liftedBy =
       reminder.held_by === "operator"
         ? "Only the Airverse operator can lift it."
-        : "An admin key of this Organization or the Airverse operator can lift it.";
+        : "A member or an admin key of this Organization, or the Airverse operator, can lift it.";
     return `Safe mode reminder — ${slackEscape(alert.appName)} (${reminder.environment}) has been in safe mode for ${days}, since ${since}: every Rule and Virtual patch only observes; Containments still block. ${liftedBy} Reason: ${slackEscape(reminder.reason.replace(/\s+/gu, " "))}. ${safeModeConsoleUrl(consoleBase, reminder.app_id)}`;
   }
 

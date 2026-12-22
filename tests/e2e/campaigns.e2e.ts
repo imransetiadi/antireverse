@@ -95,6 +95,7 @@ test.afterAll(async () => {
 
 test("campaigns: why nothing qualifies, a refused creation, a Campaign refused at start, a stop while queued, the operator's switches", async ({
   page,
+  browser,
 }) => {
   test.setTimeout(180_000);
   expect(FAKE_DNS_FILE).toBeTruthy();
@@ -175,6 +176,55 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   await expect(page.getByLabel("Type the phrase to authorise")).toHaveValue("");
   expect(ListCampaignsResponseSchema.parse((await api(adminKey, "/v1/campaigns")).body).campaigns).toHaveLength(0);
 
+  // Slice 27b: a production system needs a second phrase. Its field is shown once production is chosen, and after a
+  // refusal the error leads to it.
+  const productionPhrase = page.getByLabel("Production phrase");
+  await expect(productionPhrase).toBeHidden();
+  await page.getByRole("radio", { name: "A production system" }).check();
+  await expect(page.getByTestId("campaign-production-phrase")).toHaveText(
+    `I accept a test against production at ${HOST}`,
+  );
+  await page.getByLabel("Type the phrase to authorise").fill(`I authorise a test of ${HOST}`);
+  await productionPhrase.fill("yes");
+  await page.getByTestId("campaign-launch").click();
+  await page
+    .getByTestId("error-summary")
+    .getByRole("link", { name: /^Production phrase:/ })
+    .click();
+  await expect(productionPhrase).toBeFocused();
+  await expect(productionPhrase).toHaveValue("");
+  await page.getByRole("radio", { name: "A staging or test system" }).check();
+  await expect(productionPhrase).toBeHidden();
+
+  // The same without client-side script: the field follows the choice, every target's phrase is there to read, and a
+  // wrong phrase is refused at it.
+  const plain = await browser.newContext({
+    javaScriptEnabled: false,
+    storageState: await page.context().storageState(),
+  });
+  try {
+    const still = await plain.newPage();
+    await still.goto("/prove/campaigns/new");
+    await expect(still.getByLabel("Production phrase")).toBeHidden();
+    await still.getByRole("radio", { name: "A production system" }).check();
+    await expect(still.getByTestId("campaign-production-phrase")).toHaveText([
+      `I accept a test against production at ${HOST}`,
+      `I accept a test against production at ${SLOW_HOST}`,
+    ]);
+    await expect(still.getByTestId("campaign-phrase-current")).toHaveCount(0);
+    await still.getByLabel("Type the phrase to authorise").fill(`I authorise a test of ${HOST}`);
+    await still.getByLabel("Production phrase").fill("yes");
+    await still.getByLabel("Reason").fill("Without script");
+    await still.getByTestId("campaign-launch").click();
+    await expect(still.getByTestId("campaign-production-confirm-error")).toBeVisible();
+    await expect(still.getByLabel("Production phrase")).toBeVisible();
+    await still.getByRole("radio", { name: "A staging or test system" }).check();
+    await expect(still.getByLabel("Production phrase")).toBeHidden();
+  } finally {
+    await plain.close();
+  }
+  expect(ListCampaignsResponseSchema.parse((await api(adminKey, "/v1/campaigns")).body).campaigns).toHaveLength(0);
+
   // 5. The exact phrase launches. The host never resolves, so the Campaign is refused at its start checks: the page
   // (which refreshes itself while the Campaign is active) says why, in words, and offers no Stop.
   await launch(page, HOST, `I authorise a test of ${HOST}`, "First launch on staging");
@@ -244,7 +294,7 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   }
   expect(stoppedId).not.toBe("");
   await expect(page.getByTestId("campaign-status")).toHaveAttribute("data-status", "stopped");
-  await expect(page.getByTestId("campaign-why")).toHaveText("Stopped with an admin key of this Organization.");
+  await expect(page.getByTestId("campaign-why")).toHaveText("Stopped by this Organization.");
   await expect(page.getByTestId("campaign-stop-request")).toContainText("The staging system is being deployed to");
   await expect(page.getByTestId("campaign-stop")).toHaveCount(0);
   await expect(page.getByTestId("campaign-confirm")).toHaveCount(0);

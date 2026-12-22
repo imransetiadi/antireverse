@@ -275,8 +275,12 @@ describe("NewCampaignForm", () => {
     expect((staging as HTMLInputElement).checked).toBe(false);
     expect((staging as HTMLInputElement).name).toBe("declaration");
     expect((screen.getByRole("radio", { name: "A production system" }) as HTMLInputElement).checked).toBe(false);
-    // The production phrase appears only once production is chosen (slice 27).
-    expect(screen.queryByTestId("campaign-production")).toBeNull();
+    // The production phrase is always in the form (slice 27b); a style rule shows it once production is chosen, with
+    // or without script (campaigns.e2e.ts looks at it in a browser), and until then the browser does not ask for it.
+    const production = screen.getByTestId("campaign-production");
+    expect(production.className).toContain("group-has-[input[name=declaration][value=production]:checked]/launch:flex");
+    expect(production.className.split(" ")).toContain("hidden");
+    expect((screen.getByLabelText("Production phrase") as HTMLInputElement).required).toBe(false);
     fireEvent.click(screen.getByRole("radio", { name: "A production system" }));
     expect(screen.getByTestId("campaign-production-phrase").textContent).toBe(
       "I accept a test against production at shop.acme-shop.io",
@@ -308,8 +312,66 @@ describe("NewCampaignForm", () => {
       intensity: ["safe-active"],
       confirm: ["I authorise a test of api.acme-shop.io"],
       declaration: ["staging"],
+      // In the form, out of sight and empty: the action reads it only with the production declaration.
+      production_confirm: [""],
       reason: ["Quarterly test"],
     });
+  });
+
+  it("keeps the production phrase on the page after a refusal that names it, though the declaration is made again", async () => {
+    vi.mocked(actions.createCampaignAction).mockResolvedValue({
+      ok: false,
+      errors: [{ path: "production_confirm", message: "Nothing was launched. Type the exact production phrase." }],
+      values: { target: api.id, intensity: "passive" },
+      reason: "Annual test",
+    });
+    render(<NewCampaignForm targets={[shop, api]} rules={rules} />);
+    fireEvent.click(screen.getByRole("radio", { name: "A production system" }));
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId("campaign-launch").closest("form") as HTMLFormElement);
+    });
+    expect((screen.getByRole("radio", { name: "A production system" }) as HTMLInputElement).checked).toBe(false);
+    const link = within(screen.getByTestId("error-summary")).getByRole("link", { name: /^Production phrase:/ });
+    const field = document.getElementById((link.getAttribute("href") ?? "").slice(1)) as HTMLInputElement;
+    expect(field.name).toBe("production_confirm");
+    const shown = screen.getByTestId("campaign-production").className.split(" ");
+    expect(shown).toContain("flex");
+    expect(shown).not.toContain("hidden");
+    // Declaring staging instead puts it away again.
+    expect(shown).toContain("group-has-[input[name=declaration][value=staging]:checked]/launch:hidden");
+    expect(screen.getByTestId("campaign-production-confirm-error").textContent).toContain("Type the exact production");
+    // The phrase shown is the one of the target that was refused.
+    expect(screen.getByTestId("campaign-production-phrase").textContent).toBe(
+      "I accept a test against production at api.acme-shop.io",
+    );
+  });
+
+  it("offers the production phrase in the page as the server sends it, for every target: no script follows the choice", () => {
+    const page = document.createElement("div");
+    page.innerHTML = renderToString(<NewCampaignForm targets={[shop, api]} rules={rules} />);
+    expect(page.querySelector('input[name="declaration"][value="production"]')).not.toBeNull();
+    expect(page.querySelector('input[name="production_confirm"]')).not.toBeNull();
+    expect(within(page).getAllByTestId("campaign-production-phrase")).toHaveLength(2);
+    expect(within(page).getByTestId("campaign-production").textContent).toContain(
+      "I accept a test against production at api.acme-shop.io",
+    );
+    // Beside the first phrase, too, no target's is given as the one to type.
+    expect(within(page).queryByTestId("campaign-phrase-current")).toBeNull();
+    expect(page.textContent).toContain("the phrase listed with the chosen target above");
+    // One target: there is nothing to follow.
+    page.innerHTML = renderToString(<NewCampaignForm targets={[shop]} rules={rules} />);
+    expect(within(page).getAllByTestId("campaign-production-phrase")).toHaveLength(1);
+    expect(within(page).getByTestId("campaign-phrase-current").textContent).toBe(
+      "I authorise a test of shop.acme-shop.io",
+    );
+  });
+
+  it("shows, once script runs, the production phrase of the chosen target only", () => {
+    render(<NewCampaignForm targets={[shop, api]} rules={rules} />);
+    fireEvent.click(screen.getByRole("radio", { name: "api.acme-shop.io" }));
+    expect(screen.getByTestId("campaign-production-phrase").textContent).toBe(
+      "I accept a test against production at api.acme-shop.io",
+    );
   });
 
   it("sends the production phrase with the production declaration (slice 27)", async () => {
@@ -402,7 +464,7 @@ describe("CampaignView", () => {
     expect(screen.getByTestId("campaign-checks").textContent).toBe("No check ran.");
     unmount();
     render(view(stopped));
-    expect(screen.getByTestId("campaign-why").textContent).toBe("Stopped with an admin key of this Organization.");
+    expect(screen.getByTestId("campaign-why").textContent).toBe("Stopped by this Organization.");
     expect(screen.getByTestId("campaign-stop-request").textContent).toBe(
       "By key_0123456789abcdef01234567 at 2026-11-16 10:00:05 UTC: Wrong window",
     );

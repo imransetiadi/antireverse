@@ -1,0 +1,100 @@
+// Slice 27b, from the independent review of slice 28f: the gate check `sdk-upgrade` never passes without every released
+// version having run. The gate reads the release folders itself; the test file's own list is not trusted.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { type CheckContext, createExecutors } from "../src/checks.ts";
+import { MATRICES, releasedSdkGroups, selectMatrixFiles } from "../src/matrix.ts";
+import { REPO_ROOT } from "../src/paths.ts";
+
+const FILE = "tests/e2e/sdk-upgrade.http.test.ts";
+const TITLES = [
+  "runs the code of that release",
+  "Shield applies the signed Policy: a request without a token is refused",
+  "Guard attests and its signed request passes Shield",
+  "Shield's Events reach the API",
+];
+type Assertion = { title: string; ancestorTitles: string[]; status: string };
+const versionRun = (version: string, status = "passed"): Assertion[] =>
+  TITLES.map((title) => ({ title, ancestorTitles: [`Guard and Shield ${version} against this API`], status }));
+const LISTED: Assertion = {
+  title: "lists at least 0.1.0",
+  ancestorTitles: ["the released SDK versions"],
+  status: "passed",
+};
+
+/** The check against this repository, with a child that reports `assertions` for the file. */
+async function check(assertions: Assertion[] | null, exitCode = 0) {
+  const passed = (assertions ?? []).filter((a) => a.status === "passed").length;
+  const skipped = (assertions ?? []).filter((a) => a.status === "skipped").length;
+  const ctx: CheckContext = {
+    root: REPO_ROOT,
+    async run(options) {
+      const arg = options.args.find((a) => a.startsWith("--outputFile.json="));
+      if (arg && assertions)
+        writeFileSync(
+          arg.slice("--outputFile.json=".length),
+          JSON.stringify({ testResults: [{ name: join(REPO_ROOT, FILE), assertionResults: assertions }] }),
+        );
+      const tests = [skipped ? `${skipped} skipped` : "", `${passed} passed`].filter(Boolean).join(" | ");
+      return {
+        exitCode,
+        signal: null,
+        timedOut: false,
+        durationMs: 5,
+        output: ` Test Files  1 passed (1)\n      Tests  ${tests} (${passed + skipped})\n`,
+      };
+    },
+  };
+  return createExecutors(ctx)["sdk-upgrade"]();
+}
+
+describe("the check sdk-upgrade", () => {
+  it("selects its one file, with every name in it", () => {
+    const spec = MATRICES.find((m) => m.id === "sdk-upgrade") as (typeof MATRICES)[number];
+    const [selected, ...rest] = selectMatrixFiles(spec, REPO_ROOT);
+    expect(rest).toEqual([]);
+    expect(selected?.file).toBe(FILE);
+    expect(selected?.names).toEqual(expect.arrayContaining(TITLES));
+  });
+
+  it("passes when both released versions ran, and fails when nothing ran, a version was skipped or no report exists", async () => {
+    expect((await check([LISTED, ...versionRun("0.1.0"), ...versionRun("0.2.0")])).state).toBe("pass");
+    expect((await check([])).state).toBe("fail");
+    expect((await check(null)).state).toBe("fail");
+    expect((await check([LISTED])).state).toBe("fail");
+    expect((await check([LISTED, ...versionRun("0.1.0"), ...versionRun("0.2.0", "skipped")])).state).toBe("fail");
+    expect((await check([LISTED, ...versionRun("0.1.0"), ...versionRun("0.2.0")], 1)).state).toBe("fail");
+  });
+
+  it("fails when a released version (releases/0.2.0) did not run at all", async () => {
+    const out = await check([LISTED, ...versionRun("0.1.0")]);
+    expect(out.state, out.summary).toBe("fail");
+    expect(out.summary).toContain('"Guard and Shield 0.2.0 against this API" did not run');
+  });
+
+  it("fails when only part of a version's tests ran", async () => {
+    const out = await check([LISTED, ...versionRun("0.1.0"), ...versionRun("0.2.0").slice(0, 1)]);
+    expect(out.state, out.summary).toBe("fail");
+    expect(out.summary).toContain(
+      `"Guard and Shield 0.2.0 against this API": "Shield's Events reach the API" did not run`,
+    );
+  });
+
+  it("asks for every folder of releases/ but the name placeholder, whatever it is called and holds", () => {
+    const root = mkdtempSync(join(tmpdir(), "airverse-gate-releases-"));
+    try {
+      for (const name of ["0.10.0", "0.2.0", "v1.0.0", "placeholder-antireverse"])
+        mkdirSync(join(root, "releases", name), { recursive: true });
+      writeFileSync(join(root, "releases/README.md"), "");
+      expect(releasedSdkGroups(root)).toEqual([
+        "Guard and Shield 0.2.0 against this API",
+        "Guard and Shield 0.10.0 against this API",
+        "Guard and Shield v1.0.0 against this API",
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

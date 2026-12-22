@@ -442,7 +442,7 @@ export const CAMPAIGN_MODEL_REPORT_LIMITS = deepFreeze([
   "Only GET and HEAD requests were sent, without a body, cookies or credentials. Nothing behind a sign-in was tested.",
   "The AI model read at most the first 3,000 bytes of each response and at most 20 links from it.",
   "No text written by the AI model is stored or shown: a finding is a class from a fixed list and the request that shows it.",
-  "That the target is a staging system is a declaration by the admin key that created the Campaign. It was not verified.",
+  "That the target is a staging system is a declaration by the creator of the Campaign. It was not verified.",
 ] as const);
 
 /**

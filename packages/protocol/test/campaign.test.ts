@@ -3,7 +3,10 @@ import {
   AuditEntrySchema,
   CAMPAIGN_END_REASONS,
   CAMPAIGN_LIMITS,
+  CAMPAIGN_MODEL_REPORT_LIMITS,
+  CAMPAIGN_PRODUCTION_LIMIT,
   CAMPAIGN_REFUSAL_REASONS,
+  CAMPAIGN_REPORT_LIMITS,
   CAMPAIGN_STAND_IN_NOTICE,
   CAMPAIGN_STATUSES,
   CampaignProbeSchema,
@@ -13,6 +16,7 @@ import {
   campaignAuthorisationPhrase,
   campaignChecksSentence,
   campaignProductionPhrase,
+  campaignReportLimits,
   campaignRequestTarget,
   canonicalCampaignPath,
   EXAMPLE_AUDIT_ENTRY,
@@ -73,6 +77,25 @@ describe("the stand-in's honesty", () => {
     expect(campaignChecksSentence({ ran: 0, reported: 0, inconclusive: 0, skipped: 1 })).not.toMatch(
       /no vulnerabilit/i,
     );
+  });
+});
+
+describe("what a report says about its limits (slice 27b)", () => {
+  it.each([
+    ["the stand-in's", CAMPAIGN_REPORT_LIMITS],
+    ["a model Campaign's", CAMPAIGN_MODEL_REPORT_LIMITS],
+  ])("%s: the declaration is the creator's, a person or a key", (_whose, limits) => {
+    const staging = campaignReportLimits(limits, true);
+    const production = campaignReportLimits(limits, false);
+    expect(staging).toEqual([...limits]);
+    expect(staging.at(-1)).toBe(
+      "That the target is a staging system is a declaration by the creator of the Campaign. It was not verified.",
+    );
+    expect(production).toEqual([...limits.slice(0, -1), CAMPAIGN_PRODUCTION_LIMIT]);
+    expect(CAMPAIGN_PRODUCTION_LIMIT).toBe(
+      "The creator of the Campaign declared the target a production system and gave a second phrase to accept the test. The declaration was not verified.",
+    );
+    expect([...staging, ...production].join(" ")).not.toContain("admin key");
   });
 });
 

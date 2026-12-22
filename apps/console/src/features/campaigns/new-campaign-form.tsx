@@ -11,7 +11,7 @@ import {
   STAND_IN_ENGINE,
   type Target,
 } from "@antireverse/protocol";
-import { useActionState, useState } from "react";
+import { Fragment, useActionState, useState, useSyncExternalStore } from "react";
 import { createCampaignAction, type NewCampaignValues } from "@/app/actions.ts";
 import { Card } from "@/components/card.tsx";
 import { ErrorSummary, fieldError, type SummaryError } from "@/components/error-summary.tsx";
@@ -39,6 +39,10 @@ const BOX = "size-4 accent-primary";
 const LEGEND = "title-4 text-fg";
 const HELP = "body-5 text-fg-muted";
 const ERROR = "body-5 text-sev-critical-text";
+// The production phrase follows the declaration by these rules, without script: out of sight until production is
+// chosen; after a refusal that names it (when nothing is chosen again yet), in sight until staging is.
+const PRODUCTION_HIDDEN = "hidden group-has-[input[name=declaration][value=production]:checked]/launch:flex";
+const PRODUCTION_SHOWN = "flex group-has-[input[name=declaration][value=staging]:checked]/launch:hidden";
 
 function FieldsetError({ id, message }: { id: string; message: string | undefined }) {
   return message ? (
@@ -50,6 +54,15 @@ function FieldsetError({ id, message }: { id: string; message: string | undefine
 
 const described = (id: string, error: string | undefined): string =>
   [error ? `${id}-error` : null, `${id}-help`].filter(Boolean).join(" ");
+
+const never = () => () => {};
+/** False in the page the server sends and until script runs: then nothing on the page can follow a choice. */
+const useScript = (): boolean =>
+  useSyncExternalStore(
+    never,
+    () => true,
+    () => false,
+  );
 
 interface FormProps {
   /** The targets a Campaign can be launched against: verified and in the scope of `rules`. At least one. */
@@ -84,7 +97,11 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
   // Slice 27: what the creator declares the target to be; nothing is preselected.
   const [declaration, setDeclaration] = useState<"" | "staging" | "production">("");
   const error = (path: string) => fieldError(errors, path);
+  const script = useScript();
   const chosen = targets.find((target) => target.id === targetId);
+  // Whose phrase to show beside a field: the chosen target's. Without script the page cannot know which that is, so
+  // with several targets it shows every one's, or points to where they are listed (slice 27b).
+  const phrased = script || targets.length === 1 ? targets.filter((target) => target === chosen) : targets;
   const signedAt = formatDateTime(rules.signed_at);
 
   return (
@@ -208,18 +225,20 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
 
       <section
         aria-labelledby="campaign-authorise-title"
-        className="flex flex-col gap-3 rounded-card border border-border-strong p-3"
+        className="group/launch flex flex-col gap-3 rounded-card border border-border-strong p-3"
       >
         <h2 id="campaign-authorise-title" className="heading-6">
           {t("campaign.new.authorise.title")}
         </h2>
         <p className="body-4 text-fg">
           {t("campaign.new.authorise.lead")}{" "}
-          {chosen ? (
+          {phrased.length === 1 && phrased[0] ? (
             <code data-testid="campaign-phrase-current" className="code-2 text-fg">
-              {campaignAuthorisationPhrase(chosen.host)}
+              {campaignAuthorisationPhrase(phrased[0].host)}
             </code>
-          ) : null}
+          ) : (
+            t("campaign.new.authorise.listed")
+          )}
         </p>
         <div className="max-w-md">
           <Input
@@ -274,32 +293,36 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
           </p>
           <FieldsetError id={IDS.staging} message={error("staging")} />
         </fieldset>
-        {declaration === "production" ? (
-          <div className="flex max-w-md flex-col gap-2" data-testid="campaign-production">
-            <p className="body-4 text-fg">
-              {t("campaign.new.production.lead")}{" "}
-              {chosen ? (
-                <code data-testid="campaign-production-phrase" className="code-2 text-fg">
-                  {campaignProductionPhrase(chosen.host)}
+        <div
+          className={`max-w-md flex-col gap-2 ${error("production_confirm") ? PRODUCTION_SHOWN : PRODUCTION_HIDDEN}`}
+          data-testid="campaign-production"
+        >
+          <p className="body-4 text-fg">
+            {t(phrased.length === 1 ? "campaign.new.production.lead" : "campaign.new.production.listed")}
+            {phrased.map((target) => (
+              <Fragment key={target.id}>
+                {" "}
+                <code data-testid="campaign-production-phrase" className="code-2 inline-block text-fg">
+                  {campaignProductionPhrase(target.host)}
                 </code>
-              ) : null}
-            </p>
-            <Input
-              id={IDS.productionConfirm}
-              name="production_confirm"
-              label={t("campaign.new.production.confirm")}
-              error={error("production_confirm")}
-              required
-              aria-required="true"
-              maxLength={300}
-              autoComplete="off"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              mono
-            />
-          </div>
-        ) : null}
+              </Fragment>
+            ))}
+          </p>
+          <Input
+            id={IDS.productionConfirm}
+            name="production_confirm"
+            label={t("campaign.new.production.confirm")}
+            help={t("campaign.new.production.confirm.help")}
+            error={error("production_confirm")}
+            required={declaration === "production"}
+            maxLength={300}
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            mono
+          />
+        </div>
         {model === null ? null : (
           <div className="flex flex-col gap-1">
             <label className={`${CHOICE} title-4 text-fg`}>
@@ -349,9 +372,10 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
 /**
  * Launches a Campaign: a target (only those given: verified, in scope), an intensity no higher than the signed one
  * and never full, the Rules of Engagement that apply, the effect in numbers, the typed phrase of the chosen target,
- * the staging declaration and a reason. Each target shows its own phrase, so the form works without client-side
- * JavaScript; the browser holds the submit back while the phrase, the declaration or the reason is missing, and the
- * Server Action checks everything again. A refusal keeps the target, the intensity and the reason.
+ * the staging declaration and a reason. Each target shows its own phrase, and the production phrase follows the
+ * declaration by a style rule, so the form works without client-side JavaScript; the browser holds the submit back
+ * while the phrase, the declaration or the reason is missing, and the Server Action checks everything again. A refusal
+ * keeps the target, the intensity and the reason.
  */
 export function NewCampaignForm({ targets, rules, engine, provider }: FormProps) {
   const [state, formAction] = useActionState(createCampaignAction, null);
