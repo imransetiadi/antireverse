@@ -637,6 +637,8 @@ describe("entry points", () => {
       "verificationFileUrl",
       "verificationInstructions",
       "vitalsGood",
+      "withoutQuery",
+      "withoutTrailingSlashes",
     ]);
   });
 
@@ -709,6 +711,7 @@ describe("entry points", () => {
       "signature.ts",
       "slo.ts",
       "switches.ts",
+      "urls.ts",
       "usage.ts",
     ]);
     expect(graph.packages).toEqual(["zod"]);
@@ -744,6 +747,7 @@ describe("entry points", () => {
       "shared.ts",
       "signature-crypto.ts",
       "signature.ts",
+      "urls.ts",
       "webhooks.ts",
     ]);
     // derive.ts needs the Canary plan and value patterns of canaries.ts, which is built on zod; actor.ts needs

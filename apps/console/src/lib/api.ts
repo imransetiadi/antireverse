@@ -205,6 +205,7 @@ import {
   UsageResponseSchema,
   type VerifyTargetResponse,
   VerifyTargetResponseSchema,
+  withoutTrailingSlashes,
 } from "@antireverse/protocol";
 import { z } from "zod";
 import { parseMemberCredential } from "./credential.ts";
@@ -380,7 +381,7 @@ function retryAfterSeconds(response: Response): number | undefined {
 /** Base URL of the API: `AR_API_URL`, or the local default. No trailing slash. */
 export function apiBaseUrl(): string {
   const configured = process.env.AR_API_URL?.trim();
-  return (configured ? configured : DEFAULT_API_URL).replace(/\/+$/, "");
+  return withoutTrailingSlashes(configured ? configured : DEFAULT_API_URL);
 }
 
 interface Parser<T> {

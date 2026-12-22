@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { CHANGED_BY_PATTERN, ID_PATTERNS } from "./constants.ts";
 import { deepFreeze, isoDateTime, text } from "./shared.ts";
+import { withoutQuery } from "./urls.ts";
 
 const AppIdSchema = z.string().regex(ID_PATTERNS.app);
 
@@ -569,10 +570,7 @@ function percentDecodeOnce(value: string): string {
  * dot segments removed as RFC 3986 section 5.2.4 does (`..` never climbs above `/`). Case is kept.
  */
 export function normaliseTestPath(path: string): string {
-  let rest = String(path);
-  const end = rest.search(/[?#]/);
-  if (end !== -1) rest = rest.slice(0, end);
-  rest = percentDecodeOnce(rest);
+  let rest = percentDecodeOnce(withoutQuery(String(path)));
   if (!rest.startsWith("/")) rest = `/${rest}`;
   const segments = rest.split("/").slice(1);
   const output: string[] = [];
@@ -613,9 +611,11 @@ function canonicalSegment(segment: string): string {
   if (semicolon !== -1) rest = rest.slice(0, semicolon);
   const colon = rest.indexOf(":");
   if (colon !== -1) rest = rest.slice(0, colon);
-  if (rest === "." || rest === "..") return rest;
-  if (rest !== "" && /^[. ]+$/.test(rest)) return rest.includes("..") ? ".." : ".";
-  return rest.replace(/[. ]+$/, "");
+  // From the end, not with `/[. ]+$/`: that takes time quadratic in the length.
+  let end = rest.length;
+  while (end > 0 && (rest[end - 1] === "." || rest[end - 1] === " ")) end -= 1;
+  if (end === 0 && rest !== "") return rest.includes("..") ? ".." : ".";
+  return rest.slice(0, end);
 }
 
 // One conservative canonicalisation step: cut at a NUL, Unicode NFKC, control and format characters removed, `\`
@@ -653,10 +653,7 @@ function canonicalSegments(value: string): string {
  * excluded).
  */
 export function exclusionMatchPath(path: string): string | null {
-  let rest = String(path);
-  const end = rest.search(/[?#]/);
-  if (end !== -1) rest = rest.slice(0, end);
-  let current = canonicalSegments(rest);
+  let current = canonicalSegments(withoutQuery(String(path)));
   for (let pass = 0; pass < EXCLUSION_DECODE_PASSES; pass++) {
     const next = canonicalSegments(decodeForExclusion(current));
     if (next === current) return UNSETTLED.test(current) ? null : current;

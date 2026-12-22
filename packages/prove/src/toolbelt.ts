@@ -12,6 +12,7 @@ import {
   ROUTE_LIMITS,
   TAMPER_LIMITS,
   TamperSubmissionSchema,
+  withoutTrailingSlashes,
 } from "@antireverse/protocol";
 import { generate } from "@babel/generator";
 import { parse } from "@babel/parser";
@@ -137,7 +138,7 @@ function shown(path: string): string {
 }
 
 function folderPrefix(dir: string): string {
-  const trimmed = dir.replace(/^\/+|\/+$/g, "");
+  const trimmed = withoutTrailingSlashes(dir.replace(/^\/+/, ""));
   return trimmed === "" ? "" : `${trimmed}/`;
 }
 

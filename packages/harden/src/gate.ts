@@ -18,6 +18,7 @@ import {
   SHIELD_KEY_PATTERN,
   TIER_IDS,
   TIERS,
+  withoutTrailingSlashes,
 } from "@antireverse/protocol";
 
 /** Exit code of an RRS below `--min-rrs`. */
@@ -129,7 +130,7 @@ const FINISHED: readonly AssessmentStatus[] = ["scored", "inconclusive", "failed
 
 /** Polls the Assessment until it finishes or the wait runs out. Never throws. */
 export async function waitForAssessment(args: WaitArgs, io: WaitIo): Promise<WaitResult> {
-  const url = `${args.endpoint.replace(/\/+$/, "")}/v1/assessments/${encodeURIComponent(args.id)}`;
+  const url = `${withoutTrailingSlashes(args.endpoint)}/v1/assessments/${encodeURIComponent(args.id)}`;
   const start = io.now();
   // Until the tier is known (the first answer), the default wait is the longest tier's.
   let waitSeconds = args.waitSeconds ?? defaultWaitSeconds(TIER_IDS[TIER_IDS.length - 1] as AssessmentTier);

@@ -5,6 +5,7 @@ import {
   type Incident,
   type SafeModeReminderAlert,
   type Severity,
+  withoutTrailingSlashes,
 } from "@antireverse/protocol";
 
 // The mails Airverse sends (slice 06b): plain text, UTF-8, quoted-printable. Every header line is built here and only
@@ -236,7 +237,7 @@ function utc(iso: string): string {
 /** The alert of a newly opened Incident. Tenant text is cleaned to one line each, so it cannot add a line. */
 export function alertMail(input: { incident: Incident; appName: string; consoleUrl: string }): MailText {
   const { incident } = input;
-  const base = input.consoleUrl.replace(/\/+$/, "");
+  const base = withoutTrailingSlashes(input.consoleUrl);
   return {
     subject: subjectFor(incident.severity, incident.title),
     body: [
@@ -262,7 +263,7 @@ export const SAFE_MODE_LIFTED_BY: Readonly<Record<SafeModeReminderAlert["held_by
 
 /** The Console page of an App's Policy, where its safe mode is shown and lifted. */
 export const safeModeConsoleUrl = (consoleUrl: string, appId: string): string =>
-  `${consoleUrl.replace(/\/+$/, "")}/apps/${appId}/policy`;
+  `${withoutTrailingSlashes(consoleUrl)}/apps/${appId}/policy`;
 
 /** Slice 18i, D-211: the daily reminder of an App Environment's safe mode. Tenant text is cleaned to one line each. */
 export function safeModeReminderMail(input: {
@@ -303,7 +304,7 @@ export function testAlertMail(): MailText {
  * Organization, channel or App name): it cannot be used to send someone else's words to a stranger.
  */
 export function confirmationMail(input: { token: string; consoleUrl: string }): MailText {
-  const base = input.consoleUrl.replace(/\/+$/, "");
+  const base = withoutTrailingSlashes(input.consoleUrl);
   const hours = ALERT_EMAIL_LIMITS.confirmationTtlS / 3600;
   return {
     subject: "[Airverse] Confirm alert emails",

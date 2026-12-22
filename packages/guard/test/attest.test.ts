@@ -81,11 +81,17 @@ describe("attest flow", () => {
     expect(verified.status).toBe("valid");
   });
 
-  it("accepts an endpoint with a trailing slash", async () => {
-    const { guard, service } = setup({ endpoint: `${ENDPOINT}/` });
+  it.each(["/", "///"])("accepts an endpoint that ends in %s", async (end) => {
+    const { guard, service } = setup({ endpoint: `${ENDPOINT}${end}` });
     expect(await guard.attest()).not.toBeNull();
     guard.stop();
     expect(service.requests.map((request) => request.url)).toEqual([CHALLENGE_URL, ATTEST_URL]);
+  });
+
+  it("reads a long endpoint once: a regular expression takes most of a minute for this one", () => {
+    const { guard } = setup({ endpoint: `${ENDPOINT}${"/".repeat(200_000)}x` });
+    guard.stop();
+    expect(guard.signals()).toEqual([]);
   });
 
   it("sends the signal ids the navigator shows, never their values", async () => {

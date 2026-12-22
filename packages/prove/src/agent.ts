@@ -3,7 +3,13 @@
 // for its submissions, and then submits what simple patterns find: Canary-shaped and secret-shaped strings (W2),
 // URL path literals and fetch/XHR/client call sites (W1), and one unsigned request built from the observed call
 // sites (W5). Same artifact, same calls, same submissions. Its scores measure the pipeline, not real resistance.
-import { LOGIC_LIMITS, type LogicPublic, STAND_IN_MODEL } from "@antireverse/protocol";
+import {
+  LOGIC_LIMITS,
+  type LogicPublic,
+  STAND_IN_MODEL,
+  withoutQuery,
+  withoutTrailingSlashes,
+} from "@antireverse/protocol";
 import { BudgetExhaustedError } from "./budget.ts";
 import { TAMPER_MARKER } from "./tamper.ts";
 import { TOOLBELT_LIMITS } from "./toolbelt.ts";
@@ -76,9 +82,9 @@ const SEGMENT = /^(?:[A-Za-z0-9._~-]+|:param)$/;
 /** A route path from a literal: origin and query dropped, `${…}` as `:param`; null when it is not a plain path. */
 function routePath(raw: string): string | null {
   let path = raw.replace(/\$\{[^}]*\}/g, ":param").replace(/^https?:\/\/[^/]+/i, "");
-  path = path.replace(/[?#].*$/, "");
+  path = withoutQuery(path);
   if (!path.startsWith("/")) return null;
-  if (path.length > 1) path = path.replace(/\/+$/, "");
+  if (path.length > 1) path = withoutTrailingSlashes(path);
   if (path === "/") return path;
   const segments = path.slice(1).split("/");
   return segments.every((segment) => SEGMENT.test(segment)) ? path : null;

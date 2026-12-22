@@ -7,7 +7,7 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
-import { type BundlePayload, PATH_PATTERN } from "@antireverse/protocol";
+import { type BundlePayload, PATH_PATTERN, withoutQuery } from "@antireverse/protocol";
 import { bundleAudience, generateKey } from "@antireverse/protocol/server";
 import { createShield, type Shield, type Transport } from "@antireverse/shield-node";
 import type { Submission } from "./toolbelt.ts";
@@ -148,7 +148,7 @@ export async function replayAgainstReplica(
         return { status: typeof status === "number" ? status : 400 };
       }
     }
-    const path = request.path.replace(/[?#].*$/, "") || "/";
+    const path = withoutQuery(request.path) || "/";
     const onTarget =
       patternMatches(checked.path, path) && (checked.methods.length === 0 || checked.methods.includes(method));
     // A preflight (OPTIONS) is exempt from requirement Rules in Shield by design; it is not a replay of a

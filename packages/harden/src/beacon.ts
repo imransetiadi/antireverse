@@ -27,7 +27,7 @@
 // Anything that is not `http(s)://host[:port]` (`null`, `file://`, an extension origin) does not match the
 // shape and is treated as local: only a well-formed foreign origin is ever reported. The test suite pins this
 // against `isLocalOrigin` over a corpus by running the statement in a `vm` context.
-import { BEACON_TOKEN_PATTERN, ID_PATTERNS, ManifestBeaconSchema } from "@antireverse/protocol";
+import { BEACON_TOKEN_PATTERN, ID_PATTERNS, ManifestBeaconSchema, withoutTrailingSlashes } from "@antireverse/protocol";
 import { literal } from "./marker.ts";
 
 /** The beacon a Build plants: its App id, token, the allowed origins and the API base URL reports go to. */
@@ -70,7 +70,7 @@ export function beaconEndpointUrl(endpoint: string): string {
   if (url.search !== "" || url.hash !== "" || endpoint.includes("?") || endpoint.includes("#")) {
     refuse("query or fragment");
   }
-  return `${endpoint.replace(/\/+$/, "")}/v1/beacon`;
+  return `${withoutTrailingSlashes(endpoint)}/v1/beacon`;
 }
 
 /** An origin with one trailing dot removed from its host (review F2). */

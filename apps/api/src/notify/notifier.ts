@@ -3,6 +3,7 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
 import type { AlertDelivery, Incident, SafeModeReminderAlert, WebhookAlertPayload } from "@antireverse/protocol";
+import { withoutTrailingSlashes } from "@antireverse/protocol";
 import { newId, signWebhookBody } from "@antireverse/protocol/server";
 import type { Db } from "../db/db.ts";
 import { consoleLogger, type Logger, redacting } from "../log.ts";
@@ -294,7 +295,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
   const fetch = deps.fetch ?? pinnedFetch;
   const resolve = deps.resolve ?? defaultResolve;
   const allowPrivate = deps.allowPrivate ?? false;
-  const consoleBase = (deps.consoleUrl ?? DEFAULT_CONSOLE_URL).replace(/\/+$/, "");
+  const consoleBase = withoutTrailingSlashes(deps.consoleUrl ?? DEFAULT_CONSOLE_URL);
   const backoffMs = deps.backoffMs ?? 1_000;
   const logger = redacting(deps.logger ?? consoleLogger);
   const timeoutMs = deps.timeoutMs ?? 5_000;

@@ -1,7 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { createNodeTransport } from "../src/transport.ts";
+import { createNodeTransport, serviceUrl } from "../src/transport.ts";
 
 const servers: http.Server[] = [];
 
@@ -19,6 +19,20 @@ afterEach(async () => {
       server.closeAllConnections();
     });
   }
+});
+
+describe("serviceUrl", () => {
+  it("appends the path to the service address, whatever slashes it ends in", () => {
+    for (const end of ["", "/", "///"]) {
+      expect(serviceUrl(`https://api.example.test/base${end}`, "/v1/events")).toBe(
+        "https://api.example.test/base/v1/events",
+      );
+    }
+  });
+
+  it("reads a long address once: a regular expression takes most of a minute for this one", () => {
+    expect(serviceUrl(`https://a.test${"/".repeat(200_000)}x`, "/v1/events")).toHaveLength(200_025);
+  });
 });
 
 describe("default transport (node:http)", () => {
