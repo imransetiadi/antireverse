@@ -29,6 +29,16 @@ export const CHECKS = {
     slow: false,
     online: false,
   },
+  "detection-targets": {
+    title: "Detection replay: recall at least 95 % and false positives at most 0.1 %, per rule pack (slice 33a)",
+    slow: false,
+    online: false,
+  },
+  "detection-regression": {
+    title: "Detection replay: recall and false positives as in the recorded baseline (slice 33a)",
+    slow: false,
+    online: false,
+  },
   "campaign-safety": {
     title:
       "Pentest Campaign safety: the request gate, the pinned transport, the scope-escape and kill-switch suite and the never-destructive suite (slice 15a)",
@@ -158,7 +168,7 @@ export const CRITERIA: readonly Criterion[] = [
     gaps: [
       {
         reason:
-          "G0–G4 also need a scan of the Dockerfile and the compose file, detection replay, the equivalence corpus, accessibility checks, compatibility matrices, RRS at T2 and T3, a staging Pentest Campaign, fuzzing, a chaos subset, AI evaluations and a full load test; none has a runner yet",
+          "G0–G4 also need a scan of the Dockerfile and the compose file, the equivalence corpus, accessibility checks, compatibility matrices, RRS at T2 and T3, a staging Pentest Campaign, fuzzing, a chaos subset, AI evaluations and a full load test; none has a runner yet",
         slice: "18",
       },
     ],
@@ -186,13 +196,8 @@ export const CRITERIA: readonly Criterion[] = [
     id: "qa16-detection",
     title: "Detection recall and false positives",
     source: qa("Detection recall ≥ 95 % and false positives ≤ 0.1 % per rule pack."),
-    checks: [],
-    gaps: [
-      {
-        reason: "no labelled attack and benign corpus per rule pack exists to measure recall and false positives",
-        slice: "unplanned",
-      },
-    ],
+    checks: ["detection-targets"],
+    gaps: [],
     requires: [],
   },
   {
@@ -381,6 +386,22 @@ export const CRITERIA: readonly Criterion[] = [
     checks: ["matrix-audit"],
     gaps: [],
     requires: [],
+  },
+  {
+    id: "gate-detection-regression",
+    title: "Detection does not get worse unseen",
+    source: {
+      doc: "gate",
+      section: "D-283",
+      text: "What every rule pack finds and flags in the detection replay, variant by variant, is what is recorded in tools/gate/baselines/detection-replay.json.",
+    },
+    checks: ["detection-regression"],
+    gaps: [],
+    requires: [],
+    notes: [
+      "The attack sets are written from published attacks, not from our thresholds: a pack under the target fails the checklist line qa16-detection, and this criterion only says that nothing moved without a new baseline.",
+      "CI runs the same replay on every pull request (the job Detection replay).",
+    ],
   },
   {
     id: "gate-rrs-regression",

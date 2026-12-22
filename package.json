@@ -25,6 +25,7 @@
     "dev:api": "npm run dev -w @antireverse/api",
     "dev:console": "npm run dev -w @antireverse/console",
     "dev:range": "npm run dev -w @antireverse/range",
+    "detection-replay": "tsx tests/e2e/replay/cli.ts",
     "gate:release": "tsx tools/gate/src/cli.ts",
     "gate:verify-report": "tsx tools/gate/src/verify-cli.ts",
     "data:backup": "tsx apps/api/src/backup/cli.ts backup",

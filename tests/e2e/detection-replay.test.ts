@@ -1,0 +1,272 @@
+// The corpus and the judge of the detection replay (ticket 33). The replay itself: detection-replay.http.test.ts, and
+// whole with `npm run detection-replay`. What the counts mean: tools/gate/test/checks.test.ts.
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { DETECTION_RULES, IP_PREFIX_PATTERN, parseAddress } from "@antireverse/protocol";
+import { describe, expect, it } from "vitest";
+import {
+  DETECTION_BASELINE,
+  DETECTION_PACKS,
+  type DetectionBaseline,
+  MIN_BENIGN_SESSIONS,
+} from "../../tools/gate/src/detection.ts";
+import {
+  attackSessions,
+  benignSessions,
+  CORPUS_VERSION,
+  type HttpStep,
+  PACK_IDS,
+  PACKS,
+  PAGE_REPORTS,
+  type Step,
+  VISITS,
+} from "./replay/corpus.ts";
+import { type AttackOutcome, type BenignOutcome, count, newBaselineDecision, report } from "./replay/judge.ts";
+
+const read = (path: string) => readFileSync(fileURLToPath(new URL(`../../${path}`, import.meta.url)), "utf8");
+const clients = (steps: readonly Step[]) =>
+  new Set(steps.flatMap((step) => (step.kind === "http" ? [step.client] : [])));
+const network = (client: string) => client.split(".").slice(0, 3).join(".");
+
+describe("the corpus", () => {
+  const attacks = attackSessions(33);
+  const benign = benignSessions(33);
+
+  it("has a set for every rule pack SDD §11 names", () => {
+    const line = /\*\*Managed rule packs\.\*\* (.+?) — each mapped/.exec(read("SDD.md"))?.[1] ?? "";
+    const named = line.toLowerCase().split(", ");
+    expect(named).toHaveLength(9);
+    const titles = PACK_IDS.map((pack) => PACKS[pack].title.toLowerCase());
+    for (const name of named) expect(titles).toContain(name);
+    // And the release gate asks for each of them.
+    expect([...DETECTION_PACKS]).toEqual(PACK_IDS);
+  });
+
+  it("counts every rule about traffic toward a pack: none can raise false positives unseen", () => {
+    const counted = new Set(PACK_IDS.flatMap((pack) => [...PACKS[pack].rules] as string[]));
+    // Findings of a Build's packages, not traffic.
+    const elsewhere = ["vulnerable-component"];
+    expect([...counted, ...elsewhere].sort()).toEqual(DETECTION_RULES.map((rule) => rule.key).sort());
+  });
+
+  it("is the same every time, and another one for another seed", () => {
+    expect(attackSessions(33)).toEqual(attacks);
+    expect(benignSessions(33)).toEqual(benign);
+    expect(benignSessions(34)).not.toEqual(benign);
+  });
+
+  it("holds at least twelve sessions per pack, each with a source, and times in order", () => {
+    for (const pack of PACK_IDS) {
+      expect(attacks.filter((session) => session.pack === pack).length, pack).toBeGreaterThanOrEqual(12);
+    }
+    for (const { source, steps, variant } of attacks) {
+      expect(source, variant).not.toBe("");
+      expect(steps.length, variant).toBeGreaterThan(0);
+      for (let i = 1; i < steps.length; i++) {
+        expect((steps[i] as Step).at, variant).toBeGreaterThanOrEqual((steps[i - 1] as Step).at);
+      }
+    }
+  });
+
+  const of = (variant: string) => attacks.find((session) => session.variant === variant) as (typeof attacks)[number];
+
+  it("replays a published attack at its own rate and spread, a piece of it", () => {
+    for (const [variant, perSecond, seconds, spreading] of [
+      ["4 days, 18,300 addresses: ten minutes of it", 1.61, 600, 1.05],
+      ["6 days, 2.2 million homes: a minute of it", 22.8, 60, 1.01],
+      ["4 days, 91 million homes: ten seconds of it", 311.7, 10, 1.01],
+    ] as const) {
+      const { steps } = of(variant);
+      expect(steps.length / seconds, variant).toBeCloseTo(perSecond, 0);
+      expect((steps.at(-1) as Step).at, variant).toBeLessThan(seconds * 1_000);
+      expect((steps.at(-1) as Step).at, variant).toBeGreaterThan(seconds * 990);
+      // Hardly an address comes twice in so short a time.
+      expect(steps.length / clients(steps).size, variant).toBeLessThan(spreading);
+    }
+  });
+
+  it("spreads the squeezed attacks over addresses as the published ones were", () => {
+    for (const [variant, perAddress] of [
+      ["ten minutes, routers, 3 per address", 3],
+      ["ten minutes, homes, 5 per address", 5],
+      ["ten minutes, data centres, 30 per address", 30],
+    ] as const) {
+      const { steps } = of(variant);
+      expect(steps.length / clients(steps).size, variant).toBe(perAddress);
+    }
+    const addresses = clients(of("ten minutes, homes, 5 per address").steps);
+    expect(new Set([...addresses].map(network)).size).toBe(addresses.size);
+  });
+
+  it("marks what its source does not give: only two pieces of published attacks are wholly theirs", () => {
+    const paced = [
+      "credential-stuffing",
+      "scraping",
+      "enumeration",
+      "api-probing",
+      "fake-accounts",
+      "replayed-request",
+    ];
+    const published = attacks.filter(({ pack, source }) => paced.includes(pack) && !source.includes("own choice"));
+    expect([...new Set(published.map((session) => session.variant))]).toEqual([
+      "6 days, 2.2 million homes: a minute of it",
+      "4 days, 91 million homes: ten seconds of it",
+    ]);
+  });
+
+  it("sends lodash paths in more spellings than the well-known one", () => {
+    const bodies = attacks
+      .filter((session) => session.pack === "known-exploit")
+      .map(({ steps }) => String((steps.at(-1) as HttpStep).body ?? ""));
+    for (const path of ['["__proto__","polluted"]', '"__proto__[polluted]"', '"a.__proto__.polluted"']) {
+      expect(bodies.some((body) => body.includes(`"path":${path}`))).toBe(true);
+    }
+  });
+
+  it("has enough benign sessions for each pack to show a mistake, half of the visits on each target", () => {
+    expect(benign).toHaveLength(VISITS + PAGE_REPORTS);
+    const visits = benign.filter(({ steps }) => steps[0]?.kind === "http");
+    expect(visits).toHaveLength(VISITS);
+    for (const on of ["shop", "plain"]) {
+      expect(visits.filter((session) => session.target === on).length / VISITS).toBeCloseTo(0.5, 1);
+    }
+    const outcomes = benign.map(({ persona, target, steps }) => ({
+      persona,
+      target,
+      kinds: steps.map((step) => step.kind),
+      rules: [],
+    }));
+    const { packs } = count(CORPUS_VERSION, [], outcomes);
+    for (const pack of PACK_IDS) {
+      // Without a rule nothing can be flagged, and no mistake can be ruled out.
+      if (PACKS[pack].rules.length === 0) expect(packs[pack].benign, pack).toBe(0);
+      else expect(packs[pack].benign, pack).toBeGreaterThanOrEqual(MIN_BENIGN_SESSIONS);
+    }
+  });
+
+  it("holds the benign traffic that looks like an attack", () => {
+    const personas = new Set(benign.map((session) => session.persona));
+    for (const persona of [
+      "forgot the password",
+      "expired tab",
+      "writer",
+      "crawler",
+      "partner's export",
+      "monitor",
+      "page report, translated",
+    ]) {
+      expect(personas).toContain(persona);
+    }
+    const files = benign.flatMap(({ steps }) => steps.flatMap((step) => (step.kind === "attest" ? [step.files] : [])));
+    expect(new Set(files)).toEqual(new Set(["registered", "some-skipped"]));
+    // An office and a carrier: many people behind few networks.
+    const office = benign.filter((session) => session.persona.startsWith("office") && session.target === "shop");
+    expect(office).toHaveLength(80);
+    expect(new Set(office.flatMap((session) => [...clients(session.steps)].map(network))).size).toBe(1);
+  });
+
+  it("uses addresses Shield can read, and no network of an attack twice", () => {
+    for (const { steps } of [...attacks, ...benign]) {
+      for (const client of clients(steps)) if (parseAddress(client) === null) expect.fail(client);
+    }
+    expect(IP_PREFIX_PATTERN.test("11.0.0.0/24")).toBe(true);
+    const stuffing = attacks.filter((session) => session.pack === "credential-stuffing");
+    const networks = stuffing.map((session) => new Set([...clients(session.steps)].map(network)));
+    const all = networks.flatMap((set) => [...set]);
+    expect(new Set(all).size).toBe(all.length);
+  });
+});
+
+describe("the judge", () => {
+  const attack = (over: Partial<AttackOutcome>): AttackOutcome => ({
+    pack: "canary-use",
+    variant: "v",
+    target: "shop",
+    rules: ["canary-touched"],
+    ...over,
+  });
+  const visit = (over: Partial<BenignOutcome> = {}): BenignOutcome => ({
+    persona: "visitor",
+    target: "shop",
+    kinds: ["http"],
+    rules: [],
+    ...over,
+  });
+
+  it("finds an attack only by a rule of its own pack; another rule's Incident is noticed", () => {
+    const attacks = [
+      attack({}),
+      attack({ rules: ["blocked-burst"] }),
+      attack({ rules: [] }),
+      attack({ target: "plain" }),
+      attack({ pack: "scraping", rules: ["blocked-burst"] }),
+    ];
+    const counts = count(1, attacks, []);
+    expect(counts.packs["canary-use"].variants).toEqual({ v: "1/3", "v (no Rule)": "1/1" });
+    expect(counts.packs.scraping.variants).toEqual({ v: "0/1" });
+    expect(counts.packs.clone.variants).toEqual({});
+    const { lines } = report(counts, attacks, { decision: "D-1", recorded: "2026-12-22", ...counts });
+    expect(lines).toContainEqual(expect.stringMatching(/^canary-use: recall 50 % \(2 of 4 found, 3 noticed/));
+  });
+
+  it("counts for each pack only the benign sessions a rule of it could flag", () => {
+    const page = { kinds: ["beacon", "attest"] as const, persona: "page report" };
+    const { packs } = count(
+      1,
+      [],
+      [
+        visit(),
+        visit({ rules: ["blocked-burst", "failed-signin-burst"] }),
+        visit({ target: "plain", rules: ["failed-signin-burst"] }),
+        visit({ target: "plain" }),
+        visit(page),
+        visit({ ...page, persona: "translated", rules: ["clone-origin"] }),
+      ],
+    );
+    expect(packs["credential-stuffing"]).toMatchObject({ benign: 4, flagged: { visitor: 2 } });
+    expect(packs["api-probing"]).toMatchObject({ benign: 2, flagged: { visitor: 1 } });
+    expect(packs.scraping).toMatchObject({ benign: 0, flagged: {} });
+    expect(packs.clone).toMatchObject({ benign: 2, flagged: { translated: 1 } });
+    expect(packs["tampered-client"]).toMatchObject({ benign: 2, flagged: {} });
+    // A pack that flags what it "cannot" flag is defined wrongly: its rate would come out too low.
+    expect(() => count(1, [], [visit({ target: "plain", rules: ["blocked-burst"] })])).toThrow(/unable to flag/);
+  });
+
+  it("prints the counts for the gate last, and exits 1 whenever they are not the baseline's", () => {
+    const [found, missed] = [[attack({})], [attack({ rules: [] })]];
+    const [good, bad] = [count(1, found, [visit()]), count(1, missed, [visit()])];
+    const baseline: DetectionBaseline = { decision: "D-1", recorded: "2026-12-22", ...good };
+    const same = report(good, found, baseline);
+    expect(same.exitCode).toBe(0);
+    expect(same.lines.at(-1)).toBe(`GATE-RESULT ${JSON.stringify(good)}`);
+    expect(same.lines.join("\n")).not.toMatch(/BASELINE|better/);
+    const worse = report(bad, missed, baseline);
+    expect(worse.exitCode).toBe(1);
+    expect(worse.lines).toContain("WORSE THAN THE BASELINE  canary-use: v: found 1/1 → 0/1");
+    const better = report(good, found, { ...baseline, ...bad });
+    expect(better.exitCode).toBe(1);
+    expect(better.lines).toContainEqual(expect.stringMatching(/^better: .*--write-baseline.*canary-use: v/));
+  });
+
+  it("writes a baseline only for a decision that is named", () => {
+    expect(newBaselineDecision([])).toBeNull();
+    expect(newBaselineDecision(["--write-baseline", "D-283"])).toBe("D-283");
+    for (const args of [
+      ["--write-baseline"],
+      ["--write-baseline", "yes"],
+      ["D-283"],
+      ["--write-baseline", "D-1", "x"],
+    ]) {
+      expect(() => newBaselineDecision(args), args.join(" ")).toThrow(/Usage/);
+    }
+  });
+});
+
+describe("the baseline", () => {
+  it("is of this corpus, and its decision is in the log", () => {
+    const baseline = JSON.parse(read(DETECTION_BASELINE)) as DetectionBaseline;
+    expect(baseline.corpusVersion).toBe(CORPUS_VERSION);
+    expect(Object.keys(baseline.packs)).toEqual(PACK_IDS);
+    expect(read("MEMORY.md")).toContain(`| ${baseline.decision} |`);
+  });
+});

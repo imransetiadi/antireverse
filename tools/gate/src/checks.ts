@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CheckId } from "./catalog.ts";
+import { compare, DETECTION_BASELINE, type DetectionBaseline, misses, rates } from "./detection.ts";
 import { performanceBudgets, sloTargets } from "./docs.ts";
 import { judgeLoad, type LoadRun, loadTargets } from "./load.ts";
 import { fixedFileProblems, judgeMatrixJson, MATRICES, selectMatrixFiles } from "./matrix.ts";
@@ -13,6 +14,7 @@ import {
   judgeBench,
   judgeRrs,
   parseBench,
+  parseDetectionCounts,
   parseNpmAudit,
   parsePlaywrightSummary,
   parseResultLine,
@@ -67,6 +69,43 @@ export function createExecutors(ctx: CheckContext): Executors {
     npm_config_update_notifier: "false",
     ...(online ? {} : { npm_config_offline: "true" }),
   });
+
+  // One replay answers two checks: the targets of the checklist, and the baseline. It runs when the first one asks.
+  // The child counts; what the counts mean is decided here (detection.ts).
+  let replay: Promise<RunResult> | undefined;
+  const detection = async (id: "detection-targets" | "detection-regression"): Promise<CheckResult> => {
+    const command = "npm run detection-replay";
+    replay ??= ctx.run({
+      command: node,
+      args: [tsx, join(ctx.root, "tests/e2e/replay/cli.ts")],
+      cwd: ctx.root,
+      timeoutMs: 15 * MINUTE,
+    });
+    const run = await replay;
+    const counts = parseDetectionCounts(run.output);
+    if (!counts) return evidence(id, command, run, "fail", `no result (exit ${run.exitCode})`);
+    const m: Record<string, number | string> = {};
+    for (const [name, pack] of Object.entries(counts.packs)) {
+      const { recall, falsePositiveRate } = rates(pack);
+      m[`${name} recall %`] = recall;
+      m[`${name} false positives %`] = falsePositiveRate;
+      m[`${name} benign sessions`] = pack.benign;
+    }
+    const baseline = JSON.parse(readFileSync(join(ctx.root, DETECTION_BASELINE), "utf8")) as DetectionBaseline;
+    const { worse, better } = compare(counts, baseline);
+    const differs = worse.length + better.length > 0;
+    // The child exits 1 exactly when its counts are not the baseline's; anything else is a run that broke.
+    if (run.exitCode !== (differs ? 1 : 0)) {
+      return evidence(id, command, run, "fail", `the child exited ${run.exitCode}`, m);
+    }
+    if (id === "detection-targets") {
+      const missed = misses(counts);
+      const text = missed.length > 0 ? missed.join("; ") : "every rule pack within recall and false positives";
+      return evidence(id, command, run, missed.length > 0 ? "fail" : "pass", text, m);
+    }
+    const lines = [...worse.map((line) => `worse: ${line}`), ...better.map((line) => `needs a new baseline: ${line}`)];
+    return evidence(id, command, run, differs ? "fail" : "pass", differs ? lines.join("; ") : "as the baseline", m);
+  };
 
   const vitestCheck = async (id: CheckId, command: string, options: RunOptions, extra = {}) => {
     const run = await ctx.run(options);
@@ -225,6 +264,10 @@ export function createExecutors(ctx: CheckContext): Executors {
       const text = `${judged.lines.join("; ")}${exitOk ? "" : `; the child exited ${run.exitCode}`}`;
       return evidence("rrs-stand-in", command, run, state, text, m);
     },
+
+    // Slice 33a: labelled attack sets and a benign day, replayed through Shield, ingest and the Detector.
+    "detection-targets": () => detection("detection-targets"),
+    "detection-regression": () => detection("detection-regression"),
 
     "bench-shield": async () => {
       const command = "npm run bench";

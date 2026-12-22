@@ -1,0 +1,146 @@
+{
+  "decision": "D-283",
+  "recorded": "2026-12-22",
+  "corpusVersion": 1,
+  "packs": {
+    "credential-stuffing": {
+      "variants": {
+        "one address, fast": "0/2",
+        "one address, fast (no Rule)": "2/2",
+        "4 days, 18,300 addresses: ten minutes of it": "0/2",
+        "4 days, 18,300 addresses: ten minutes of it (no Rule)": "0/2",
+        "6 days, 2.2 million homes: a minute of it": "0/2",
+        "6 days, 2.2 million homes: a minute of it (no Rule)": "0/2",
+        "4 days, 91 million homes: ten seconds of it": "0/2",
+        "4 days, 91 million homes: ten seconds of it (no Rule)": "0/2",
+        "ten minutes, data centres, 30 per address": "2/2",
+        "ten minutes, data centres, 30 per address (no Rule)": "2/2",
+        "ten minutes, homes, 5 per address": "0/2",
+        "ten minutes, homes, 5 per address (no Rule)": "0/2",
+        "ten minutes, routers, 3 per address": "0/2",
+        "ten minutes, routers, 3 per address (no Rule)": "0/2",
+        "one address, once a minute": "0/2",
+        "one address, once a minute (no Rule)": "0/2",
+        "one account, guesses": "0/2",
+        "one account, guesses (no Rule)": "2/2"
+      },
+      "benign": 3000,
+      "flagged": {}
+    },
+    "scraping": {
+      "variants": {
+        "every product, fast": "0/3",
+        "every product, slowly": "0/3",
+        "every page of the list, data centres": "0/3",
+        "every product, homes": "0/3"
+      },
+      "benign": 0,
+      "flagged": {}
+    },
+    "enumeration": {
+      "variants": {
+        "orders of others, refused, fast": "0/4",
+        "invoices of others, served, fast": "0/4",
+        "invoices of others, served, slowly": "0/4",
+        "orders of others, homes": "0/4"
+      },
+      "benign": 0,
+      "flagged": {}
+    },
+    "api-probing": {
+      "variants": {
+        "a scanner's word list, fast": "4/4",
+        "a scanner's word list, slowly": "0/4",
+        "the admin area, word by word": "4/4",
+        "a scanner's word list, data centres": "4/4",
+        "methods and broken bodies": "0/4"
+      },
+      "benign": 1500,
+      "flagged": {}
+    },
+    "fake-accounts": {
+      "variants": {
+        "one address, fast": "0/5",
+        "data centres": "0/5",
+        "homes, one or two per address": "0/5"
+      },
+      "benign": 0,
+      "flagged": {}
+    },
+    "replayed-request": {
+      "variants": {
+        "one captured order, 60 times": "6/6",
+        "one captured order, three times": "0/6",
+        "one captured order, an hour later": "6/6",
+        "one captured order, data centres": "6/6"
+      },
+      "benign": 1500,
+      "flagged": {}
+    },
+    "canary-use": {
+      "variants": {
+        "decoy: bearer": "4/4",
+        "decoy: x-api-key": "4/4",
+        "decoy: query": "4/4",
+        "decoy: route": "4/4",
+        "decoy: route-encoded": "4/4",
+        "decoy: cookie": "0/4",
+        "decoy: json-body": "0/4"
+      },
+      "benign": 1500,
+      "flagged": {}
+    },
+    "known-exploit": {
+      "variants": {
+        "qs, query": "2/2",
+        "qs, query, encoded brackets": "2/2",
+        "qs, query, every letter encoded": "2/2",
+        "qs, query, two levels down": "2/2",
+        "qs, form body, encoded": "2/2",
+        "lodash, merged object": "2/2",
+        "lodash, merged object, below another key": "2/2",
+        "lodash, merged object, JSON escapes": "2/2",
+        "lodash, merged object, UTF-16": "2/2",
+        "lodash, merged query": "2/2",
+        "lodash, merged form": "2/2",
+        "lodash, path: __proto__.polluted": "2/2",
+        "lodash, path: a list": "0/2",
+        "lodash, path: __proto__[polluted]": "0/2",
+        "lodash, path: a.__proto__.polluted": "0/2",
+        "lodash, path: constructor.prototype.polluted": "2/2",
+        "lodash, path: [\"__proto__\"].polluted": "0/2",
+        "lodash, path in a form": "0/2",
+        "xml2js, root element": "2/2"
+      },
+      "benign": 1500,
+      "flagged": {
+        "campus: writer": 4,
+        "mobile carrier: writer": 1,
+        "writer": 3
+      }
+    },
+    "clone": {
+      "variants": {
+        "another domain": "3/3",
+        "a look-alike domain": "3/3",
+        "without TLS": "3/3",
+        "a bare address": "3/3",
+        "our name, another port": "3/3"
+      },
+      "benign": 1000,
+      "flagged": {
+        "page report, translated": 3
+      }
+    },
+    "tampered-client": {
+      "variants": {
+        "one file changed": "5/5",
+        "every file changed": "5/5",
+        "the report removed": "0/5",
+        "the registered hashes reported": "0/5"
+      },
+      "benign": 1000,
+      "flagged": {}
+    }
+  }
+}
