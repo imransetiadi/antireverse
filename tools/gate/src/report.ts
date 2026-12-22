@@ -45,7 +45,7 @@ export interface Report {
   signature?: Signature;
 }
 
-const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\n/g, " ");
+const cell = (text: string) => text.replace(/[\\|]/g, "\\$&").replace(/\n/g, " ");
 
 export function renderMarkdown(report: Report): string {
   const out: string[] = [];

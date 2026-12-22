@@ -236,6 +236,8 @@ Prove contains a reverse-engineering toolbelt and an autonomous pentest engine. 
 | SC-SDL-06 | Dogfooding: the Console and public site run Guard and Shield; our own Builds must pass the RRS gate; our staging is under continuous Pentest Campaigns. |
 | SC-SDL-07 | Independent penetration test yearly, internal red team quarterly, bug bounty after general availability. |
 
+> **As built (slice 31a, 2026-12-22).** SC-SDL-03 is met but for one part: every pull request, every push to main and once a week, CI scans the whole git history for secrets (SC-KEY-04, the code part), our code and workflow files with static analysis, and both container images; `npm audit` covers the dependencies. A finding nobody accepted fails; the accepted ones are in `tools/gate/baselines/scan-accepted.json`, each with its reason. The Dockerfile and the compose file are not scanned for bad settings, and logs are not scanned for secrets. The scanners get no secret and no token that can write; those that are not GitHub's own are pinned by digest, and the one that sees secret values has no network. An image vulnerability without a published fix is listed, not failed: the release gate leaves it to a person (OPERATION.md §5.1).
+
 ### Infrastructure
 
 | ID | Control |

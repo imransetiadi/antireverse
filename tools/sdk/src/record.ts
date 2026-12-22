@@ -5,8 +5,9 @@
 // the record is written and is NOT signed: it is there so that anyone can compare a published package with the
 // record without the tarball. Checking a record reads only; with `online` it asks a registry, read-only.
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { readRegular } from "../../gate/src/regular-file.ts";
 import { verifyReport } from "../../gate/src/sign.ts";
 import { MANIFEST_FILE, MANIFEST_MAX_BYTES, type SdkManifest } from "./manifest.ts";
 import { ask } from "./publish.ts";
@@ -66,13 +67,12 @@ export async function recordCheck(
     result.problems.push(problem);
     return result;
   };
-  const path = join(dir, MANIFEST_FILE);
-  if (!existsSync(path)) return fail(`${MANIFEST_FILE}: missing`);
-  if (!lstatSync(path).isFile() || lstatSync(path).size > MANIFEST_MAX_BYTES)
-    return fail(`${MANIFEST_FILE}: not a regular file of a manifest's size`);
+  const read = readRegular(join(dir, MANIFEST_FILE), (size) => size <= MANIFEST_MAX_BYTES);
+  if (read.state === "missing") return fail(`${MANIFEST_FILE}: missing`);
+  if (read.state !== "read") return fail(`${MANIFEST_FILE}: not a regular file of a manifest's size`);
   let manifest: SdkManifest;
   try {
-    manifest = JSON.parse(readFileSync(path, "utf8")) as SdkManifest;
+    manifest = JSON.parse(read.bytes.toString("utf8")) as SdkManifest;
   } catch {
     return fail(`${MANIFEST_FILE}: not JSON`);
   }
@@ -99,15 +99,12 @@ export async function recordCheck(
   const allowed = new Set([MANIFEST_FILE, INTEGRITY_FILE]);
   for (const entry of manifest.packages) {
     allowed.add(entry.sbom.file);
-    const sbom = join(dir, entry.sbom.file);
-    if (!existsSync(sbom) || !lstatSync(sbom).isFile()) result.problems.push(`${entry.sbom.file}: missing`);
-    else {
-      const bytes = readFileSync(sbom);
-      if (bytes.length !== entry.sbom.size)
-        result.problems.push(`${entry.sbom.file}: size ${bytes.length}, the manifest says ${entry.sbom.size}`);
-      else if (createHash("sha256").update(bytes).digest("hex") !== entry.sbom.sha256)
-        result.problems.push(`${entry.sbom.file}: SHA-256 does not match the manifest`);
-    }
+    const sbom = readRegular(join(dir, entry.sbom.file), (size) => size === entry.sbom.size);
+    if (sbom.state === "missing" || sbom.state === "not-regular") result.problems.push(`${entry.sbom.file}: missing`);
+    else if (sbom.state === "size")
+      result.problems.push(`${entry.sbom.file}: size ${sbom.size}, the manifest says ${entry.sbom.size}`);
+    else if (createHash("sha256").update(sbom.bytes).digest("hex") !== entry.sbom.sha256)
+      result.problems.push(`${entry.sbom.file}: SHA-256 does not match the manifest`);
     const integrity = listed[`${entry.name}@${entry.version}`];
     result.packages.push({
       name: entry.name,

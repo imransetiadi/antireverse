@@ -1,21 +1,10 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, type KeyObject, randomBytes } from "node:crypto";
-import {
-  chmodSync,
-  closeSync,
-  fsyncSync,
-  linkSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeSync,
-} from "node:fs";
+import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 import type { AttestationClaims, BundleAttestationKey } from "@antireverse/protocol";
 import { attestationKid, signAttestationToken } from "@antireverse/protocol/server";
 import { consoleLogger, type Logger, redacting } from "../log.ts";
+import { OWNER_ONLY, readOwnerOnly } from "../owner-file.ts";
 
 // The Attestation key set (slice 03): Ed25519 keys that sign Attestation Tokens, separate from the key that signs
 // Policy Bundles (`signer.ts`) and kept in a file of their own, `attestation-keys.json`, beside the data directory.
@@ -58,7 +47,6 @@ const FILE_FORMAT = 1;
 const ALGORITHM = "Ed25519";
 const PURPOSE = "attestation";
 const KEY_TEXT = /^[A-Za-z0-9_-]{43}$/;
-const OWNER_ONLY = 0o600;
 const ROLES = ["previous", "current", "next"] as const;
 
 interface Key {
@@ -181,8 +169,7 @@ function invalid(file: string): Error {
 function load(file: string): KeySet | null {
   let text: string;
   try {
-    if ((statSync(file).mode & 0o077) !== 0) chmodSync(file, OWNER_ONLY);
-    text = readFileSync(file, "utf8");
+    text = readOwnerOnly(file);
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code === "ENOENT") return null;

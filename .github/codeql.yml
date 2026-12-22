@@ -1,0 +1,7 @@
+# What static analysis leaves out (slice 31a, scans.yml): test code, which ships in no package and, in a security
+# product, holds attack code on purpose. Everything else is analysed: apps, packages, tools, skills, workflows.
+# The secret scan does read the tests.
+name: Airverse
+paths-ignore:
+  - "**/test/**"
+  - "tests/**"

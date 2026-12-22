@@ -1,18 +1,8 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, type KeyObject, randomBytes, sign } from "node:crypto";
-import {
-  chmodSync,
-  closeSync,
-  fsyncSync,
-  linkSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeSync,
-} from "node:fs";
+import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 import { keyIdOf } from "@antireverse/protocol/server";
+import { OWNER_ONLY, readOwnerOnly } from "./owner-file.ts";
 
 /**
  * Signs Policy Bundles with the API's Ed25519 key. The private key stays inside: a signer shows the
@@ -33,7 +23,6 @@ const ALGORITHM = "Ed25519";
 const FILE_FORMAT = 1;
 /** 32 bytes as base64url: the length of an Ed25519 public key and of its private seed. */
 const KEY_TEXT = /^[A-Za-z0-9_-]{43}$/;
-const OWNER_ONLY = 0o600;
 
 function signerOf(privateKey: KeyObject): Signer {
   const raw = Buffer.from(rawPublicKey(privateKey), "base64url");
@@ -85,9 +74,7 @@ function parse(text: string): KeyObject | null {
 function load(file: string): KeyObject | null {
   let text: string;
   try {
-    // A key file that its group or everyone could read is closed before it is used.
-    if ((statSync(file).mode & 0o077) !== 0) chmodSync(file, OWNER_ONLY);
-    text = readFileSync(file, "utf8");
+    text = readOwnerOnly(file);
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code === "ENOENT") return null;

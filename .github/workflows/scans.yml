@@ -70,7 +70,7 @@ jobs:
       - uses: github/codeql-action/init@v4
         with:
           languages: javascript-typescript, actions
-          queries: security-extended
+          config-file: ./.github/codeql.yml
       # Not uploaded to the code-scanning page: that needs a token that can write, and would be a second opinion that
       # does not know the accepted list.
       - uses: github/codeql-action/analyze@v4

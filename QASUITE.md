@@ -59,6 +59,8 @@ How we know Airverse works: that it protects, that it does not break the custome
 | G4 | Release candidate | RRS at T3, full load test, performance budgets, security release gate, exit criteria (§16) |
 | G5 | After release | Canary analysis, synthetic probes, SDK adoption and field metrics |
 
+As run today (slice 31a): the secret, code and image scans of G0 and G1 run in CI on every pull request (OPERATION.md §5.1), not before a commit on a developer's machine.
+
 ## 4. Environments and fixtures
 
 **`ar-range` — the reference target.** A small but complete product owned by us: web frontend, API, authentication, a paid feature, an admin area. It ships in four variants (unprotected, `light`, `balanced`, `maximum`) and contains:
@@ -367,7 +369,7 @@ Coding agents run much of this suite. They follow the same rules as people, stat
 
 ## Tests that no CI job runs
 
-Since 2026-12-19 CI has three checks: "Tests (Linux)", "Lint and type-check" and "Browser journeys (Playwright)". The owner dropped the macOS job, so the files below, which need macOS for a reason of the platform (`vitest.macos.ts`), are run by **no** CI job. They are not skipped or weakened: they run unchanged on a developer's Mac with `VITEST_HOST=macos`, and nowhere else. A change that touches the Campaign engine's sandbox, the Reverse Assessment core or the Campaign model must be checked on a Mac before it is trusted; CI being green does not cover it.
+The owner dropped the macOS job of CI on 2026-12-19, so the files below, which need macOS for a reason of the platform (`vitest.macos.ts`), are run by **no** CI job. They are not skipped or weakened: they run unchanged on a developer's Mac with `VITEST_HOST=macos`, and nowhere else. A change that touches the Campaign engine's sandbox, the Reverse Assessment core or the Campaign model must be checked on a Mac before it is trusted; CI being green does not cover it.
 
 The host-split test of the gate tool (in `tools/gate`) keeps this list true: it fails if a file or project on the list is not named here, or if a file named here is not on the list.
 
