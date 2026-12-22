@@ -1,7 +1,7 @@
 {
-  "decision": "D-289",
+  "decision": "D-290",
   "recorded": "2026-12-22",
-  "corpusVersion": 5,
+  "corpusVersion": 6,
   "packs": {
     "credential-stuffing": {
       "variants": {
@@ -89,14 +89,18 @@
     "canary-use": {
       "variants": {
         "decoy: bearer": "4/4",
+        "decoy: basic": "4/4",
         "decoy: x-api-key": "4/4",
+        "decoy: x-auth-token": "4/4",
         "decoy: query": "4/4",
+        "decoy: query-token": "4/4",
         "decoy: route": "4/4",
         "decoy: route-encoded": "4/4",
-        "decoy: cookie": "0/4",
-        "decoy: json-body": "0/4"
+        "decoy: cookie": "4/4",
+        "decoy: json-body": "4/4",
+        "decoy: form-body": "4/4"
       },
-      "benign": 1500,
+      "benign": 1600,
       "flagged": {}
     },
     "known-exploit": {

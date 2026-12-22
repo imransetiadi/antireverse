@@ -304,7 +304,7 @@ No request or response bodies, no query strings, no raw account identifiers. Rou
 | `tamper.guard_modified` | Guard self-check failed or challenge program result wrong | High | Verdict `hostile` |
 | `hook.native_api` | Patched network, crypto or reflection primitives | High | Verdict `suspect` or `hostile` |
 | `origin.unauthorized` | Running on an origin outside the signed allowlist, other than through Google Translate (D-289) | High | Clone Beacon |
-| `canary.touched` | Client-side Canary read or used | High | Incident |
+| `canary.touched` | A decoy route is requested, or a decoy key is the whole value of a header, cookie, query parameter or body field, or the credential in `Authorization` (D-290) | High | Incident |
 | `automation.webdriver` | Automation and headless markers | Medium–high | Bot rules |
 | `debugger.attached` | Timing and trap heuristics | Medium | Risk score |
 | `env.inconsistent` | Declared platform contradicts observed features | Medium | Risk score |
