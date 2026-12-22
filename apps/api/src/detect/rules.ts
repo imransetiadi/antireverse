@@ -251,21 +251,31 @@ export const signInSql = (route: `$${number}`) => {
 export const STUFFING_WINDOW_S = DETECTION_RULES.find((rule) => rule.key === "credential-stuffing")?.window_s ?? 300;
 
 /**
- * `onceKey` over the stored Events: the throttle is the first of its client (actor hash, App, Environment, prefix)
- * in its fixed window, by `ts` and then `event_id`. `outer` is the table the condition is evaluated for.
+ * After `credential-stuffing` was reached for a network, how long the throttled logins of its clients belong to that
+ * wave and count toward no burst. The Detector renews it while two clients or more go on.
  */
-function firstOfClient(param: string, outer: string): string {
-  const c = `${outer}.payload`;
-  const e = "earlier.payload";
-  return `NOT EXISTS (
-    SELECT 1 FROM events AS earlier
-    WHERE earlier.organization_id = ${outer}.organization_id AND earlier.app_id = ${outer}.app_id
-      AND earlier.environment = ${outer}.environment
-      AND ${e}->'actor'->>'ip_prefix' = ${c}->'actor'->>'ip_prefix'
-      AND ${e}->'actor'->'ip_hash' IS NOT DISTINCT FROM ${c}->'actor'->'ip_hash'
-      AND ${sql.window(e, STUFFING_WINDOW_S)} = ${sql.window(c, STUFFING_WINDOW_S)}
-      AND (earlier.ts, earlier.event_id) < (${outer}.ts, ${outer}.event_id)
-      AND ${sql.stuffingThrottle(param, e)})`;
+export const WAVE_COVERS_MS = 600_000;
+
+/** Where the evidence of a login Incident is looked for, as SQL: constant text over the caller's parameters. */
+export interface LoginScope {
+  /** A condition over `events`: the Incident's App, Environment and prefix, from `STUFFING_WINDOW_S` before its span. */
+  events: string;
+  /** A multirange of `received_at` in which throttled logins belonged to a wave, or NULL for none. */
+  waves: string;
+}
+
+/**
+ * `onceKey` over the stored Events: the ids of the throttles that are the first of their client (actor hash) in their
+ * fixed window, by `ts` and then `event_id`. One pass over the scope, not one for each Event: an attack of hours has
+ * tens of thousands.
+ */
+function firstOfClient(param: string, scope: LoginScope): string {
+  const client = "payload->'actor'->'ip_hash'";
+  const window = sql.window("payload", STUFFING_WINDOW_S);
+  return `event_id IN (
+    SELECT DISTINCT ON (${client}, ${window}) event_id FROM events
+    WHERE ${scope.events} AND ${sql.stuffingThrottle(param, "payload")}
+    ORDER BY ${client}, ${window}, ts, event_id)`;
 }
 
 /**
@@ -306,13 +316,6 @@ export function matchingRules(event: StoredEvent, legacy: LegacyCoverage = NOT_C
   return DETECTION_RULES.filter((rule) => COUNTS[rule.key](event, legacy));
 }
 
-/** The payload column of the table `outer`, or of the only one. */
-function columnOf(outer: string | undefined): string {
-  if (outer === undefined) return "payload";
-  if (!/^[a-z_]+$/.test(outer)) throw new TypeError("outer must be a table name.");
-  return `${outer}.payload`;
-}
-
 const isParam = (param: string | undefined): param is `$${number}` =>
   param !== undefined && /^\$[1-9][0-9]*$/.test(param);
 
@@ -322,32 +325,34 @@ const isParam = (param: string | undefined): param is `$${number}` =>
  * - `canary-touched` is about one Canary: the Events carrying its signal, `canary.touched:<id>`, whose text is the
  *   parameter;
  * - `credential-stuffing` is about the login protections of the Policy versions its older Shield's Events name: the
- *   parameter is the JSON text of an array of `CoverageEntry` (coverage.ts). With `outer`, the table the condition
- *   is evaluated for (e.g. "events"), a throttle counts only as its client's first in its window, as in the
- *   Detector; without it every such throttle holds.
+ *   parameter is the JSON text of an array of `CoverageEntry` (coverage.ts). With the `scope` of an
+ *   Incident a throttle counts only as its client's first in its window, as in the Detector; without it every such
+ *   throttle holds.
  * - `failed-signin-burst` takes the same parameter: a failure those Rules cover is not its Event, but a refused login
- *   that they throttled is. With `outer`, a client's first throttle in its window is left out, as in the Detector;
+ *   that they throttled is. With `scope`, a client's first throttle in its window is left out, and so is a wave's;
  * - `distributed-stuffing` is about one sign-in route: the parameter is its name (`signInRoute`).
  */
-export function ruleConditionSql(rule: DetectionRuleKey, param?: `$${number}`, outer?: string): string {
+export function ruleConditionSql(rule: DetectionRuleKey, param?: `$${number}`, scope?: LoginScope): string {
   if (rule === "clone-origin") throw new TypeError("clone-origin counts Clone Beacon reports, not Events.");
   if (rule === "vulnerable-component") throw new TypeError("vulnerable-component counts Findings, not Events.");
   if (rule === "tampered-build") throw new TypeError("tampered-build counts integrity reports, not Events.");
   if (rule === "credential-stuffing") {
     if (!isParam(param)) throw new TypeError("credential-stuffing needs the parameter holding the limit Rules.");
-    const c = columnOf(outer);
+    const c = "payload";
     const throttle =
-      outer === undefined
+      scope === undefined
         ? sql.stuffingThrottle(param, c)
-        : `(${sql.stuffingThrottle(param, c)} AND ${firstOfClient(param, outer)})`;
+        : `(${sql.stuffingThrottle(param, c)} AND ${firstOfClient(param, scope)})`;
     return `(${sql.stuffingFailure(param, c)} OR ${throttle})`;
   }
   if (rule === "failed-signin-burst") {
     if (!isParam(param)) throw new TypeError("failed-signin-burst needs the parameter holding the limit Rules.");
-    const c = columnOf(outer);
+    const c = "payload";
     const failure = `(${sql.failed(c)} AND NOT ${sql.throttle(c)} AND ((${sql.unstamped(c)} AND NOT ${sql.covered(param, c)}) OR (NOT ${sql.unstamped(c)} AND ${sql.stamp(c)} IS NULL)))`;
     const held = `(${sql.stuffingThrottle(param, c)} AND (${sql.enforcedThrottle(c)} OR ${sql.failed(c)}))`;
-    return `(${failure} OR ${outer === undefined ? held : `(${held} AND NOT ${firstOfClient(param, outer)})`})`;
+    if (scope === undefined) return `(${failure} OR ${held})`;
+    const ofWave = `COALESCE(${scope.waves} @> received_at, false)`;
+    return `(${failure} OR (${held} AND NOT ${ofWave} AND NOT (${firstOfClient(param, scope)})))`;
   }
   if (rule === "distributed-stuffing") {
     if (!isParam(param)) throw new TypeError("distributed-stuffing needs the parameter holding the route.");

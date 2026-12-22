@@ -18,6 +18,7 @@ import {
   createOrganization,
   json,
   makeTestApi,
+  publishPolicy,
   type TestApi,
   uuidv7,
 } from "./helpers.ts";
@@ -36,6 +37,10 @@ interface Login {
   decision: Decision;
   client?: number;
   route?: string;
+  /** Of a Shield from before `limit_rule_id`: without that member. */
+  older?: boolean;
+  /** Another network than `PREFIX`. */
+  prefix?: string;
 }
 interface App {
   appId: string;
@@ -66,7 +71,9 @@ describe("a client that a login protection holds back", () => {
 
   beforeAll(async () => {
     api = await makeTestApi({ now });
-    detector = createDetector({ db: api.db, bus: api.bus, notifier: { incidentOpened: () => {} }, now });
+    // The Detector counts a batch a moment after it was received.
+    const counted = () => new Date(clock.ms + 20);
+    detector = createDetector({ db: api.db, bus: api.bus, notifier: { incidentOpened: () => {} }, now: counted });
     stop = detector.start();
     admin = (await createOrganization(api, "Organization")).admin_key.key;
   });
@@ -81,20 +88,23 @@ describe("a client that a login protection holds back", () => {
     const created = await createAppFor(api, admin, { name: "Storefront" });
     return { appId: created.app.id, key: created.shield_key.key };
   }
-  /** Sends the logins one after the other, `every` ms apart, and lets the Detector finish. */
-  async function send(a: App, logins: readonly Login[], every = 100): Promise<void> {
+  /** Sends the logins one after the other, `every` ms apart, and lets the Detector finish. `ts`: their own time. */
+  async function send(a: App, logins: readonly Login[], every = 100, ts?: number): Promise<void> {
     for (let from = 0; from < logins.length; from += 100) {
-      const events = logins.slice(from, from + 100).map(({ status, decision, client = 7, route = "/login" }) => {
-        clock.ms += every;
-        return {
-          ...EXAMPLE_SHIELD_EVENT,
-          event_id: uuidv7(clock.ms),
-          ts: new Date(clock.ms).toISOString(),
-          request: { method: "POST", route, status, latency_ms: 1 },
-          decision: { ...EXAMPLE_SHIELD_EVENT.decision, ...decision },
-          actor: { ip_prefix: PREFIX, ip_hash: actorHash(a.key, `203.0.113.${client}`) },
-        } satisfies ShieldEvent;
-      });
+      const events = logins
+        .slice(from, from + 100)
+        .map(({ status, decision, client = 7, route = "/login", older, prefix = PREFIX }) => {
+          clock.ms += every;
+          const { limit_rule_id: stamp = null, ...unstamped } = { ...EXAMPLE_SHIELD_EVENT.decision, ...decision };
+          return {
+            ...EXAMPLE_SHIELD_EVENT,
+            event_id: uuidv7(clock.ms),
+            ts: new Date(ts ?? clock.ms).toISOString(),
+            request: { method: "POST", route, status, latency_ms: 1 },
+            decision: older ? unstamped : { ...unstamped, limit_rule_id: stamp },
+            actor: { ip_prefix: prefix, ip_hash: actorHash(a.key, `203.0.113.${client}`) },
+          } satisfies ShieldEvent;
+        });
       const res = await api.app.request("/v1/events", json(batchOf(events), bearer(a.key)));
       expect(res.status).toBe(202);
       await detector.flush();
@@ -177,6 +187,28 @@ describe("a client that a login protection holds back", () => {
     expect(await rulesOf(b)).toEqual([]);
   });
 
+  it("shows a client's first throttle of each window as evidence of Credential stuffing, and of no burst", async () => {
+    // Both attacks lie over the edge of two fixed windows.
+    const a = await app();
+    clock.ms += 4.5 * MINUTE;
+    await send(a, throttled(1 + 15));
+    clock.ms += MINUTE;
+    await send(a, throttled(1 + BURST - 15));
+    const [burst] = await incidentsOf(a);
+    expect(burst?.rule).toBe("failed-signin-burst");
+    expect((await detail(burst)).actors).toEqual([{ ip_hash: actorHash(a.key, "203.0.113.7"), events: BURST }]);
+    const b = await app();
+    const each = Array.from({ length: 25 }, (_, n) => throttled(2, "enforce", n)).flat();
+    clock.ms += 4.5 * MINUTE;
+    await send(b, each);
+    clock.ms += MINUTE;
+    await send(b, each);
+    const wave = (await incidentsOf(b)).find(({ rule }) => rule === "credential-stuffing");
+    const { detections, actors } = await detail(wave);
+    expect(detections).toMatchObject([{ count: 50 }]);
+    expect(actors.map(({ events }) => events)).toEqual(Array(10).fill(2));
+  });
+
   it("counts none while a wave of the same network goes on, however long", async () => {
     const a = await app();
     // Six addresses that all go on: each fails ten more logins every five minutes.
@@ -196,6 +228,107 @@ describe("a client that a login protection holds back", () => {
       clock.ms = start + 5 * MINUTE + 1_000;
     }
     expect(await rulesOf(a)).toEqual(["credential-stuffing"]);
+  });
+
+  it("opens one Incident for a wave that goes on in monitor mode, where no client gets back under its limit", async () => {
+    const a = await app();
+    const six = [0, 1, 2, 3, 4, 5];
+    await send(a, Array.from({ length: 10 }, () => six.flatMap((client) => failures(1, client))).flat());
+    // Half an hour, each client every five seconds: the wave is not reached again, but it is still the wave.
+    for (let round = 0; round < 360; round++) {
+      await send(
+        a,
+        six.flatMap((client) => throttled(1, "monitor", client)),
+        5_000 / 6,
+      );
+    }
+    expect(await rulesOf(a)).toEqual(["credential-stuffing"]);
+    // One client is left. After ten minutes alone it is told, whatever others of its network do: they sign in, and
+    // mistype a password now and then.
+    const others = [{ status: 200, decision: { limit_rule_id: LOGIN }, client: 50 }, ...failures(1, 51)];
+    for (let round = 0; round < 120 + 60; round++) {
+      await send(a, throttled(1, "monitor", 0), 5_000);
+      if (round % 40 === 20) await send(a, others, 0);
+    }
+    expect(await rulesOf(a)).toEqual(["credential-stuffing"]);
+    for (let round = 0; round < 60; round++) await send(a, throttled(1, "monitor", 0), 5_000);
+    expect(await rulesOf(a)).toEqual(["credential-stuffing", "failed-signin-burst"]);
+  }, 60_000);
+
+  it("counts a late login toward one of the two rules only", async () => {
+    // Both logins are of one window by their own time, the second arrives more than five minutes after the first.
+    const a = await app();
+    await send(a, unprotected(BURST - 1));
+    const late = clock.ms;
+    await send(a, throttled(1));
+    clock.ms += 5 * MINUTE;
+    await send(a, unprotected(BURST - 1), 0);
+    await send(a, throttled(1), 0, late + 1_000);
+    expect(await rulesOf(a)).toEqual([]);
+  });
+
+  it("shows no login of the wave as evidence of what else the network did", async () => {
+    const a = await app();
+    const both = () => [...unprotected(1, 99), ...throttled(5, "enforce", 1)];
+    // The first of them arrive in the batch that opens the wave's Incident.
+    await send(a, [...unprotected(1, 99), ...[0, 1, 2, 3, 4].flatMap((client) => failures(10, client)), ...both()]);
+    await send(a, Array.from({ length: BURST - 2 }, both).flat());
+    const burst = (await incidentsOf(a)).find(({ rule }) => rule === "failed-signin-burst");
+    const { detections, evidence, actors } = await detail(burst);
+    expect(detections).toMatchObject([{ count: BURST }]);
+    expect(actors).toEqual([{ ip_hash: actorHash(a.key, "203.0.113.99"), events: BURST }]);
+    expect(evidence.every((event) => event.request.route === "/admin")).toBe(true);
+    // The wave of one network takes nothing from the evidence of another.
+    await send(
+      a,
+      throttled(1 + BURST).map((login) => ({ ...login, prefix: "198.51.100.0/24" })),
+    );
+    const other = (await incidentsOf(a)).find(({ ip_prefix }) => ip_prefix === "198.51.100.0/24");
+    expect(other?.rule).toBe("failed-signin-burst");
+    expect((await detail(other)).actors).toMatchObject([{ events: BURST }]);
+  });
+
+  it("judges an older Shield's logins the same way: repeats count, a client's first does not, nor does a wave", async () => {
+    const olderApp = async () => {
+      const a = await app();
+      const policy = await publishPolicy(api, admin, a.appId, "development", [
+        {
+          name: "Login protection",
+          path: "/login",
+          methods: ["POST"],
+          action: "throttle",
+          mode: "enforce",
+          limit: { requests: 10, window_s: 300, key: "ip", count: "failures" },
+        },
+      ]);
+      const ruleId = policy.rules[0]?.id ?? null;
+      // The Policy version says what the Rule is.
+      const sent = (logins: Login[]) =>
+        send(
+          a,
+          logins.map((login) => ({
+            ...login,
+            older: true,
+            decision: {
+              ...login.decision,
+              policy_version: policy.version,
+              ...(login.decision.action === "throttle" ? { rule_id: ruleId } : {}),
+            },
+          })),
+        );
+      return { a, sent };
+    };
+    const { a, sent } = await olderApp();
+    await sent([...failures(10), ...throttled(1 + BURST - 1)]);
+    expect(await incidentsOf(a)).toEqual([]);
+    await sent(throttled(1));
+    const [incident] = await incidentsOf(a);
+    expect(incident?.rule).toBe("failed-signin-burst");
+    expect((await detail(incident)).actors).toEqual([{ ip_hash: actorHash(a.key, "203.0.113.7"), events: BURST }]);
+    const wave = await olderApp();
+    await wave.sent([0, 1, 2, 3, 4].flatMap((client) => failures(10, client)));
+    await wave.sent(throttled(100));
+    expect(await rulesOf(wave.a)).toEqual(["credential-stuffing"]);
   });
 
   it("counts again ten minutes after the wave, and at once for another network's or App's client", async () => {
