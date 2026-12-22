@@ -56,11 +56,34 @@ describe("the files that no CI job runs are written down", () => {
   });
 });
 
-describe("the CI workflow runs the parts that need no Mac", () => {
-  const workflow = readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
+/** The jobs of a workflow as text, comment lines left out: id → the lines of its block. */
+function jobsOf(file: string): Map<string, string> {
+  const text = readFileSync(join(REPO_ROOT, ".github/workflows", file), "utf8").replace(/^\s*#.*\n/gm, "");
+  const blocks = text.slice(text.indexOf("\njobs:\n") + 7).split(/^ {2}(?=\w[\w-]*:$)/m);
+  return new Map(blocks.slice(1).map((block) => [block.slice(0, block.indexOf(":")), block]));
+}
 
-  it("has one job for the Linux part and one for the files that run alone, and none for macOS", () => {
-    expect([...workflow.matchAll(/VITEST_HOST: (\w+)/g)].map((m) => m[1]).sort()).toEqual(["alone", "linux"]);
+describe("the CI workflow runs the parts that need no Mac", () => {
+  it("has one job for the Linux part and one for the files that run alone, each with a whole run, and none for macOS", () => {
+    const parts = [...jobsOf("ci.yml").values()].flatMap((job) => {
+      const part = /^ {4}env:\n {6}VITEST_HOST: (\w+)$/m.exec(job)?.[1];
+      return part === undefined
+        ? []
+        : [{ part, whole: /^ +run: node node_modules\/vitest\/vitest\.mjs run$/m.test(job) }];
+    });
+    expect(parts.sort((a, b) => a.part.localeCompare(b.part))).toEqual([
+      { part: "alone", whole: true },
+      { part: "linux", whole: true },
+    ]);
+  });
+
+  it("CONTRIBUTING.md names every check a pull request waits for", () => {
+    const checks = ["ci.yml", "scans.yml"].flatMap((file) =>
+      [...jobsOf(file).values()].map((job) => /^ {4}name: (.+)$/m.exec(job)?.[1] ?? ""),
+    );
+    expect(checks.length).toBeGreaterThanOrEqual(9);
+    const text = readFileSync(join(REPO_ROOT, "CONTRIBUTING.md"), "utf8");
+    for (const check of checks) expect(text).toContain(`**${check}**`);
   });
 });
 

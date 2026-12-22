@@ -87,7 +87,7 @@ function e2eProjects() {
 }
 
 /**
- * Every project, whichever half of the CI split (vitest.macos.ts) a run covers: the configuration as a whole, for the
+ * Every project, whichever part of the CI split (vitest.macos.ts) a run covers: the configuration as a whole, for the
  * tests that inspect it (tools/gate/test/timing.test.ts). The default export below is this list for the run at hand.
  */
 export const allProjects = [

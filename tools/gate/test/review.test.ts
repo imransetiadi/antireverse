@@ -293,6 +293,15 @@ describe("M4: gate:verify-report trusts only the local key or --expect", () => {
 });
 
 describe("M5: the key is never inside the repository", () => {
+  // Should the rule ever break, these tests write real private keys into the repository, where git would take them:
+  // what was not there before is removed.
+  const strays = ["gate-key.json", "tools/gate-key.json", "tools/not-there-yet", "..something"]
+    .map((path) => join(REPO_ROOT, path))
+    .filter((path) => !existsSync(path));
+  afterAll(() => {
+    for (const path of strays) rmSync(path, { recursive: true, force: true });
+  });
+
   it("refuses a path under a directory named ..something inside the repository", () => {
     expect(() => loadOrCreateKey(join(REPO_ROOT, "..something", "gate-key.json"))).toThrow(/inside the repository/);
   });

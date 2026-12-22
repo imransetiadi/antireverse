@@ -17,8 +17,10 @@
 **Acceptance**
 
 - [x] The case test finds, on any disk, a differently cased path that reaches the repository, and expects a refusal. A second test does the same with a link to a folder inside the repository. Both fail when the check compares text instead of the directory itself.
-- [x] `VITEST_HOST=alone` runs the files of `ALONE_FILES` and nothing else. `host-split.test.ts` asks Vitest for the three parts and finds every file in exactly one, and reads in `ci.yml` that the Linux part and the alone part each have a job.
+- [x] `VITEST_HOST=alone` runs the files of `ALONE_FILES` and nothing else. `host-split.test.ts` asks Vitest for the three parts and finds every file in exactly one, and reads in `ci.yml` that the Linux part and the alone part each have a job with a whole run.
 - [x] QASUITE.md "Tests that no CI job runs" names only what is left: the Prove core, the Campaign engine's sandbox and the e2e files that start an engine.
+
+**Independent review:** no high or medium finding, four low, all fixed: CONTRIBUTING.md did not name the ninth check (a test now compares it with the workflows); the workflow test passed with the job commented out; the key tests would have left private keys in the repository if the rule ever broke; two comments spoke of halves. The time limit around the equivalence runs is 15 minutes instead of 5: they took 210 s on 4 cores.
 
 **Known:** the equivalence test asks that no test is skipped. On a machine without IPv6 one Express test of Shield is skipped, so the check fails there and says so. GitHub's runners have IPv6.
 
