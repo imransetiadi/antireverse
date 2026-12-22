@@ -77,6 +77,17 @@ describe("createCampaignAction", () => {
     expect(revalidatePath).toHaveBeenCalledWith("/prove/campaigns");
   });
 
+  it("leaves a production phrase out when staging is declared: the field is always in the form (slice 27b)", async () => {
+    vi.mocked(api.createCampaign).mockResolvedValue({ campaign: queued });
+    await redirectOf(createCampaignAction(null, form({ ...good, production_confirm: "typed, then changed" })));
+    expect(vi.mocked(api.createCampaign).mock.calls[0]?.[1]).toEqual({
+      target_id: completed.target_id,
+      intensity: "safe-active",
+      confirm: PHRASE,
+      staging: true,
+    });
+  });
+
   it("sends staging false with the production phrase when production is declared (slice 27)", async () => {
     vi.mocked(api.createCampaign).mockResolvedValue({ campaign: queued });
     const production = "I accept a test against production at shop.acme-shop.io";

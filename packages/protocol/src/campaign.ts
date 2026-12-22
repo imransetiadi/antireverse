@@ -652,7 +652,7 @@ export const CampaignSchema = z.object({
   staging_declared: z.boolean(),
   /** The App of the target when the Campaign was created (slice 26f3); null: the Organization's. */
   app_id: AppIdSchema.nullable(),
-  /** The id of the admin key that created the Campaign. */
+  /** The id of the admin key or the user that created the Campaign. */
   created_by: z.string().regex(CHANGED_BY_PATTERN),
   requests_sent: count(),
   requests_refused: count(),
@@ -666,7 +666,7 @@ export const CampaignSchema = z.object({
    * checks end as failed (`engine_error`): a report never silently lacks a Finding.
    */
   findings_dropped: count(),
-  /** The owner's stop request, if any: when, by which admin key, and why. */
+  /** The owner's stop request, if any: when, by which admin key or user, and why. */
   stop: z
     .object({
       requested_at: isoDateTime(),
@@ -848,12 +848,12 @@ export const CAMPAIGN_REPORT_LIMITS = deepFreeze([
   "The checks are a fixed script against the seeded weaknesses of the reference target. They say nothing about real exposure.",
   "Only GET and HEAD requests were sent, without a body, cookies or credentials. Nothing behind a sign-in was tested.",
   "The request gate is application code in the API: there is no separate machine or egress proxy between the engine and the network.",
-  "That the target is a staging system is a declaration by the admin key that created the Campaign. It was not verified.",
+  "That the target is a staging system is a declaration by the creator of the Campaign. It was not verified.",
 ] as const);
 
 /** What a report says in place of the staging sentence when the creator declared a production system (slice 27). */
 export const CAMPAIGN_PRODUCTION_LIMIT =
-  "The admin key that created the Campaign declared the target a production system and typed a second phrase to accept the test. The declaration was not verified.";
+  "The creator of the Campaign declared the target a production system and gave a second phrase to accept the test. The declaration was not verified.";
 
 /** The limits of a report for a Campaign: the staging sentence is swapped for the production one when declared. */
 export function campaignReportLimits(limits: readonly string[], stagingDeclared: boolean): string[] {

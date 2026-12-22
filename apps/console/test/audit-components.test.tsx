@@ -287,7 +287,7 @@ describe("AuditLog", () => {
   it("explains an empty log, and an empty filtered one", () => {
     const { rerender } = render(<AuditLog entries={[]} nextCursor={null} query={{}} apps={apps} filtered={false} />);
     expect(screen.getByTestId("audit-empty").textContent).toBe(
-      "No entries yet. Every change made with an admin key will be listed here.",
+      "No entries yet. Every change that a person or an admin key makes will be listed here.",
     );
     rerender(<AuditLog entries={[]} nextCursor={null} query={{}} apps={apps} filtered />);
     expect(screen.getByTestId("audit-empty").textContent).toBe("No entries match these filters.");

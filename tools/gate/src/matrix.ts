@@ -29,6 +29,11 @@ export interface Matrix {
   pattern?: RegExp;
   /** Fixed files instead of a pattern. */
   files?: string[];
+  /**
+   * Titles of groups (`describe`) that must each have run, spelled out. A name that the source writes with `%s` is
+   * satisfied by any one of its cases; where a missing case matters, the check names every case here.
+   */
+  groups?: (root: string) => string[];
 }
 
 /** The test directory of each vitest project the matrices scan. */
@@ -41,6 +46,17 @@ export const PROJECT_DIRS: Record<string, string> = {
   e2e: "tests/e2e",
   sdk: "tools/sdk/test",
 };
+
+/**
+ * The groups of the upgrade check, one per released SDK version: every folder of `releases/` named like a version, read
+ * here and not from the test file, so that a release the file leaves out fails the check (slice 27b).
+ */
+export function releasedSdkGroups(root: string): string[] {
+  return readdirSync(join(root, "releases"))
+    .filter((name) => /^\d/.test(name))
+    .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+    .map((version) => `Guard and Shield ${version} against this API`);
+}
 
 export const MATRICES: readonly Matrix[] = [
   // Slice 18a's route-table coverage test: every administrative route writes an audit entry.
@@ -186,8 +202,13 @@ export const MATRICES: readonly Matrix[] = [
   // The runtime closure, the CycloneDX documents and the dependency allowlist.
   { id: "sdk-sbom-allowlist", projects: ["sdk"], files: ["tools/sdk/test/sbom-allowlist.test.ts"] },
   // Slice 28f: every released SDK version (`releases/<version>/`) against this checkout's API. A new release record
-  // joins by itself.
-  { id: "sdk-upgrade", projects: ["e2e"], files: ["tests/e2e/sdk-upgrade.http.test.ts"] },
+  // joins by itself, and the check asks for every one of them by name.
+  {
+    id: "sdk-upgrade",
+    projects: ["e2e"],
+    files: ["tests/e2e/sdk-upgrade.http.test.ts"],
+    groups: releasedSdkGroups,
+  },
   // The signed manifest and sdk:verify.
   // Slice 23b: with the release shape — the three publishable tarballs, their manifest and the owner's two checks
   // against a loopback registry. No network, no npm login.
@@ -285,12 +306,23 @@ function namePattern(name: string): RegExp {
 /**
  * Review H1: every matching name of every selected file ran and passed, read from vitest's JSON reporter. A test name
  * must have a passed result of that title; a describe name, at least one passed test under it; any matched result
- * that did not pass (skipped, todo, failed) is named.
+ * that did not pass (skipped, todo, failed) is named. `groups`: describe titles that must each have run, word for word.
  */
-export function judgeMatrixJson(json: unknown, selected: readonly SelectedFile[], root: string): string[] {
+export function judgeMatrixJson(
+  json: unknown,
+  selected: readonly SelectedFile[],
+  root: string,
+  groups: readonly string[] = [],
+): string[] {
   const results = (json as { testResults?: Array<{ name?: string; assertionResults?: JsonAssertion[] }> }).testResults;
   if (!Array.isArray(results)) return ["no JSON report"];
   const problems: string[] = [];
+  const ran = new Set(
+    results
+      .flatMap((r) => r.assertionResults ?? [])
+      .flatMap((a) => (a.status === "passed" ? (a.ancestorTitles ?? []) : [])),
+  );
+  for (const group of groups) if (!ran.has(group)) problems.push(`"${group}" did not run`);
   for (const entry of selected) {
     const file = results.find((r) => r.name === join(root, entry.file) || r.name?.endsWith(`/${entry.file}`));
     const assertions = file?.assertionResults ?? [];

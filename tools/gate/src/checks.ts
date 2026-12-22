@@ -133,7 +133,7 @@ export function createExecutors(ctx: CheckContext): Executors {
       try {
         json = JSON.parse(readFileSync(jsonFile, "utf8"));
       } catch {}
-      const problems = judgeMatrixJson(json, files, ctx.root);
+      const problems = judgeMatrixJson(json, files, ctx.root, spec.groups?.(ctx.root));
       const shown = problems.slice(0, 5).join("; ") + (problems.length > 5 ? `; and ${problems.length - 5} more` : "");
       return {
         ...result,

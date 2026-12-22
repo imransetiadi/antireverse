@@ -39,6 +39,7 @@ const BOX = "size-4 accent-primary";
 const LEGEND = "title-4 text-fg";
 const HELP = "body-5 text-fg-muted";
 const ERROR = "body-5 text-sev-critical-text";
+const PRODUCTION_WHEN_CHOSEN = "hidden group-has-[input[name=declaration][value=production]:checked]/launch:flex";
 
 function FieldsetError({ id, message }: { id: string; message: string | undefined }) {
   return message ? (
@@ -84,6 +85,9 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
   // Slice 27: what the creator declares the target to be; nothing is preselected.
   const [declaration, setDeclaration] = useState<"" | "staging" | "production">("");
   const error = (path: string) => fieldError(errors, path);
+  // The production phrase is always in the form: a style rule shows it when production is chosen, so it needs no
+  // script, and after a refusal that names it it stays in sight, though nothing is chosen again yet (slice 27b).
+  const productionShown = error("production_confirm") !== undefined;
   const chosen = targets.find((target) => target.id === targetId);
   const signedAt = formatDateTime(rules.signed_at);
 
@@ -208,7 +212,7 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
 
       <section
         aria-labelledby="campaign-authorise-title"
-        className="flex flex-col gap-3 rounded-card border border-border-strong p-3"
+        className="group/launch flex flex-col gap-3 rounded-card border border-border-strong p-3"
       >
         <h2 id="campaign-authorise-title" className="heading-6">
           {t("campaign.new.authorise.title")}
@@ -274,32 +278,33 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
           </p>
           <FieldsetError id={IDS.staging} message={error("staging")} />
         </fieldset>
-        {declaration === "production" ? (
-          <div className="flex max-w-md flex-col gap-2" data-testid="campaign-production">
-            <p className="body-4 text-fg">
-              {t("campaign.new.production.lead")}{" "}
-              {chosen ? (
-                <code data-testid="campaign-production-phrase" className="code-2 text-fg">
-                  {campaignProductionPhrase(chosen.host)}
-                </code>
-              ) : null}
-            </p>
-            <Input
-              id={IDS.productionConfirm}
-              name="production_confirm"
-              label={t("campaign.new.production.confirm")}
-              error={error("production_confirm")}
-              required
-              aria-required="true"
-              maxLength={300}
-              autoComplete="off"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              mono
-            />
-          </div>
-        ) : null}
+        <div
+          className={`max-w-md flex-col gap-2 ${productionShown ? "flex" : PRODUCTION_WHEN_CHOSEN}`}
+          data-testid="campaign-production"
+        >
+          <p className="body-4 text-fg">
+            {t("campaign.new.production.lead")}{" "}
+            {chosen ? (
+              <code data-testid="campaign-production-phrase" className="code-2 text-fg">
+                {campaignProductionPhrase(chosen.host)}
+              </code>
+            ) : null}
+          </p>
+          <Input
+            id={IDS.productionConfirm}
+            name="production_confirm"
+            label={t("campaign.new.production.confirm")}
+            help={t("campaign.new.production.confirm.help")}
+            error={error("production_confirm")}
+            required={declaration === "production"}
+            maxLength={300}
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            mono
+          />
+        </div>
         {model === null ? null : (
           <div className="flex flex-col gap-1">
             <label className={`${CHOICE} title-4 text-fg`}>
@@ -349,9 +354,10 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
 /**
  * Launches a Campaign: a target (only those given: verified, in scope), an intensity no higher than the signed one
  * and never full, the Rules of Engagement that apply, the effect in numbers, the typed phrase of the chosen target,
- * the staging declaration and a reason. Each target shows its own phrase, so the form works without client-side
- * JavaScript; the browser holds the submit back while the phrase, the declaration or the reason is missing, and the
- * Server Action checks everything again. A refusal keeps the target, the intensity and the reason.
+ * the staging declaration and a reason. Each target shows its own phrase, and the production phrase follows the
+ * declaration by a style rule, so the form works without client-side JavaScript; the browser holds the submit back
+ * while the phrase, the declaration or the reason is missing, and the Server Action checks everything again. A refusal
+ * keeps the target, the intensity and the reason.
  */
 export function NewCampaignForm({ targets, rules, engine, provider }: FormProps) {
   const [state, formAction] = useActionState(createCampaignAction, null);

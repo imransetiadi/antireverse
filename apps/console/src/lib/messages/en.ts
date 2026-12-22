@@ -1468,7 +1468,7 @@ export const en = {
   "audit.details.request": "Request id",
   "audit.details.prev": "Previous hash",
   "audit.details.hash": "Entry hash",
-  "audit.empty": "No entries yet. Every change made with an admin key will be listed here.",
+  "audit.empty": "No entries yet. Every change that a person or an admin key makes will be listed here.",
   "audit.empty.filtered": "No entries match these filters.",
   "audit.more": "Load more",
   "audit.more.loading": "Loading…",
@@ -2017,7 +2017,7 @@ export const en = {
   "campaign.end.checks_complete": "The engine ran every check it had.",
   "campaign.end.operator_kill": "The operator stopped all Campaigns.",
   "campaign.end.organization_suspended": "The operator suspended Campaigns for this Organization.",
-  "campaign.end.owner_stop": "Stopped with an admin key of this Organization.",
+  "campaign.end.owner_stop": "Stopped by this Organization.",
   "campaign.end.deletion_pending": "The Organization is scheduled for deletion.",
   "campaign.end.target_unknown": "The target no longer exists.",
   "campaign.end.target_not_verified":
@@ -2230,6 +2230,8 @@ export const en = {
     "Your declaration is stored with the Campaign and its audit entry. It is not verified. A production system needs a second typed phrase.",
   "campaign.new.production.lead": "To accept a test against production, type this phrase exactly:",
   "campaign.new.production.confirm": "Production phrase",
+  "campaign.new.production.confirm.help":
+    "Only for a production system. The phrase ends with the host of the chosen target.",
   "campaign.new.submit": "Launch Campaign",
   "campaign.new.submitting": "Launching…",
   "campaign.new.none.no-targets": "There are no targets yet. Add a host you own and verify it first.",

@@ -15,11 +15,19 @@ type ShieldModule = typeof import("@antireverse/shield-node");
 
 const ROOT = join(import.meta.dirname, "../../..");
 
-/** The versions with a release record in `releases/`, oldest first. A new release is tested by the upgrade matrix at once. */
-export function releasedVersions(): string[] {
-  return readdirSync(join(ROOT, "releases"))
-    .filter((name) => /^\d+\.\d+\.\d+$/.test(name) && existsSync(join(ROOT, "releases", name, "sdk-manifest.json")))
+/**
+ * The versions with a release record in `releases/` (every folder named like a version), oldest first. A new release is
+ * tested by the upgrade matrix at once; one without its manifest is an error, never a version less.
+ */
+export function releasedVersions(root = ROOT): string[] {
+  const versions = readdirSync(join(root, "releases"))
+    .filter((name) => /^\d/.test(name))
     .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  for (const version of versions) {
+    if (!existsSync(join(root, "releases", version, "sdk-manifest.json")))
+      throw new Error(`releases/${version} has no sdk-manifest.json`);
+  }
+  return versions;
 }
 
 /** The commit the release record of `version` names. */
