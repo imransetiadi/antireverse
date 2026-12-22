@@ -108,6 +108,12 @@ export const CHECKS = {
     online: false,
   },
   "npm-audit": { title: "npm audit: no High or Critical dependency vulnerability", slow: false, online: true },
+  "security-scans": {
+    title:
+      "Security scans of CI on this commit: secrets in the git history, static analysis of our code, vulnerabilities of the two images (slice 31a); read from GitHub, not run here",
+    slow: false,
+    online: true,
+  },
 } as const satisfies Record<string, { title: string; slow: boolean; online: boolean }>;
 
 export type CheckId = keyof typeof CHECKS;
@@ -148,11 +154,11 @@ export const CRITERIA: readonly Criterion[] = [
     id: "qa16-gates",
     title: "Quality gates G0–G4",
     source: qa("Gates G0–G4 green on the release candidate."),
-    checks: ["verify", "e2e-browser", "matrix-tenant", "matrix-authz", "bench-shield", "load-smoke"],
+    checks: ["verify", "e2e-browser", "matrix-tenant", "matrix-authz", "security-scans", "bench-shield", "load-smoke"],
     gaps: [
       {
         reason:
-          "G0–G4 also need a secret scan, security scans, detection replay, the equivalence corpus, accessibility checks, compatibility matrices, RRS at T2 and T3, a staging Pentest Campaign, fuzzing, a chaos subset, AI evaluations and a full load test; none has a runner yet",
+          "G0–G4 also need a scan of the Dockerfile and the compose file, detection replay, the equivalence corpus, accessibility checks, compatibility matrices, RRS at T2 and T3, a staging Pentest Campaign, fuzzing, a chaos subset, AI evaluations and a full load test; none has a runner yet",
         slice: "18",
       },
     ],
@@ -286,8 +292,17 @@ export const CRITERIA: readonly Criterion[] = [
     id: "sec12-vulnerabilities",
     title: "No open Critical/High vulnerability",
     source: sec("No open Critical or High vulnerability in code, dependencies or images."),
-    checks: ["npm-audit"],
-    gaps: [{ reason: "no static analysis of our code and no container images to scan exist yet", slice: "18" }],
+    checks: ["npm-audit", "security-scans"],
+    gaps: [
+      {
+        reason:
+          "a High or Critical vulnerability of an image that has no published fix is counted and listed by the image scan and does not fail it: a person reads the list in the run's summary and decides whether the release can carry it",
+        slice: "unplanned",
+      },
+    ],
+    notes: [
+      "The findings a person accepted, each with its reason, are in tools/gate/baselines/scan-accepted.json; static analysis fails from severity 7.0 (High) and lists what is lower.",
+    ],
     requires: [],
   },
   {

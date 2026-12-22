@@ -1,0 +1,403 @@
+{
+  "schema": "airverse.scan-accepted/1",
+  "secrets": [
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/backup.test.ts",
+      "sha256": "6e065e863c15b3ea7b4a255f166f069f4c1bf3b149c53c56ebf66eb67f2d5eb1",
+      "reason": "a made-up value of the test: it opens nothing"
+    },
+    {
+      "rule": "stripe-access-token",
+      "file": "apps/api/test/campaign-gate.test.ts",
+      "sha256": "78a08441f4314f0a2833cfe58c62e555a162264206982cda39f6804f5048f570",
+      "reason": "the example key of Stripe's public documentation, with the live prefix"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-model-db.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-redact.test.ts",
+      "sha256": "6a699d525a03a98a20aa7ef3d0c95c639a0f5dab8d3878896d88e0af2fe372b6",
+      "reason": "a made-up value of the test: it opens nothing"
+    },
+    {
+      "rule": "github-pat",
+      "file": "apps/api/test/campaign-redact.test.ts",
+      "sha256": "3543c50b0cb9cea8e55eb1f529b79f043cb250d485fde7b66cabbb5183add7da",
+      "reason": "the example token of GitHub's public documentation"
+    },
+    {
+      "rule": "jwt",
+      "file": "apps/api/test/campaign-redact.test.ts",
+      "sha256": "1a2d174bf663e3da838706f04ac77846e4c1267b92f6156e7d2610bf279c15fb",
+      "reason": "a token made in or for the test, signed with a test key: it opens nothing"
+    },
+    {
+      "rule": "stripe-access-token",
+      "file": "apps/api/test/campaign-redact.test.ts",
+      "sha256": "78a08441f4314f0a2833cfe58c62e555a162264206982cda39f6804f5048f570",
+      "reason": "the example key of Stripe's public documentation, with the live prefix"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-review-redact.test.ts",
+      "sha256": "e861b2eab679927cfa36fe256e9deb1969b0468ad0744d61064f9d188333aec6",
+      "reason": "a made-up value of the test: it opens nothing"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-review-runner.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-review2-redact.test.ts",
+      "sha256": "b19d7b92f046a52667cbdb309ac9c9bf74137104a9ec93ea034eca72f96401e8",
+      "reason": "a made-up value of the test: it opens nothing"
+    },
+    {
+      "rule": "jwt",
+      "file": "apps/api/test/campaign-review2-redact.test.ts",
+      "sha256": "7c5b0229189828de2e99ca33b64d64b3430252dcfbf4b55a344f5cfdb1d1f1b1",
+      "reason": "a token made in or for the test, signed with a test key: it opens nothing"
+    },
+    {
+      "rule": "private-key",
+      "file": "apps/api/test/campaign-review2-redact.test.ts",
+      "sha256": "05766566543160be0d1cbcc1c7b7f3bdcaf671bb935a9f695091d8895be446cf",
+      "reason": "not a key: a made-up PEM block that the redaction tests must remove"
+    },
+    {
+      "rule": "stripe-access-token",
+      "file": "apps/api/test/campaign-review2-redact.test.ts",
+      "sha256": "247f133f6d5972f834337e72a19c1c017ee6bf3412ad1f724e8c8f9b104ce38f",
+      "reason": "a made-up key (letters and digits in order) that the test expects to be recognised"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-review2-runner.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-review3-db.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "stripe-access-token",
+      "file": "apps/api/test/campaign-review3-gate.test.ts",
+      "sha256": "78a08441f4314f0a2833cfe58c62e555a162264206982cda39f6804f5048f570",
+      "reason": "the example key of Stripe's public documentation, with the live prefix"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-review3-redact.test.ts",
+      "sha256": "e861b2eab679927cfa36fe256e9deb1969b0468ad0744d61064f9d188333aec6",
+      "reason": "a made-up value of the test: it opens nothing"
+    },
+    {
+      "rule": "jwt",
+      "file": "apps/api/test/campaign-review3-redact.test.ts",
+      "sha256": "7c5b0229189828de2e99ca33b64d64b3430252dcfbf4b55a344f5cfdb1d1f1b1",
+      "reason": "a token made in or for the test, signed with a test key: it opens nothing"
+    },
+    {
+      "rule": "private-key",
+      "file": "apps/api/test/campaign-review3-redact.test.ts",
+      "sha256": "a29116902150ef9c2cb5402698831bd5a75c0b15d074abdf331d4ff8465fcde4",
+      "reason": "not a key: a made-up PEM block that the redaction tests must remove"
+    },
+    {
+      "rule": "stripe-access-token",
+      "file": "apps/api/test/campaign-review3-redact.test.ts",
+      "sha256": "247f133f6d5972f834337e72a19c1c017ee6bf3412ad1f724e8c8f9b104ce38f",
+      "reason": "a made-up key (letters and digits in order) that the test expects to be recognised"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-review3-runner.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-review4-db.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-review4-runner.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-review5-db.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-review5-redact.test.ts",
+      "sha256": "1fc04aae4c0759fbe7e340318ff300e9e02cb92dfb6198f6468d9b9891f8b149",
+      "reason": "a made-up value of the test: it opens nothing"
+    },
+    {
+      "rule": "jwt",
+      "file": "apps/api/test/campaign-review5-redact.test.ts",
+      "sha256": "7c5b0229189828de2e99ca33b64d64b3430252dcfbf4b55a344f5cfdb1d1f1b1",
+      "reason": "a token made in or for the test, signed with a test key: it opens nothing"
+    },
+    {
+      "rule": "stripe-access-token",
+      "file": "apps/api/test/campaign-review5-redact.test.ts",
+      "sha256": "247f133f6d5972f834337e72a19c1c017ee6bf3412ad1f724e8c8f9b104ce38f",
+      "reason": "a made-up key (letters and digits in order) that the test expects to be recognised"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-review5-runner.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-review6-db.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-review6-gate.test.ts",
+      "sha256": "9f9f5111f7b27a781f1f1ddde5ebc2dd2b796bfc7365c9c28b548e564176929f",
+      "reason": "a made-up value of the test: it opens nothing"
+    },
+    {
+      "rule": "stripe-access-token",
+      "file": "apps/api/test/campaign-review6-redact.test.ts",
+      "sha256": "d0dad39be339f3805b2cdb2276febb20101d23e637ffe9896c3a9bdcd566855d",
+      "reason": "a made-up key (letters and digits in order) that the test expects to be recognised"
+    },
+    {
+      "rule": "stripe-access-token",
+      "file": "apps/api/test/campaign-review6-redact.test.ts",
+      "sha256": "247f133f6d5972f834337e72a19c1c017ee6bf3412ad1f724e8c8f9b104ce38f",
+      "reason": "a made-up key (letters and digits in order) that the test expects to be recognised"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-review6-runner.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-runner.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-spend-db.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaigns-db.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/containments-db.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/containments-db.test.ts",
+      "sha256": "74e1f02de77e0edc30f43f235307c538066787edd246c8edd0e37dbfb87e5da4",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "private-key",
+      "file": "apps/api/test/fixtures/prove-tls/key.pem",
+      "sha256": "7abcdf083dffed3dd74c3aaa28ea9bca99be9fa9bab5bfb6dc48cc27519c6c3d",
+      "reason": "the key of a certificate signed by a throwaway test CA, used by a loopback server in the tests only"
+    },
+    {
+      "rule": "private-key",
+      "file": "apps/api/test/fixtures/smtp-tls/localhost-key.pem",
+      "sha256": "f9396033c05a2394a85c3ee48c968f90f96c01789d1dc891a27ce33d05a71f6f",
+      "reason": "the key of a certificate signed by a throwaway test CA, used by a loopback server in the tests only"
+    },
+    {
+      "rule": "private-key",
+      "file": "apps/api/test/fixtures/smtp-tls/other-key.pem",
+      "sha256": "a826af8bb900a59401fb076af9320843eb4c9610eb3ef8095373e05872b7ac44",
+      "reason": "the key of a certificate signed by a throwaway test CA, used by a loopback server in the tests only"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/prove-db.test.ts",
+      "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
+      "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/server.test.ts",
+      "sha256": "4b8d19aa66b72922545bb939a3476d11dd87288a69d7b645403cd49db529e15a",
+      "reason": "a made-up value of the test: it opens nothing"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/console/test/accounts-api.test.ts",
+      "sha256": "471f411b8e32616de07eb9bab5bcb152ca0874abf3f4a72ec5c7ef0f1d46bf60",
+      "reason": "not a key: an address of the fake API (http://api.test:9999/...)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/console/test/accounts-api.test.ts",
+      "sha256": "81bc4b0d579ea6a331c91518bf7182e3c53b88fdfeaac3160e39f6f36ff4ec7e",
+      "reason": "not a key: an address of the fake API (http://api.test:9999/...)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/console/test/api.test.ts",
+      "sha256": "19d33004bcc7eb6c7f9b1839c3681e13853d8e52c06c4d07f48672c89ed36b3d",
+      "reason": "not a key: an address of the fake API (http://api.test:9999/...)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/protocol/test/actor.test.ts",
+      "sha256": "4afd9b836e0abef47a901f57f03fc07a6bc9adc07c3d1d183f0ccf796db49895",
+      "reason": "not a key: a made-up or derived id of the protocol"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/protocol/test/attestation-crypto.test.ts",
+      "sha256": "a87218cad81a3b1630d15638d5594888e9d65c820b52219ddda8dfee3b9b1671",
+      "reason": "a token made in or for the test, signed with a test key: it opens nothing"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/protocol/test/beacon.test.ts",
+      "sha256": "794d332d23b0784bfd1f3acf913d26b878601b83083aedf1f14b0ee84801cef1",
+      "reason": "not a key: a made-up or derived id of the protocol"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/protocol/test/beacon.test.ts",
+      "sha256": "8375211290bf92babf97d9b901c0b016a08864d167f219b0a1bef4e8e90e8825",
+      "reason": "not a key: a made-up or derived id of the protocol"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/protocol/test/beacon.test.ts",
+      "sha256": "cd76aa583967da15a9fe4ad2f20bdd66081764d3cec9a21637d7c51b0a987296",
+      "reason": "not a key: a made-up or derived id of the protocol"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/protocol/test/beacon.test.ts",
+      "sha256": "59cf030719110839d436192b36582f83892d09dc606a63500a40de417e5c084a",
+      "reason": "not a key: a made-up or derived id of the protocol"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/protocol/test/beacon.test.ts",
+      "sha256": "1ca4cb23e219d8cbf9854c9f96d43bde5dad11d8d4b09bbcf31998a8b6245522",
+      "reason": "not a key: a made-up or derived id of the protocol"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/protocol/test/build.test.ts",
+      "sha256": "8a0173078cbd2839d4e3f0913238f056c9daf80943fcb60c5ed28561312df1e3",
+      "reason": "not a key: a made-up or derived id of the protocol"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/protocol/test/canaries.test.ts",
+      "sha256": "409599b3d3ada9995613b9bf384dcec9f5ad94148b8f34a74e779ee4403dc536",
+      "reason": "a made-up key (letters and digits in order) that the test expects to be recognised"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/protocol/test/canaries.test.ts",
+      "sha256": "39e91d9caab156c8b8318414fc92eec08f3362431c79948f77149b97a647e6f5",
+      "reason": "a made-up key (letters and digits in order) that the test expects to be recognised"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/protocol/test/canaries.test.ts",
+      "sha256": "f597981d665ea4e985433b131081ef23ce7758ea16c76d6dd545782555c8ab7b",
+      "reason": "a made-up key (letters and digits in order) that the test expects to be recognised"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/protocol/test/canaries.test.ts",
+      "sha256": "dce37145aedcf557de37bb4f1d4cb047a11fafd1a7b78916dea386e42df156f6",
+      "reason": "a made-up key (letters and digits in order) that the test expects to be recognised"
+    },
+    {
+      "rule": "stripe-access-token",
+      "file": "packages/protocol/test/canaries.test.ts",
+      "sha256": "85d881925b907dfe1f0704d7240a56257131037a50fc884fb4f1fa55bc15d649",
+      "reason": "a made-up key (letters and digits in order) that the test expects to be recognised"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/prove/test/assess-worker.test.ts",
+      "sha256": "e165015ddd89d71a874150dcdb0d6658d65167cf2500b01b6b2068aafd90e98b",
+      "reason": "the decoy key of the protocol's Canary fixture (KEY_CANARY): it opens nothing"
+    },
+    {
+      "rule": "aws-access-token",
+      "file": "packages/prove/test/assess.test.ts",
+      "sha256": "457643f44d19aed85fd756aa50cc0cd6b57376d4e8f5a72f9f85972a522002a3",
+      "reason": "a made-up key id (the alphabet) that the test expects to be recognised"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/prove/test/fixtures/range/bundle.mjs.fixture",
+      "sha256": "e165015ddd89d71a874150dcdb0d6658d65167cf2500b01b6b2068aafd90e98b",
+      "reason": "the decoy key of the protocol's Canary fixture (KEY_CANARY): it opens nothing"
+    },
+    {
+      "rule": "stripe-access-token",
+      "file": "packages/prove/test/toolbelt.test.ts",
+      "sha256": "a3cdd5e86fc400964557972136d3b3802455d347182dfa0b80466d37c208f4aa",
+      "reason": "a made-up key (letters and digits in order) that the test expects to be recognised"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/shield-node/test/actor-key.test.ts",
+      "sha256": "4cdd372ecbb017aed62d58daa53e25241042ef005785f6e2af386b0a97761fc0",
+      "reason": "a made-up customer key that the test sends to a local Shield"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/shield-node/test/containment.test.ts",
+      "sha256": "4cdd372ecbb017aed62d58daa53e25241042ef005785f6e2af386b0a97761fc0",
+      "reason": "a made-up customer key that the test sends to a local Shield"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "packages/shield-node/test/signature-express.test.ts",
+      "sha256": "771bc7f731e95481745af4b2f565b9061061d02c66f7dd22a91653553f32a00b",
+      "reason": "a made-up value of the test: it opens nothing"
+    }
+  ],
+  "code": [],
+  "images": []
+}

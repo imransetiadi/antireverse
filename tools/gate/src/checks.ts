@@ -291,5 +291,20 @@ export function createExecutors(ctx: CheckContext): Executors {
       const text = `${counts.critical} critical, ${counts.high} high, ${counts.moderate} moderate, ${counts.low} low${exitOk ? "" : `; npm exited ${run.exitCode}`}`;
       return evidence("npm-audit", command, run, bad === 0 && exitOk ? "pass" : "fail", text, { ...counts });
     },
+
+    "security-scans": async () => {
+      const command = "tsx tools/gate/src/scan-status.ts";
+      const run = await ctx.run({
+        command: node,
+        args: [tsx, join(ctx.root, "tools/gate/src/scan-status.ts")],
+        cwd: ctx.root,
+        timeoutMs: 2 * MINUTE,
+      });
+      const result = parseResultLine(run.output) as { state?: unknown; summary?: unknown } | null;
+      const known = result?.state === "pass" || result?.state === "fail" || result?.state === "not-checkable";
+      if (!known || run.exitCode !== 0)
+        return evidence("security-scans", command, run, "fail", `no result from GitHub (exit ${run.exitCode})`);
+      return evidence("security-scans", command, run, result.state as State, String(result.summary));
+    },
   };
 }

@@ -248,6 +248,27 @@ describe("rrs-stand-in and load-smoke read their child's GATE-RESULT line", () =
   });
 });
 
+describe("security-scans", () => {
+  const line = (result: unknown) => `GATE-RESULT ${JSON.stringify(result)}\n`;
+
+  it("takes the state its child read from GitHub, for the checkout's commit", async () => {
+    for (const state of ["pass", "fail", "not-checkable"]) {
+      const { ctx, calls } = context(() => ({ output: line({ state, summary: "scans of 4ace073" }) }));
+      const out = await createExecutors(ctx)["security-scans"]();
+      expect(out).toMatchObject({ state, summary: "scans of 4ace073" });
+      expect(calls[0]?.args.at(-1)).toMatch(/scan-status\.ts$/);
+    }
+  });
+
+  it("never passes without a result, on another state or when the child failed", async () => {
+    const state = async (reply: Partial<RunResult>) =>
+      (await createExecutors(context(() => reply).ctx)["security-scans"]()).state;
+    expect(await state({ output: "" })).toBe("fail");
+    expect(await state({ output: line({ state: "ok", summary: "x" }) })).toBe("fail");
+    expect(await state({ output: line({ state: "pass", summary: "x" }), exitCode: 1 })).toBe("fail");
+  });
+});
+
 describe("npm-audit", () => {
   it("fails on a high or critical vulnerability, passes on none", async () => {
     const audit = (high: number) =>
