@@ -194,8 +194,10 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   await expect(productionPhrase).toBeFocused();
   await expect(productionPhrase).toHaveValue("");
   await page.getByRole("radio", { name: "A staging or test system" }).check();
+  await expect(productionPhrase).toBeHidden();
 
-  // The same without client-side script: the field follows the choice, and a wrong phrase is refused at it.
+  // The same without client-side script: the field follows the choice, every target's phrase is there to read, and a
+  // wrong phrase is refused at it.
   const plain = await browser.newContext({
     javaScriptEnabled: false,
     storageState: await page.context().storageState(),
@@ -205,12 +207,19 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
     await still.goto("/prove/campaigns/new");
     await expect(still.getByLabel("Production phrase")).toBeHidden();
     await still.getByRole("radio", { name: "A production system" }).check();
+    await expect(still.getByTestId("campaign-production-phrase")).toHaveText([
+      `I accept a test against production at ${HOST}`,
+      `I accept a test against production at ${SLOW_HOST}`,
+    ]);
+    await expect(still.getByTestId("campaign-phrase-current")).toHaveCount(0);
     await still.getByLabel("Type the phrase to authorise").fill(`I authorise a test of ${HOST}`);
     await still.getByLabel("Production phrase").fill("yes");
     await still.getByLabel("Reason").fill("Without script");
     await still.getByTestId("campaign-launch").click();
     await expect(still.getByTestId("campaign-production-confirm-error")).toBeVisible();
     await expect(still.getByLabel("Production phrase")).toBeVisible();
+    await still.getByRole("radio", { name: "A staging or test system" }).check();
+    await expect(still.getByLabel("Production phrase")).toBeHidden();
   } finally {
     await plain.close();
   }

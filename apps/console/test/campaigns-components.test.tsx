@@ -334,7 +334,11 @@ describe("NewCampaignForm", () => {
     const link = within(screen.getByTestId("error-summary")).getByRole("link", { name: /^Production phrase:/ });
     const field = document.getElementById((link.getAttribute("href") ?? "").slice(1)) as HTMLInputElement;
     expect(field.name).toBe("production_confirm");
-    expect(screen.getByTestId("campaign-production").className.split(" ")).not.toContain("hidden");
+    const shown = screen.getByTestId("campaign-production").className.split(" ");
+    expect(shown).toContain("flex");
+    expect(shown).not.toContain("hidden");
+    // Declaring staging instead puts it away again.
+    expect(shown).toContain("group-has-[input[name=declaration][value=staging]:checked]/launch:hidden");
     expect(screen.getByTestId("campaign-production-confirm-error").textContent).toContain("Type the exact production");
     // The phrase shown is the one of the target that was refused.
     expect(screen.getByTestId("campaign-production-phrase").textContent).toBe(
@@ -342,10 +346,32 @@ describe("NewCampaignForm", () => {
     );
   });
 
-  it("offers the production phrase in the page as the server sends it", () => {
-    const html = renderToString(<NewCampaignForm targets={[shop]} rules={rules} />);
-    expect(html).toContain('value="production"');
-    expect(html).toContain('name="production_confirm"');
+  it("offers the production phrase in the page as the server sends it, for every target: no script follows the choice", () => {
+    const page = document.createElement("div");
+    page.innerHTML = renderToString(<NewCampaignForm targets={[shop, api]} rules={rules} />);
+    expect(page.querySelector('input[name="declaration"][value="production"]')).not.toBeNull();
+    expect(page.querySelector('input[name="production_confirm"]')).not.toBeNull();
+    expect(within(page).getAllByTestId("campaign-production-phrase")).toHaveLength(2);
+    expect(within(page).getByTestId("campaign-production").textContent).toContain(
+      "I accept a test against production at api.acme-shop.io",
+    );
+    // Beside the first phrase, too, no target's is given as the one to type.
+    expect(within(page).queryByTestId("campaign-phrase-current")).toBeNull();
+    expect(page.textContent).toContain("the phrase listed with the chosen target above");
+    // One target: there is nothing to follow.
+    page.innerHTML = renderToString(<NewCampaignForm targets={[shop]} rules={rules} />);
+    expect(within(page).getAllByTestId("campaign-production-phrase")).toHaveLength(1);
+    expect(within(page).getByTestId("campaign-phrase-current").textContent).toBe(
+      "I authorise a test of shop.acme-shop.io",
+    );
+  });
+
+  it("shows, once script runs, the production phrase of the chosen target only", () => {
+    render(<NewCampaignForm targets={[shop, api]} rules={rules} />);
+    fireEvent.click(screen.getByRole("radio", { name: "api.acme-shop.io" }));
+    expect(screen.getByTestId("campaign-production-phrase").textContent).toBe(
+      "I accept a test against production at api.acme-shop.io",
+    );
   });
 
   it("sends the production phrase with the production declaration (slice 27)", async () => {

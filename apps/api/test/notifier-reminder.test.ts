@@ -124,6 +124,16 @@ describe("the safe-mode reminder on the alert channels (D-211)", () => {
     );
   });
 
+  it("tells a Slack channel that a member can lift a safe mode of the Organization, as the mail does (slice 27b)", async () => {
+    await channel("slack", "https://hooks.slack.example.test/services/x");
+    const n = notifier();
+    n.safeModeReminder({ ...reminder, held_by: "user" }, organizationId);
+    await n.drain();
+    expect(JSON.parse((posts[0] as (typeof posts)[number]).body).text).toContain(
+      "A member or an admin key of this Organization, or the Airverse operator, can lift it.",
+    );
+  });
+
   it("mails the confirmed recipients of an email channel", async () => {
     const id = newId("chn");
     await api.db.tx({ organizationId }, async (q) => {

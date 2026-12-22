@@ -74,15 +74,24 @@ describe("the check sdk-upgrade", () => {
     expect(out.summary).toContain('"Guard and Shield 0.2.0 against this API" did not run');
   });
 
-  it("asks for every folder of releases/ that is named like a version, whatever it holds", () => {
+  it("fails when only part of a version's tests ran", async () => {
+    const out = await check([LISTED, ...versionRun("0.1.0"), ...versionRun("0.2.0").slice(0, 1)]);
+    expect(out.state, out.summary).toBe("fail");
+    expect(out.summary).toContain(
+      `"Guard and Shield 0.2.0 against this API": "Shield's Events reach the API" did not run`,
+    );
+  });
+
+  it("asks for every folder of releases/ but the name placeholder, whatever it is called and holds", () => {
     const root = mkdtempSync(join(tmpdir(), "airverse-gate-releases-"));
     try {
-      for (const name of ["0.10.0", "0.2.0", "1.0.0-rc.1", "placeholder-antireverse"])
+      for (const name of ["0.10.0", "0.2.0", "v1.0.0", "placeholder-antireverse"])
         mkdirSync(join(root, "releases", name), { recursive: true });
+      writeFileSync(join(root, "releases/README.md"), "");
       expect(releasedSdkGroups(root)).toEqual([
         "Guard and Shield 0.2.0 against this API",
         "Guard and Shield 0.10.0 against this API",
-        "Guard and Shield 1.0.0-rc.1 against this API",
+        "Guard and Shield v1.0.0 against this API",
       ]);
     } finally {
       rmSync(root, { recursive: true, force: true });

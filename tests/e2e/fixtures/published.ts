@@ -16,12 +16,13 @@ type ShieldModule = typeof import("@antireverse/shield-node");
 const ROOT = join(import.meta.dirname, "../../..");
 
 /**
- * The versions with a release record in `releases/` (every folder named like a version), oldest first. A new release is
- * tested by the upgrade matrix at once; one without its manifest is an error, never a version less.
+ * The versions with a release record in `releases/` (every folder there but the npm name placeholder), oldest first. A
+ * new release is tested by the upgrade matrix at once; one without its manifest is an error, never a version less.
  */
 export function releasedVersions(root = ROOT): string[] {
-  const versions = readdirSync(join(root, "releases"))
-    .filter((name) => /^\d/.test(name))
+  const versions = readdirSync(join(root, "releases"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name !== "placeholder-antireverse")
+    .map((entry) => entry.name)
     .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   for (const version of versions) {
     if (!existsSync(join(root, "releases", version, "sdk-manifest.json")))

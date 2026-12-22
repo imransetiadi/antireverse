@@ -48,12 +48,13 @@ export const PROJECT_DIRS: Record<string, string> = {
 };
 
 /**
- * The groups of the upgrade check, one per released SDK version: every folder of `releases/` named like a version, read
- * here and not from the test file, so that a release the file leaves out fails the check (slice 27b).
+ * The groups of the upgrade check, one per released SDK version: every folder of `releases/` but the npm name
+ * placeholder, read here and not from the test file, so that a release the file leaves out fails the check (slice 27b).
  */
 export function releasedSdkGroups(root: string): string[] {
-  return readdirSync(join(root, "releases"))
-    .filter((name) => /^\d/.test(name))
+  return readdirSync(join(root, "releases"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name !== "placeholder-antireverse")
+    .map((entry) => entry.name)
     .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
     .map((version) => `Guard and Shield ${version} against this API`);
 }
@@ -306,7 +307,8 @@ function namePattern(name: string): RegExp {
 /**
  * Review H1: every matching name of every selected file ran and passed, read from vitest's JSON reporter. A test name
  * must have a passed result of that title; a describe name, at least one passed test under it; any matched result
- * that did not pass (skipped, todo, failed) is named. `groups`: describe titles that must each have run, word for word.
+ * that did not pass (skipped, todo, failed) is named. `groups`: describe titles that must each have run, word for word,
+ * with every test that any of them ran.
  */
 export function judgeMatrixJson(
   json: unknown,
@@ -317,12 +319,18 @@ export function judgeMatrixJson(
   const results = (json as { testResults?: Array<{ name?: string; assertionResults?: JsonAssertion[] }> }).testResults;
   if (!Array.isArray(results)) return ["no JSON report"];
   const problems: string[] = [];
-  const ran = new Set(
-    results
-      .flatMap((r) => r.assertionResults ?? [])
-      .flatMap((a) => (a.status === "passed" ? (a.ancestorTitles ?? []) : [])),
+  const passed = results.flatMap((r) => r.assertionResults ?? []).filter((a) => a.status === "passed");
+  const ran = new Map(
+    groups.map((group) => [
+      group,
+      new Set(passed.filter((a) => a.ancestorTitles?.includes(group)).map((a) => a.title ?? "")),
+    ]),
   );
-  for (const group of groups) if (!ran.has(group)) problems.push(`"${group}" did not run`);
+  const expected = new Set([...ran.values()].flatMap((titles) => [...titles]));
+  for (const [group, titles] of ran) {
+    if (titles.size === 0) problems.push(`"${group}" did not run`);
+    else for (const title of expected) if (!titles.has(title)) problems.push(`"${group}": "${title}" did not run`);
+  }
   for (const entry of selected) {
     const file = results.find((r) => r.name === join(root, entry.file) || r.name?.endsWith(`/${entry.file}`));
     const assertions = file?.assertionResults ?? [];

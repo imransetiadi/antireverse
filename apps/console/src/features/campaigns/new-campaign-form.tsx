@@ -11,7 +11,7 @@ import {
   STAND_IN_ENGINE,
   type Target,
 } from "@antireverse/protocol";
-import { useActionState, useState } from "react";
+import { Fragment, useActionState, useState, useSyncExternalStore } from "react";
 import { createCampaignAction, type NewCampaignValues } from "@/app/actions.ts";
 import { Card } from "@/components/card.tsx";
 import { ErrorSummary, fieldError, type SummaryError } from "@/components/error-summary.tsx";
@@ -39,7 +39,10 @@ const BOX = "size-4 accent-primary";
 const LEGEND = "title-4 text-fg";
 const HELP = "body-5 text-fg-muted";
 const ERROR = "body-5 text-sev-critical-text";
-const PRODUCTION_WHEN_CHOSEN = "hidden group-has-[input[name=declaration][value=production]:checked]/launch:flex";
+// The production phrase follows the declaration by these rules, without script: out of sight until production is
+// chosen; after a refusal that names it (when nothing is chosen again yet), in sight until staging is.
+const PRODUCTION_HIDDEN = "hidden group-has-[input[name=declaration][value=production]:checked]/launch:flex";
+const PRODUCTION_SHOWN = "flex group-has-[input[name=declaration][value=staging]:checked]/launch:hidden";
 
 function FieldsetError({ id, message }: { id: string; message: string | undefined }) {
   return message ? (
@@ -51,6 +54,15 @@ function FieldsetError({ id, message }: { id: string; message: string | undefine
 
 const described = (id: string, error: string | undefined): string =>
   [error ? `${id}-error` : null, `${id}-help`].filter(Boolean).join(" ");
+
+const never = () => () => {};
+/** False in the page the server sends and until script runs: then nothing on the page can follow a choice. */
+const useScript = (): boolean =>
+  useSyncExternalStore(
+    never,
+    () => true,
+    () => false,
+  );
 
 interface FormProps {
   /** The targets a Campaign can be launched against: verified and in the scope of `rules`. At least one. */
@@ -85,10 +97,11 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
   // Slice 27: what the creator declares the target to be; nothing is preselected.
   const [declaration, setDeclaration] = useState<"" | "staging" | "production">("");
   const error = (path: string) => fieldError(errors, path);
-  // The production phrase is always in the form: a style rule shows it when production is chosen, so it needs no
-  // script, and after a refusal that names it it stays in sight, though nothing is chosen again yet (slice 27b).
-  const productionShown = error("production_confirm") !== undefined;
+  const script = useScript();
   const chosen = targets.find((target) => target.id === targetId);
+  // Whose phrase to show beside a field: the chosen target's. Without script the page cannot know which that is, so
+  // with several targets it shows every one's, or points to where they are listed (slice 27b).
+  const phrased = script || targets.length === 1 ? targets.filter((target) => target === chosen) : targets;
   const signedAt = formatDateTime(rules.signed_at);
 
   return (
@@ -219,11 +232,13 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
         </h2>
         <p className="body-4 text-fg">
           {t("campaign.new.authorise.lead")}{" "}
-          {chosen ? (
+          {phrased.length === 1 && phrased[0] ? (
             <code data-testid="campaign-phrase-current" className="code-2 text-fg">
-              {campaignAuthorisationPhrase(chosen.host)}
+              {campaignAuthorisationPhrase(phrased[0].host)}
             </code>
-          ) : null}
+          ) : (
+            t("campaign.new.authorise.listed")
+          )}
         </p>
         <div className="max-w-md">
           <Input
@@ -279,16 +294,19 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
           <FieldsetError id={IDS.staging} message={error("staging")} />
         </fieldset>
         <div
-          className={`max-w-md flex-col gap-2 ${productionShown ? "flex" : PRODUCTION_WHEN_CHOSEN}`}
+          className={`max-w-md flex-col gap-2 ${error("production_confirm") ? PRODUCTION_SHOWN : PRODUCTION_HIDDEN}`}
           data-testid="campaign-production"
         >
           <p className="body-4 text-fg">
-            {t("campaign.new.production.lead")}{" "}
-            {chosen ? (
-              <code data-testid="campaign-production-phrase" className="code-2 text-fg">
-                {campaignProductionPhrase(chosen.host)}
-              </code>
-            ) : null}
+            {t(phrased.length === 1 ? "campaign.new.production.lead" : "campaign.new.production.listed")}
+            {phrased.map((target) => (
+              <Fragment key={target.id}>
+                {" "}
+                <code data-testid="campaign-production-phrase" className="code-2 inline-block text-fg">
+                  {campaignProductionPhrase(target.host)}
+                </code>
+              </Fragment>
+            ))}
           </p>
           <Input
             id={IDS.productionConfirm}

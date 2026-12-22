@@ -30,6 +30,7 @@ import {
   campaignAuthorisationPhrase,
   campaignChecksSentence,
   campaignProductionPhrase,
+  campaignReportLimits,
   ID_PATTERNS,
   isPathExcluded,
   ProveOperatorRequestSchema,
@@ -599,7 +600,7 @@ export function createCampaignStore({
         checks: campaign.checks,
         findings,
         findings_dropped: campaign.findings_dropped,
-        limits: [...CAMPAIGN_REPORT_LIMITS],
+        limits: campaignReportLimits(CAMPAIGN_REPORT_LIMITS, campaign.staging_declared),
       },
     });
   }

@@ -19,10 +19,11 @@ describe("releasedVersions", () => {
     expect(releasedVersions()).toEqual(expect.arrayContaining(["0.1.0", "0.2.0"]));
   });
 
-  it("lists every folder named like a version, in order, and no other", () => {
-    for (const name of ["0.10.0", "0.2.0", "1.0.0-rc.1"]) release(name);
+  it("lists every folder but the name placeholder, in order, whatever it is called", () => {
+    for (const name of ["0.10.0", "0.2.0", "v1.0.0"]) release(name);
     release("placeholder-antireverse", false);
-    expect(releasedVersions(root)).toEqual(["0.2.0", "0.10.0", "1.0.0-rc.1"]);
+    writeFileSync(join(root, "releases/README.md"), "");
+    expect(releasedVersions(root)).toEqual(["0.2.0", "0.10.0", "v1.0.0"]);
   });
 
   it("refuses a release folder without its manifest", () => {
