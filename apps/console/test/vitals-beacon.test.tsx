@@ -49,6 +49,15 @@ describe("VitalsBeacon", () => {
     expect(sent()).toEqual([["/api/vitals", { lcp_ms: 813, inp_ms: 96, cls: 0.0123 }]]);
   });
 
+  it("keeps the one report for when there is something to say: a look away before the first paint does not spend it", () => {
+    render(<VitalsBeacon enabled />);
+    show("hidden");
+    show("visible");
+    measure("INP", 408);
+    show("hidden");
+    expect(sent()).toEqual([["/api/vitals", { inp_ms: 408 }]]);
+  });
+
   it("takes only what the page load itself measured, within the bounds the API accepts", () => {
     render(<VitalsBeacon enabled />);
     measure("LCP", 900);

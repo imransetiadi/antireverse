@@ -31,8 +31,8 @@ async function watch(page: Page, options: { background?: boolean } = {}): Promis
         configurable: true,
         get: () => (hidden ? "hidden" : real?.get?.call(document)),
       });
-      addEventListener("e2e:look", () => {
-        hidden = false;
+      addEventListener("e2e:look", (event) => {
+        hidden = !(event as CustomEvent<boolean>).detail;
         document.dispatchEvent(new Event("visibilitychange"));
       });
     }
@@ -69,12 +69,31 @@ test("a page load is reported once, with its paint time and its largest window o
   expect(reports[0]?.cls).toBeLessThan(all * 0.75);
 });
 
-test("a page opened in the background and looked at later reports no paint time", async ({ page }) => {
+test("a page opened in the background, glanced at and used later reports its interaction and no paint time", async ({
+  page,
+}) => {
   await watch(page, { background: true });
   await page.goto("/sign-in", { waitUntil: "networkidle" });
-  await page.waitForTimeout(1_000);
-  await page.evaluate(() => dispatchEvent(new Event("e2e:look")));
-  await page.waitForTimeout(500);
+  const look = (at: boolean) => page.evaluate((on) => dispatchEvent(new CustomEvent("e2e:look", { detail: on })), at);
+  await look(true);
+  await page.waitForTimeout(300);
+  // Away again with nothing measured: the report is not spent.
+  await look(false);
+  await look(true);
+  await page.evaluate(() => {
+    const button = document.createElement("button");
+    button.id = "slow";
+    button.textContent = "slow";
+    button.style.cssText = "position:fixed;inset:0 auto auto 0;z-index:9999";
+    button.addEventListener("click", () => {
+      const end = performance.now() + 300;
+      while (performance.now() < end);
+    });
+    document.body.append(button);
+  });
+  await page.click("#slow");
+  await page.waitForTimeout(1_500);
   const { reports } = await leave(page);
-  expect(reports.filter((report) => report.lcp_ms !== undefined)).toEqual([]);
+  expect(reports).toEqual([{ inp_ms: expect.any(Number) }]);
+  expect(reports[0]?.inp_ms).toBeGreaterThan(250);
 });
