@@ -800,6 +800,7 @@ Next step for whoever continues:
 
 - Goal: run on a managed PostgreSQL, whose user is neither a superuser nor BYPASSRLS. Three failures reproduced (ticket 28h).
 - Done: migration 0068, `src/db/request-role.ts` (make, check and take on `ar_app` before the migrations; a refusal names the statement to run), the same in the restore command; CI runs the API's server tests as an ordinary user. D-276; its own independent review: D-277. Evidence: `server-plain-user.test.ts` (15, on a fresh PostgreSQL 16), all API tests on a local server as an ordinary user before the review's fixes (2,480 passed), CI after them.
+- Jev on the final diff: the 6 claims verified (0.85 to 0.98; one was contradicted until its wording named the tables' owner, as the code does); `jev_review` *review* (correctness 1.83 of 2, blast radius 1.98, safe to apply 0.55), `jev_gate` *escalate* on low confidence for `request-role.ts` (0.47): every start on a server passes it. Merged under the owner's standing permission when every check is green, and said to the owner.
 - Rule for new tenant tables: ENABLE ROW LEVEL SECURITY and a policy, no FORCE (`server-plain-user.test.ts` fails otherwise).
 
 **2026-12-22, slice 27b, the production phrase, who declared, and the upgrade check**
