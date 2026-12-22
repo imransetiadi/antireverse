@@ -20,14 +20,22 @@ interface IncidentActionsProps {
 }
 
 /**
- * The resolve question: a clone Incident names its origin; a Tampered Build Incident its Build's files; any other
- * its network (an em dash when unknown).
+ * The resolve question: a clone Incident names its origin; a Tampered Build Incident its Build's files; one about a
+ * sign-in route that route; any other its network (an em dash when unknown).
  */
 function resolveQuestion(incident: Incident, appName: string): string {
   const named = { title: incident.title, app: appName, environment: incident.environment };
   if (incident.rule === "tampered-build") return t("incident.confirm.resolve.tamper", named);
+  if (incident.route !== null) return t("incident.confirm.resolve.wave", { ...named, route: incident.route });
   if (incident.origin !== null) return t("incident.confirm.resolve.clone", { ...named, origin: incident.origin });
   return t("incident.confirm.resolve", { ...named, network: incident.ip_prefix ?? t("incident.fact.none") });
+}
+
+/** What opens a new Incident once this one is resolved. */
+function resolvedNote(incident: Incident) {
+  if (incident.rule === "tampered-build") return t("incident.resolved.note.tamper");
+  if (incident.route !== null) return t("incident.resolved.note.wave");
+  return t(incident.origin === null ? "incident.resolved.note" : "incident.resolved.note.clone");
 }
 
 /**
@@ -42,13 +50,7 @@ export function IncidentActions({ incident, appName, confirmResolve }: IncidentA
   if (incident.status === "resolved") {
     return (
       <p data-testid="incident-resolved-note" className="text-fg-muted">
-        {t(
-          incident.rule === "tampered-build"
-            ? "incident.resolved.note.tamper"
-            : incident.origin === null
-              ? "incident.resolved.note"
-              : "incident.resolved.note.clone",
-        )}
+        {resolvedNote(incident)}
       </p>
     );
   }

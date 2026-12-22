@@ -32,6 +32,8 @@ export function makeTamperIncident(app, { build, path, status, reports, endMs, g
       origin: report.origin,
       artifact_path: path,
       observed_sha256: createHash("sha256").update(`tampered:${build.build_id}:${path}:${index}`).digest("hex"),
+      route: null,
+      networks: null,
     };
   });
   const first = detections[0];
@@ -57,6 +59,7 @@ export function makeTamperIncident(app, { build, path, status, reports, endMs, g
     artifact_path: first.artifact_path,
     observed_sha256: first.observed_sha256,
     detections_capped: capped,
+    route: null,
   };
   return { incident, detections, evidence: [], actors: [] };
 }

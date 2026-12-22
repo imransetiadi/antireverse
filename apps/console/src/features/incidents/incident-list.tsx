@@ -115,6 +115,12 @@ export function IncidentList({
                         {incident.origin}
                       </span>
                     )}
+                    {/* A Distributed credential stuffing Incident names the sign-in route. */}
+                    {incident.route === null ? null : (
+                      <span data-testid="incident-route" className="mt-0.5 block break-all code-3 text-fg-muted">
+                        {incident.route}
+                      </span>
+                    )}
                     {/* A Tampered Build Incident names the file whose bytes changed. */}
                     {(incident.artifact_path ?? null) === null ? null : (
                       <span data-testid="incident-artifact" className="mt-0.5 block break-all code-3 text-fg-muted">

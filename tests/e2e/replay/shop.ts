@@ -28,6 +28,8 @@ export function createShop(shield: Shield): Express {
   app.get("/api/session", (req, res) => {
     res.status(user(req) !== undefined && req.query.expired === undefined ? 200 : 401).json({});
   });
+  // No session lives long enough here to be renewed.
+  app.post("/api/session/refresh", (_req, res) => void res.status(401).json({}));
   // Checks the owner: user-<n> owns the orders n, 1000 + n, 2000 + n, …
   app.get("/api/orders/:id", (req, res) => {
     const own = `user-${Number(req.params.id) % 1_000}` === user(req);

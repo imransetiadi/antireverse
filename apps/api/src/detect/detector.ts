@@ -11,13 +11,25 @@ import { recordDetection } from "../stores/incidents.ts";
 import { currentVersion, findPolicyRules } from "../stores/policies.ts";
 import { type Coverage, covers, limitCoverage, namesRule } from "./coverage.ts";
 import { recordAndAlert } from "./record.ts";
-import { type LegacyCoverage, matchingRules, needsCoverage, onceKey, stuffingKind, touchedCanaries } from "./rules.ts";
+import {
+  type LegacyCoverage,
+  matchingRules,
+  needsCoverage,
+  onceKey,
+  signInRoute,
+  stuffingKind,
+  touchedCanaries,
+} from "./rules.ts";
+import { findWave, WAVE_QUIET_MS, WAVE_SPAN_MIN_MS } from "./wave.ts";
 
 // The Detector: counts Events per (Organization, App, Environment, rule, Canary, network prefix) in a sliding
 // window and records one Detection each time a managed rule's threshold is reached, grouped into an Incident.
 // The Canary is null except for `canary-touched`, which counts each Canary an Event's signals name; in the
 // tenant transaction it checks that the Canary is the Event's own App Environment's, and records nothing for an
 // unknown or foreign id.
+// `distributed-stuffing` (slice 33b) counts per sign-in route instead of per prefix, and each prefix once. At its
+// threshold the transaction reads how the route's sign-ins went as a whole (`wave.ts`) and records nothing when that
+// is no attack; then the route is not counted for `WAVE_QUIET_MS`, so that a large App costs one such read a minute.
 // It runs on the bus, after the ingest transaction committed, and never on the ingest path: an error here is
 // logged without data and swallowed. Its memory is bounded: at most `maxKeysPerOrg` windows per Organization
 // (over it, that Organization's least recently updated window is evicted), at most `maxKeys` windows in all
@@ -153,7 +165,12 @@ interface Entry {
   at: number;
   /** The Event's own `ts` in milliseconds, for the Detection's `window_start` and `window_end`. */
   ts: number;
-  /** For a throttle counted toward `credential-stuffing`: its client and window (`onceKey`), counted once. */
+  /** `received_at` of the Event in milliseconds: where the database finds it (`wave.ts`). */
+  received: number;
+  /**
+   * Counted once per window: for a throttle counted toward `credential-stuffing` its client and window (`onceKey`), for
+   * `distributed-stuffing` the network prefix.
+   */
   once?: string | undefined;
 }
 
@@ -166,9 +183,16 @@ interface Window {
   canaryId: string | null;
   /** The Virtual patch the Event names, for `exploit-attempt`; null for every other rule. */
   patchId: string | null;
-  /** The network prefix counted; null only for `exploit-attempt`, which counts Events without one too. */
+  /** The sign-in route counted, for `distributed-stuffing`; null for every other rule. */
+  route: string | null;
+  /**
+   * The network prefix counted; null for `distributed-stuffing`, which counts many, and for an Event without one that
+   * counts toward `exploit-attempt`.
+   */
   ipPrefix: string | null;
   entries: Entry[];
+  /** For `distributed-stuffing`: nothing is counted before this time of arrival. */
+  quietUntil?: number;
 }
 
 export function createDetector(deps: DetectorDeps): Detector {
@@ -219,7 +243,7 @@ export function createDetector(deps: DetectorDeps): Detector {
     const windowStart = times[0];
     const windowEnd = times.at(-1);
     if (windowStart === undefined || windowEnd === undefined) return;
-    const { organizationId, appId, environment, canaryId, patchId } = window;
+    const { organizationId, appId, environment, canaryId, patchId, route } = window;
     // Shared with the Clone Beacon: retry once on a unique violation (join the Incident another writer opened),
     // alert only a new Incident. A second failure is logged and the Detection dropped.
     const promise = recordAndAlert(db, notifier, organizationId, async (q) => {
@@ -236,6 +260,25 @@ export function createDetector(deps: DetectorDeps): Detector {
         // A patch id the catalog does not know: stored with its Event, but no Incident.
         if (advisoryId === null) return null;
         exploit = { advisoryId };
+      }
+      if (route !== null) {
+        // As long as it took to see so many networks; at least as long as Shield's batches hide.
+        const received = entries.map((entry) => entry.received);
+        const spanMs = Math.max(receivedAt - Math.min(...received), WAVE_SPAN_MIN_MS);
+        const wave = await findWave(q, { appId, environment, route }, new Date(receivedAt), spanMs);
+        if (wave === null) return null;
+        return recordDetection(q, {
+          organizationId,
+          appId,
+          environment,
+          rule: window.rule,
+          ipPrefix: null,
+          count: wave.refused,
+          windowStart: wave.from.toISOString(),
+          windowEnd: wave.to.toISOString(),
+          detectedAt,
+          wave: { route, networks: wave.networks },
+        });
       }
       return recordDetection(q, {
         organizationId,
@@ -419,22 +462,30 @@ export function createDetector(deps: DetectorDeps): Detector {
     const rules = matching.filter((rule) => ipPrefix !== null || rule.key === "exploit-attempt");
     if (rules.length === 0) return;
     const ms = at.getTime();
-    const counted = rules.flatMap((rule): { rule: DetectionRule; canaryId: string | null; patchId: string | null }[] =>
-      rule.key === "canary-touched"
-        ? touchedCanaries(event).map((canaryId) => ({ rule, canaryId, patchId: null }))
-        : rule.key === "exploit-attempt"
-          ? [{ rule, canaryId: null, patchId: event.decision.patch_id ?? null }]
-          : [{ rule, canaryId: null, patchId: null }],
+    const none = { canaryId: null, patchId: null, route: null, ipPrefix };
+    const counted = rules.flatMap(
+      (
+        rule,
+      ): (Pick<Window, "canaryId" | "patchId" | "route" | "ipPrefix"> & {
+        rule: DetectionRule;
+      })[] => {
+        if (rule.key === "canary-touched")
+          return touchedCanaries(event).map((canaryId) => ({ ...none, rule, canaryId }));
+        if (rule.key === "exploit-attempt") return [{ ...none, rule, patchId: event.decision.patch_id ?? null }];
+        if (rule.key === "distributed-stuffing") return [{ ...none, rule, route: signInRoute(event), ipPrefix: null }];
+        return [{ ...none, rule }];
+      },
     );
-    for (const { rule, canaryId, patchId } of counted) {
+    for (const { rule, ...group } of counted) {
       const key = JSON.stringify([
         event.organization_id,
         event.app_id,
         event.environment,
         rule.key,
-        canaryId,
-        patchId,
-        ipPrefix,
+        group.canaryId,
+        group.patchId,
+        group.ipPrefix,
+        group.route,
       ]);
       const organizationId = event.organization_id;
       const window: Window = windows.get(organizationId)?.get(key) ?? {
@@ -442,26 +493,28 @@ export function createDetector(deps: DetectorDeps): Detector {
         appId: event.app_id,
         environment: event.environment,
         rule,
-        canaryId,
-        patchId,
-        ipPrefix,
+        ...group,
         entries: [],
       };
+      if (window.quietUntil !== undefined && ms < window.quietUntil) continue;
       remove(organizationId, key);
       const horizon = ms - rule.window_s * 1_000;
       window.entries = window.entries.filter((entry) => entry.at > horizon);
       // A throttle of a login protection counts once per client per window (D-064).
-      const once =
-        rule.key === "credential-stuffing" && stuffingKind(event, legacy) === "throttle"
-          ? onceKey(event, rule.window_s)
-          : undefined;
+      let once: string | undefined;
+      if (rule.key === "distributed-stuffing") once = ipPrefix ?? undefined;
+      else if (rule.key === "credential-stuffing" && stuffingKind(event, legacy) === "throttle") {
+        once = onceKey(event, rule.window_s);
+      }
       if (once === undefined || !window.entries.some((entry) => entry.once === once)) {
-        window.entries.push({ at: ms, ts: Date.parse(event.ts), once });
+        window.entries.push({ at: ms, ts: Date.parse(event.ts), received: Date.parse(event.received_at), once });
       }
       if (window.entries.length >= rule.threshold) {
         // One Detection per crossing: the window starts again from nothing.
         write(window, window.entries, at, Date.parse(event.received_at));
-        continue;
+        if (window.route === null) continue;
+        window.entries = [];
+        window.quietUntil = ms + WAVE_QUIET_MS;
       }
       let own = windows.get(organizationId);
       if (own === undefined) {

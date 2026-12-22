@@ -54,11 +54,13 @@ export function isoDateTime() {
   }, "Must be a time in the years 2000 to 2099.");
 }
 
+/** The longest HTTP method, in characters. */
+export const HTTP_METHOD_MAX = 16;
 /** HTTP method: 1..16 characters, uppercase letters and hyphen only (every method of `node:http`). */
 export const HttpMethodSchema = z
   .string()
   .min(1)
-  .max(16)
+  .max(HTTP_METHOD_MAX)
   .regex(/^[A-Z-]+$/);
 
 /** Characters of a path pattern (`POLICY_LIMITS.pathMax`). */

@@ -2,11 +2,11 @@
 import { z } from "zod";
 import { OriginSchema } from "./beacon.ts";
 import { EXAMPLE_CANARIES } from "./canaries.ts";
-import { ENVIRONMENTS, ID_PATTERNS } from "./constants.ts";
+import { ENVIRONMENTS, ID_PATTERNS, LIMITS } from "./constants.ts";
 import { ActorHashSchema, CONTAINMENT_LIMITS, ContainmentSchema } from "./containment.ts";
 import { IP_PREFIX_PATTERN, StoredEventSchema } from "./events.ts";
 import { AdvisoryIdSchema, EXAMPLE_FINDING } from "./exposure.ts";
-import { deepFreeze, isoDateTime, nameText, text } from "./shared.ts";
+import { deepFreeze, HTTP_METHOD_MAX, isoDateTime, nameText, text } from "./shared.ts";
 import { SafeModeReminderAlertSchema } from "./switches.ts";
 
 // The detection contract: Detections (one managed rule's threshold crossed by one network prefix, or, for
@@ -101,6 +101,9 @@ export const CONFIRMATION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
  * `tampered-build` (slice 21a) counts integrity reports of an attestation, not Events, per (App, Environment, Build):
  * one report whose observed hash of a protected file differs from the registered Build's records the Detection, once
  * the Build is armed by its first fully matching report.
+ * `distributed-stuffing` (slice 33b) counts networks, not Events, per (App, Environment, sign-in route): `threshold`
+ * different prefixes that were refused a sign-in within `window_s`. It records its Detection only when at least half
+ * of the route's sign-ins were refused and at least three times as many networks as is usual there.
  * Deeply frozen: no consumer can change a threshold at run time.
  */
 export const DETECTION_RULES = deepFreeze([
@@ -112,6 +115,13 @@ export const DETECTION_RULES = deepFreeze([
   { key: "exploit-attempt", title: "Exploit attempt", severity: "high", threshold: 1, window_s: 3600 },
   { key: "credential-stuffing", title: "Credential stuffing", severity: "high", threshold: 50, window_s: 300 },
   { key: "tampered-build", title: "Tampered Build", severity: "high", threshold: 1, window_s: 3600 },
+  {
+    key: "distributed-stuffing",
+    title: "Distributed credential stuffing",
+    severity: "high",
+    threshold: 100,
+    window_s: 300,
+  },
 ] as const satisfies readonly {
   key: string;
   title: string;
@@ -147,8 +157,8 @@ const EnvironmentSchema = z.enum(ENVIRONMENTS);
 const RuleKeySchema = z.enum(RULE_KEYS);
 /**
  * The network prefix of a Detection or Incident. Event-counting rules always have one (Events with
- * `ip_prefix: null` are never counted); a `clone-origin` Detection has the reporter's prefix or null, and a
- * `clone-origin` Incident null.
+ * `ip_prefix: null` are never counted), except `distributed-stuffing`, which is about many networks and has null; a
+ * `clone-origin` Detection has the reporter's prefix or null, and a `clone-origin` Incident null.
  */
 const IpPrefixSchema = z.string().regex(IP_PREFIX_PATTERN).nullable();
 /** The foreign origin a `clone-origin` Detection or Incident is about; null for every other rule. */
@@ -170,10 +180,18 @@ const ObservedSha256Schema = z
   .regex(/^[0-9a-f]{64}$/)
   .nullable()
   .default(null);
+/**
+ * The sign-in route a `distributed-stuffing` Detection or Incident is about, as "METHOD /route/template"; null for
+ * every other rule. Additive (slice 33b): one from before the slice parses with null.
+ */
+const SignInRouteSchema = text(HTTP_METHOD_MAX + 1 + LIMITS.routeMax)
+  .min(1)
+  .nullable()
+  .default(null);
 /** `whsec_` followed by 32 random bytes as 43 base64url characters (`generateSigningSecret` of the server entry). */
 const SigningSecretSchema = z.string().regex(/^whsec_[A-Za-z0-9_-]{43}$/);
 
-/** One threshold crossing of a managed rule by one network prefix of one App Environment. */
+/** One threshold crossing of a managed rule by one network prefix (or on one sign-in route) of one App Environment. */
 export const DetectionSchema = z.object({
   id: z.string().regex(ID_PATTERNS.dtc),
   rule: RuleKeySchema,
@@ -191,12 +209,15 @@ export const DetectionSchema = z.object({
   origin: IncidentOriginSchema,
   artifact_path: ArtifactPathSchema,
   observed_sha256: ObservedSha256Schema,
+  route: SignInRouteSchema,
+  /** For `distributed-stuffing`: the different networks refused in the window; null for every other rule. */
+  networks: CountSchema.nullable().default(null),
 });
 export type Detection = z.infer<typeof DetectionSchema>;
 
 /**
- * Detections of one (App, Environment, rule, prefix) — for `clone-origin`, of one (App, Environment, origin) —
- * grouped while the Incident is open or acknowledged.
+ * Detections of one (App, Environment, rule, prefix) — for `clone-origin`, of one (App, Environment, origin), for
+ * `distributed-stuffing` of one (App, Environment, route) — grouped while the Incident is open or acknowledged.
  */
 export const IncidentSchema = z.object({
   id: z.string().regex(ID_PATTERNS.inc),
@@ -229,6 +250,8 @@ export const IncidentSchema = z.object({
    * from before the field parses with false.
    */
   detections_capped: z.boolean().default(false),
+  /** The group of a `distributed-stuffing` Incident. */
+  route: SignInRouteSchema,
 });
 export type Incident = z.infer<typeof IncidentSchema>;
 
@@ -471,6 +494,8 @@ export const EXAMPLE_DETECTION: Detection = deepFreeze({
   origin: null,
   artifact_path: null,
   observed_sha256: null,
+  route: null,
+  networks: null,
 });
 
 /** An open Incident holding `EXAMPLE_DETECTION`. */
@@ -495,6 +520,7 @@ export const EXAMPLE_INCIDENT: Incident = deepFreeze({
   artifact_path: null,
   observed_sha256: null,
   detections_capped: false,
+  route: null,
 });
 
 /** An open Canary Incident: one request used the decoy key of `EXAMPLE_CANARIES`, planted in `EXAMPLE_BUILD`. */
@@ -519,6 +545,7 @@ export const EXAMPLE_CANARY_INCIDENT: Incident = deepFreeze({
   artifact_path: null,
   observed_sha256: null,
   detections_capped: false,
+  route: null,
 });
 
 /** An open clone Incident: a copy of `EXAMPLE_BUILD` reported itself from a foreign origin. No prefix. */
@@ -543,6 +570,7 @@ export const EXAMPLE_CLONE_INCIDENT: Incident = deepFreeze({
   artifact_path: null,
   observed_sha256: null,
   detections_capped: false,
+  route: null,
 });
 
 /**
@@ -570,6 +598,7 @@ export const EXAMPLE_FINDING_INCIDENT: Incident = deepFreeze({
   artifact_path: null,
   observed_sha256: null,
   detections_capped: false,
+  route: null,
 });
 
 /**
@@ -590,6 +619,8 @@ export const EXAMPLE_TAMPER_DETECTION: Detection = deepFreeze({
   origin: "https://shop.example",
   artifact_path: "dist/index.js",
   observed_sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  route: null,
+  networks: null,
 });
 
 /** An open tampered-build Incident of `EXAMPLE_BUILD`. No prefix and no origin: its Detections carry them. */
@@ -614,6 +645,7 @@ export const EXAMPLE_TAMPER_INCIDENT: Incident = deepFreeze({
   artifact_path: EXAMPLE_TAMPER_DETECTION.artifact_path,
   observed_sha256: EXAMPLE_TAMPER_DETECTION.observed_sha256,
   detections_capped: false,
+  route: null,
 });
 
 /** A webhook channel as the API returns it: host and last 4 characters only, never the URL. */

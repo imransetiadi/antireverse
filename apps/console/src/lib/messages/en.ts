@@ -600,6 +600,10 @@ export const en = {
   "incident.tamper.capped": "More distinct hashes were reported than are recorded.",
   "incident.tamper.containment":
     "Containment does not apply to a tampered Build: the reports come from visitors who received changed files, not from an attacker's network. Check where the files are served from — the deployment, the CDN and any step that rewrites them after Harden.",
+  "incident.fact.route": "Login route",
+  "incident.wave.containment":
+    "Blocking networks does not stop this attack: each one sends only a few logins. A Rule on {route} that requires a signed request refuses scripts without Guard, and a second factor protects accounts whose password is known. Check the accounts that logged in during this time.",
+  "incident.wave.policy": "Open the Policy",
   "incident.time.utc": "{time} UTC",
   "incident.actions": "Status",
   "incident.acknowledge": "Acknowledge",
@@ -612,14 +616,18 @@ export const en = {
     "Resolve {title} on {app} ({environment})? A later report from {origin} will open a new Incident.",
   "incident.confirm.resolve.tamper":
     "Resolve {title} on {app} ({environment})? A later mismatch of this Build's files will open a new Incident.",
+  "incident.confirm.resolve.wave":
+    "Resolve {title} on {app} ({environment})? A later wave on {route} will open a new Incident.",
   "incident.confirm.required": "Nothing was changed. Confirm the change first.",
   "incident.resolved.note": "This Incident is resolved. A later burst from the same network opens a new one.",
   "incident.resolved.note.clone": "This Incident is resolved. A later report from the same origin opens a new one.",
   "incident.resolved.note.tamper": "This Incident is resolved. A later mismatch of this Build's files opens a new one.",
+  "incident.resolved.note.wave": "This Incident is resolved. A later wave on the same route opens a new one.",
   "incident.timeline": "Timeline",
   "incident.detection.title": "Detection: {rule}",
   "incident.detection.at": "Detected {time} UTC",
   "incident.detection.window": "{count} matching Events between {start} and {end} UTC",
+  "incident.detection.wave": "{count} refused logins from {networks} networks between {start} and {end} UTC",
   "incident.detection.none": "No Detection is recorded for this Incident.",
   "incident.detection.reporter": "Reporter network",
   "incident.detection.reporter.unknown": "Unknown network",
@@ -630,6 +638,10 @@ export const en = {
   "incident.evidence.lead": "Up to 20 Events from this network in the Incident's time span, newest first, as stored.",
   "incident.evidence.caption": "Events from {network} in {app}, newest first",
   "incident.evidence.none": "No stored Events from this network in the Incident's time span.",
+  "incident.evidence.wave.lead":
+    "Up to 20 refused logins on this route in the Incident's time span, newest first, as stored.",
+  "incident.evidence.wave.caption": "Refused logins on {route} in {app}, newest first",
+  "incident.evidence.wave.none": "No stored refused logins on this route in the Incident's time span.",
 
   // Alert channels (/settings/alerts)
   "alerts.title": "Alert channels",

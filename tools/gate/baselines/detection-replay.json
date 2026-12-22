@@ -1,30 +1,34 @@
 {
-  "decision": "D-283",
+  "decision": "D-284",
   "recorded": "2026-12-22",
-  "corpusVersion": 1,
+  "corpusVersion": 2,
   "packs": {
     "credential-stuffing": {
       "variants": {
         "one address, fast": "0/2",
         "one address, fast (no Rule)": "2/2",
-        "4 days, 18,300 addresses: ten minutes of it": "0/2",
-        "4 days, 18,300 addresses: ten minutes of it (no Rule)": "0/2",
-        "6 days, 2.2 million homes: a minute of it": "0/2",
-        "6 days, 2.2 million homes: a minute of it (no Rule)": "0/2",
-        "4 days, 91 million homes: ten seconds of it": "0/2",
-        "4 days, 91 million homes: ten seconds of it (no Rule)": "0/2",
+        "4 days, 18,300 addresses: ten minutes of it": "2/2",
+        "4 days, 18,300 addresses: ten minutes of it (no Rule)": "2/2",
+        "6 days, 2.2 million homes: a minute of it": "2/2",
+        "6 days, 2.2 million homes: a minute of it (no Rule)": "2/2",
+        "4 days, 91 million homes: ten seconds of it": "2/2",
+        "4 days, 91 million homes: ten seconds of it (no Rule)": "2/2",
         "ten minutes, data centres, 30 per address": "2/2",
         "ten minutes, data centres, 30 per address (no Rule)": "2/2",
-        "ten minutes, homes, 5 per address": "0/2",
-        "ten minutes, homes, 5 per address (no Rule)": "0/2",
-        "ten minutes, routers, 3 per address": "0/2",
-        "ten minutes, routers, 3 per address (no Rule)": "0/2",
+        "ten minutes, homes, 5 per address": "2/2",
+        "ten minutes, homes, 5 per address (no Rule)": "2/2",
+        "ten minutes, routers, 3 per address": "2/2",
+        "ten minutes, routers, 3 per address (no Rule)": "2/2",
         "one address, once a minute": "0/2",
         "one address, once a minute (no Rule)": "0/2",
         "one account, guesses": "0/2",
-        "one account, guesses (no Rule)": "2/2"
+        "one account, guesses (no Rule)": "2/2",
+        "4 days, 18,300 addresses, among as many real logins: two minutes of it": "2/2",
+        "4 days, 18,300 addresses, among as many real logins: two minutes of it (no Rule)": "2/2",
+        "4 days, 18,300 addresses, among ten times as many real logins: two minutes of it": "0/2",
+        "4 days, 18,300 addresses, among ten times as many real logins: two minutes of it (no Rule)": "0/2"
       },
-      "benign": 3000,
+      "benign": 6000,
       "flagged": {}
     },
     "scraping": {

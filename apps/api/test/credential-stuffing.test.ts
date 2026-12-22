@@ -14,7 +14,7 @@ import {
 } from "@antireverse/protocol";
 import { actorHash } from "@antireverse/protocol/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Db } from "../src/db/db.ts";
+import type { Db, Queryable, Scope } from "../src/db/db.ts";
 import {
   coverageEntries,
   coverageOf,
@@ -107,8 +107,27 @@ const stored = (target: Target, event: ShieldEvent): StoredEvent => ({
   received_at: event.ts,
 });
 
+/** The rules an Event counts toward for its network; `distributed-stuffing` counts per route and has its own test. */
 const keysOf = (event: StoredEvent, covered = false, limitRule = false) =>
-  matchingRules(event, { covered, limitRule }).map((rule) => rule.key);
+  matchingRules(event, { covered, limitRule })
+    .map((rule) => rule.key)
+    .filter((key) => key !== "distributed-stuffing");
+
+/**
+ * Runs `fn` in a transaction and calls `counted` if it asked for anything but the look of `distributed-stuffing` at a
+ * route (`findWave`), which many networks at once cause.
+ */
+const txCounted = <T>(db: Db, scope: Scope, fn: (q: Queryable) => Promise<T>, counted: () => void): Promise<T> =>
+  db.tx(scope, (q) => {
+    let asked = false;
+    return fn({
+      query: (sql, params) => {
+        if (!asked && !sql.startsWith("WITH spans")) counted();
+        asked = true;
+        return q.query(sql, params);
+      },
+    });
+  });
 
 describe("coverage of a route template by a limit Rule", () => {
   const rule = (path: string, methods: string[] = []) => ({ path, methods });
@@ -489,10 +508,7 @@ describe("credential-stuffing detection", () => {
     const target = await app([loginLimit]);
     let reads = 0;
     const counting: Db = {
-      tx: (scope, fn) => {
-        reads++;
-        return api.db.tx(scope, fn);
-      },
+      tx: (scope, fn) => txCounted(api.db, scope, fn, () => reads++),
       close: () => Promise.resolve(),
     };
     const { instance, stop } = detector(counting);
@@ -555,9 +571,8 @@ describe("credential-stuffing detection", () => {
       const db: Db = {
         tx: async (scope, fn) => {
           const organizationId = typeof scope === "string" ? scope : scope.organizationId;
-          reads.set(organizationId, (reads.get(organizationId) ?? 0) + 1);
           if (organizationId === held) await gate;
-          return api.db.tx(scope, fn);
+          return txCounted(api.db, scope, fn, () => reads.set(organizationId, (reads.get(organizationId) ?? 0) + 1));
         },
         close: () => Promise.resolve(),
       };
@@ -710,10 +725,7 @@ describe("publish hook: the Detector learns a new Policy version at once", () =>
       },
     });
     const counting: Db = {
-      tx: (scope, fn) => {
-        reads++;
-        return api.db.tx(scope, fn);
-      },
+      tx: (scope, fn) => txCounted(api.db, scope, fn, () => reads++),
       close: () => Promise.resolve(),
     };
     detector = createDetector({ db: counting, bus: api.bus, notifier: { incidentOpened: () => {} }, now });
