@@ -59,6 +59,8 @@ The set asks: does an Incident open for an exploit that works? It is no survey o
 
 **Independent review (2026-12-22):** ten findings, all confirmed and fixed before the merge. The two that changed the numbers: a four-day attack had been squeezed into ten minutes without saying so, and the exploits had been copied from the patch catalog, so they were found by definition (100 % then, 73.6 % now). The others: rates over sessions that could not be flagged, a baseline that let a gain hide a loss, page reports mixed with requests, visitors between two Detections left out, a gate that believed the replay's own verdict, untested parts of the runner, a decision id written into the command, and a statistical claim the generator does not support.
 
+**Jev on the fixes:** the gate escalated for low confidence and contradicted two claims. One was right: packs without a rule reported "0 of 3,000 flagged", and now report no rate. The other (two equal runs) was checked again with both outputs. After that all four claims put to it were verified (0.98, 0.97, 0.96 and, for the rates of the published attacks, 0.48).
+
 **Acceptance (33a)**
 
 - [x] `npm run detection-replay` prints recall and false positives per pack, gives the same numbers every time, and takes about 90 seconds.
