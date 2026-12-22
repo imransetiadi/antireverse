@@ -267,6 +267,11 @@ export interface RunningApi extends Listening {
   /** The daily safe-mode reminder (slice 18i, step C; D-200): started with the server, flushed on close. */
   reminders: SafeModeReminders;
   /**
+   * Waits until every Event, beacon report and integrity report that has been answered so far is judged and its
+   * Detection written. For a client with a clock of its own (the detection replay, slice 33a).
+   */
+  judged(): Promise<void>;
+  /**
    * Ends live streams, stops accepting connections, waits for requests in flight, stops the Detector and the Prove re-check and waits
    * for their and the Clone Beacon's writes, drains the alert queue (bounded), then closes the database.
    */
@@ -719,6 +724,11 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     probes,
     opsFanout,
     reminders,
+    async judged() {
+      await started.flush();
+      await beacon.flush();
+      await integrity.flush();
+    },
     close() {
       closing ??= stop();
       return closing;

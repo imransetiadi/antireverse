@@ -19,6 +19,7 @@ import {
   CreateAppResponseSchema,
   CreateOrganizationResponseSchema,
   cidrContains,
+  DETECTION_RULES,
   type DetectionRuleKey,
   ListIncidentsResponseSchema,
   type PolicyRuleInput,
@@ -80,6 +81,16 @@ interface Build {
   canaries: Canary[];
   /** The hashes of the marker's files, as a browser reports them. */
   hashes: string[];
+}
+
+/** What one Detection covers, or those of one Incident together, per network and origin. */
+interface Standing {
+  rule: DetectionRuleKey;
+  app_id: string;
+  ip_prefix: string | null;
+  origin: string | null;
+  from: Date;
+  to: Date;
 }
 
 function run(args: string[], cwd: string, env: Record<string, string>): Promise<string> {
@@ -209,11 +220,10 @@ export async function createWorld(): Promise<World> {
         await call("POST", "/v1/attest/challenge", { body: { app_id: sites.shop.appId } }),
       );
       const changed = (n: number) => files === "all-changed" || (files === "one-changed" && n === 0);
-      const integrity = {
-        build: build.id,
-        files: build.hashes.map((h, i) => ({ i, h: changed(i) ? wireHash(randomBytes(32)) : h })),
-        skipped: 0,
-      };
+      const listed = build.hashes.map((h, i) => ({ i, h: changed(i) ? wireHash(randomBytes(32)) : h }));
+      // A page that could not hash one of its files leaves it out and says so.
+      if (files === "some-skipped") listed.pop();
+      const integrity = { build: build.id, files: listed, skipped: build.hashes.length - listed.length };
       const answer = await call("POST", "/v1/attest", {
         origin: SHOP_ORIGIN,
         body: {
@@ -299,23 +309,17 @@ export async function createWorld(): Promise<World> {
       });
     }
 
+    /** Sends what the Shields hold, and waits for the verdict on everything sent. */
     async function flush(): Promise<void> {
       waitingSince = null;
       for (const { shield } of Object.values(sites)) await shield.flush();
+      await api.judged();
     }
 
     /** Moves the clock, never back. Events that would have been sent by then are sent first. */
     async function moveTo(time: number): Promise<void> {
       if (waitingSince !== null && time - waitingSince >= FLUSH_EVERY_MS) await flush();
       if (time > clock) clock = time;
-    }
-
-    /** Beacons and integrity reports are judged after their answer: waits for the reads and writes that follow. */
-    async function settled(): Promise<void> {
-      for (let i = 0; i < 10; i++) {
-        await new Promise((resolve) => setImmediate(resolve));
-        await api.db.tx({ organizationId }, (q) => q.query("SELECT 1"));
-      }
     }
 
     /** `captured`: the signed headers this session holds; the first request that asks for them makes them. */
@@ -328,11 +332,11 @@ export async function createWorld(): Promise<World> {
           body: JSON.stringify({ a: sites.shop.appId, t: build.beaconToken, o: step.origin }),
         });
         if (response.status !== 204) throw new Error(`POST /v1/beacon: ${response.status}`);
-        return settled();
+        return api.judged();
       }
       if (step.kind === "attest") {
         await attest(step.files);
-        return settled();
+        return api.judged();
       }
       const { headers, ...resolved } = withCanary(step);
       if (step.signing === "captured") {
@@ -366,7 +370,7 @@ export async function createWorld(): Promise<World> {
 
     // One report of the untouched files arms the check for tampered Builds.
     await attest("registered");
-    await settled();
+    await api.judged();
     // The vulnerable packages of the Build opened Incidents of their own: they are no traffic.
     await takeIncidents();
     clock += FLUSH_EVERY_MS;
@@ -388,30 +392,40 @@ export async function createWorld(): Promise<World> {
         }
         await flush();
 
+        // A rule that counts accuses a network: whoever came from it between the Incident's first Detection and its last
+        // is under it. A rule that one request sets off names that request, and nobody beside it.
         const { rows } = await api.db.tx({ organizationId }, (q) =>
-          q.query<{ rule: DetectionRuleKey; app_id: string; ip_prefix: string | null; from: Date; to: Date; at: Date }>(
-            `SELECT rule, app_id, ip_prefix, window_start AS "from", window_end AS "to", detected_at AS at
-             FROM detections WHERE detected_at >= $1`,
-            [new Date(start)],
+          q.query<Standing>(
+            `SELECT rule, app_id, ip_prefix, origin, min(window_start) AS "from", max(window_end) AS "to"
+             FROM detections WHERE detected_at >= $1
+             GROUP BY CASE WHEN rule = ANY($2) THEN id ELSE incident_id END, rule, app_id, ip_prefix, origin`,
+            [new Date(start), DETECTION_RULES.filter((rule) => rule.threshold === 1).map((rule) => rule.key)],
           ),
         );
-        const covers = (row: (typeof rows)[number], entry: (typeof timeline)[number]) => {
-          if (row.app_id !== sites[entry.target].appId) return false;
-          // Reports of a page name no client of the shop: they are told by their time.
-          if (entry.step.kind !== "http") return row.at.getTime() === entry.at;
-          return (
-            row.ip_prefix !== null &&
-            entry.at >= row.from.getTime() &&
-            entry.at <= row.to.getTime() &&
-            cidrContains(row.ip_prefix, entry.step.client)
-          );
+        const covers = (row: Standing, { at, target, step }: (typeof timeline)[number]) => {
+          if (row.app_id !== sites[target].appId || at < row.from.getTime()) return false;
+          // The same origin, or the same change, again is not recorded a second time: it counts from the first on.
+          if (step.kind === "beacon") return row.rule === "clone-origin" && row.origin === step.origin;
+          if (step.kind === "attest") {
+            const first = (other: (typeof timeline)[number]) =>
+              other.step.kind === "attest" && other.step.files === step.files && other.at === row.from.getTime();
+            return row.rule === "tampered-build" && timeline.some(first);
+          }
+          return at <= row.to.getTime() && row.ip_prefix !== null && cidrContains(row.ip_prefix, step.client);
         };
         const rules = sessions.map(() => new Set<DetectionRuleKey>());
-        for (const row of rows) for (const entry of timeline) if (covers(row, entry)) rules[entry.n]?.add(row.rule);
-        const unexplained = rows.filter((row) => !timeline.some((entry) => covers(row, entry)));
-        if (unexplained.length > 0) throw new Error(`${unexplained.length} Detections cover no session.`);
+        for (const row of rows) {
+          const under = timeline.filter((entry) => covers(row, entry));
+          if (under.length === 0) throw new Error(`An Incident of ${row.rule} covers no session.`);
+          for (const { n } of under) rules[n]?.add(row.rule);
+        }
         await takeIncidents();
-        return sessions.map(({ persona }, n) => ({ persona, rules: [...(rules[n] ?? [])] }));
+        return sessions.map(({ persona, target, steps }, n) => ({
+          persona,
+          target,
+          kinds: [...new Set(steps.map((step) => step.kind))],
+          rules: [...(rules[n] ?? [])],
+        }));
       },
 
       async attack({ pack, variant, target, steps }) {

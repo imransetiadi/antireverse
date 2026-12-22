@@ -1,27 +1,27 @@
 // The corpus and the judge of the detection replay (ticket 33). The replay itself: detection-replay.http.test.ts, and
-// whole with `npm run detection-replay`.
+// whole with `npm run detection-replay`. What the counts mean: tools/gate/test/checks.test.ts.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DETECTION_RULES, IP_PREFIX_PATTERN, parseAddress } from "@antireverse/protocol";
 import { describe, expect, it } from "vitest";
 import {
+  DETECTION_BASELINE,
+  DETECTION_PACKS,
+  type DetectionBaseline,
+  MIN_BENIGN_SESSIONS,
+} from "../../tools/gate/src/detection.ts";
+import {
   attackSessions,
-  BENIGN_SESSIONS,
   benignSessions,
   CORPUS_VERSION,
+  type HttpStep,
   PACK_IDS,
   PACKS,
+  PAGE_REPORTS,
   type Step,
+  VISITS,
 } from "./replay/corpus.ts";
-import {
-  type AttackOutcome,
-  type BenignOutcome,
-  baselineOf,
-  compare,
-  judge,
-  misses,
-  type ReplayBaseline,
-} from "./replay/judge.ts";
+import { type AttackOutcome, type BenignOutcome, count, newBaselineDecision, report } from "./replay/judge.ts";
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(`../../${path}`, import.meta.url)), "utf8");
 const clients = (steps: readonly Step[]) =>
@@ -38,6 +38,8 @@ describe("the corpus", () => {
     expect(named).toHaveLength(9);
     const titles = PACK_IDS.map((pack) => PACKS[pack].title.toLowerCase());
     for (const name of named) expect(titles).toContain(name);
+    // And the release gate asks for each of them.
+    expect([...DETECTION_PACKS]).toEqual(PACK_IDS);
   });
 
   it("counts every rule about traffic toward a pack: none can raise false positives unseen", () => {
@@ -66,34 +68,94 @@ describe("the corpus", () => {
     }
   });
 
-  it("spreads the stolen passwords over addresses as the published attacks did", () => {
-    const perAddress = (variant: string) => {
-      const { steps } = attacks.find((session) => session.variant === variant) as (typeof attacks)[number];
-      return steps.length / clients(steps).size;
-    };
-    expect(perAddress("homes, 1.2 per address")).toBeCloseTo(1.2, 1);
-    expect(perAddress("routers, 3 per address")).toBeCloseTo(3, 1);
-    expect(perAddress("homes, 5 per address")).toBeCloseTo(5, 1);
-    expect(perAddress("data centres, 30 per address")).toBeCloseTo(30, 1);
-    const homes = attacks.find((session) => session.variant === "homes, 5 per address") as (typeof attacks)[number];
-    const addresses = clients(homes.steps);
+  const of = (variant: string) => attacks.find((session) => session.variant === variant) as (typeof attacks)[number];
+
+  it("replays a published attack at its own rate and spread, a piece of it", () => {
+    for (const [variant, perSecond, seconds, spreading] of [
+      ["4 days, 18,300 addresses: ten minutes of it", 1.61, 600, 1.05],
+      ["6 days, 2.2 million homes: a minute of it", 22.8, 60, 1.01],
+      ["4 days, 91 million homes: ten seconds of it", 311.7, 10, 1.01],
+    ] as const) {
+      const { steps } = of(variant);
+      expect(steps.length / seconds, variant).toBeCloseTo(perSecond, 0);
+      expect((steps.at(-1) as Step).at, variant).toBeLessThan(seconds * 1_000);
+      expect((steps.at(-1) as Step).at, variant).toBeGreaterThan(seconds * 990);
+      // Hardly an address comes twice in so short a time.
+      expect(steps.length / clients(steps).size, variant).toBeLessThan(spreading);
+    }
+  });
+
+  it("spreads the squeezed attacks over addresses as the published ones were", () => {
+    for (const [variant, perAddress] of [
+      ["ten minutes, routers, 3 per address", 3],
+      ["ten minutes, homes, 5 per address", 5],
+      ["ten minutes, data centres, 30 per address", 30],
+    ] as const) {
+      const { steps } = of(variant);
+      expect(steps.length / clients(steps).size, variant).toBe(perAddress);
+    }
+    const addresses = clients(of("ten minutes, homes, 5 per address").steps);
     expect(new Set([...addresses].map(network)).size).toBe(addresses.size);
   });
 
-  it("has 3,000 benign sessions: enough that none flagged means under 0.1 % with 95 % confidence", () => {
-    expect(benign).toHaveLength(BENIGN_SESSIONS);
-    expect((1 - 0.001) ** benign.length).toBeLessThan(0.05);
+  it("marks what its source does not give: only two pieces of published attacks are wholly theirs", () => {
+    const paced = [
+      "credential-stuffing",
+      "scraping",
+      "enumeration",
+      "api-probing",
+      "fake-accounts",
+      "replayed-request",
+    ];
+    const published = attacks.filter(({ pack, source }) => paced.includes(pack) && !source.includes("own choice"));
+    expect([...new Set(published.map((session) => session.variant))]).toEqual([
+      "6 days, 2.2 million homes: a minute of it",
+      "4 days, 91 million homes: ten seconds of it",
+    ]);
+  });
+
+  it("sends lodash paths in more spellings than the well-known one", () => {
+    const bodies = attacks
+      .filter((session) => session.pack === "known-exploit")
+      .map(({ steps }) => String((steps.at(-1) as HttpStep).body ?? ""));
+    for (const path of ['["__proto__","polluted"]', '"__proto__[polluted]"', '"a.__proto__.polluted"']) {
+      expect(bodies.some((body) => body.includes(`"path":${path}`))).toBe(true);
+    }
+  });
+
+  it("has enough benign sessions for each pack to show a mistake, half of the visits on each target", () => {
+    expect(benign).toHaveLength(VISITS + PAGE_REPORTS);
+    const visits = benign.filter(({ steps }) => steps[0]?.kind === "http");
+    expect(visits).toHaveLength(VISITS);
     for (const on of ["shop", "plain"]) {
-      const share = benign.filter((session) => session.target === on).length / benign.length;
-      expect(share).toBeGreaterThan(0.45);
+      expect(visits.filter((session) => session.target === on).length / VISITS).toBeCloseTo(0.5, 1);
+    }
+    const outcomes = benign.map(({ persona, target, steps }) => ({
+      persona,
+      target,
+      kinds: steps.map((step) => step.kind),
+      rules: [],
+    }));
+    for (const [pack, { benign: able }] of Object.entries(count(CORPUS_VERSION, [], outcomes).packs)) {
+      expect(able, pack).toBeGreaterThanOrEqual(MIN_BENIGN_SESSIONS);
     }
   });
 
   it("holds the benign traffic that looks like an attack", () => {
     const personas = new Set(benign.map((session) => session.persona));
-    for (const persona of ["forgot the password", "expired tab", "writer", "crawler", "partner's export", "monitor"]) {
+    for (const persona of [
+      "forgot the password",
+      "expired tab",
+      "writer",
+      "crawler",
+      "partner's export",
+      "monitor",
+      "page report, translated",
+    ]) {
       expect(personas).toContain(persona);
     }
+    const files = benign.flatMap(({ steps }) => steps.flatMap((step) => (step.kind === "attest" ? [step.files] : [])));
+    expect(new Set(files)).toEqual(new Set(["registered", "some-skipped"]));
     // An office and a carrier: many people behind few networks.
     const office = benign.filter((session) => session.persona.startsWith("office") && session.target === "shop");
     expect(office).toHaveLength(80);
@@ -120,61 +182,87 @@ describe("the judge", () => {
     rules: ["canary-touched"],
     ...over,
   });
-  const quiet = (n: number): BenignOutcome[] => Array.from({ length: n }, () => ({ persona: "visitor", rules: [] }));
+  const visit = (over: Partial<BenignOutcome> = {}): BenignOutcome => ({
+    persona: "visitor",
+    target: "shop",
+    kinds: ["http"],
+    rules: [],
+    ...over,
+  });
 
   it("finds an attack only by a rule of its own pack; another rule's Incident is noticed", () => {
-    const result = judge(1, [attack({}), attack({ rules: ["blocked-burst"] }), attack({ rules: [] })], quiet(10));
-    expect(result.packs["canary-use"]).toMatchObject({ sessions: 3, found: 1, noticed: 2, recall: 33.3 });
-    expect(result.packs["canary-use"].variants).toEqual({ v: "1/3" });
-  });
-
-  it("rounds against us: 94.99 % is not 95 %, and 0.101 % is over 0.1 %", () => {
-    const many = [
-      ...Array.from({ length: 9_499 }, () => attack({})),
-      ...Array.from({ length: 501 }, () => attack({ rules: [] })),
+    const attacks = [
+      attack({}),
+      attack({ rules: ["blocked-burst"] }),
+      attack({ rules: [] }),
+      attack({ target: "plain" }),
+      attack({ pack: "scraping", rules: ["blocked-burst"] }),
     ];
-    expect(judge(1, many, quiet(1)).packs["canary-use"].recall).toBe(94.9);
-    const flagged: BenignOutcome = { persona: "visitor", rules: ["canary-touched"] };
-    const result = judge(1, [attack({})], [...quiet(989), flagged]);
-    expect(result.packs["canary-use"]).toMatchObject({ falsePositives: 1, falsePositiveRate: 0.11 });
-    expect(misses(result)).toContain("canary-use: false positives 0.11 % > 0.1 %");
-    expect(result.benignFlagged).toEqual({ visitor: 1 });
+    const counts = count(1, attacks, []);
+    expect(counts.packs["canary-use"].variants).toEqual({ v: "1/3", "v (no Rule)": "1/1" });
+    expect(counts.packs.scraping.variants).toEqual({ v: "0/1" });
+    expect(counts.packs.clone.variants).toEqual({});
+    const { lines } = report(counts, attacks, { decision: "D-1", recorded: "2026-12-22", ...counts });
+    expect(lines).toContainEqual(expect.stringMatching(/^canary-use: recall 50 % \(2 of 4 found, 3 noticed/));
   });
 
-  it("misses the target of a pack without a rule or without a session", () => {
-    const result = judge(1, [attack({}), attack({ pack: "scraping", rules: ["blocked-burst"] })], quiet(1_000));
-    expect(misses(result)).not.toContainEqual(expect.stringMatching(/^canary-use/));
-    expect(misses(result)).toContain("scraping: recall 0 % < 95 %");
-    expect(misses(result)).toContain("clone: recall 0 % < 95 %");
-  });
-
-  it("compares with a baseline both ways, and never across corpus versions", () => {
-    const good = judge(1, [attack({}), attack({})], quiet(1_000));
-    const bad = judge(
+  it("counts for each pack only the benign sessions a rule of it could flag", () => {
+    const page = { kinds: ["beacon", "attest"] as const, persona: "page report" };
+    const { packs } = count(
       1,
-      [attack({}), attack({ rules: [] })],
-      [...quiet(999), { persona: "p", rules: ["clone-origin"] }],
+      [],
+      [
+        visit(),
+        visit({ rules: ["blocked-burst", "failed-signin-burst"] }),
+        visit({ target: "plain", rules: ["failed-signin-burst"] }),
+        visit({ target: "plain" }),
+        visit(page),
+        visit({ ...page, persona: "translated", rules: ["clone-origin"] }),
+      ],
     );
-    const baseline = baselineOf(good, "D-1", "2026-12-22");
-    expect(compare(good, baseline)).toEqual({ worse: [], better: [] });
-    expect(compare(bad, baseline)).toEqual({
-      worse: ["canary-use: recall 100 % → 50 %", "clone: false positives 0 → 1"],
-      better: [],
-    });
-    expect(compare(good, baselineOf(bad, "D-1", "2026-12-22")).better).toHaveLength(2);
-    expect(compare(good, { ...baseline, corpusVersion: 2 }).worse).toHaveLength(1);
-    expect(compare(good, { ...baseline, benignSessions: 5 }).worse).toHaveLength(1);
-    const { clone: _clone, ...rest } = baseline.packs;
-    expect(compare(good, { ...baseline, packs: rest as ReplayBaseline["packs"] }).worse).toEqual([
-      "clone: not in the baseline",
-    ]);
+    expect(packs["credential-stuffing"]).toMatchObject({ benign: 4, flagged: { visitor: 2 } });
+    expect(packs["api-probing"]).toMatchObject({ benign: 2, flagged: { visitor: 1 } });
+    expect(packs.clone).toMatchObject({ benign: 2, flagged: { translated: 1 } });
+    expect(packs["tampered-client"]).toMatchObject({ benign: 2, flagged: {} });
+    // A pack that flags what it "cannot" flag is defined wrongly: its rate would come out too low.
+    expect(() => count(1, [], [visit({ target: "plain", rules: ["blocked-burst"] })])).toThrow(/unable to flag/);
+  });
+
+  it("prints the counts for the gate last, and exits 1 whenever they are not the baseline's", () => {
+    const [found, missed] = [[attack({})], [attack({ rules: [] })]];
+    const [good, bad] = [count(1, found, [visit()]), count(1, missed, [visit()])];
+    const baseline: DetectionBaseline = { decision: "D-1", recorded: "2026-12-22", ...good };
+    const same = report(good, found, baseline);
+    expect(same.exitCode).toBe(0);
+    expect(same.lines.at(-1)).toBe(`GATE-RESULT ${JSON.stringify(good)}`);
+    expect(same.lines.join("\n")).not.toMatch(/BASELINE|better/);
+    const worse = report(bad, missed, baseline);
+    expect(worse.exitCode).toBe(1);
+    expect(worse.lines).toContain("WORSE THAN THE BASELINE  canary-use: v: found 1/1 → 0/1");
+    const better = report(good, found, { ...baseline, ...bad });
+    expect(better.exitCode).toBe(1);
+    expect(better.lines).toContainEqual(expect.stringMatching(/^better: .*--write-baseline.*canary-use: v/));
+  });
+
+  it("writes a baseline only for a decision that is named", () => {
+    expect(newBaselineDecision([])).toBeNull();
+    expect(newBaselineDecision(["--write-baseline", "D-283"])).toBe("D-283");
+    for (const args of [
+      ["--write-baseline"],
+      ["--write-baseline", "yes"],
+      ["D-283"],
+      ["--write-baseline", "D-1", "x"],
+    ]) {
+      expect(() => newBaselineDecision(args), args.join(" ")).toThrow(/Usage/);
+    }
   });
 });
 
 describe("the baseline", () => {
-  it("is of this corpus", () => {
-    const baseline = JSON.parse(read("tools/gate/baselines/detection-replay.json")) as ReplayBaseline;
-    expect(baseline).toMatchObject({ corpusVersion: CORPUS_VERSION, benignSessions: BENIGN_SESSIONS });
-    expect(Object.keys(baseline.packs).sort()).toEqual([...PACK_IDS].sort());
+  it("is of this corpus, and its decision is in the log", () => {
+    const baseline = JSON.parse(read(DETECTION_BASELINE)) as DetectionBaseline;
+    expect(baseline.corpusVersion).toBe(CORPUS_VERSION);
+    expect(Object.keys(baseline.packs)).toEqual(PACK_IDS);
+    expect(read("MEMORY.md")).toContain(`| ${baseline.decision} |`);
   });
 });

@@ -1,6 +1,15 @@
-// From what the replay saw to the two numbers of TC-RDR-002, and the comparison with a baseline. Pure.
+// From what the replay saw to the counts of TC-RDR-002, and to what the command prints. Pure. What the counts mean —
+// targets, rates, comparison with the baseline — is the release gate's to say (tools/gate/src/detection.ts).
 import type { DetectionRuleKey } from "@antireverse/protocol";
-import { PACK_IDS, PACKS, type Pack, type Target } from "./corpus.ts";
+import {
+  compare,
+  type DetectionBaseline,
+  type DetectionCounts,
+  misses,
+  type PackCounts,
+  rates,
+} from "../../../tools/gate/src/detection.ts";
+import { PACK_IDS, PACKS, type Pack, type Step, type Target } from "./corpus.ts";
 
 export interface AttackOutcome {
   pack: Pack;
@@ -11,136 +20,92 @@ export interface AttackOutcome {
 }
 export interface BenignOutcome {
   persona: string;
-  /** The rules of the Incidents that cover a request of the session. */
+  target: Target;
+  /** What the session sent: a report of a page can raise no rule about requests, and the other way round. */
+  kinds: readonly Step["kind"][];
+  /** The rules of the Incidents that cover a step of the session. */
   rules: readonly DetectionRuleKey[];
 }
 
-export interface PackResult {
-  sessions: number;
-  /** Sessions a rule of the pack found. */
-  found: number;
-  /** Sessions any rule at all opened an Incident for: noticed, perhaps under another name. */
-  noticed: number;
-  /** Per cent, rounded down to one decimal: 94.99 is not 95. */
-  recall: number;
-  /** Benign sessions that an Incident of one of the pack's rules covers. */
-  falsePositives: number;
-  /** Per cent of all benign sessions, rounded up to two decimals. */
-  falsePositiveRate: number;
-  /** Per variant: found / sessions. */
-  variants: Record<string, string>;
-}
-export interface ReplayResult {
-  corpusVersion: number;
-  benignSessions: number;
-  /** Benign sessions with a false positive, by persona. */
-  benignFlagged: Record<string, number>;
-  packs: Record<Pack, PackResult>;
+export interface ReplayCounts extends DetectionCounts {
+  packs: Record<Pack, PackCounts>;
 }
 
-/** PRD G3, QASUITE TC-RDR-002. */
-export const TARGETS = { recall: 95, falsePositiveRate: 0.1 } as const;
-
-const floor1 = (part: number, whole: number) => (whole === 0 ? 0 : Math.floor((part * 1_000) / whole) / 10);
-const ceil2 = (part: number, whole: number) => (whole === 0 ? 0 : Math.ceil((part * 10_000) / whole) / 100);
-
-export function judge(
+export function count(
   corpusVersion: number,
   attacks: readonly AttackOutcome[],
   benign: readonly BenignOutcome[],
-): ReplayResult {
-  const packs = {} as Record<Pack, PackResult>;
+): ReplayCounts {
+  const packs = {} as Record<Pack, PackCounts>;
   for (const pack of PACK_IDS) {
-    const rules: readonly DetectionRuleKey[] = PACKS[pack].rules;
+    const { rules, evidence, on } = PACKS[pack] as (typeof PACKS)[Pack] & { rules: readonly DetectionRuleKey[] };
     const own = (outcome: { rules: readonly DetectionRuleKey[] }) => outcome.rules.some((rule) => rules.includes(rule));
-    const sessions = attacks.filter((attack) => attack.pack === pack);
-    const variants: Record<string, string> = {};
-    for (const name of new Set(sessions.map((s) => (s.target === "plain" ? `${s.variant} (no Rule)` : s.variant)))) {
-      const of = sessions.filter((s) => (s.target === "plain" ? `${s.variant} (no Rule)` : s.variant) === name);
-      variants[name] = `${of.filter(own).length}/${of.length}`;
+
+    const tally = new Map<string, { found: number; sessions: number }>();
+    for (const attack of attacks) {
+      if (attack.pack !== pack) continue;
+      const name = attack.target === "plain" ? `${attack.variant} (no Rule)` : attack.variant;
+      const { found, sessions } = tally.get(name) ?? { found: 0, sessions: 0 };
+      tally.set(name, { found: found + (own(attack) ? 1 : 0), sessions: sessions + 1 });
     }
-    const found = sessions.filter(own).length;
-    const falsePositives = benign.filter(own).length;
-    packs[pack] = {
-      sessions: sessions.length,
-      found,
-      noticed: sessions.filter((session) => session.rules.length > 0).length,
-      recall: floor1(found, sessions.length),
-      falsePositives,
-      falsePositiveRate: ceil2(falsePositives, benign.length),
-      variants,
-    };
-  }
-  const benignFlagged: Record<string, number> = {};
-  for (const { persona, rules } of benign) {
-    if (rules.length > 0) benignFlagged[persona] = (benignFlagged[persona] ?? 0) + 1;
-  }
-  return { corpusVersion, benignSessions: benign.length, benignFlagged, packs };
-}
+    const variants: PackCounts["variants"] = {};
+    for (const [name, { found, sessions }] of tally) variants[name] = `${found}/${sessions}`;
 
-/** What a pack misses of the targets; empty: nothing. */
-export function misses(result: ReplayResult): string[] {
-  return PACK_IDS.flatMap((pack) => {
-    const { recall, falsePositiveRate, sessions } = result.packs[pack];
-    const out: string[] = [];
-    if (sessions === 0 || recall < TARGETS.recall) out.push(`${pack}: recall ${recall} % < ${TARGETS.recall} %`);
-    if (falsePositiveRate > TARGETS.falsePositiveRate) {
-      out.push(`${pack}: false positives ${falsePositiveRate} % > ${TARGETS.falsePositiveRate} %`);
+    // Only the sessions that could have been flagged: a rate over all of them would look better than it is.
+    const able = benign.filter(
+      ({ kinds, target }) => kinds.includes(evidence) && (on as readonly Target[]).includes(target),
+    );
+    const flagged: PackCounts["flagged"] = {};
+    for (const outcome of able) if (own(outcome)) flagged[outcome.persona] = (flagged[outcome.persona] ?? 0) + 1;
+    packs[pack] = { variants, benign: able.length, flagged };
+
+    const elsewhere = benign.find((outcome) => own(outcome) && !able.includes(outcome));
+    if (elsewhere !== undefined) {
+      throw new Error(`${pack} flagged a session it was said to be unable to flag: ${elsewhere.persona}`);
     }
-    return out;
-  });
+  }
+  return { corpusVersion, packs };
 }
 
-export interface ReplayBaseline {
-  decision: string;
-  /** YYYY-MM-DD. */
-  recorded: string;
-  corpusVersion: number;
-  benignSessions: number;
-  packs: Record<Pack, { recall: number; falsePositives: number }>;
-}
-
-export const baselineOf = (result: ReplayResult, decision: string, recorded: string): ReplayBaseline => ({
-  decision,
-  recorded,
-  corpusVersion: result.corpusVersion,
-  benignSessions: result.benignSessions,
-  packs: Object.fromEntries(
-    PACK_IDS.map((pack) => [
-      pack,
-      { recall: result.packs[pack].recall, falsePositives: result.packs[pack].falsePositives },
-    ]),
-  ) as ReplayBaseline["packs"],
-});
+/** Attack sessions that opened an Incident of any rule at all, per pack: noticed, perhaps under another name. */
+export const noticed = (attacks: readonly AttackOutcome[], pack: Pack): number =>
+  attacks.filter((attack) => attack.pack === pack && attack.rules.length > 0).length;
 
 /**
- * What is worse than the baseline, and what is better. A better number asks for a new baseline in the same change:
- * otherwise a later fall back to the old one would pass.
+ * What the command prints and how it exits. 1: the counts are not the baseline's. Worse is a regression, better asks
+ * for a new baseline in the same change.
  */
-export function compare(result: ReplayResult, baseline: ReplayBaseline): { worse: string[]; better: string[] } {
-  const worse: string[] = [];
-  const better: string[] = [];
-  if (result.corpusVersion !== baseline.corpusVersion || result.benignSessions !== baseline.benignSessions) {
-    worse.push(
-      `the baseline is of corpus version ${baseline.corpusVersion} with ${baseline.benignSessions} benign sessions, the run of ${result.corpusVersion} with ${result.benignSessions}`,
-    );
-    return { worse, better };
-  }
+export function report(
+  counts: ReplayCounts,
+  attacks: readonly AttackOutcome[],
+  baseline: DetectionBaseline,
+): { lines: string[]; exitCode: 0 | 1 } {
+  const lines: string[] = [];
   for (const pack of PACK_IDS) {
-    const was = baseline.packs[pack];
-    const is = result.packs[pack];
-    if (was === undefined) {
-      worse.push(`${pack}: not in the baseline`);
-      continue;
-    }
-    if (is.recall !== was.recall) {
-      (is.recall < was.recall ? worse : better).push(`${pack}: recall ${was.recall} % → ${is.recall} %`);
-    }
-    if (is.falsePositives !== was.falsePositives) {
-      (is.falsePositives > was.falsePositives ? worse : better).push(
-        `${pack}: false positives ${was.falsePositives} → ${is.falsePositives}`,
-      );
-    }
+    const { variants, benign, flagged } = counts.packs[pack];
+    const { found, sessions, recall, falsePositives, falsePositiveRate } = rates(counts.packs[pack]);
+    lines.push(
+      `${pack}: recall ${recall} % (${found} of ${sessions} found, ${noticed(attacks, pack)} noticed by any rule), false positives ${falsePositiveRate} % (${falsePositives} of ${benign} benign sessions)`,
+      ...Object.entries(variants).map(([name, found]) => `    ${found}  ${name}`),
+      ...Object.entries(flagged).map(([persona, n]) => `    flagged: ${n} × ${persona}`),
+    );
   }
-  return { worse, better };
+  const { worse, better } = compare(counts, baseline);
+  lines.push(
+    ...misses(counts).map((line) => `under the target  ${line}`),
+    ...worse.map((line) => `WORSE THAN THE BASELINE  ${line}`),
+    ...better.map((line) => `better: record it with --write-baseline <decision>  ${line}`),
+    `GATE-RESULT ${JSON.stringify(counts)}`,
+  );
+  return { lines, exitCode: worse.length + better.length > 0 ? 1 : 0 };
+}
+
+/** The decision that accepts a new baseline, from the command line; null: no baseline is written. */
+export function newBaselineDecision(args: readonly string[]): string | null {
+  if (args.length === 0) return null;
+  const [flag, decision, ...rest] = args;
+  if (flag !== "--write-baseline" || decision === undefined || !/^D-\d+$/.test(decision) || rest.length > 0) {
+    throw new Error("Usage: npm run detection-replay [-- --write-baseline D-<number of the decision in MEMORY.md>]");
+  }
+  return decision;
 }

@@ -1,5 +1,6 @@
 // Parsers of each check's output: the vitest and Playwright summaries, the Shield bench, a child's GATE-RESULT line,
 // the RRS gate reports and npm audit's JSON. Each returns null (or a breach) rather than guessing.
+import type { DetectionCounts, PackCounts } from "./detection.ts";
 import type { Budget } from "./docs.ts";
 import type { State } from "./verdict.ts";
 
@@ -184,26 +185,23 @@ export function parseResultLine(text: string): unknown {
   }
 }
 
-/** What the detection replay prints (tests/e2e/replay/cli.ts, slice 33a). */
-export interface DetectionRun {
-  result: {
-    benignSessions: number;
-    packs: Record<string, { recall: number; falsePositiveRate: number }>;
-  };
-  /** Per pack under a target: what it misses. */
-  misses: string[];
-  /** Against the baseline. */
-  worse: string[];
-  better: string[];
-}
+const isCount = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
+const isShare = (value: unknown) => {
+  const [, part, whole] = /^(\d+)\/(\d+)$/.exec(String(value)) ?? [];
+  return part !== undefined && Number(part) <= Number(whole);
+};
 
-/** The result line as a detection run, or null when it is not one: a run without a pack measured nothing. */
-export function parseDetectionRun(text: string): DetectionRun | null {
-  const run = parseResultLine(text) as Partial<DetectionRun> | null;
-  const packs = Object.values(run?.result?.packs ?? {});
-  const measured = packs.every((p) => Number.isFinite(p?.recall) && Number.isFinite(p?.falsePositiveRate));
-  const lists = [run?.misses, run?.worse, run?.better].every((list) => Array.isArray(list));
-  return packs.length > 0 && measured && lists ? (run as DetectionRun) : null;
+/** The counts a detection replay prints (tests/e2e/replay/cli.ts, slice 33a), or null when the line holds none. */
+export function parseDetectionCounts(text: string): DetectionCounts | null {
+  const run = parseResultLine(text) as Partial<DetectionCounts> | null;
+  const packs = Object.values(run?.packs ?? {}) as Partial<PackCounts>[];
+  const measured = packs.every(
+    (pack) =>
+      isCount(pack?.benign) &&
+      Object.values(pack.variants ?? { none: "" }).every(isShare) &&
+      Object.values(pack.flagged ?? { none: "" }).every(isCount),
+  );
+  return isCount(run?.corpusVersion) && packs.length > 0 && measured ? (run as DetectionCounts) : null;
 }
 
 export interface RrsGate {

@@ -393,7 +393,7 @@ export const CRITERIA: readonly Criterion[] = [
     source: {
       doc: "gate",
       section: "D-283",
-      text: "The recall and the false positives of every rule pack in the detection replay are those recorded in tools/gate/baselines/detection-replay.json.",
+      text: "What every rule pack finds and flags in the detection replay, variant by variant, is what is recorded in tools/gate/baselines/detection-replay.json.",
     },
     checks: ["detection-regression"],
     gaps: [],

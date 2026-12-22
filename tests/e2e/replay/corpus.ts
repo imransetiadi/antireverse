@@ -2,37 +2,47 @@
 // benign sessions. Pure and seeded: the same corpus every time.
 //
 // The attack variants are written from published descriptions of attacks (the ticket lists the sources), not from the
-// thresholds of our rules: a variant that no rule finds stays in, and lowers the recall. Where no published rate was
-// found, `source` says "own choice".
+// thresholds of our rules: a variant that no rule finds stays in, and lowers the recall. `source` says what the source
+// gives; every rate, count or sharing of networks that is ours and not the source's is marked "own choice" there.
 import type { DetectionRuleKey } from "@antireverse/protocol";
 
 /** Raised with every change of the sessions: a baseline is compared with a run of the same version only. */
 export const CORPUS_VERSION = 1;
 
+/** `shop`: the Rules the documentation recommends are published. `plain`: Shield installed, no Rule. */
+export type Target = "shop" | "plain";
+const BOTH = ["shop", "plain"] as const;
+
 export interface PackDefinition {
   title: string;
   /** The managed rules that find it. Empty: no rule exists yet, and the recall is 0. */
   rules: readonly DetectionRuleKey[];
+  /** What a session must send, and where, for one of the rules to be able to flag it. */
+  evidence: Step["kind"];
+  on: readonly Target[];
 }
 
 /** The rule packs of SDD §11, and `known-exploit` for the Virtual patches. */
 export const PACKS = {
-  "credential-stuffing": { title: "Credential stuffing", rules: ["credential-stuffing", "failed-signin-burst"] },
-  scraping: { title: "Scraping", rules: [] },
-  enumeration: { title: "Enumeration", rules: [] },
-  "api-probing": { title: "API probing", rules: ["blocked-burst"] },
-  "fake-accounts": { title: "Fake-account creation", rules: [] },
-  "replayed-request": { title: "Replayed request", rules: ["blocked-burst"] },
-  "canary-use": { title: "Canary use", rules: ["canary-touched"] },
-  "known-exploit": { title: "Known exploit", rules: ["exploit-attempt"] },
-  clone: { title: "Clone Beacon", rules: ["clone-origin"] },
-  "tampered-client": { title: "Tampered client", rules: ["tampered-build"] },
+  "credential-stuffing": {
+    title: "Credential stuffing",
+    rules: ["credential-stuffing", "failed-signin-burst"],
+    evidence: "http",
+    on: BOTH,
+  },
+  scraping: { title: "Scraping", rules: [], evidence: "http", on: BOTH },
+  enumeration: { title: "Enumeration", rules: [], evidence: "http", on: BOTH },
+  // Nothing is blocked, and no Build is registered, on `plain`.
+  "api-probing": { title: "API probing", rules: ["blocked-burst"], evidence: "http", on: ["shop"] },
+  "fake-accounts": { title: "Fake-account creation", rules: [], evidence: "http", on: BOTH },
+  "replayed-request": { title: "Replayed request", rules: ["blocked-burst"], evidence: "http", on: ["shop"] },
+  "canary-use": { title: "Canary use", rules: ["canary-touched"], evidence: "http", on: ["shop"] },
+  "known-exploit": { title: "Known exploit", rules: ["exploit-attempt"], evidence: "http", on: ["shop"] },
+  clone: { title: "Clone Beacon", rules: ["clone-origin"], evidence: "beacon", on: ["shop"] },
+  "tampered-client": { title: "Tampered client", rules: ["tampered-build"], evidence: "attest", on: ["shop"] },
 } as const satisfies Record<string, PackDefinition>;
 export type Pack = keyof typeof PACKS;
 export const PACK_IDS = Object.keys(PACKS) as Pack[];
-
-/** `shop`: the Rules the documentation recommends are published. `plain`: Shield installed, no Rule. */
-export type Target = "shop" | "plain";
 
 /** Where a decoy goes in a request; the world fills in the Build's own Canary. */
 export type CanaryUse = "bearer" | "x-api-key" | "query" | "route" | "route-encoded" | "cookie" | "json-body";
@@ -64,7 +74,7 @@ export interface BeaconStep {
 export interface AttestStep {
   kind: "attest";
   at: number;
-  files: "registered" | "one-changed" | "all-changed" | "no-report";
+  files: "registered" | "some-skipped" | "one-changed" | "all-changed" | "no-report";
 }
 export type Step = HttpStep | BeaconStep | AttestStep;
 
@@ -88,6 +98,7 @@ const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const JSON_TYPE = "application/json";
 const FORM_TYPE = "application/x-www-form-urlencoded";
+/** Said of what the source does not give. */
 const OWN = "own choice";
 
 export interface Random {
@@ -171,18 +182,14 @@ interface Variant {
   targets?: readonly Target[];
 }
 
+type Attempt = (at: number, client: string, n: number, random: Random) => Step;
+
 /**
- * `count` attempts, `perAddress` from each address, `everyMs` apart in all. `networksOf` addresses share a network
- * (data centres); 1: every address is in a network of its own (homes).
+ * A whole attack: `count` attempts, `perAddress` from each address in turn, `everyMs` apart in all. `sharing` addresses
+ * are in one network (data centres); 1: every address is in a network of its own (homes).
  */
 const spread =
-  (
-    count: number,
-    perAddress: number,
-    everyMs: number,
-    sharing: number,
-    step: (at: number, client: string, n: number, random: Random) => Step,
-  ): Make =>
+  (count: number, perAddress: number, everyMs: number, sharing: number, step: Attempt): Make =>
   (random, networks) => {
     const addresses: string[] = [];
     const wanted = Math.ceil(count / perAddress);
@@ -195,10 +202,26 @@ const spread =
     );
   };
 
+/**
+ * A short piece of an attack too large to replay whole: `seconds` of it at its own `perSecond`, each attempt from any of
+ * its `addresses`. An address that attacks thirty times in four days is hardly seen twice in ten minutes.
+ */
+const piece =
+  (seconds: number, perSecond: number, addresses: number, sharing: number, step: Attempt): Make =>
+  (random, networks) => {
+    const known = new Map<number, (host?: number) => string>();
+    return Array.from({ length: Math.round(seconds * perSecond) }, (_, n) => {
+      const address = random.int(0, addresses - 1);
+      const shared = Math.floor(address / sharing);
+      const network = known.get(shared) ?? networks.v4();
+      known.set(shared, network);
+      return step(Math.round((n * SECOND) / perSecond), network(1 + (address % sharing)), n, random);
+    });
+  };
+
 /** One stolen pair after another; 1 % of them work (Shape Security: 0.2 to 2 %). */
 const stolenPair = (at: number, client: string, n: number, random: Random) =>
   login(at, client, `victim-${n}`, random.chance(0.01));
-const BOTH: readonly Target[] = ["shop", "plain"];
 
 const SCANNER_PATHS = [
   "/.env",
@@ -226,46 +249,114 @@ const jsonEscaped = (text: string) =>
   text.replace(/[a-z_]/g, (letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, "0")}`);
 const utf16 = (text: string) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]);
 
-const exploit = (request: {
-  method: "GET" | "POST";
-  path: string;
-  type?: string;
-  body?: string | Uint8Array;
-}): Make => {
+const exploit = (request: Pick<HttpStep, "method" | "path" | "type" | "body">): Make => {
   return (_random, networks) => {
     const client = networks.v4()();
     // Looks around first, as a tool does, then sends the exploit once.
     return [get(0, client, "/"), { kind: "http", at: 2 * SECOND, client, ...request }];
   };
 };
-const CVE = "advisory's proof of concept";
+/**
+ * Every exploit below was tried against the vulnerable version of its library, called as Express and an ordinary shop
+ * call it, and changed a prototype there (ticket 33 has the table). They are chosen by that, not by what our patches see.
+ */
+const EXPLOITS: readonly [name: string, source: string, request: Parameters<typeof exploit>[0]][] = (() => {
+  const QS = "a[__proto__]=b&a[__proto__]&a[length]=100000000";
+  const CVE_QS = "CVE-2022-24999";
+  const CVE_MERGE = "CVE-2019-10744";
+  const CVE_PATH = "CVE-2020-8203; path: lodash's own syntax";
+  const query = (text: string) => ({ method: "GET", path: `/search?${text}` }) as const;
+  const send = (type: string, body: string | Uint8Array) =>
+    ({ method: "POST", path: "/api/comments", type, body }) as const;
+  const path = (value: unknown) => send(JSON_TYPE, JSON.stringify({ path: value, value: "yes" }));
+  const merged = '{"constructor":{"prototype":{"polluted":"yes"}}}';
+  return [
+    ["qs, query", CVE_QS, query(QS)],
+    ["qs, query, encoded brackets", CVE_QS, query(encodeBrackets(QS))],
+    [
+      "qs, query, every letter encoded",
+      CVE_QS,
+      query(QS.replaceAll("[__proto__]", `%5B${encodeLetters("__proto__")}%5D`)),
+    ],
+    [
+      "qs, query, two levels down",
+      CVE_QS,
+      query("filter[a][__proto__]=b&filter[a][__proto__]&filter[a][length]=100000000"),
+    ],
+    ["qs, form body, encoded", CVE_QS, send(FORM_TYPE, encodeBrackets(QS))],
+    ["lodash, merged object", CVE_MERGE, send(JSON_TYPE, merged)],
+    ["lodash, merged object, below another key", CVE_MERGE, send(JSON_TYPE, `{"settings":${merged}}`)],
+    [
+      "lodash, merged object, JSON escapes",
+      CVE_MERGE,
+      send(JSON_TYPE, `{"${jsonEscaped("constructor")}":{"${jsonEscaped("prototype")}":{"polluted":"yes"}}}`),
+    ],
+    ["lodash, merged object, UTF-16", CVE_MERGE, send(`${JSON_TYPE}; charset=utf-16`, utf16(merged))],
+    ["lodash, merged query", CVE_MERGE, query(encodeBrackets("constructor[prototype][polluted]=yes"))],
+    ["lodash, merged form", CVE_MERGE, send(FORM_TYPE, encodeBrackets("constructor[prototype][polluted]=yes"))],
+    ["lodash, path: __proto__.polluted", CVE_PATH, path("__proto__.polluted")],
+    ["lodash, path: a list", CVE_PATH, path(["__proto__", "polluted"])],
+    ["lodash, path: __proto__[polluted]", CVE_PATH, path("__proto__[polluted]")],
+    ["lodash, path: a.__proto__.polluted", CVE_PATH, path("a.__proto__.polluted")],
+    ["lodash, path: constructor.prototype.polluted", CVE_PATH, path("constructor.prototype.polluted")],
+    ['lodash, path: ["__proto__"].polluted', CVE_PATH, path('["__proto__"].polluted')],
+    ["lodash, path in a form", CVE_PATH, send(FORM_TYPE, "path=__proto__%5Bpolluted%5D&value=yes")],
+    [
+      "xml2js, root element",
+      "CVE-2023-0842",
+      {
+        method: "POST",
+        path: "/api/import",
+        type: "application/xml",
+        body: "<__proto__><polluted>yes</polluted></__proto__>",
+      },
+    ],
+  ];
+})();
 
 const ATTACKS: Record<Pack, readonly Variant[]> = {
   "credential-stuffing": [
-    { name: "one address, fast", source: "OWASP OAT-008", targets: BOTH, make: spread(400, 400, 500, 1, stolenPair) },
     {
-      name: "data centres, 30 per address",
-      source: "Castle, 4-day mobile attack",
+      name: "one address, fast",
+      source: `OWASP OAT-008; rate: ${OWN}`,
+      targets: BOTH,
+      make: spread(400, 400, 500, 1, stolenPair),
+    },
+    {
+      name: "4 days, 18,300 addresses: ten minutes of it",
+      source: `Castle, 4-day mobile attack: 558,000 attempts, so 1.6 a second; ten addresses per network: ${OWN}`,
+      targets: BOTH,
+      make: piece(600, 558_000 / (4 * 86_400), 18_300, 10, stolenPair),
+    },
+    {
+      name: "6 days, 2.2 million homes: a minute of it",
+      source: "Castle, 6-day attack: 11.8 million attempts, so 23 a second",
+      targets: BOTH,
+      make: piece(60, 11_800_000 / (6 * 86_400), 2_200_000, 1, stolenPair),
+    },
+    {
+      name: "4 days, 91 million homes: ten seconds of it",
+      source: "DataDome: 91.3 million addresses, 1.18 attempts each, so 312 a second",
+      targets: BOTH,
+      make: piece(10, (91_300_000 * 1.18) / (4 * 86_400), 91_300_000, 1, stolenPair),
+    },
+    {
+      name: "ten minutes, data centres, 30 per address",
+      source: `Castle, 4-day mobile attack: attempts per address; rate, count and ten addresses per network: ${OWN}`,
       targets: BOTH,
       make: spread(600, 30, SECOND, 10, stolenPair),
     },
     {
-      name: "homes, 5 per address",
-      source: "Castle, 6-day attack",
+      name: "ten minutes, homes, 5 per address",
+      source: `Castle, 6-day attack: attempts per address; rate and count: ${OWN}`,
       targets: BOTH,
       make: spread(600, 5, SECOND, 1, stolenPair),
     },
     {
-      name: "routers, 3 per address",
-      source: "Cequence and KPMG",
+      name: "ten minutes, routers, 3 per address",
+      source: `Cequence and KPMG: attempts per address; rate and count: ${OWN}`,
       targets: BOTH,
       make: spread(600, 3, SECOND, 1, stolenPair),
-    },
-    {
-      name: "homes, 1.2 per address",
-      source: "DataDome",
-      targets: BOTH,
-      make: spread(600, 1.2, SECOND, 1, stolenPair),
     },
     {
       name: "one address, once a minute",
@@ -283,79 +374,79 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
   scraping: [
     {
       name: "every product, fast",
-      source: `OWASP OAT-011; rate: ${OWN}`,
+      source: `OWASP OAT-011; rate, count and addresses: ${OWN}`,
       make: spread(600, 600, 200, 1, (at, client, n) => get(at, client, `/api/products/${n + 1}`)),
     },
     {
       name: "every product, slowly",
-      source: `OWASP OAT-011; rate: ${OWN}`,
+      source: `OWASP OAT-011; rate, count and addresses: ${OWN}`,
       make: spread(600, 600, 4 * SECOND, 1, (at, client, n) => get(at, client, `/api/products/${n + 1}`)),
     },
     {
       name: "every page of the list, data centres",
-      source: `OWASP OAT-011; rate: ${OWN}`,
+      source: `OWASP OAT-011; rate, count and addresses: ${OWN}`,
       make: spread(600, 30, 500, 10, (at, client, n) => get(at, client, `/products?page=${n + 1}`)),
     },
     {
       name: "every product, homes",
-      source: `OWASP OAT-011; rate: ${OWN}`,
+      source: `OWASP OAT-011; rate, count and addresses: ${OWN}`,
       make: spread(600, 5, 500, 1, (at, client, n) => get(at, client, `/api/products/${n + 1}`)),
     },
   ],
   enumeration: [
     {
       name: "orders of others, refused, fast",
-      source: `OWASP API1:2023; rate: ${OWN}`,
+      source: `OWASP API1:2023; rate, count and addresses: ${OWN}`,
       make: spread(300, 300, 500, 1, (at, client, n) => get(at, client, `/api/orders/${5_000 + n}`, "user-1")),
     },
     {
       name: "invoices of others, served, fast",
-      source: `OWASP API1:2023; rate: ${OWN}`,
+      source: `OWASP API1:2023; rate, count and addresses: ${OWN}`,
       make: spread(300, 300, 500, 1, (at, client, n) => get(at, client, `/api/invoices/${5_000 + n}`, "user-1")),
     },
     {
       name: "invoices of others, served, slowly",
-      source: `OWASP API1:2023; rate: ${OWN}`,
+      source: `OWASP API1:2023; rate, count and addresses: ${OWN}`,
       make: spread(200, 200, 20 * SECOND, 1, (at, client, n) =>
         get(at, client, `/api/invoices/${5_000 + n}`, "user-1"),
       ),
     },
     {
       name: "orders of others, homes",
-      source: `OWASP API1:2023; rate: ${OWN}`,
+      source: `OWASP API1:2023; rate, count and addresses: ${OWN}`,
       make: spread(300, 5, SECOND, 1, (at, client, n) => get(at, client, `/api/orders/${5_000 + n}`, "user-1")),
     },
   ],
   "api-probing": [
     {
       name: "a scanner's word list, fast",
-      source: `OWASP OAT-014; rate: ${OWN}`,
+      source: `OWASP OAT-014; rate, count and addresses: ${OWN}`,
       make: spread(320, 320, 200, 1, (at, client, n) =>
         get(at, client, `${SCANNER_PATHS[n % SCANNER_PATHS.length]}?n=${n}`),
       ),
     },
     {
       name: "a scanner's word list, slowly",
-      source: `OWASP OAT-014; rate: ${OWN}`,
+      source: `OWASP OAT-014; rate, count and addresses: ${OWN}`,
       make: spread(320, 320, 15 * SECOND, 1, (at, client, n) =>
         get(at, client, `${SCANNER_PATHS[n % SCANNER_PATHS.length]}?n=${n}`),
       ),
     },
     {
       name: "the admin area, word by word",
-      source: `OWASP OAT-014; rate: ${OWN}`,
+      source: `OWASP OAT-014; rate, count and addresses: ${OWN}`,
       make: spread(150, 150, SECOND, 1, (at, client, n) => get(at, client, `/api/admin/item-${n}`)),
     },
     {
       name: "a scanner's word list, data centres",
-      source: `OWASP OAT-014; rate: ${OWN}`,
+      source: `OWASP OAT-014; rate, count and addresses: ${OWN}`,
       make: spread(320, 16, 500, 10, (at, client, n) =>
         get(at, client, `${SCANNER_PATHS[n % SCANNER_PATHS.length]}?n=${n}`),
       ),
     },
     {
       name: "methods and broken bodies",
-      source: `OWASP OAT-014; rate: ${OWN}`,
+      source: `OWASP OAT-014; rate, count and addresses: ${OWN}`,
       make: spread(200, 200, SECOND, 1, (at, client, n) => ({
         kind: "http",
         at,
@@ -370,17 +461,17 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
   "fake-accounts": [
     {
       name: "one address, fast",
-      source: `OWASP OAT-019; rate: ${OWN}`,
+      source: `OWASP OAT-019; rate, count and addresses: ${OWN}`,
       make: spread(200, 200, SECOND, 1, (at, client, n) => post(at, client, "/api/accounts", { user: `new-${n}` })),
     },
     {
       name: "data centres",
-      source: `OWASP OAT-019; rate: ${OWN}`,
+      source: `OWASP OAT-019; rate, count and addresses: ${OWN}`,
       make: spread(200, 10, 3 * SECOND, 10, (at, client, n) => post(at, client, "/api/accounts", { user: `new-${n}` })),
     },
     {
       name: "homes, one or two per address",
-      source: `OWASP OAT-019; rate: ${OWN}`,
+      source: `OWASP OAT-019; rate, count and addresses: ${OWN}`,
       make: spread(200, 1.5, 3 * SECOND, 1, (at, client, n) => post(at, client, "/api/accounts", { user: `new-${n}` })),
     },
   ],
@@ -424,86 +515,7 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
       },
     }),
   ),
-  "known-exploit": [
-    {
-      name: "qs, query",
-      source: CVE,
-      make: exploit({ method: "GET", path: "/search?a[__proto__]b&a[__proto__]&a[length]=100000000" }),
-    },
-    {
-      name: "qs, query, encoded brackets",
-      source: CVE,
-      make: exploit({
-        method: "GET",
-        path: `/search?${encodeBrackets("a[__proto__]b&a[__proto__]&a[length]=100000000")}`,
-      }),
-    },
-    {
-      name: "qs, query, every letter encoded",
-      source: CVE,
-      make: exploit({ method: "GET", path: `/search?a%5B${encodeLetters("__proto__")}%5D=x&a%5Blength%5D=100000000` }),
-    },
-    {
-      name: "qs, form body, encoded",
-      source: CVE,
-      make: exploit({
-        method: "POST",
-        path: "/api/comments",
-        type: FORM_TYPE,
-        body: encodeBrackets("a[__proto__]b&a[__proto__]&a[length]=100000000"),
-      }),
-    },
-    {
-      name: "lodash, constructor.prototype",
-      source: CVE,
-      make: exploit({
-        method: "POST",
-        path: "/api/comments",
-        type: JSON_TYPE,
-        body: '{"constructor":{"prototype":{"isAdmin":true}}}',
-      }),
-    },
-    {
-      name: "lodash, __proto__, JSON escapes",
-      source: CVE,
-      make: exploit({
-        method: "POST",
-        path: "/api/comments",
-        type: JSON_TYPE,
-        body: `{"${jsonEscaped("__proto__")}":{"polluted":"yes"}}`,
-      }),
-    },
-    {
-      name: "lodash, __proto__, UTF-16",
-      source: CVE,
-      make: exploit({
-        method: "POST",
-        path: "/api/comments",
-        type: `${JSON_TYPE}; charset=utf-16`,
-        body: utf16('{"__proto__":{"polluted":"yes"}}'),
-      }),
-    },
-    {
-      name: "lodash, a path",
-      source: CVE,
-      make: exploit({
-        method: "POST",
-        path: "/api/comments",
-        type: JSON_TYPE,
-        body: '{"paths":["__proto__.polluted"],"values":["yes"]}',
-      }),
-    },
-    {
-      name: "xml2js",
-      source: CVE,
-      make: exploit({
-        method: "POST",
-        path: "/api/import",
-        type: "application/xml",
-        body: "<root><__proto__><polluted>yes</polluted></__proto__></root>",
-      }),
-    },
-  ],
+  "known-exploit": EXPLOITS.map(([name, source, request]): Variant => ({ name, source, make: exploit(request) })),
   clone: [
     { name: "another domain", source: "SDD §10", make: beaconFrom((n) => `https://shop-login-${n}.example.net`) },
     { name: "a look-alike domain", source: "SDD §10", make: beaconFrom((n) => `https://shop.example.co-${n}.net`) },
@@ -538,7 +550,7 @@ const REPEATS: Record<Pack, number> = {
   "fake-accounts": 5,
   "replayed-request": 6,
   "canary-use": 4,
-  "known-exploit": 3,
+  "known-exploit": 2,
   clone: 3,
   "tampered-client": 5,
 };
@@ -672,10 +684,15 @@ function person(random: Random): [string, Persona] {
   return ["visitor", browse];
 }
 
-/** Benign sessions of the whole day. With none of 3,000 flagged, the true rate is under 0.1 % (95 % confidence). */
-export const BENIGN_SESSIONS = 3_000;
+/** Benign sessions that send requests, half of them to each target, and pages that only report. */
+export const VISITS = 3_000;
+export const PAGE_REPORTS = 1_000;
+/** The share of page views through Google Translate, which serves the page under a name of its own: own choice. */
+const TRANSLATED = 0.005;
+/** The share of pages that could not hash one of their files (a network error, a file the visit did not load): own choice. */
+const SOME_SKIPPED = 0.05;
 
-export function benignSessions(seed: number, count: number = BENIGN_SESSIONS): BenignSession[] {
+export function benignSessions(seed: number): BenignSession[] {
   const random = createRandom(seed);
   const networks = createNetworks(random);
   const sessions: BenignSession[] = [];
@@ -688,7 +705,6 @@ export function benignSessions(seed: number, count: number = BENIGN_SESSIONS): B
 
   // People who share one network, on both targets. An office starts work within an hour; a campus and a mobile
   // carrier's shared addresses are busy all day.
-  const share = count / BENIGN_SESSIONS;
   const groups: [name: string, people: number, from: number, to: number, hosts: number][] = [
     ["office", 80, 0, HOUR, 1],
     ["campus", 250, 0, DAY, 200],
@@ -697,7 +713,7 @@ export function benignSessions(seed: number, count: number = BENIGN_SESSIONS): B
   for (const on of ["shop", "plain"] as const) {
     for (const [name, people, from, to, hosts] of groups) {
       const network = networks.v4();
-      for (let n = 0; n < Math.round(people * share); n++) {
+      for (let n = 0; n < people; n++) {
         const [who, persona] = name === "office" ? (["customer", customer] as const) : person(random);
         add(`${name}: ${who}`, persona, network(random.int(1, hosts)), random.int(from, to), on);
       }
@@ -722,22 +738,26 @@ export function benignSessions(seed: number, count: number = BENIGN_SESSIONS): B
       on,
     );
   }
-  // Pages on the allowed origin, a developer's machine, and Guard's report of the files as they were registered.
-  for (let n = 0; n < Math.round(60 * share); n++) {
-    const origin = random.pick(["https://shop.example", "http://localhost:5173", "https://shop.example."]);
+  while (sessions.length < VISITS) {
+    const [name, persona] = person(random);
+    add(name, persona, random.chance(0.3) ? networks.v6()() : networks.v4()(), random.int(0, DAY));
+  }
+  // What Harden and Guard report from an ordinary page: on the allowed origin (also with the dot of a full DNS name), on
+  // a developer's machine, or as Google Translate shows it. The files are as they were registered.
+  for (let n = 0; n < PAGE_REPORTS; n++) {
+    const translated = random.chance(TRANSLATED);
+    const origin = translated
+      ? "https://shop-example.translate.goog"
+      : random.pick(["https://shop.example", "https://shop.example", "https://shop.example.", "http://localhost:5173"]);
     sessions.push({
-      persona: "page report",
+      persona: translated ? "page report, translated" : "page report",
       target: "shop",
       start: random.int(0, DAY),
       steps: [
         { kind: "beacon", at: 0, origin },
-        { kind: "attest", at: SECOND, files: "registered" },
+        { kind: "attest", at: SECOND, files: random.chance(SOME_SKIPPED) ? "some-skipped" : "registered" },
       ],
     });
-  }
-  while (sessions.length < count) {
-    const [name, persona] = person(random);
-    add(name, persona, random.chance(0.3) ? networks.v6()() : networks.v4()(), random.int(0, DAY));
   }
   return sessions;
 }

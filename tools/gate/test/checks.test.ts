@@ -3,8 +3,18 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { type CheckContext, createExecutors } from "../src/checks.ts";
+import {
+  compare,
+  DETECTION_BASELINE,
+  DETECTION_PACKS,
+  type DetectionBaseline,
+  type DetectionCounts,
+  misses,
+  type PackCounts,
+  rates,
+} from "../src/detection.ts";
 import { MATRICES, selectMatrixFiles } from "../src/matrix.ts";
 import { MIN_BENCH_SAMPLES } from "../src/parsers.ts";
 import { REPO_ROOT } from "../src/paths.ts";
@@ -22,8 +32,6 @@ function context(reply: (options: RunOptions) => Partial<RunResult>) {
   return { ctx, calls };
 }
 
-/** What a detection replay prints that met every target and its baseline. */
-const replayLine = `GATE-RESULT ${JSON.stringify({ result: { benignSessions: 1, packs: { clone: { recall: 100, falsePositiveRate: 0 } } }, misses: [], worse: [], better: [] })}\n`;
 const VITEST_OK = " Test Files  10 passed (10)\n      Tests  120 passed (120)\n";
 const VITEST_FAIL = " Test Files  1 failed | 9 passed (10)\n      Tests  2 failed | 118 passed (120)\n";
 
@@ -243,71 +251,150 @@ describe("rrs-stand-in and load-smoke read their child's GATE-RESULT line", () =
     expect(out.measurements).toMatchObject({ "PB-21 control-read p95 ms": 2, "SLO-01 attest p99 ms": 5 });
   });
 
-  const replay = (over: Record<string, unknown> = {}, exitCode = 0) => {
-    const pack = { recall: 100, falsePositiveRate: 0 };
-    const value = {
-      result: { benignSessions: 3000, packs: { "canary-use": pack, scraping: { recall: 0, falsePositiveRate: 0.2 } } },
-      misses: [],
-      worse: [],
-      better: [],
-      ...over,
-    };
-    return context(() => ({ output: `GATE-RESULT ${JSON.stringify(value)}\n`, exitCode }));
-  };
-
-  it("detection: one replay answers both checks, the targets and the baseline", async () => {
-    const { ctx, calls } = replay();
-    const executors = createExecutors(ctx);
-    const targets = await executors["detection-targets"]();
-    const regression = await executors["detection-regression"]();
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.args.join(" ")).toMatch(/replay\/cli\.ts/);
-    expect(calls[0]?.args.join(" ")).not.toMatch(/write-baseline/);
-    expect(targets).toMatchObject({
-      id: "detection-targets",
-      state: "pass",
-      measurements: { "canary-use recall %": 100, "scraping false positives %": 0.2, "benign sessions": 3000 },
-    });
-    expect(regression).toMatchObject({ id: "detection-regression", state: "pass" });
-  });
-
-  it("detection: a pack under its target fails the line and not the baseline, and the other way round", async () => {
-    const both = async (over: Record<string, unknown>, exitCode = 0) => {
-      const executors = createExecutors(replay(over, exitCode).ctx);
-      return [await executors["detection-targets"](), await executors["detection-regression"]()] as const;
-    };
-    const [short, held] = await both({ misses: ["scraping: recall 0 % < 95 %"] });
-    expect(short).toMatchObject({ state: "fail", summary: expect.stringContaining("scraping: recall 0 % < 95 %") });
-    expect(held.state).toBe("pass");
-    // The child exits 1 when the result is not the baseline's: the targets are judged all the same.
-    const [met, fell] = await both({ worse: ["clone: recall 100 % → 50 %"] }, 1);
-    expect(met.state).toBe("pass");
-    expect(fell).toMatchObject({ state: "fail", summary: expect.stringContaining("clone: recall 100 % → 50 %") });
-    const [, rose] = await both({ better: ["scraping: recall 0 % → 97 %"] }, 1);
-    expect(rose).toMatchObject({ state: "fail", summary: expect.stringMatching(/new baseline.*scraping/) });
-  });
-
-  it("detection: a replay that broke fails both checks", async () => {
-    for (const reply of [
-      { output: "crash", exitCode: 1 },
-      { output: 'GATE-RESULT {"result":{}}\n', exitCode: 0 },
-      { output: replayLine.replace(/"packs":\{.*?\}\}/, '"packs":{}'), exitCode: 0 },
-      { output: replayLine, exitCode: null, timedOut: true },
-      { output: replayLine, exitCode: 2 },
-      { output: replayLine, exitCode: 1 },
-    ]) {
-      const executors = createExecutors(context(() => reply).ctx);
-      expect((await executors["detection-regression"]()).state, JSON.stringify(reply)).toBe("fail");
-      if (reply.exitCode !== 1 || reply.output === "crash") {
-        expect((await executors["detection-targets"]()).state, JSON.stringify(reply)).toBe("fail");
-      }
-    }
-  });
-
   it("a child without a result line fails", async () => {
     expect((await createExecutors(context(() => ({ output: "crash", exitCode: 1 })).ctx)["load-smoke"]()).state).toBe(
       "fail",
     );
+  });
+});
+
+describe("the detection replay", () => {
+  const root = mkdtempSync(join(tmpdir(), "gate-detection-"));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  const good: PackCounts = { variants: { fast: "2/2", slow: "2/2" }, benign: 1_500, flagged: {} };
+  const packs = (over: Record<string, PackCounts> = {}): DetectionCounts["packs"] => ({
+    ...Object.fromEntries(DETECTION_PACKS.map((id) => [id, good])),
+    ...over,
+  });
+  const counts = (over: Record<string, PackCounts> = {}): DetectionCounts => ({ corpusVersion: 1, packs: packs(over) });
+  /** Both checks on one replay that printed `run`, in a checkout whose baseline is `held`. */
+  const both = async (run: unknown, exitCode: number | null, held = counts(), over: Partial<RunResult> = {}) => {
+    mkdirSync(dirname(join(root, DETECTION_BASELINE)), { recursive: true });
+    writeFileSync(join(root, DETECTION_BASELINE), JSON.stringify({ decision: "D-1", recorded: "2026-12-22", ...held }));
+    const output = typeof run === "string" ? run : `GATE-RESULT ${JSON.stringify(run)}\n`;
+    const { ctx, calls } = context(() => ({ output, exitCode, ...over }));
+    const executors = createExecutors({ ...ctx, root });
+    const targets = await executors["detection-targets"]();
+    const regression = await executors["detection-regression"]();
+    return { targets, regression, calls };
+  };
+
+  it("one replay answers both checks", async () => {
+    const { targets, regression, calls } = await both(counts(), 0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args.join(" ")).toMatch(/replay\/cli\.ts$/);
+    expect(targets).toMatchObject({
+      id: "detection-targets",
+      state: "pass",
+      measurements: { "clone recall %": 100, "clone false positives %": 0, "clone benign sessions": 1_500 },
+    });
+    expect(regression).toMatchObject({ id: "detection-regression", state: "pass" });
+  });
+
+  it("judges the counts itself, whatever the replay says of them", async () => {
+    const short = counts({ scraping: { ...good, variants: { fast: "0/2" } } });
+    const { targets, regression } = await both({ ...short, misses: [], worse: [], better: [] }, 0, short);
+    expect(targets).toMatchObject({ state: "fail", summary: "scraping: recall 0 % < 95 %" });
+    expect(regression.state).toBe("pass");
+    // Not the baseline's, and the child says that all is well.
+    const silent = await both(short, 0);
+    expect(silent.targets.state).toBe("fail");
+    expect(silent.regression.state).toBe("fail");
+  });
+
+  it("judges the targets all the same when the counts are not the baseline's", async () => {
+    const flagged = counts({ clone: { ...good, flagged: { "page report": 1 } } });
+    const fell = await both(flagged, 1);
+    expect(fell.targets.state).toBe("pass");
+    expect(fell.regression).toMatchObject({
+      state: "fail",
+      summary: "worse: clone: flagged page report: 0 → 1",
+      measurements: { "clone false positives %": 0.07 },
+    });
+    const rose = await both(counts(), 1, flagged);
+    expect(rose.regression.summary).toBe("needs a new baseline: clone: flagged page report: 1 → 0");
+  });
+
+  it("fails the targets when a pack was not measured, or by too few benign sessions", async () => {
+    const { clone: _clone, ...rest } = packs();
+    const without = await both({ corpusVersion: 1, packs: rest }, 1);
+    expect(without.targets).toMatchObject({ state: "fail", summary: "clone: not measured" });
+    expect(without.regression.summary).toBe("worse: clone: not in the run");
+    const few = counts({ clone: { ...good, benign: 60 } });
+    expect((await both(few, 0, few)).targets).toMatchObject({
+      state: "fail",
+      summary: "clone: only 60 benign sessions could show a mistake",
+    });
+  });
+
+  it("fails both checks when the replay broke", async () => {
+    const line = `GATE-RESULT ${JSON.stringify(counts())}\n`;
+    for (const [output, exitCode, over] of [
+      ["crash", 1],
+      ['GATE-RESULT {"packs":{}}\n', 0],
+      [`GATE-RESULT {"corpusVersion":1,"packs":{}}\n`, 0],
+      [line.replace('"2/2"', '"3/2"'), 0],
+      [line.replace('"2/2"', "2"), 0],
+      [line.replace('"benign":1500', '"benign":null'), 0],
+      [line.replace('"flagged":{}', '"flagged":{"x":-1}'), 0],
+      [line.replace('"flagged":{}', '"flagged":null'), 0],
+      [line, 1],
+      [line, 2],
+      [line, null, { timedOut: true }],
+    ] as [string, number | null, Partial<RunResult>?][]) {
+      const { targets, regression } = await both(output, exitCode, counts(), over);
+      expect(targets.state, `${output.slice(0, 200)} ${exitCode}`).toBe("fail");
+      expect(regression.state, `${output.slice(0, 200)} ${exitCode}`).toBe("fail");
+    }
+  });
+});
+
+describe("the detection counts, judged", () => {
+  const pack = (over: Partial<PackCounts>): PackCounts => ({ variants: {}, benign: 1_000, flagged: {}, ...over });
+  const run = (over: Partial<PackCounts>, corpusVersion = 1): DetectionBaseline => ({
+    decision: "D-1",
+    recorded: "2026-12-22",
+    corpusVersion,
+    packs: Object.fromEntries(DETECTION_PACKS.map((id) => [id, id === "clone" ? pack(over) : pack({})])),
+  });
+
+  it("rounds against us: 94.99 % is not 95 %, and 0.101 % is over 0.1 %", () => {
+    const { recall, falsePositiveRate } = rates(
+      pack({ variants: { a: "9499/9999", b: "0/1" }, benign: 990, flagged: { x: 1 } }),
+    );
+    expect(recall).toBe(94.9);
+    expect(falsePositiveRate).toBe(0.11);
+    expect(rates(pack({ flagged: { x: 1 } })).falsePositiveRate).toBe(0.1);
+    expect(misses(run({ variants: { a: "19/20" }, flagged: { x: 1 } })).filter((m) => m.startsWith("clone"))).toEqual(
+      [],
+    );
+    expect(misses(run({ variants: { a: "18/20" }, flagged: { x: 1, y: 1 } }))).toEqual(
+      expect.arrayContaining(["clone: recall 90 % < 95 %", "clone: false positives 0.2 % > 0.1 %"]),
+    );
+  });
+
+  it("compares variant by variant and persona by persona: a gain never hides a loss", () => {
+    const was = run({ variants: { a: "2/2", b: "0/2" }, flagged: { x: 2, y: 0 } });
+    expect(compare(was, was)).toEqual({ worse: [], better: [] });
+    const swapped = compare(run({ variants: { a: "0/2", b: "2/2" }, flagged: { y: 2 } }), was);
+    expect(swapped).toEqual({
+      worse: ["clone: a: found 2/2 → 0/2", "clone: flagged y: 0 → 2"],
+      better: ["clone: b: found 0/2 → 2/2", "clone: flagged x: 2 → 0"],
+    });
+  });
+
+  it("never takes another set of sessions for a comparison", () => {
+    const was = run({ variants: { a: "1/2" } });
+    expect(compare(run({ variants: { a: "1/2" } }, 2), was).worse).toHaveLength(1);
+    expect(compare(run({ variants: { a: "3/3" } }), was).worse).toEqual(["clone: a: found 1/2 → 3/3"]);
+    expect(compare(run({ variants: { a: "1/2", b: "2/2" } }), was).worse).toEqual(["clone: b: found – → 2/2"]);
+    expect(compare(run({}), was).worse).toEqual(["clone: a: found 1/2 → –"]);
+    expect(compare(run({ variants: { a: "1/2" }, benign: 999 }), was).worse).toEqual([
+      "clone: benign sessions 1000 → 999",
+    ]);
+    const { clone: _clone, ...rest } = was.packs;
+    expect(compare(was, { ...was, packs: rest }).worse).toEqual(["clone: not in the baseline"]);
   });
 });
 
