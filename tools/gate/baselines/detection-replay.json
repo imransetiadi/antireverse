@@ -1,7 +1,7 @@
 {
-  "decision": "D-287",
+  "decision": "D-288",
   "recorded": "2026-12-22",
-  "corpusVersion": 3,
+  "corpusVersion": 4,
   "packs": {
     "credential-stuffing": {
       "variants": {
@@ -43,13 +43,18 @@
     },
     "enumeration": {
       "variants": {
-        "orders of others, refused, fast": "0/4",
+        "orders of others, refused, fast": "4/4",
         "invoices of others, served, fast": "0/4",
         "invoices of others, served, slowly": "0/4",
-        "orders of others, homes": "0/4"
+        "orders of others, homes": "0/4",
+        "orders of others, refused, its own after each": "4/4",
+        "notes of others, said to be missing, fast": "4/4",
+        "notes of others, said to be missing, its own twice after each, never spelled the same": "4/4"
       },
-      "benign": 0,
-      "flagged": {}
+      "benign": 3734,
+      "flagged": {
+        "crawler, moved articles": 2
+      }
     },
     "api-probing": {
       "variants": {

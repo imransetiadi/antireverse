@@ -419,7 +419,9 @@ export async function createWorld(): Promise<World> {
             return row.rule === "tampered-build" && timeline.some(first);
           }
           if (at > row.to.getTime()) return false;
-          if (row.route !== null) return row.route === `${step.method} ${step.path.split("?")[0]}`;
+          // A walk is over many paths of one template, and the rule accuses the network that walked.
+          if (row.route !== null && row.rule !== "enumeration")
+            return row.route === `${step.method} ${step.path.split("?")[0]}`;
           return row.ip_prefix !== null && cidrContains(row.ip_prefix, step.client);
         };
         const rules = sessions.map(() => new Set<DetectionRuleKey>());

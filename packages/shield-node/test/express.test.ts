@@ -157,7 +157,9 @@ describe("shield.express(): one Event per request, from the allowlist only", () 
     expect(event.instance_id).toMatch(/^[0-9a-f]{32}$/); // the Shield's random id, nothing of the client
     expect(event.attestation).toEqual({ status: "missing", verdict: null, risk: null });
     expect(event.signature).toEqual({ status: "missing", body: null });
-    expect(Object.keys(event.request ?? {}).sort()).toEqual(["latency_ms", "method", "route", "status"]);
+    expect(Object.keys(event.request ?? {}).sort()).toEqual(["latency_ms", "method", "new_object", "route", "status"]);
+    // Whether the client asked for this product a short time ago, not which one it was (slice 34).
+    expect(event.request?.new_object).toBe(true);
     expect(Object.keys(event.decision ?? {}).sort()).toEqual([
       "action",
       "containment_id",

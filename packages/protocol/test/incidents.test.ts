@@ -71,7 +71,7 @@ describe("incident constants", () => {
     expect(ALERT_CHANNEL_KINDS).toEqual([kind, "slack", "email"]);
   });
 
-  it("has the nine managed rules of the plans' tables", () => {
+  it("has the ten managed rules of the plans' tables", () => {
     const key: DetectionRuleKey = "blocked-burst";
     expect(DETECTION_RULES).toEqual([
       { key, title: "Blocked burst", severity: "high", threshold: 20, window_s: 300 },
@@ -89,6 +89,7 @@ describe("incident constants", () => {
         threshold: 100,
         window_s: 300,
       },
+      { key: "enumeration", title: "Enumeration", severity: "high", threshold: 30, window_s: 300 },
     ]);
     for (const rule of DETECTION_RULES) expect(SEVERITIES).toContain(rule.severity);
   });
@@ -147,6 +148,8 @@ describe("DetectionSchema", () => {
     expect(DetectionSchema.parse(before)).toEqual(EXAMPLE_DETECTION);
     const wave = detection({ rule: "distributed-stuffing", ip_prefix: null, route: "POST /login", networks: 412 });
     expect(DetectionSchema.parse(wave)).toEqual(wave);
+    const walk = detection({ rule: "enumeration", route: "GET /orders/:id" });
+    expect(DetectionSchema.parse(walk)).toEqual(walk);
     expect(ok(DetectionSchema, detection({ route: "" }))).toBe(false);
     expect(ok(DetectionSchema, detection({ route: `POST /${"a".repeat(300)}` }))).toBe(false);
     expect(ok(DetectionSchema, detection({ networks: -1 }))).toBe(false);

@@ -86,7 +86,7 @@ export async function findWave(
      ) AS seen
      WHERE spans.hours = 0 OR NOT EXISTS (
        SELECT 1 FROM detections
-       WHERE app_id = $1 AND environment = $2 AND route = $3
+       WHERE app_id = $1 AND environment = $2 AND rule = 'distributed-stuffing' AND route = $3
          AND detected_at BETWEEN spans.since AND spans.until + $7::int * interval '1 second')`,
     [appId, environment, route, at.toISOString(), spanMs, [0, ...RECENT_HOURS, ...SAME_TIME_HOURS], rule.window_s],
   );

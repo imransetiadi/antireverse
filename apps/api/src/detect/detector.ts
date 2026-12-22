@@ -1,4 +1,10 @@
-import type { DetectionRule, DetectionRuleKey, StoredEvent } from "@antireverse/protocol";
+import {
+  DETECTION_RULES,
+  type DetectionRule,
+  type DetectionRuleKey,
+  ENUMERATION_REFUSED,
+  type StoredEvent,
+} from "@antireverse/protocol";
 import type { EventBus } from "../bus.ts";
 import type { Db } from "../db/db.ts";
 import { consoleLogger, type Logger, redacting } from "../log.ts";
@@ -10,7 +16,7 @@ import { findCanaryBuild } from "../stores/canaries.ts";
 import { recordDetection } from "../stores/incidents.ts";
 import { currentVersion, findPolicyRules } from "../stores/policies.ts";
 import { type Coverage, covers, limitCoverage, namesRule } from "./coverage.ts";
-import { recordAndAlert } from "./record.ts";
+import { type Recorded, recordAndAlert } from "./record.ts";
 import {
   type LegacyCoverage,
   matchingRules,
@@ -21,8 +27,11 @@ import {
   stuffingKind,
   touchedCanaries,
   WAVE_COVERS_MS,
+  walkedRoute,
 } from "./rules.ts";
+import { createWalkCheck, type Walker, walkIsTold } from "./walk.ts";
 import { findWave, WAVE_QUIET_MS, WAVE_SPAN_MIN_MS } from "./wave.ts";
+import { createWindows } from "./windows.ts";
 
 // The Detector: counts Events per (Organization, App, Environment, rule, Canary, network prefix) in a sliding
 // window and records one Detection each time a managed rule's threshold is reached, grouped into an Incident.
@@ -34,6 +43,14 @@ import { findWave, WAVE_QUIET_MS, WAVE_SPAN_MIN_MS } from "./wave.ts";
 // is no attack; then the route is not counted for `WAVE_QUIET_MS`, so that a large App costs one such read a minute.
 // `failed-signin-burst` (slice 33c) also counts a client that tries on after a login protection throttled it, unless
 // `credential-stuffing` was reached for its network a short time ago (`WAVE_COVERS_MS`): that wave has its Incident.
+// `enumeration` (slice 34) counts per client and route. At its threshold the transaction asks what the client got there
+// and how others fared (`walk.ts`). Then the window asks nothing for 10 seconds, and twice as long after each answer, up
+// to a minute; it goes on counting, so that a client that got a lot at first is asked about again. A network that walks
+// on gets a Detection a minute at most for each route.
+// Its windows have bounds of their own: every missing object opens one, and they must not push out those of other rules.
+// A 403 counts toward `failed-signin-burst` as well: when that is reached and at least half of it is one client's new
+// objects on one route, the same questions are asked first. A walk is recorded under the new name, unless a Detection
+// says so already, and the rest of the burst counts on; otherwise the burst is recorded as ever.
 // It runs on the bus, after the ingest transaction committed, and never on the ingest path: an error here is
 // logged without data and swallowed. Its memory is bounded: at most `maxKeysPerOrg` windows per Organization
 // (over it, that Organization's least recently updated window is evicted), at most `maxKeys` windows in all
@@ -180,6 +197,10 @@ interface Entry {
   by: string | null;
   /** For `failed-signin-burst`: a throttled login of a client that a login protection holds back (`heldBack`). */
   held?: boolean | undefined;
+  /** An object that was new to the client and refused (`enumeration`): the route, as `walkedRoute` gives it. */
+  walked?: string | undefined;
+  /** The status of the answer. */
+  status: number;
 }
 
 interface Window {
@@ -191,18 +212,55 @@ interface Window {
   canaryId: string | null;
   /** The Virtual patch the Event names, for `exploit-attempt`; null for every other rule. */
   patchId: string | null;
-  /** The sign-in route counted, for `distributed-stuffing`; null for every other rule. */
+  /** The sign-in route counted, for `distributed-stuffing`; the route walked, for `enumeration`; else null. */
   route: string | null;
+  /** The actor hash of the client counted, for `enumeration`; null without one, and for every other rule. */
+  client: string | null;
   /**
    * The network prefix counted; null for `distributed-stuffing`, which counts many, and for an Event without one that
    * counts toward `exploit-attempt`.
    */
   ipPrefix: string | null;
   entries: Entry[];
-  /** For `distributed-stuffing`: nothing is counted before this time of arrival. */
+  /**
+   * For `distributed-stuffing`: nothing is counted before this time of arrival. For `enumeration`: nothing is asked.
+   */
   quietUntil?: number;
+  /** For `enumeration`: how long it asks nothing after the next question. */
+  restMs?: number;
   /** For `credential-stuffing`: when its threshold was last reached, or a wave was last seen to go on. */
   reachedAt?: number;
+}
+
+type Group = Pick<Window, "canaryId" | "patchId" | "route" | "client" | "ipPrefix">;
+
+const ENUMERATION = DETECTION_RULES.find((rule) => rule.key === "enumeration") as DetectionRule;
+
+/** Whether the counted Events reach the rule. */
+function reached(rule: DetectionRule, entries: readonly Entry[]): boolean {
+  if (rule.key !== "enumeration") return entries.length >= rule.threshold;
+  return (
+    entries.length >= ENUMERATION_REFUSED || entries.filter((entry) => entry.status === 403).length >= rule.threshold
+  );
+}
+
+/** What an `enumeration` window holds at most: the newest. A count of this many reaches the rule in any case. */
+const WALK_ENTRIES_MAX = ENUMERATION_REFUSED;
+/** How long an `enumeration` window asks nothing after its first question; then twice as long each time. */
+const WALK_REST_MS = 10_000;
+
+/** The greatest part of the Events that is one client's new objects on one route, when it is at least half of them. */
+function mostlyWalk(entries: readonly Entry[]): Entry[] | null {
+  const parts = new Map<string, Entry[]>();
+  for (const entry of entries) {
+    if (entry.walked === undefined) continue;
+    const key = JSON.stringify([entry.by, entry.walked]);
+    const part = parts.get(key) ?? [];
+    part.push(entry);
+    parts.set(key, part);
+  }
+  const greatest = [...parts.values()].reduce<Entry[]>((most, part) => (part.length > most.length ? part : most), []);
+  return greatest.length > 0 && greatest.length * 2 >= entries.length ? greatest : null;
 }
 
 export function createDetector(deps: DetectorDeps): Detector {
@@ -213,24 +271,12 @@ export function createDetector(deps: DetectorDeps): Detector {
   const maxKeysPerOrg = deps.maxKeysPerOrg ?? DEFAULT_MAX_KEYS_PER_ORG;
   const catalog = deps.patches ?? PATCH_CATALOG;
 
-  // Windows per Organization. Insertion order is recency: a window is deleted and re-inserted on every update,
-  // so the first key of an Organization's map is its least recently updated window.
-  const windows = new Map<string, Map<string, Window>>();
-  let total = 0;
-
-  function remove(organizationId: string, key: string): void {
-    const own = windows.get(organizationId);
-    if (own === undefined || !own.delete(key)) return;
-    total--;
-    if (own.size === 0) windows.delete(organizationId);
-  }
-
-  /** Evicts the least recently updated window of an Organization. */
-  function evictOldest(organizationId: string): void {
-    const oldest = windows.get(organizationId)?.keys().next().value;
-    if (oldest !== undefined) remove(organizationId, oldest);
-  }
+  const bounds = { inAll: maxKeys, perOrganization: maxKeysPerOrg };
+  const windows = createWindows<Window>(bounds);
+  /** Those of `enumeration`. */
+  const walks = createWindows<Window>(bounds, (window) => window.ipPrefix);
   const writes = new Set<Promise<void>>();
+  const isWalk = createWalkCheck();
   let unsubscribe: (() => void) | undefined;
 
   const coverage = new Map<string, OrgCoverage>();
@@ -248,15 +294,102 @@ export function createDetector(deps: DetectorDeps): Detector {
     logger.warn(`detector failed ${error instanceof Error ? error.name : "error"}`);
   };
 
-  function write(window: Window, entries: Entry[], detectedAt: Date, receivedAt: number): void {
-    const times = entries.map((entry) => entry.ts).sort((a, b) => a - b);
-    const windowStart = times[0];
-    const windowEnd = times.at(-1);
-    if (windowStart === undefined || windowEnd === undefined) return;
+  /** Runs `record`, and notes for SLO-05 whether what it had to tell was written. */
+  function track(receivedAt: number, record: () => Promise<Recorded | null>): void {
+    const promise = record().then(
+      (recorded) => {
+        if (recorded !== null) observe(true, receivedAt);
+      },
+      (error: unknown) => {
+        observe(false, receivedAt);
+        failed(error);
+      },
+    );
+    writes.add(promise);
+    void promise.finally(() => writes.delete(promise));
+  }
+
+  /**
+   * Records the objects that one client was refused on one route as a walk. `told` when a Detection of the last
+   * `toldMs` says so already, null when they are no walk.
+   */
+  async function recordWalk(
+    { organizationId, appId, environment, ipPrefix }: Window,
+    part: readonly Entry[],
+    detectedAt: Date,
+    toldMs: number,
+  ): Promise<Recorded | "told" | null> {
+    const [first] = part;
+    if (first?.walked === undefined || ipPrefix === null) return null;
+    const walker: Walker = { appId, environment, ipPrefix, ipHash: first.by, route: first.walked };
+    const own = part.map((entry) => entry.ts);
+    const [from, to] = [new Date(Math.min(...own)), new Date(Math.max(...own))];
+    // Batches may arrive here in another order than the API received them.
+    const until = new Date(Math.max(...part.map((entry) => entry.received)));
+    let told = false;
+    const recorded = await recordAndAlert(db, notifier, organizationId, async (q) => {
+      told = await walkIsTold(q, walker, detectedAt, toldMs);
+      if (told || !(await isWalk(q, walker, from, to, until))) return null;
+      return recordDetection(q, {
+        organizationId,
+        appId,
+        environment,
+        rule: ENUMERATION,
+        ipPrefix,
+        count: part.length,
+        windowStart: from.toISOString(),
+        windowEnd: to.toISOString(),
+        detectedAt,
+        walk: { route: walker.route },
+      });
+    });
+    return told ? "told" : recorded;
+  }
+
+  /** An `enumeration` window at its threshold: asks, and lets it rest. */
+  function askForWalk(window: Window, detectedAt: Date, receivedAt: number): void {
+    const asked = window.entries;
+    const ms = detectedAt.getTime();
+    const restMs = window.restMs ?? WALK_REST_MS;
+    window.quietUntil = ms + restMs;
+    window.restMs = Math.min(restMs * 2, WAVE_QUIET_MS);
+    track(receivedAt, async () => {
+      const answer = await recordWalk(window, asked, detectedAt, WAVE_QUIET_MS);
+      if (answer === null) return null;
+      // Told: the next Detection is about what the client is refused from here on.
+      const counted = new Set(asked);
+      window.entries = window.entries.filter((entry) => !counted.has(entry));
+      return answer === "told" ? null : answer;
+    });
+  }
+
+  /** A `failed-signin-burst` of which `part` may be a walk: what is not part of one goes on counting. */
+  function writeBurst(window: Window, part: readonly Entry[], detectedAt: Date, receivedAt: number): void {
+    const entries = window.entries;
+    const walked = new Set(part);
+    const rest = entries.filter((entry) => !walked.has(entry));
+    window.entries = rest;
+    track(receivedAt, async () => {
+      let answer: Recorded | "told" | null = null;
+      try {
+        answer = await recordWalk(window, part, detectedAt, ENUMERATION.window_s * 1_000);
+      } catch (error) {
+        // Not known: then it is told as it was before there was a rule for walks.
+        failed(error);
+      }
+      if (answer !== null) return answer === "told" ? null : answer;
+      const counted = new Set(rest);
+      window.entries = window.entries.filter((entry) => !counted.has(entry));
+      return record(window, entries, detectedAt);
+    });
+  }
+
+  async function record(window: Window, entries: readonly Entry[], detectedAt: Date): Promise<Recorded | null> {
+    const times = entries.map((entry) => entry.ts);
     const { organizationId, appId, environment, canaryId, patchId, route } = window;
     // Shared with the Clone Beacon: retry once on a unique violation (join the Incident another writer opened),
     // alert only a new Incident. A second failure is logged and the Detection dropped.
-    const promise = recordAndAlert(db, notifier, organizationId, async (q) => {
+    return recordAndAlert(db, notifier, organizationId, async (q) => {
       let canary: { id: string; buildId: string } | undefined;
       if (canaryId !== null) {
         const buildId = await findCanaryBuild(q, { organizationId, appId, environment }, canaryId);
@@ -299,23 +432,13 @@ export function createDetector(deps: DetectorDeps): Detector {
         rule: window.rule,
         ipPrefix: window.ipPrefix,
         count: entries.length,
-        windowStart: new Date(windowStart).toISOString(),
-        windowEnd: new Date(windowEnd).toISOString(),
+        windowStart: new Date(Math.min(...times)).toISOString(),
+        windowEnd: new Date(Math.max(...times)).toISOString(),
         detectedAt,
         canary,
         exploit,
       });
-    }).then(
-      (recorded) => {
-        if (recorded !== null) observe(true, receivedAt);
-      },
-      (error: unknown) => {
-        observe(false, receivedAt);
-        failed(error);
-      },
-    );
-    writes.add(promise);
-    void promise.finally(() => writes.delete(promise));
+    });
   }
 
   /** The Organization's coverage, marked as used; made when there is none. */
@@ -473,22 +596,18 @@ export function createDetector(deps: DetectorDeps): Detector {
     // Without a prefix only `exploit-attempt` counts: its Incident is grouped by advisory, not by network.
     const rules = matching.filter((rule) => ipPrefix !== null || rule.key === "exploit-attempt");
     if (rules.length === 0) return;
+    const walked = rules.includes(ENUMERATION) ? walkedRoute(event) : undefined;
     const ms = at.getTime();
-    const none = { canaryId: null, patchId: null, route: null, ipPrefix };
-    const counted = rules.flatMap(
-      (
-        rule,
-      ): (Pick<Window, "canaryId" | "patchId" | "route" | "ipPrefix"> & {
-        rule: DetectionRule;
-      })[] => {
-        if (rule.key === "canary-touched")
-          return touchedCanaries(event).map((canaryId) => ({ ...none, rule, canaryId }));
-        if (rule.key === "exploit-attempt") return [{ ...none, rule, patchId: event.decision.patch_id ?? null }];
-        if (rule.key === "distributed-stuffing") return [{ ...none, rule, route: signInRoute(event), ipPrefix: null }];
-        return [{ ...none, rule }];
-      },
-    );
-    const keyOf = (rule: DetectionRuleKey, group: Pick<Window, "canaryId" | "patchId" | "route" | "ipPrefix">) =>
+    const by = event.actor.ip_hash ?? null;
+    const none: Group = { canaryId: null, patchId: null, route: null, client: null, ipPrefix };
+    const counted = rules.flatMap((rule): (Group & { rule: DetectionRule })[] => {
+      if (rule.key === "canary-touched") return touchedCanaries(event).map((canaryId) => ({ ...none, rule, canaryId }));
+      if (rule.key === "exploit-attempt") return [{ ...none, rule, patchId: event.decision.patch_id ?? null }];
+      if (rule.key === "distributed-stuffing") return [{ ...none, rule, route: signInRoute(event), ipPrefix: null }];
+      if (walked !== undefined && rule === ENUMERATION) return [{ ...none, rule, route: walked, client: by }];
+      return [{ ...none, rule }];
+    });
+    const keyOf = (rule: DetectionRuleKey, group: Group) =>
       JSON.stringify([
         event.organization_id,
         event.app_id,
@@ -498,11 +617,11 @@ export function createDetector(deps: DetectorDeps): Detector {
         group.patchId,
         group.ipPrefix,
         group.route,
+        group.client,
       ]);
     const organizationId = event.organization_id;
     // What `credential-stuffing` knows of the network, before it counts this Event.
-    const stuffing = windows.get(organizationId)?.get(keyOf("credential-stuffing", none));
-    const by = event.actor.ip_hash ?? null;
+    const stuffing = windows.get(organizationId, keyOf("credential-stuffing", none));
     const client = stuffingKind(event, legacy) === "throttle" ? onceKey(event, STUFFING_WINDOW_S) : undefined;
     // The clients that were throttled in the last window.
     const throttled = (stuffing?.entries ?? []).filter(
@@ -517,7 +636,8 @@ export function createDetector(deps: DetectorDeps): Detector {
       // A client's first throttle in its window is that rule's, and so is a wave.
       if (held && (waveOn || !throttled.some((entry) => entry.once === client))) continue;
       const key = keyOf(rule.key, group);
-      const window: Window = windows.get(organizationId)?.get(key) ?? {
+      const store = rule === ENUMERATION ? walks : windows;
+      const window: Window = store.get(organizationId, key) ?? {
         organizationId: event.organization_id,
         appId: event.app_id,
         environment: event.environment,
@@ -525,55 +645,51 @@ export function createDetector(deps: DetectorDeps): Detector {
         ...group,
         entries: [],
       };
-      remove(organizationId, key);
       const horizon = ms - rule.window_s * 1_000;
       window.entries = window.entries.filter((entry) => entry.at > horizon);
       // A throttle of a login protection counts once per client per window (D-064).
       let once: string | undefined;
       if (rule.key === "distributed-stuffing") once = ipPrefix ?? undefined;
       else if (rule.key === "credential-stuffing") once = client;
-      // A quiet window counts nothing, but stays the newest: an attack that fills the memory would push it out.
+      // A quiet window counts nothing (one of `enumeration` counts and asks nothing), but stays the newest: an attack
+      // that fills the memory would push it out.
       const quiet = window.quietUntil !== undefined && ms < window.quietUntil;
+      const counts = !quiet || rule === ENUMERATION;
       if (rule.key === "distributed-stuffing") {
         // A network counts from its last refusal on.
         window.entries = window.entries.filter((entry) => entry.once !== once);
       }
-      if (!quiet && (once === undefined || !window.entries.some((entry) => entry.once === once))) {
+      if (counts && (once === undefined || !window.entries.some((entry) => entry.once === once))) {
         const [ts, received] = [Date.parse(event.ts), Date.parse(event.received_at)];
-        window.entries.push({ at: ms, ts, received, once, by, held });
+        // The window's own text: each Event brings another copy.
+        const from = rule === ENUMERATION ? { by: window.client, walked: window.route ?? undefined } : { by, walked };
+        window.entries.push({ at: ms, ts, received, once, held, ...from, status: event.request.status });
       }
-      if (window.entries.length >= rule.threshold) {
+      if (rule === ENUMERATION) {
+        window.entries = window.entries.slice(-WALK_ENTRIES_MAX);
+        if (!quiet && reached(rule, window.entries)) askForWalk(window, at, Date.parse(event.received_at));
+      } else if (reached(rule, window.entries)) {
         // One Detection per crossing: the window starts again from nothing.
-        write(window, window.entries, at, Date.parse(event.received_at));
-        window.entries = [];
+        const entries = window.entries;
+        const part = rule.key === "failed-signin-burst" ? mostlyWalk(entries) : null;
+        const receivedAt = Date.parse(event.received_at);
+        if (part !== null) writeBurst(window, part, at, receivedAt);
+        else {
+          window.entries = [];
+          track(receivedAt, () => record(window, entries, at));
+        }
         if (rule.key === "distributed-stuffing") window.quietUntil = ms + WAVE_QUIET_MS;
         else if (rule.key === "credential-stuffing") {
           window.reachedAt = ms;
           // What its clients repeated so far is part of the wave.
-          const burst = windows.get(organizationId)?.get(keyOf("failed-signin-burst", none));
+          const burst = windows.get(organizationId, keyOf("failed-signin-burst", none));
           if (burst !== undefined) burst.entries = burst.entries.filter((entry) => entry.held !== true);
-        } else continue;
-      }
-      let own = windows.get(organizationId);
-      if (own === undefined) {
-        own = new Map();
-        windows.set(organizationId, own);
-      }
-      own.set(key, window);
-      total++;
-      if (own.size > maxKeysPerOrg) evictOldest(organizationId);
-      if (total > maxKeys) {
-        // The global bound: take from the Organization holding the most windows.
-        let largest: string | undefined;
-        let most = 0;
-        for (const [candidate, held] of windows) {
-          if (held.size > most) {
-            most = held.size;
-            largest = candidate;
-          }
+        } else if (window.entries.length === 0) {
+          store.remove(organizationId, key);
+          continue;
         }
-        if (largest !== undefined) evictOldest(largest);
       }
+      store.set(organizationId, key, window);
     }
   }
 
@@ -591,7 +707,7 @@ export function createDetector(deps: DetectorDeps): Detector {
         unsubscribe?.();
         unsubscribe = undefined;
         windows.clear();
-        total = 0;
+        walks.clear();
         coverage.clear();
       };
     },
@@ -600,14 +716,11 @@ export function createDetector(deps: DetectorDeps): Detector {
       while (writes.size > 0) await Promise.allSettled([...writes]);
     },
 
-    trackedKeys: () => total,
+    trackedKeys: () => windows.size() + walks.size(),
 
     forget(organizationId) {
-      const own = windows.get(organizationId);
-      if (own !== undefined) {
-        total -= own.size;
-        windows.delete(organizationId);
-      }
+      windows.forget(organizationId);
+      walks.forget(organizationId);
       if ((coverage.get(organizationId)?.waiting ?? 0) === 0) coverage.delete(organizationId);
     },
     waitingEvents: () => waiting,

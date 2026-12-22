@@ -210,6 +210,12 @@ function TamperFacts({ incident, build }: { incident: Incident; build: Build | n
   );
 }
 
+/** What a Detection counted: Events, or refused logins of many networks, or refused objects of one route. */
+function countText(detection: Detection) {
+  if (detection.networks !== null) return "incident.detection.wave";
+  return detection.route === null ? "incident.detection.window" : "incident.detection.walk";
+}
+
 /**
  * SCR-05: one Incident — its severity, title and status, the containment bar (first: containing is the
  * primary action), the status actions, the facts, its Actors and blocks, the timeline of its Detections and
@@ -220,7 +226,8 @@ function TamperFacts({ incident, build }: { incident: Incident; build: Build | n
  * timeline is the reports with the page's origin (plain text, never a link) and the reporter's network, and it
  * has no containment, Actors, blocks or Events either — a note says why. A Distributed credential stuffing Incident
  * (slice 33b) is about a sign-in route: its evidence is the sign-ins refused there, and as its attack uses each network
- * only a few times it has no containment, Actors or blocks; a note says what helps instead.
+ * only a few times it has no containment, Actors or blocks; a note says what helps instead. The timeline of an
+ * Enumeration Incident (slice 34) names the route of each Detection, and a note says to look at what the app gave.
  */
 export function IncidentDetail({
   incident,
@@ -298,6 +305,12 @@ export function IncidentDetail({
             expiry={block === null ? null : expiryText(now, block.ttl)}
           />
         )}
+        {/* Slice 34: what was refused did no harm; what was not may have. */}
+        {incident.rule === "enumeration" ? (
+          <p data-testid="incident-walk-note" className="max-w-3xl body-5 text-fg-muted">
+            {t("incident.walk.note")}
+          </p>
+        ) : null}
       </section>
 
       <section aria-labelledby="incident-actions-title" className={SECTION}>
@@ -492,10 +505,11 @@ export function IncidentDetail({
                     </span>
                   </span>
                 ) : (
-                  <span className="body-5 text-fg-muted">
-                    {t(detection.networks === null ? "incident.detection.window" : "incident.detection.wave", {
+                  <span data-testid="detection-window" className="break-words body-5 text-fg-muted">
+                    {t(countText(detection), {
                       count: detection.count,
                       networks: detection.networks ?? 0,
+                      route: detection.route ?? "",
                       start: formatTime(detection.window_start).text,
                       end: formatTime(detection.window_end).text,
                     })}

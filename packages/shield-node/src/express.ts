@@ -2,9 +2,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ShieldEvent } from "@antireverse/protocol";
 import { type AttestationResult, INVALID_RESULT } from "./attestation.ts";
 import type { Signal } from "./canary.ts";
-import { type Client, type ContainmentHit, UNKNOWN_CLIENT } from "./containment.ts";
+import { type Client, type ContainmentHit, subjectOf, UNKNOWN_CLIENT } from "./containment.ts";
 import { truncateIp } from "./ip.ts";
 import { type LimitInput, type LimitOutcome, RATE_LIMITED_BODY, type ThrottleDecision } from "./limits.ts";
+import { hasParameter } from "./objects.ts";
 import { type PatchBody, type PatchState, recordedPatch } from "./patches.ts";
 import { trackRoute } from "./route.ts";
 import type { SignatureState } from "./signature.ts";
@@ -72,6 +73,12 @@ export interface AdapterDeps {
    * is recorded. Left out, or null: no patches. A throw is counted and the request proceeds (fail open).
    */
   patches?(request: IncomingMessage, method: string, recordMonitor: boolean): PatchState | null;
+  /**
+   * Whether the client asks for an object that is new to it (`ObjectMemory.isNew`, by Shield's clock). Synchronous, no
+   * I/O. Called when the response closes, for an answer the application gave on a route with a parameter. Left out: the
+   * Event does not say. A throw is counted, and the Event does not say.
+   */
+  newObject?(client: string, method: string, path: string, status: number): boolean;
   /** The path pattern of the Rule behind a block Decision of `decide`, if it is one of Shield's own. */
   routeOf(decision: Decision): string | undefined;
   /**
@@ -230,8 +237,8 @@ function block(response: ServerResponse): void {
  * - never throws and fails open: everything that can fail is inside try/catch, and when no Decision can be made,
  *   or the block response cannot be written, the request proceeds and the error is counted;
  * - records exactly one Event, on the response's 'close' — the only event that also fires when the client aborts;
- * - records only the allowlist: method, route, status, latency, network prefix, actor hash, Decision, Containment
- *   id, signals, attestation status with verdict and risk (never the token), signature status and body state (never
+ * - records only the allowlist: method, route, status, latency, whether the object asked for is new to the client
+ *   (never which), network prefix, actor hash, Decision, Containment id, signals, attestation status with verdict and risk (never the token), signature status and body state (never
  *   the signature, nonce, content hash or body). The route is the route template, or, for a request a Rule blocked, the path pattern of the Rule,
  *   and `(unmatched)` for a request a Containment blocked. A signal names a Canary the request used by its id,
  *   never by its value.
@@ -250,7 +257,8 @@ export function createExpressMiddleware(deps: AdapterDeps): ShieldMiddleware {
 
   /**
    * Registers the Event of this request. `blockedBy` is the route recorded for a blocked request: the path pattern
-   * of the Rule, or `(unmatched)` for a Containment. `containmentId` names the Containment that blocked it, if any.
+   * of the Rule, or `(unmatched)` for a Containment. `path` is used to tell a new object from an old one and is never
+   * recorded. `containmentId` names the Containment that blocked it, if any.
    */
   function observe(
     request: IncomingMessage,
@@ -258,6 +266,7 @@ export function createExpressMiddleware(deps: AdapterDeps): ShieldMiddleware {
     started: number,
     decision: RecordedDecision,
     blockedBy: string | undefined,
+    path: string | undefined,
     containmentId: string | null,
     signals: Signal[],
     ipPrefix: string | null,
@@ -273,19 +282,16 @@ export function createExpressMiddleware(deps: AdapterDeps): ShieldMiddleware {
     const routeOf = blockedBy === undefined ? trackRoute(request) : undefined;
 
     response.once("close", () => {
+      /** Shield answered in the body hook: a patch refused the request, or the signature does not fit the body. */
+      const refusedByHook =
+        (patches !== null && patches.blocked !== null) || (signature?.refuse === true && signature.body === "mismatch");
       // The failure limits (slice 08) count the application's own 401 or 403: not a response Shield answered — a
       // throttle, a patch that refused the request, a body the signature hook refused. Either way the request's
       // slots are released now (A7 F1) — 'close' fires also when the client went away.
       if (limits !== null && limits.pending.length > 0) {
         try {
-          if (
-            (patches !== null && patches.blocked !== null) ||
-            (signature?.refuse === true && signature.body === "mismatch")
-          ) {
-            deps.releaseLimits?.(limits);
-          } else {
-            deps.settleLimits?.(limits, response.statusCode);
-          }
+          if (refusedByHook) deps.releaseLimits?.(limits);
+          else deps.settleLimits?.(limits, response.statusCode);
         } catch {
           contained();
         }
@@ -323,16 +329,38 @@ export function createExpressMiddleware(deps: AdapterDeps): ShieldMiddleware {
             patchBody = patch.body;
           }
         }
+        const template = routeOf?.() ?? UNMATCHED_ROUTE;
+        const method = methodOf(request);
+        const status = statusOf(response);
+        let newObject: boolean | undefined;
+        // Only what the application answered: a client that left before has no answer, and Node's status is no news.
+        if (
+          deps.newObject !== undefined &&
+          blockedBy === undefined &&
+          !refusedByHook &&
+          response.headersSent &&
+          path !== undefined &&
+          client.address !== null &&
+          method !== "OPTIONS" &&
+          hasParameter(template)
+        ) {
+          try {
+            newObject = deps.newObject(subjectOf(client.address), method, path, status);
+          } catch {
+            contained();
+          }
+        }
         deps.record({
           event_id: eventId,
           ts: new Date(startedAt).toISOString(),
           type: "request.decision",
           surface: "api",
           request: {
-            method: methodOf(request),
-            route: route ?? routeOf?.() ?? UNMATCHED_ROUTE,
-            status: statusOf(response),
+            method,
+            route: route ?? template,
+            status,
             latency_ms: latency > 0 ? Math.min(Math.round(latency * 1000) / 1000, LATENCY_MAX_MS) : 0,
+            ...(newObject === undefined ? {} : { new_object: newObject }),
           },
           decision: {
             action: recorded.action,
@@ -518,6 +546,7 @@ export function createExpressMiddleware(deps: AdapterDeps): ShieldMiddleware {
         started,
         decision,
         blockedBy,
+        path,
         containmentId,
         signals,
         ipPrefix,

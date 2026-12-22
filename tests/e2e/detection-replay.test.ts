@@ -155,11 +155,15 @@ describe("the corpus", () => {
       rules: [],
     }));
     const { packs } = count(CORPUS_VERSION, [], outcomes);
+    const madeFor = (pack: string) => benign.filter((session) => session.madeFor === pack).length;
+    expect(madeFor("credential-stuffing")).toBe(3_280);
+    expect(madeFor("enumeration")).toBe(734);
     for (const pack of PACK_IDS) {
       // Without a rule nothing can be flagged, and no mistake can be ruled out.
       if (PACKS[pack].rules.length === 0) expect(packs[pack].benign, pack).toBe(0);
-      // The visits of an ordinary day, and for this pack also those that come at once.
-      else if (pack === "credential-stuffing") expect(packs[pack].benign).toBe(VISITS);
+      // The visits of an ordinary day, and those made for the pack.
+      else if (PACKS[pack].evidence === "http" && PACKS[pack].on.length === 2)
+        expect(packs[pack].benign, pack).toBe(3_000 + madeFor(pack));
       else if (PACKS[pack].evidence === "http") expect(packs[pack].benign, pack).toBe(1_500);
       else expect(packs[pack].benign, pack).toBeGreaterThanOrEqual(MIN_BENIGN_SESSIONS);
     }
@@ -178,6 +182,11 @@ describe("the corpus", () => {
       "flash sale",
       "app, signed out",
       "app with an old password",
+      "page with lost pictures",
+      "page that waits for a deleted job",
+      "old link to a moved article",
+      "crawler, moved articles",
+      "partner's export of an old list",
     ]) {
       expect(personas).toContain(persona);
     }
@@ -246,6 +255,33 @@ describe("the corpus", () => {
         if (n > 0) expect(failed / (hours[n - 1]?.failed ?? 0), `${on} ${n}`).toBeLessThan(2);
       }
     }
+  });
+
+  it("holds a walk that asks for its own object in twice as many spellings as it walks over objects", () => {
+    const walk = attacks.find(({ variant }) => variant.includes("never spelled the same"));
+    const paths = ((walk?.steps ?? []) as HttpStep[]).map((step) => step.path);
+    const own = paths.filter((path) => decodeURIComponent(path).toLowerCase() === "/api/notes/1001");
+    expect([paths.length, own.length, new Set(own).size]).toEqual([600, 400, 400]);
+  });
+
+  it("holds pages and machines that ask for many objects that are not there", () => {
+    const missing = (persona: string) =>
+      benign
+        .filter((session) => session.persona === persona)
+        .map(({ steps }) => new Set((steps as HttpStep[]).map((step) => step.path)).size);
+    expect(Math.min(...missing("page with lost pictures"))).toBeGreaterThan(40);
+    expect(missing("page that waits for a deleted job")).toEqual(Array.from({ length: 10 }, () => 1));
+    expect(missing("crawler, moved articles")).toEqual([400, 400]);
+    // Before the crawler comes, others have followed links to the same articles for an hour.
+    const crawler = benign.find((session) => session.persona === "crawler, moved articles");
+    const before = benign.filter(
+      ({ persona, target, start }) =>
+        persona === "old link to a moved article" &&
+        target === crawler?.target &&
+        start < crawler.start &&
+        start > crawler.start - 3_600_000,
+    );
+    expect(before.length).toBeGreaterThan(3);
   });
 
   it("uses addresses Shield can read, and no network of an attack twice", () => {
