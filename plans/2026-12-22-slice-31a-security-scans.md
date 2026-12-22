@@ -6,4 +6,4 @@
 4. `.github/workflows/scans.yml`: three jobs with a read-only token, the scanners pinned.
 5. First run on a draft pull request, since no scanner but gitleaks runs in a development session. Read every finding: fix the real ones test-first, accept the others with their reason.
 6. The gate's catalog, QASUITE.md, SECURITY.md, OPERATION.md §5.1, README.md, CONTRIBUTING.md.
-7. Independent review, `jev_gate` and `jev_review`, merge when every check is green.
+7. Independent review (D-279): fix test-first; the secret scan gets a self-test with planted keys. Then `jev_gate` and `jev_review`, merge when every check is green.

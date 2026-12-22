@@ -107,6 +107,7 @@ export function verifyArtifacts(
   const read = readRegular(join(dir, MANIFEST_FILE), (size) => size <= MANIFEST_MAX_BYTES);
   if (read.state === "missing") return fail(`${MANIFEST_FILE}: missing`);
   if (read.state === "not-regular") return fail(`${MANIFEST_FILE}: not a regular file`);
+  if (read.state === "unreadable") return fail(`${MANIFEST_FILE}: cannot be read (${read.code})`);
   if (read.state === "size") return fail(`${MANIFEST_FILE}: larger than ${MANIFEST_MAX_BYTES} bytes`);
   let manifest: Partial<SdkManifest>;
   try {
@@ -150,6 +151,7 @@ export function verifyArtifacts(
       const read = readRegular(join(dir, file.file), (size) => size === file.size);
       if (read.state === "missing") problems.push(`${file.file}: missing`);
       else if (read.state === "not-regular") problems.push(`${file.file}: not a regular file`);
+      else if (read.state === "unreadable") problems.push(`${file.file}: cannot be read (${read.code})`);
       else if (read.state === "size") problems.push(`${file.file}: size ${read.size}, the manifest says ${file.size}`);
       else if (createHash("sha256").update(read.bytes).digest("hex") !== file.sha256)
         problems.push(`${file.file}: SHA-256 does not match the manifest`);

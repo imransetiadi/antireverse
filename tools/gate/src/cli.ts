@@ -19,7 +19,8 @@ Options:
                  Checks: ${CHECK_IDS.join(", ")}
                  Criteria: ${CRITERIA.map((c) => c.id).join(", ")}
   --skip-slow    Skip verify, e2e-browser and bench-shield (reported as not checked, never as passed).
-  --online       Also run npm audit (contacts the npm registry).
+  --online       Also run npm audit (contacts the npm registry) and security-scans (reads from GitHub what CI's
+                 security scans said about this commit).
 
 Key: AR_GATE_KEY_FILE, default $XDG_CONFIG_HOME/airverse/gate-key.json or ~/.config/airverse/gate-key.json
 (Ed25519, mode 0600, created on first use, never inside the repository).

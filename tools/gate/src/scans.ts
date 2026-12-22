@@ -10,13 +10,15 @@ import { join } from "node:path";
 
 export const ACCEPTED_FILE = "tools/gate/baselines/scan-accepted.json";
 const SCHEMA = "airverse.scan-accepted/1";
+/** Grype's ratings that are neither listed nor failed. Anything else that is not High or Critical is not rated yet. */
+const LOWER = ["negligible", "low", "medium"];
 /** CodeQL gives each security query a CVSS-like number; High starts at 7.0. */
 const HIGH = 7;
 
 export interface AcceptedSecret {
   rule: string;
   file: string;
-  /** Of the secret itself, as gitleaks reports it. */
+  /** Of the secret itself, as gitleaks reports it; of the path for a file that is a finding by its name. */
   sha256: string;
   reason: string;
 }
@@ -102,10 +104,11 @@ export function judgeSecrets(report: unknown, accepted: Accepted): Verdict {
   const used = new Set<string>();
   const fresh: string[] = [];
   for (const leak of report as unknown[]) {
-    if (!isObject(leak) || !text(leak.RuleID) || !text(leak.File) || !text(leak.Secret))
+    if (!isObject(leak) || !text(leak.RuleID) || !text(leak.File) || typeof leak.Secret !== "string")
       throw new Error("not a gitleaks report: an entry lacks RuleID, File or Secret");
     if (leak.Secret === "REDACTED") throw new Error("the gitleaks report is redacted: its values cannot be told apart");
-    const found = { rule: text(leak.RuleID), file: text(leak.File), sha256: sha256(text(leak.Secret)) };
+    // A key file that is known by its name (a .p12) comes with no value: its path stands for it.
+    const found = { rule: text(leak.RuleID), file: text(leak.File), sha256: sha256(leak.Secret || text(leak.File)) };
     const id = JSON.stringify([found.rule, found.file, found.sha256]);
     if (listed.has(id)) used.add(id);
     else
@@ -242,6 +245,7 @@ export function judgeImage(reports: readonly unknown[], accepted: Accepted): Ver
   if (reports.length === 0) throw new Error("no Grype report");
   const fixable = new Map<string, { id: string; name: string; line: string }>();
   const unfixed = new Map<string, string>();
+  const unrated = new Map<string, string>();
   for (const report of reports) {
     if (!isObject(report) || !Array.isArray(report.matches) || !isObject(report.source))
       throw new Error("not a Grype report of an image");
@@ -256,13 +260,15 @@ export function judgeImage(reports: readonly unknown[], accepted: Accepted): Ver
       const name = text(m.artifact?.name);
       const severity = text(m.vulnerability?.severity);
       if (!id || !name || !severity) throw new Error("not a Grype report: a match lacks its id, severity or package");
-      if (severity !== "High" && severity !== "Critical") continue;
+      if (LOWER.includes(severity.toLowerCase())) continue;
       const version = text(m.artifact?.version);
       const key = JSON.stringify([id, name, version]);
-      if (m.vulnerability?.fix?.state === "fixed") {
-        const to = m.vulnerability.fix.versions?.join(", ") || "a later version";
-        fixable.set(key, { id, name, line: `${severity} ${id} in ${name} ${version}: fixed in ${to}` });
-      } else unfixed.set(key, `${severity} ${id} in ${name} ${version}`);
+      const fixed = m.vulnerability?.fix?.state === "fixed";
+      const to = fixed ? `: fixed in ${m.vulnerability?.fix?.versions?.join(", ") || "a later version"}` : "";
+      const line = `${severity} ${id} in ${name} ${version}${to}`;
+      if (!["high", "critical"].includes(severity.toLowerCase())) unrated.set(key, line);
+      else if (fixed) fixable.set(key, { id, name, line });
+      else unfixed.set(key, line);
     }
   }
   const listed = new Map(accepted.images.map((e) => [JSON.stringify([e.vulnerability, e.package]), e]));
@@ -282,6 +288,8 @@ export function judgeImage(reports: readonly unknown[], accepted: Accepted): Ver
       ...fresh,
       `${unfixed.size} High or Critical without a published fix (not failing):`,
       ...[...unfixed.values()].sort().map((line) => `    ${line}`),
+      ...(unrated.size > 0 ? [`${unrated.size} not rated yet (not failing):`] : []),
+      ...[...unrated.values()].sort().map((line) => `    ${line}`),
       ...stale.map((e) => `can go: the entry ${e.vulnerability} in ${e.package} matches nothing (${e.reason})`),
     ],
   };

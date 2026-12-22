@@ -22,6 +22,7 @@ export interface CiRun {
 export interface CiJob {
   name: string;
   conclusion: string | null;
+  started_at: string | null;
 }
 
 export async function judgeScanRuns(input: {
@@ -41,17 +42,22 @@ export async function judgeScanRuns(input: {
     .sort((a, b) => (Date.parse(b.run_started_at) || 0) - (Date.parse(a.run_started_at) || 0));
   if (!latest) return unchecked(`no scan of ${short} on GitHub: push it to main, or start the workflow for it by hand`);
   if (latest.status !== "completed") return unchecked(`the scan of ${short} (run ${latest.id}) has not finished`);
-  const days = (now.getTime() - Date.parse(latest.run_started_at)) / 86_400_000;
+  const jobs = await jobsOf(latest.id);
+  // The run's own date is reset when one job is run again, and the other jobs keep theirs: the oldest scan counts.
+  const starts = jobs.filter((job) => (SCAN_JOBS as readonly string[]).includes(job.name)).map((j) => j.started_at);
+  const since = [latest.run_started_at, ...starts.map((at) => at ?? "")].sort((a, b) =>
+    (Date.parse(a) || 0) < (Date.parse(b) || 0) ? -1 : 1,
+  )[0] as string;
+  const days = (now.getTime() - Date.parse(since)) / 86_400_000;
   if (!(days <= SCAN_MAX_AGE_DAYS))
     return unchecked(
-      `the scan of ${short} (run ${latest.id}, ${latest.run_started_at}) is older than ${SCAN_MAX_AGE_DAYS} days: run it again`,
+      `the scan of ${short} (run ${latest.id}, ${since || "no date"}) is older than ${SCAN_MAX_AGE_DAYS} days: run all of it again`,
     );
-  const jobs = await jobsOf(latest.id);
   const bad = SCAN_JOBS.filter((name) => {
     const named = jobs.filter((job) => job.name === name);
     return named.length === 0 || named.some((job) => job.conclusion !== "success");
   });
-  const at = `run ${latest.id} of ${latest.run_started_at} on ${short}`;
+  const at = `run ${latest.id} of ${since} on ${short}`;
   return bad.length === 0 && latest.conclusion === "success"
     ? { state: "pass", summary: `${SCAN_JOBS.join(", ")}: no unaccepted finding (${at})` }
     : { state: "fail", summary: `not a success: ${bad.join(", ") || `the run (${latest.conclusion})`} (${at})` };

@@ -25,7 +25,12 @@ const run = (over: Partial<CiRun> = {}): CiRun => ({
   ...over,
 });
 const jobs = (over: Partial<CiJob> = {}): CiJob[] =>
-  SCAN_JOBS.map((name, i) => ({ name, conclusion: "success", ...(i === 1 ? over : {}) }));
+  SCAN_JOBS.map((name, i) => ({
+    name,
+    conclusion: "success",
+    started_at: "2026-12-21T12:00:05Z",
+    ...(i === 1 ? over : {}),
+  }));
 const judge = (runs: CiRun[], of: (id: number) => CiJob[] = () => jobs(), dirty = false) =>
   judgeScanRuns({ commit: COMMIT, dirty, runs, jobsOf: async (id) => of(id), now: NOW });
 
@@ -62,6 +67,14 @@ describe("the scans of the released commit", () => {
     ["its date cannot be read", [run({ run_started_at: "" })]],
   ])("are not checkable when %s", async (_why, runs) => {
     expect((await judge(runs as CiRun[])).state).toBe("not-checkable");
+  });
+
+  it("are as old as the oldest scan: running one job again does not renew the others", async () => {
+    // GitHub resets the run's own date on a re-run and carries the untouched jobs over with theirs.
+    const again = run({ run_started_at: "2026-12-22T11:00:00Z" });
+    const out = await judge([again], () => jobs({ started_at: "2026-11-25T08:00:05Z" }));
+    expect(out).toMatchObject({ state: "not-checkable", summary: expect.stringContaining("2026-11-25") });
+    expect((await judge([again], () => jobs({ started_at: null }))).state).toBe("not-checkable");
   });
 
   it("are not checkable for files that are not the commit's", async () => {

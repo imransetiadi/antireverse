@@ -89,6 +89,15 @@ describe("secrets (gitleaks)", () => {
     expect(out.lines.join("\n")).toMatch(/did not read/);
   });
 
+  it("judges a key file that gitleaks knows by its name, which comes with no value, by its path", () => {
+    const keyFile = leak({ RuleID: "pkcs12-file", File: "certs/a.p12", StartLine: 0, Secret: "" });
+    const out = judgeSecrets([keyFile], NONE);
+    expect(out.ok).toBe(false);
+    expect(out.lines.join("\n")).toContain("pkcs12-file at certs/a.p12");
+    const listed = entry({ rule: "pkcs12-file", file: "certs/a.p12", sha256: sha("certs/a.p12") });
+    expect(judgeSecrets([keyFile], accept({ secrets: [listed] })).ok).toBe(true);
+  });
+
   it("refuses a report that is not gitleaks', or was redacted (every value would be the same)", () => {
     expect(() => judgeSecrets({ runs: [] }, NONE)).toThrow(/gitleaks/);
     expect(() => judgeSecrets([{ RuleID: "x" }], NONE)).toThrow(/gitleaks/);
@@ -218,6 +227,16 @@ describe("container images (Grype)", () => {
     expect(out.ok).toBe(true);
     expect(out.unfixed).toBe(1);
     expect(out.lines.join("\n")).toMatch(/1 High or Critical without a published fix/);
+  });
+
+  it("reads a severity in any spelling, and lists one it does not know instead of dropping it", () => {
+    expect(judgeImage([report([match({ severity: "HIGH" })])], NONE).ok).toBe(false);
+    for (const severity of ["Unknown", "Moderate?"]) {
+      const out = judgeImage([report([match({ severity }), match({ id: "CVE-2026-2", severity: "Low" })])], NONE);
+      expect(out.ok).toBe(true);
+      expect(out.lines.join("\n")).toMatch(/1 not rated yet[\s\S]*CVE-2026-1 in openssl 1\.2\.3: fixed in 1\.2\.4/);
+      expect(out.lines.join("\n")).not.toContain("CVE-2026-2");
+    }
   });
 
   it("counts lower ones only, and one vulnerability of one package once over all images", () => {

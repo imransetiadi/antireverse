@@ -20,6 +20,7 @@ import {
   constants,
   existsSync,
   fstatSync,
+  lstatSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -98,24 +99,24 @@ const MANIFEST_MAX_BYTES = 1024 * 1024;
 
 /**
  * A plain file of an accepted size, opened once: what is checked is what is read. A link is not followed and a pipe is
- * not waited for. { state: "read", bytes } | { state: "size", size } | { state: "missing" } | { state: "not-regular" }
+ * not waited for (Windows has no flag for either: there the name is looked at first).
+ * { state: "read", bytes } | { state: "size", size } | { state: "missing" | "not-regular" } | { state: "unreadable", code }
  */
 function readRegular(path, accepts = () => true) {
   let descriptor;
   try {
+    if (constants.O_NOFOLLOW === undefined && !lstatSync(path).isFile()) return { state: "not-regular" };
     descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-  } catch (error) {
-    if (error.code === "ENOENT") return { state: "missing" };
-    if (["ELOOP", "EMLINK", "ENXIO"].includes(error.code)) return { state: "not-regular" };
-    throw error;
-  }
-  try {
     const stat = fstatSync(descriptor);
     if (!stat.isFile()) return { state: "not-regular" };
     if (!accepts(stat.size)) return { state: "size", size: stat.size };
     return { state: "read", bytes: readFileSync(descriptor) };
+  } catch (error) {
+    if (error.code === "ENOENT") return { state: "missing" };
+    if (["ELOOP", "EMLINK", "ENXIO"].includes(error.code)) return { state: "not-regular" };
+    return { state: "unreadable", code: error.code };
   } finally {
-    closeSync(descriptor);
+    if (descriptor !== undefined) closeSync(descriptor);
   }
 }
 
@@ -154,6 +155,10 @@ function checkTarballs(dir, expectedSigner) {
   const read = readRegular(join(dir, MANIFEST), (size) => size <= MANIFEST_MAX_BYTES);
   if (read.state === "missing") {
     problems.push(`${MANIFEST} is missing in ${dir}: this is not a folder written by \`npm run sdk:pack\`.`);
+    return done();
+  }
+  if (read.state === "unreadable") {
+    problems.push(`${MANIFEST} cannot be read (${read.code}).`);
     return done();
   }
   if (read.state !== "read") {
@@ -201,6 +206,7 @@ function checkTarballs(dir, expectedSigner) {
       const found = readRegular(join(dir, name), (size) => size === item.size);
       if (found.state === "missing") problems.push(`${name} is missing.`);
       else if (found.state === "not-regular") problems.push(`${name} is not a regular file.`);
+      else if (found.state === "unreadable") problems.push(`${name} cannot be read (${found.code}).`);
       else if (found.state === "size") problems.push(`${name} has size ${found.size}, the manifest says ${item.size}.`);
       else if (createHash("sha256").update(found.bytes).digest("hex") !== item.sha256)
         problems.push(`${name} does not have the SHA-256 the manifest lists.`);

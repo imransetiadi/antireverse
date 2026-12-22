@@ -9,8 +9,10 @@ ENV NEXT_TELEMETRY_DISABLED=1
 COPY . .
 RUN npm ci --no-audit --no-fund
 RUN npm run build -w @antireverse/console
-# What runs needs no compiler, no test tool and no build cache.
-RUN npm prune --omit=dev --no-audit --no-fund && rm -rf apps/console/.next/cache
+# What runs needs no compiler, no test tool and no build cache. (npm keeps Playwright because Next.js names it as an
+# optional peer.)
+RUN npm prune --omit=dev --no-audit --no-fund \
+  && rm -rf apps/console/.next/cache node_modules/playwright node_modules/playwright-core node_modules/@playwright
 
 # What both images start from: Node alone. The base image's npm, npx, corepack and yarn are not used at run time, and
 # their own packages are most of what an image scan finds (slice 31a): start a command with `node`, not with npm.

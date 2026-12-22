@@ -296,7 +296,7 @@ export const CRITERIA: readonly Criterion[] = [
     gaps: [
       {
         reason:
-          "a High or Critical vulnerability of an image that has no published fix is counted and listed by the image scan and does not fail it: a person reads the list in the run's summary and decides whether the release can carry it",
+          "a High or Critical vulnerability of an image that has no published fix, and one that nobody has rated yet, is listed by the image scan and does not fail it: a person reads the list in the run's summary and decides whether the release can carry it",
         slice: "unplanned",
       },
     ],

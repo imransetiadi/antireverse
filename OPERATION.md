@@ -112,7 +112,7 @@ Rules:
 
 | Check | Scanner | Fails on |
 |---|---|---|
-| Secret scan | gitleaks, over the whole git history of what is checked out | Any key, token or password that is not in the accepted list |
+| Secret scan | gitleaks, over every file version in the git history of what is checked out: also in merge commits, in files marked as binary and in lines or files the repository asks scanners to skip. Before each scan a self-test plants keys in those places | Any key, token or password that is not in the accepted list; a history that is not whole |
 | Static analysis | CodeQL, over our TypeScript and JavaScript and the workflow files | A finding of severity 7.0 (High) or more that is not in the list; an entry of the list that matches nothing |
 | Image scan | Grype, over the API and the Console image | A High or Critical vulnerability with a published fix that is not in the list |
 
@@ -126,7 +126,7 @@ When a check fails:
 
 An accepted secret is one exact value in one file; an accepted code finding is one exact line in one file, as many times as `count` says. Moving the line keeps it accepted, changing it does not.
 
-A High or Critical vulnerability without a published fix does not fail the check, since no rebuild removes it. The image scan lists them, and the release gate asks a person to read the list before a release.
+A High or Critical vulnerability without a published fix does not fail the check, since no rebuild removes it. The image scan lists them, together with those nobody has rated yet, and the release gate asks a person to read the list before a release.
 
 The scanners are pinned: the two that are not GitHub's own run as container images named by digest. To update one, take the new version's digest from its publisher's registry, change it in the workflow together with the version in the comment, and read the findings of the pull request as new ones. No scan job has a secret or a token that can write.
 

@@ -69,6 +69,7 @@ export async function recordCheck(
   };
   const read = readRegular(join(dir, MANIFEST_FILE), (size) => size <= MANIFEST_MAX_BYTES);
   if (read.state === "missing") return fail(`${MANIFEST_FILE}: missing`);
+  if (read.state === "unreadable") return fail(`${MANIFEST_FILE}: cannot be read (${read.code})`);
   if (read.state !== "read") return fail(`${MANIFEST_FILE}: not a regular file of a manifest's size`);
   let manifest: SdkManifest;
   try {
@@ -101,6 +102,7 @@ export async function recordCheck(
     allowed.add(entry.sbom.file);
     const sbom = readRegular(join(dir, entry.sbom.file), (size) => size === entry.sbom.size);
     if (sbom.state === "missing" || sbom.state === "not-regular") result.problems.push(`${entry.sbom.file}: missing`);
+    else if (sbom.state === "unreadable") result.problems.push(`${entry.sbom.file}: cannot be read (${sbom.code})`);
     else if (sbom.state === "size")
       result.problems.push(`${entry.sbom.file}: size ${sbom.size}, the manifest says ${entry.sbom.size}`);
     else if (createHash("sha256").update(sbom.bytes).digest("hex") !== entry.sbom.sha256)
