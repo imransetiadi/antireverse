@@ -74,6 +74,21 @@ jobs:
       - name: Vitest (the files that run alone, vitest.macos.ts)
         run: node node_modules/vitest/vitest.mjs run
 
+  # Slice 33a: labelled attacks and a benign day through Shield, ingest and the Detector, on a clock of their own. Fails
+  # when a rule pack's recall or false positives are not those of tools/gate/baselines/detection-replay.json.
+  detection:
+    name: Detection replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run detection-replay
+
   postgres:
     name: Tests (PostgreSQL server)
     runs-on: ubuntu-latest

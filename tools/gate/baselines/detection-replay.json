@@ -1,0 +1,48 @@
+{
+  "decision": "D-283",
+  "recorded": "2026-12-22",
+  "corpusVersion": 1,
+  "benignSessions": 3000,
+  "packs": {
+    "credential-stuffing": {
+      "recall": 28.5,
+      "falsePositives": 0
+    },
+    "scraping": {
+      "recall": 0,
+      "falsePositives": 0
+    },
+    "enumeration": {
+      "recall": 0,
+      "falsePositives": 0
+    },
+    "api-probing": {
+      "recall": 60,
+      "falsePositives": 0
+    },
+    "fake-accounts": {
+      "recall": 0,
+      "falsePositives": 0
+    },
+    "replayed-request": {
+      "recall": 75,
+      "falsePositives": 0
+    },
+    "canary-use": {
+      "recall": 71.4,
+      "falsePositives": 0
+    },
+    "known-exploit": {
+      "recall": 100,
+      "falsePositives": 14
+    },
+    "clone": {
+      "recall": 100,
+      "falsePositives": 0
+    },
+    "tampered-client": {
+      "recall": 50,
+      "falsePositives": 0
+    }
+  }
+}

@@ -184,6 +184,28 @@ export function parseResultLine(text: string): unknown {
   }
 }
 
+/** What the detection replay prints (tests/e2e/replay/cli.ts, slice 33a). */
+export interface DetectionRun {
+  result: {
+    benignSessions: number;
+    packs: Record<string, { recall: number; falsePositiveRate: number }>;
+  };
+  /** Per pack under a target: what it misses. */
+  misses: string[];
+  /** Against the baseline. */
+  worse: string[];
+  better: string[];
+}
+
+/** The result line as a detection run, or null when it is not one: a run without a pack measured nothing. */
+export function parseDetectionRun(text: string): DetectionRun | null {
+  const run = parseResultLine(text) as Partial<DetectionRun> | null;
+  const packs = Object.values(run?.result?.packs ?? {});
+  const measured = packs.every((p) => Number.isFinite(p?.recall) && Number.isFinite(p?.falsePositiveRate));
+  const lists = [run?.misses, run?.worse, run?.better].every((list) => Array.isArray(list));
+  return packs.length > 0 && measured && lists ? (run as DetectionRun) : null;
+}
+
 export interface RrsGate {
   result: string;
   rrs: number | null;

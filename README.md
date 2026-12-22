@@ -606,7 +606,9 @@ What the numbers are not:
 
 - **Local SDK checks (slice 23):** one criterion of the gate's own, `gate-sdk-artifacts-local`, with five checks: `sdk-reproducible`, `sdk-install-smoke`, `sdk-equivalence`, `sdk-sbom-allowlist` and `sdk-signed-manifest` (see [SDK packages](#sdk-packages)). As gate checks they took between 70 and 110 seconds together when last measured, most of it the two test-suite runs of `sdk-equivalence`; their tests also run inside `npm run verify`. The checklist line "SDK artifacts are reproducible, signed and carry provenance and a bill of materials" stays not checkable: the owner published 0.1.0 by hand with a local signature, but no protected pipeline builds a release, a local key is not provenance, and one person released.
 
-Today every check that can run passes, and the verdict is `blocked` with exit code 2: 15 lines cannot be fully checked yet (real-agent RRS, Pentest Campaigns, the browser corpus, SDK signing, staging rehearsals and others).
+- **Detection replay (slice 33a):** `npm run detection-replay` sends labelled attacks and one working day of 3,000 ordinary sessions through a shop with the real Shield, the API and the Detector, on a clock of its own (about 80 seconds). An attack counts as found when a rule of its pack opens an Incident; an ordinary session counts against a pack when one of its Incidents covers it. The attack sets are written from published attacks and from the packs SDD §11 names, whether or not a rule exists for them. `qa16-detection` asks each pack for the targets (at least 95 % found, at most 0.1 % false positives); `gate-detection-regression` asks that nothing moved without a new baseline, as CI does on every pull request.
+
+Today the verdict is `blocked` with exit code 1. One line fails: only the Clone Beacon pack meets both detection targets ([ticket 33](tickets/33-detection-replay.md) has the numbers). 13 lines cannot be fully checked yet (real-agent RRS, Pentest Campaigns, the browser corpus, SDK signing, staging rehearsals and others).
 
 ## Backup and restore
 
@@ -693,6 +695,7 @@ npm run sdk:record-check -- releases/0.2.0 --online        # the same, then asks
 | `npm run dev` | API and Console |
 | `npm run dev:range` | The reference target (needs `AR_SHIELD_KEY`) |
 | `npm run fix` | Apply formatting and safe lint fixes |
+| `npm run detection-replay` | Measures recall and false positives of every rule pack and compares them with the baseline (see [Release gate](#release-gate)) |
 | `npm run gate:release` | The release gate: every check that can run, and a signed report (see [Release gate](#release-gate)) |
 | `npm run gate:verify-report -- <dir>` | Checks a gate report's signature |
 | `npm run sdk:pack` | Builds and packs the four SDK packages into `dist/sdk` with bills of materials and a signed manifest (see [SDK packages](#sdk-packages)); publishes nothing |

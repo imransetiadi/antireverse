@@ -93,6 +93,17 @@ describe("the catalog", () => {
     expect(errors.join("\n")).toMatch(/unknown requirement zz/);
   });
 
+  it("measures detection: the checklist line by the targets, a criterion of the gate's own by the baseline", () => {
+    expect(CRITERIA.find((c) => c.id === "qa16-detection")).toMatchObject({ checks: ["detection-targets"], gaps: [] });
+    expect(CRITERIA.find((c) => c.id === "gate-detection-regression")).toMatchObject({
+      checks: ["detection-regression"],
+      gaps: [],
+      source: { doc: "gate" },
+    });
+    // No line may still say that detection replay has no runner.
+    for (const { id, gaps } of CRITERIA) for (const gap of gaps) expect(gap.reason, id).not.toMatch(/detection replay/);
+  });
+
   it("runs the checks the ticket names, the matrices as separate checks", () => {
     expect(Object.keys(CHECKS).sort()).toEqual(
       [
@@ -119,6 +130,8 @@ describe("the catalog", () => {
         "load-smoke",
         "npm-audit",
         "security-scans",
+        "detection-targets",
+        "detection-regression",
       ].sort(),
     );
     expect(CHECKS["npm-audit"].online).toBe(true);

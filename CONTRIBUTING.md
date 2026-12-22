@@ -40,4 +40,4 @@ Also:
 
 ## Continuous integration
 
-A pull request is merged only when every check is green: **Tests (Linux)**, **Lint and type-check**, **Browser journeys (Playwright)**, **Tests (PostgreSQL server)**, **SDK equivalence**, **Deployment images**, **Secret scan**, **Static analysis** and **Image scan**. When a scan fails, [OPERATION.md](OPERATION.md) §5.1 says what to do; a made-up key in a test needs an entry in the accepted list.
+A pull request is merged only when every check is green: **Tests (Linux)**, **Lint and type-check**, **Browser journeys (Playwright)**, **Tests (PostgreSQL server)**, **SDK equivalence**, **Detection replay**, **Deployment images**, **Secret scan**, **Static analysis** and **Image scan**. When a scan fails, [OPERATION.md](OPERATION.md) §5.1 says what to do; a made-up key in a test needs an entry in the accepted list. When the detection replay fails, a rule finds fewer attacks or flags more ordinary visitors than before, or more attacks: `npm run detection-replay` shows which, and a change that is meant is recorded with `npm run detection-replay -- --write-baseline` in the same pull request.

@@ -162,7 +162,7 @@ As run today (slice 31a): the secret, code and image scans of G0 and G1 run in C
 | ID | Case | Expected |
 |---|---|---|
 | TC-RDR-001 | Send unauthenticated, wrong-key, invalid and oversized batches | All rejected with distinct errors |
-| TC-RDR-002 | Replay each labeled attack set and the benign set | Recall ≥ 95 %; false positives ≤ 0.1 % |
+| TC-RDR-002 | Replay each labeled attack set and the benign set (`npm run detection-replay`, slice 33a) | Recall ≥ 95 %; false positives ≤ 0.1 % |
 | TC-RDR-003 | Use a planted Canary | High-severity Incident within 60 s |
 | TC-RDR-004 | Trigger a Clone Beacon | Incident naming the foreign origin |
 | TC-RDR-005 | 1,000 Detections from one Actor | One Incident |

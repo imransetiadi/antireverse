@@ -22,6 +22,8 @@ function context(reply: (options: RunOptions) => Partial<RunResult>) {
   return { ctx, calls };
 }
 
+/** What a detection replay prints that met every target and its baseline. */
+const replayLine = `GATE-RESULT ${JSON.stringify({ result: { benignSessions: 1, packs: { clone: { recall: 100, falsePositiveRate: 0 } } }, misses: [], worse: [], better: [] })}\n`;
 const VITEST_OK = " Test Files  10 passed (10)\n      Tests  120 passed (120)\n";
 const VITEST_FAIL = " Test Files  1 failed | 9 passed (10)\n      Tests  2 failed | 118 passed (120)\n";
 
@@ -239,6 +241,67 @@ describe("rrs-stand-in and load-smoke read their child's GATE-RESULT line", () =
     expect(calls[0]?.timeoutMs).toBeLessThanOrEqual(120_000);
     expect(out.state).toBe("pass");
     expect(out.measurements).toMatchObject({ "PB-21 control-read p95 ms": 2, "SLO-01 attest p99 ms": 5 });
+  });
+
+  const replay = (over: Record<string, unknown> = {}, exitCode = 0) => {
+    const pack = { recall: 100, falsePositiveRate: 0 };
+    const value = {
+      result: { benignSessions: 3000, packs: { "canary-use": pack, scraping: { recall: 0, falsePositiveRate: 0.2 } } },
+      misses: [],
+      worse: [],
+      better: [],
+      ...over,
+    };
+    return context(() => ({ output: `GATE-RESULT ${JSON.stringify(value)}\n`, exitCode }));
+  };
+
+  it("detection: one replay answers both checks, the targets and the baseline", async () => {
+    const { ctx, calls } = replay();
+    const executors = createExecutors(ctx);
+    const targets = await executors["detection-targets"]();
+    const regression = await executors["detection-regression"]();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args.join(" ")).toMatch(/replay\/cli\.ts/);
+    expect(calls[0]?.args.join(" ")).not.toMatch(/write-baseline/);
+    expect(targets).toMatchObject({
+      id: "detection-targets",
+      state: "pass",
+      measurements: { "canary-use recall %": 100, "scraping false positives %": 0.2, "benign sessions": 3000 },
+    });
+    expect(regression).toMatchObject({ id: "detection-regression", state: "pass" });
+  });
+
+  it("detection: a pack under its target fails the line and not the baseline, and the other way round", async () => {
+    const both = async (over: Record<string, unknown>, exitCode = 0) => {
+      const executors = createExecutors(replay(over, exitCode).ctx);
+      return [await executors["detection-targets"](), await executors["detection-regression"]()] as const;
+    };
+    const [short, held] = await both({ misses: ["scraping: recall 0 % < 95 %"] });
+    expect(short).toMatchObject({ state: "fail", summary: expect.stringContaining("scraping: recall 0 % < 95 %") });
+    expect(held.state).toBe("pass");
+    // The child exits 1 when the result is not the baseline's: the targets are judged all the same.
+    const [met, fell] = await both({ worse: ["clone: recall 100 % → 50 %"] }, 1);
+    expect(met.state).toBe("pass");
+    expect(fell).toMatchObject({ state: "fail", summary: expect.stringContaining("clone: recall 100 % → 50 %") });
+    const [, rose] = await both({ better: ["scraping: recall 0 % → 97 %"] }, 1);
+    expect(rose).toMatchObject({ state: "fail", summary: expect.stringMatching(/new baseline.*scraping/) });
+  });
+
+  it("detection: a replay that broke fails both checks", async () => {
+    for (const reply of [
+      { output: "crash", exitCode: 1 },
+      { output: 'GATE-RESULT {"result":{}}\n', exitCode: 0 },
+      { output: replayLine.replace(/"packs":\{.*?\}\}/, '"packs":{}'), exitCode: 0 },
+      { output: replayLine, exitCode: null, timedOut: true },
+      { output: replayLine, exitCode: 2 },
+      { output: replayLine, exitCode: 1 },
+    ]) {
+      const executors = createExecutors(context(() => reply).ctx);
+      expect((await executors["detection-regression"]()).state, JSON.stringify(reply)).toBe("fail");
+      if (reply.exitCode !== 1 || reply.output === "crash") {
+        expect((await executors["detection-targets"]()).state, JSON.stringify(reply)).toBe("fail");
+      }
+    }
   });
 
   it("a child without a result line fails", async () => {
