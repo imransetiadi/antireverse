@@ -1,65 +1,55 @@
 "use client";
 
-import { useEffect } from "react";
+import { useReportWebVitals } from "next/web-vitals";
+import { useEffect, useState } from "react";
 
-// Slice 28e: reports one page load's Core Web Vitals (SLO-08, PB-19) when the page is hidden or left: the largest
-// contentful paint, the slowest interaction (Event Timing, standing in for INP) and the layout shift score without
-// shifts that follow input. Three numbers, no address, no person. Sent once per page load with `sendBeacon`, to the
-// Console's own collector. Where a browser does not know a metric, that number is left out.
+// Slice 28e: reports one page load's Core Web Vitals (SLO-08, PB-19) when the page is hidden or left: largest
+// contentful paint, interaction to next paint and cumulative layout shift. Three numbers, no address, no person. Sent
+// once per page load with `sendBeacon`, to the Console's own collector. Where the browser does not know a metric, or
+// there was none (a page opened in the background has no paint time, a page nobody touched no interaction), that
+// number is left out.
+//
+// Slice 28g (D-272): the numbers are those of the `web-vitals` library, which Next.js carries (`next/web-vitals`), so
+// that they mean what PB-19 means by them. The observers written here before took the first look at a background tab
+// for its paint, and added up layout shifts over the whole life of a page.
 
-interface LayoutShiftEntry extends PerformanceEntry {
-  value: number;
-  hadRecentInput: boolean;
+type Metric = Parameters<Parameters<typeof useReportWebVitals>[0]>[0];
+interface Report {
+  lcp_ms?: number;
+  inp_ms?: number;
+  cls?: number;
+}
+
+function createCollector() {
+  const report: Report = {};
+  let sent = false;
+  return {
+    /** Takes a metric of the page load itself; what a later in-page navigation measures is not a page load. */
+    note(metric: Metric): void {
+      if ((metric.navigationType as string) === "soft-navigation" || metric.value < 0) return;
+      if (metric.name === "LCP") report.lcp_ms = Math.min(Math.round(metric.value), 600_000);
+      if (metric.name === "INP") report.inp_ms = Math.min(Math.round(metric.value), 60_000);
+      if (metric.name === "CLS") report.cls = Math.min(Math.round(metric.value * 10_000) / 10_000, 10);
+    },
+    /** The library settles its numbers in the window's capture phase, so they are here before this listener runs. */
+    send(): void {
+      if (sent || document.visibilityState !== "hidden") return;
+      sent = true;
+      if (Object.keys(report).length > 0) navigator.sendBeacon("/api/vitals", JSON.stringify(report));
+    },
+  };
+}
+
+function Reporter() {
+  const [collector] = useState(createCollector);
+  useReportWebVitals(collector.note);
+  useEffect(() => {
+    document.addEventListener("visibilitychange", collector.send);
+    return () => document.removeEventListener("visibilitychange", collector.send);
+  }, [collector]);
+  return null;
 }
 
 export function VitalsBeacon({ enabled }: { enabled: boolean }) {
-  useEffect(() => {
-    if (!enabled || typeof PerformanceObserver === "undefined") return;
-    let lcp: number | undefined;
-    let inp: number | undefined;
-    let cls: number | undefined;
-    let sent = false;
-    const observers: PerformanceObserver[] = [];
-    const observe = (type: string, handle: (entries: PerformanceEntryList) => void, extra: object = {}) => {
-      try {
-        const observer = new PerformanceObserver((list) => handle(list.getEntries()));
-        observer.observe({ type, buffered: true, ...extra } as PerformanceObserverInit);
-        observers.push(observer);
-      } catch {
-        // The browser does not support this entry type.
-      }
-    };
-    observe("largest-contentful-paint", (entries) => {
-      const last = entries.at(-1);
-      if (last) lcp = Math.round(last.startTime);
-    });
-    observe("layout-shift", (entries) => {
-      for (const entry of entries as LayoutShiftEntry[]) {
-        if (!entry.hadRecentInput) cls = (cls ?? 0) + entry.value;
-      }
-    });
-    observe(
-      "event",
-      (entries) => {
-        for (const entry of entries) inp = Math.max(inp ?? 0, Math.round(entry.duration));
-      },
-      { durationThreshold: 16 },
-    );
-    const send = () => {
-      if (sent || document.visibilityState !== "hidden") return;
-      sent = true;
-      const report: { lcp_ms?: number; inp_ms?: number; cls?: number } = {};
-      if (lcp !== undefined) report.lcp_ms = Math.min(lcp, 600_000);
-      if (inp !== undefined) report.inp_ms = Math.min(inp, 60_000);
-      if (cls !== undefined) report.cls = Math.min(Math.round(cls * 10_000) / 10_000, 10);
-      if (Object.keys(report).length === 0) return;
-      navigator.sendBeacon("/api/vitals", new Blob([JSON.stringify(report)], { type: "text/plain" }));
-    };
-    document.addEventListener("visibilitychange", send);
-    return () => {
-      document.removeEventListener("visibilitychange", send);
-      for (const observer of observers) observer.disconnect();
-    };
-  }, [enabled]);
-  return null;
+  return enabled ? <Reporter /> : null;
 }

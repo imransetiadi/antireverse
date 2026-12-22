@@ -2,64 +2,79 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VitalsBeacon } from "@/features/vitals/beacon.tsx";
 
-// Slice 28e: the browser script reports once, when the page is hidden, and only the three numbers.
+// Slice 28e: the browser script reports once, when the page is hidden, and only the three numbers. Slice 28g: the
+// numbers come from the `web-vitals` library that Next.js carries, which stands in here; a real browser measures in
+// tests/e2e/page-load-report.e2e.ts.
 
-type Handler = (list: { getEntries: () => PerformanceEntry[] }) => void;
-const handlers = new Map<string, Handler>();
-const beacon = vi.fn<(url: string, data: Blob) => boolean>(() => true);
+type Note = (metric: { name: string; value: number; navigationType: string }) => void;
+const library = vi.hoisted(() => ({ note: null as Note | null, uses: 0 }));
+vi.mock("next/web-vitals", () => ({
+  useReportWebVitals: (note: Note) => {
+    library.note = note;
+    library.uses++;
+  },
+}));
 
-class FakeObserver {
-  constructor(private readonly handle: Handler) {}
-  observe(options: { type: string }) {
-    handlers.set(options.type, this.handle);
-  }
-  disconnect() {}
-}
-
-const feed = (type: string, entries: Partial<PerformanceEntry & { value: number; hadRecentInput: boolean }>[]) =>
-  handlers.get(type)?.({ getEntries: () => entries as PerformanceEntry[] });
-const hide = () => {
-  Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+const beacon = vi.fn<(url: string, data: string) => boolean>(() => true);
+const measure = (name: string, value: number, navigationType = "navigate") =>
+  library.note?.({ name, value, navigationType });
+const show = (state: "visible" | "hidden") => {
+  Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
   document.dispatchEvent(new Event("visibilitychange"));
 };
+const sent = () => beacon.mock.calls.map(([url, data]) => [url, JSON.parse(data)]);
 
 beforeEach(() => {
-  handlers.clear();
+  library.note = null;
+  library.uses = 0;
   beacon.mockClear();
-  vi.stubGlobal("PerformanceObserver", FakeObserver);
   Object.defineProperty(navigator, "sendBeacon", { value: beacon, configurable: true });
   Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
 });
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
+afterEach(cleanup);
 
 describe("VitalsBeacon", () => {
-  it("sends the last LCP, the slowest interaction and the shift score once, when the page is hidden", async () => {
+  it("sends the last value of each number once, when the page is hidden", () => {
     render(<VitalsBeacon enabled />);
-    feed("largest-contentful-paint", [{ startTime: 400.4 }, { startTime: 812.6 }]);
-    feed("event", [{ duration: 24 }, { duration: 96 }, { duration: 40 }]);
-    feed("layout-shift", [
-      { value: 0.02, hadRecentInput: false },
-      { value: 0.5, hadRecentInput: true },
-      { value: 0.01, hadRecentInput: false },
-    ]);
+    measure("TTFB", 80);
+    measure("FCP", 300);
+    measure("LCP", 400.4);
+    measure("LCP", 812.6);
+    measure("INP", 96);
+    measure("CLS", 0.012345);
     expect(beacon).not.toHaveBeenCalled();
-    hide();
-    hide();
-    expect(beacon).toHaveBeenCalledTimes(1);
-    const [url, blob] = beacon.mock.calls[0] ?? [];
-    expect(url).toBe("/api/vitals");
-    expect(JSON.parse(await (blob as Blob).text())).toEqual({ lcp_ms: 813, inp_ms: 96, cls: 0.03 });
+    show("hidden");
+    show("visible");
+    show("hidden");
+    expect(sent()).toEqual([["/api/vitals", { lcp_ms: 813, inp_ms: 96, cls: 0.0123 }]]);
   });
 
-  it("sends nothing when disabled, or when the browser measured nothing", () => {
+  it("takes only what the page load itself measured, within the bounds the API accepts", () => {
+    render(<VitalsBeacon enabled />);
+    measure("LCP", 900);
+    measure("LCP", 5_000, "soft-navigation");
+    measure("CLS", 0.4, "soft-navigation");
+    measure("INP", -1);
+    measure("CLS", 99);
+    show("hidden");
+    expect(sent()).toEqual([["/api/vitals", { lcp_ms: 900, cls: 10 }]]);
+  });
+
+  it("hands the library one function for the life of the page: each new one would register its observers again", () => {
+    const { rerender } = render(<VitalsBeacon enabled />);
+    const first = library.note;
+    rerender(<VitalsBeacon enabled />);
+    expect(library.uses).toBeGreaterThan(1);
+    expect(library.note).toBe(first);
+  });
+
+  it("measures nothing when disabled, and sends nothing when there was nothing to measure", () => {
     render(<VitalsBeacon enabled={false} />);
-    hide();
+    expect(library.uses).toBe(0);
+    show("hidden");
     cleanup();
     render(<VitalsBeacon enabled />);
-    hide();
+    show("hidden");
     expect(beacon).not.toHaveBeenCalled();
   });
 });
