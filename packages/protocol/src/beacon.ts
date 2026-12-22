@@ -5,8 +5,8 @@ import { parseAddress } from "./containment.ts";
 
 // The Clone Beacon contract. Harden plants a beacon statement carrying a per-Build token (`deriveBeaconToken`
 // of the server entry) and the origins the developer allowed; a copy of the bundle running on any other,
-// non-local origin sends one report `{ a, t, o }` (App id, token, origin) to `POST /v1/beacon`. Every object schema is a plain
-// `z.object`, which strips unknown keys.
+// non-local origin sends one report `{ a, t, o, g }` (App id, token, origin, what Google Translate says of the host) to
+// `POST /v1/beacon`. Every object schema is a plain `z.object`, which strips unknown keys.
 //
 // Canonical origin text (the only form `OriginSchema` accepts; `canonicalOrigin` produces it):
 //   `scheme://host[:port]`, scheme `http` or `https`, ≤ 255 characters, exactly as a browser serialises
@@ -22,6 +22,8 @@ export const BEACON_LIMITS = {
   originsMax: 20,
   /** Bytes of a report body the API reads. */
   bodyBytesMax: 1024,
+  /** Characters of `g` in a report: as JSON at most six bytes each, so that a report stays within `bodyBytesMax`. */
+  googleMax: 99,
   /** Distinct new origins counted per Build per hour (per API process). */
   newOriginsPerHour: 20,
   /** Reports counted per Build per hour (per API process). */
@@ -122,11 +124,16 @@ export const BeaconTokenSchema = z.string().regex(BEACON_TOKEN_PATTERN);
  * The body of `POST /v1/beacon`: the App id the beacon was planted for, its token and the page's
  * `location.origin`. A token names a Build only within its App (tokens are unique per App). Whether `o` is
  * canonical, local or allowed is the API's decision; here it is only bounded.
+ *
+ * `g` (D-289): the parameters `_x_tr_hp` and `_x_tr_enc` of the page's address with a comma between them, "," without
+ * any. Google Translate serves a page from `<name>.translate.goog`, and these two say which host that is. A bundle
+ * hardened before D-289 sends none; a `g` that is not such a text counts as none, and never costs the report.
  */
 export const BeaconReportSchema = z.object({
   a: z.string().regex(ID_PATTERNS.app),
   t: BeaconTokenSchema,
   o: z.string().max(ORIGIN_MAX),
+  g: z.string().max(BEACON_LIMITS.googleMax).optional().catch(undefined),
 });
 export type BeaconReport = z.infer<typeof BeaconReportSchema>;
 

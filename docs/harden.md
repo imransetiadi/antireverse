@@ -80,7 +80,7 @@ More flags that work with `--register`:
 
 - `--lockfile <path>`: the npm lockfile to read (default `./package-lock.json`). Package names and versions are sent with the Build for known-vulnerability Findings.
 - `--fail-on <low|medium|high|critical>`: exit 4 when the registered Build has open Findings at or above that level.
-- `--origin <origin>`: plants a Clone Beacon. Give each origin your bundle is served from (`https://host[:port]`), up to 20; a copy running anywhere else reports once.
+- `--origin <origin>`: plants a Clone Beacon. Give each origin your bundle is served from (`https://host[:port]`), up to 20; a copy running anywhere else reports once. Your page as Google Translate shows it (`shop-example-com.translate.goog`) is recognised and opens no Incident, unless the allowed origin has a port or the bundle was hardened with version 0.2.0 or older.
 - `--no-integrity-marker`: does not plant the integrity marker (see below).
 
 ```bash

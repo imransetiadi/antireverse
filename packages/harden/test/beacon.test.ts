@@ -4,7 +4,13 @@
 // check is pinned against the protocol's `isLocalOrigin` over a corpus of browser-produced origins.
 import { createContext, runInNewContext, Script } from "node:vm";
 import { gzipSync } from "node:zlib";
-import { BEACON_LIMITS, canonicalOrigin, EXAMPLE_CANARIES, isLocalOrigin } from "@antireverse/protocol";
+import {
+  BEACON_LIMITS,
+  BeaconReportSchema,
+  canonicalOrigin,
+  EXAMPLE_CANARIES,
+  isLocalOrigin,
+} from "@antireverse/protocol";
 import { deriveBeaconToken, deriveCanaries } from "@antireverse/protocol/server";
 import { afterAll, describe, expect, it } from "vitest";
 import { beaconEndpointUrl, beaconStatement } from "../src/beacon.ts";
@@ -26,11 +32,15 @@ interface Run {
   threw: unknown;
 }
 
+/** The report of a page on `o`; `g` is what the page's address says of Google Translate. */
+const reportOf = (o: string, g = ",") => JSON.stringify({ a: APP, t: TOKEN, o, g });
+
 /** Runs `code` in a fresh context with the given globals; sendBeacon (when `send` is true) records its calls. */
-function runIn(code: string, origin: unknown, opts: { send?: boolean } = {}): Run {
+function runIn(code: string, origin: unknown, opts: { send?: boolean; search?: string } = {}): Run {
   const calls: Array<[unknown, unknown]> = [];
   const context: Record<string, unknown> = {
-    location: { origin },
+    URLSearchParams,
+    location: { origin, search: opts.search ?? "" },
     navigator: {
       sendBeacon:
         opts.send === false
@@ -103,19 +113,17 @@ describe("beaconStatement — shape and inputs", () => {
     const stmt = beaconStatement(APP, TOKEN, ORIGINS, endpoint);
     const run = runIn(stmt, "https://clone.example.net");
     expect(run.threw).toBeUndefined();
-    expect(run.calls).toEqual([
-      [`${endpoint}/v1/beacon`, JSON.stringify({ a: APP, t: TOKEN, o: "https://clone.example.net" })],
-    ]);
+    expect(run.calls).toEqual([[`${endpoint}/v1/beacon`, reportOf("https://clone.example.net")]]);
   });
 
-  it("size: at most 700 bytes before gzip apart from the embedded origins, for 20 typical origins (Jev restore_guards)", () => {
+  it("size: at most 720 bytes before gzip apart from the embedded origins, for 20 typical origins (Jev report_enc_too_limit_720, D-289)", () => {
     const twenty = Array.from({ length: 20 }, (_, i) => `https://shop${i}.example.com`);
     const stmt = beaconStatement(APP, TOKEN, twenty, ENDPOINT);
     const originsBytes = twenty.reduce((n, o) => n + o.length + 1, 0);
     const bytes = Buffer.byteLength(stmt, "utf8");
     // Recorded for the report: the whole statement and its gzip size.
     console.info(`beacon statement: ${bytes} bytes (${originsBytes} of them origins), gzip ${gzipSync(stmt).length}`);
-    expect(bytes - originsBytes).toBeLessThanOrEqual(700);
+    expect(bytes - originsBytes).toBeLessThanOrEqual(720);
   });
 });
 
@@ -126,12 +134,12 @@ describe("beaconStatement — behaviour in a fake browser (vm)", () => {
     for (const o of ORIGINS) expect(runIn(stmt, o)).toEqual({ calls: [], threw: undefined });
   });
 
-  it("a foreign origin sends exactly one report with the exact URL and body {t, o}", () => {
+  it("a foreign origin sends exactly one report with the exact URL and body {a, t, o, g}", () => {
     for (const o of ["https://clone.example.net", "http://shop.example.com", "https://shop.example.com:8443"]) {
       const run = runIn(stmt, o);
       expect(run.threw).toBeUndefined();
-      expect(run.calls).toEqual([[URL_, JSON.stringify({ a: APP, t: TOKEN, o })]]);
-      expect(JSON.parse(String(run.calls[0]?.[1]))).toEqual({ a: APP, t: TOKEN, o });
+      expect(run.calls).toEqual([[URL_, reportOf(o)]]);
+      expect(JSON.parse(String(run.calls[0]?.[1]))).toEqual({ a: APP, t: TOKEN, o, g: "," });
     }
   });
 
@@ -162,6 +170,33 @@ describe("beaconStatement — behaviour in a fake browser (vm)", () => {
     expect(runIn(stmt, o)).toEqual({ calls: [], threw: undefined });
   });
 
+  it("says what Google Translate put into the address about the host, and nothing else of the query (slice 35)", () => {
+    const o = "https://brand-com.translate.goog";
+    const saysOf = (search: string) => {
+      const { calls } = runIn(stmt, o, { search });
+      expect(calls, search).toHaveLength(1);
+      const { g, ...rest } = JSON.parse(String(calls[0]?.[1]));
+      expect(rest).toEqual({ a: APP, t: TOKEN, o });
+      return g;
+    };
+    expect(saysOf("?_x_tr_sl=auto&_x_tr_tl=fr&session=secret")).toBe(",");
+    expect(saysOf("?q=1&_x_tr_hp=www-l&_x_tr_sl=auto")).toBe("www-l,");
+    expect(saysOf("?_x_tr_enc=0,1&_x_tr_hp=1-en--us-")).toBe("1-en--us-,0,1");
+    // As Google reads it: the name decoded, the first of two.
+    expect(saysOf("?%5Fx_tr_hp=evil&_x_tr_hp=")).toBe("evil,");
+    expect(saysOf("?_x_tr_hp=%")).toBe("%,");
+  });
+
+  it("stays within what the API reads, whatever the address (slice 35)", () => {
+    const host = `https://${"a".repeat(247)}`;
+    const search = `?_x_tr_hp=${"%01".repeat(500)}&_x_tr_enc=${"%F0%9F%98%80".repeat(500)}`;
+    for (const each of [search, `?_x_tr_enc=${"%01".repeat(500)}`, `?_x_tr_enc=${"%F0%9F%98%80".repeat(500)}`]) {
+      const body = String(runIn(stmt, host, { search: each }).calls[0]?.[1]);
+      expect(Buffer.byteLength(body)).toBeLessThanOrEqual(BEACON_LIMITS.bodyBytesMax);
+      expect(BeaconReportSchema.parse(JSON.parse(body)).g).toHaveLength(99);
+    }
+  });
+
   it("missing location, navigator or sendBeacon: no throw, no call", () => {
     const contexts: Array<Record<string, unknown>> = [
       {},
@@ -181,6 +216,7 @@ describe("beaconStatement — behaviour in a fake browser (vm)", () => {
   it("a throwing sendBeacon or a throwing location.origin is swallowed", () => {
     let attempts = 0;
     const throwing = {
+      URLSearchParams,
       location: { origin: "https://clone.example.net" },
       navigator: {
         sendBeacon: () => {
@@ -204,6 +240,7 @@ describe("beaconStatement — behaviour in a fake browser (vm)", () => {
 
   it("creates no global binding (the context's own names are unchanged)", () => {
     const context: Record<string, unknown> = {
+      URLSearchParams,
       location: { origin: "https://clone.example.net" },
       navigator: { sendBeacon: () => true },
     };
@@ -385,6 +422,7 @@ describe("the client-side local check mirrors isLocalOrigin (corpus)", () => {
     let calls: unknown[][] = [];
     const location = { origin: "" as unknown };
     const context = createContext({
+      URLSearchParams,
       location,
       navigator: { sendBeacon: (url: unknown, body: unknown) => calls.push([url, body]) > 0 },
     });
@@ -402,7 +440,7 @@ describe("the client-side local check mirrors isLocalOrigin (corpus)", () => {
       if (threw !== undefined || calls.length !== expected) mismatches.push(`${o} → ${calls.length}`);
     }
     expect(mismatches).toEqual([]);
-    expect(Object.keys(context).sort()).toEqual(["location", "navigator"]);
+    expect(Object.keys(context).sort()).toEqual(["URLSearchParams", "location", "navigator"]);
     // The shared context changes nothing: a sample of the corpus gives the same answers in fresh contexts.
     for (let i = 0; i < origins.length; i += 97) {
       const o = origins[i] as string;
@@ -573,14 +611,16 @@ describe("hardenBundle with a beacon", () => {
     const code = result.files[0]?.code ?? "";
     const unplanted = harden({ "s.js": script }, { profile: "balanced", seed: 3 }).files[0]?.code ?? "";
     const names = (c: string, origin: string) => {
-      const context: Record<string, unknown> = { location: { origin }, navigator: { sendBeacon: () => true } };
+      const context: Record<string, unknown> = {
+        URLSearchParams,
+        location: { origin },
+        navigator: { sendBeacon: () => true },
+      };
       runInNewContext(c, context);
       return Object.getOwnPropertyNames(runInNewContext("globalThis", context)).sort();
     };
     expect(names(code, "https://clone.example.net")).toEqual(names(unplanted, "https://clone.example.net"));
-    expect(runIn(code, "https://clone.example.net").calls).toEqual([
-      [URL_, JSON.stringify({ a: APP, t: TOKEN, o: "https://clone.example.net" })],
-    ]);
+    expect(runIn(code, "https://clone.example.net").calls).toEqual([[URL_, reportOf("https://clone.example.net")]]);
     expect(runIn(code, ORIGINS[0]).calls).toEqual([]);
     expect(runIn(code, "http://localhost:5173").calls).toEqual([]);
   });
@@ -592,13 +632,13 @@ describe("hardenBundle with a beacon", () => {
 });
 
 describe("review fixes F2/F4/F6", () => {
-  it("F4: the report body is {a, t, o} with the App id; a bad App id is refused", () => {
+  it("F4: the report body is {a, t, o, g} with the App id; a bad App id is refused", () => {
     const stmt = beaconStatement(APP, TOKEN, ORIGINS, ENDPOINT);
     expect(stmt).toContain(JSON.stringify(APP));
     const run = runIn(stmt, "https://clone.example.net");
     expect(run.calls).toHaveLength(1);
-    expect(JSON.parse(String(run.calls[0]?.[1]))).toEqual({ a: APP, t: TOKEN, o: "https://clone.example.net" });
-    expect(Object.keys(JSON.parse(String(run.calls[0]?.[1])))).toEqual(["a", "t", "o"]);
+    expect(JSON.parse(String(run.calls[0]?.[1]))).toEqual({ a: APP, t: TOKEN, o: "https://clone.example.net", g: "," });
+    expect(Object.keys(JSON.parse(String(run.calls[0]?.[1])))).toEqual(["a", "t", "o", "g"]);
     for (const bad of ["my-app", "app_XYZ", 'app_0123456789abcdef0123456"', ""]) {
       expect(() => beaconStatement(bad, TOKEN, ORIGINS, ENDPOINT)).toThrow(/App id/);
     }
@@ -619,9 +659,7 @@ describe("review fixes F2/F4/F6", () => {
       expect(runIn(stmt, o).calls, o).toHaveLength(1);
     }
     // The report carries the page's origin exactly as the browser gave it (the API compares it with Origin).
-    expect(runIn(stmt, "https://clone.example.net.").calls[0]?.[1]).toBe(
-      JSON.stringify({ a: APP, t: TOKEN, o: "https://clone.example.net." }),
-    );
+    expect(runIn(stmt, "https://clone.example.net.").calls[0]?.[1]).toBe(reportOf("https://clone.example.net."));
   });
 
   it("F2: an allowed origin given with a trailing dot also allows the page origin without it", () => {
@@ -714,7 +752,7 @@ describe("Jev decision: typeof guards return before anything is touched (no exce
   it("neither: nothing is touched; with both, each is read once", () => {
     expect(() => runInNewContext(stmt, {})).not.toThrow();
     const { reads, location, navigator } = spies();
-    runInNewContext(stmt, { location, navigator });
+    runInNewContext(stmt, { URLSearchParams, location, navigator });
     expect(reads.origin).toBe(1);
     expect(reads.sendBeacon).toBeGreaterThanOrEqual(1);
   });

@@ -333,7 +333,7 @@ export async function createWorld(): Promise<World> {
         const response = await fetch(`${api.url}/v1/beacon`, {
           method: "POST",
           headers: { "content-type": "text/plain;charset=UTF-8", origin: step.origin },
-          body: JSON.stringify({ a: sites.shop.appId, t: build.beaconToken, o: step.origin }),
+          body: JSON.stringify({ a: sites.shop.appId, t: build.beaconToken, o: step.origin, g: step.google ?? "," }),
         });
         if (response.status !== 204) throw new Error(`POST /v1/beacon: ${response.status}`);
         return api.judged();

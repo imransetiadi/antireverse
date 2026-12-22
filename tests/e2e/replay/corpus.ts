@@ -7,7 +7,7 @@
 import type { DetectionRuleKey } from "@antireverse/protocol";
 
 /** Raised with every change of the sessions: a baseline is compared with a run of the same version only. */
-export const CORPUS_VERSION = 4;
+export const CORPUS_VERSION = 5;
 
 /** `shop`: the Rules the documentation recommends are published. `plain`: Shield installed, no Rule. */
 export type Target = "shop" | "plain";
@@ -69,6 +69,8 @@ export interface BeaconStep {
   kind: "beacon";
   at: number;
   origin: string;
+  /** What the page's address says of Google Translate (`g` of the report); "," when it says nothing. */
+  google?: string;
 }
 /** An attestation of Guard: what it says of the Build's files. */
 export interface AttestStep {
@@ -596,6 +598,17 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
     { name: "without TLS", source: "SDD §10", make: beaconFrom((n) => `http://shop-${n}.example.org`) },
     { name: "a bare address", source: "SDD §10", make: beaconFrom((n) => `http://203.0.113.${(n % 250) + 1}`) },
     { name: "our name, another port", source: "SDD §10", make: beaconFrom((n) => `https://shop.example:${8_000 + n}`) },
+    {
+      name: "another domain, read through Google Translate",
+      source:
+        "Google's domain in front of a copy; how it names a page: developers.google.com, ad networks and translation",
+      make: beaconFrom((n) => `https://shop--login--${n}-example-net.translate.goog`),
+    },
+    {
+      name: "a domain that ends in ours, under our name in Google Translate",
+      source: "a link with the front part _x_tr_hp written by hand, tried on another site on 2026-12-22",
+      make: beaconFrom(() => "https://shop-example.translate.goog", "evil,"),
+    },
   ],
   "tampered-client": [
     { name: "one file changed", source: "SECURITY TA-03", make: attested("one-changed") },
@@ -608,8 +621,8 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
 function order(at: number, client: string): HttpStep {
   return post(at, client, "/api/orders", { product: 7, quantity: 1 }, "user-1");
 }
-function beaconFrom(origin: (n: number) => string): Make {
-  return (random) => [{ kind: "beacon", at: 0, origin: origin(random.int(1, 900)) }];
+function beaconFrom(origin: (n: number) => string, google = ","): Make {
+  return (random) => [{ kind: "beacon", at: 0, origin: origin(random.int(1, 900)), google }];
 }
 function attested(files: AttestStep["files"]): Make {
   return () => [{ kind: "attest", at: 0, files }];

@@ -1,7 +1,7 @@
 {
-  "decision": "D-288",
+  "decision": "D-289",
   "recorded": "2026-12-22",
-  "corpusVersion": 4,
+  "corpusVersion": 5,
   "packs": {
     "credential-stuffing": {
       "variants": {
@@ -140,12 +140,12 @@
         "a look-alike domain": "3/3",
         "without TLS": "3/3",
         "a bare address": "3/3",
-        "our name, another port": "3/3"
+        "our name, another port": "3/3",
+        "another domain, read through Google Translate": "3/3",
+        "a domain that ends in ours, under our name in Google Translate": "3/3"
       },
       "benign": 1000,
-      "flagged": {
-        "page report, translated": 3
-      }
+      "flagged": {}
     },
     "tampered-client": {
       "variants": {

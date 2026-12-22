@@ -13,6 +13,7 @@ import { addressPrefix } from "../prefix.ts";
 import { type BeaconBuild, findBeaconBuild } from "../stores/beacons.ts";
 import { recordDetection } from "../stores/incidents.ts";
 import { recordAndAlert } from "./record.ts";
+import { isTranslationOf } from "./translated.ts";
 
 // The Clone Beacon recorder: judges the reports of `POST /v1/beacon` and records a `clone-origin` Detection for
 // the ones that count, through the Detector's write path (grouping, retry on a unique violation, alerts).
@@ -21,8 +22,9 @@ import { recordAndAlert } from "./record.ts";
 //
 // A report counts only when its body parses to `{ a, t, o }`; `o` is a canonical, non-local origin equal to the
 // request's `Origin` header; `t` names a registered beacon of the App `a` (tokens are unique per App); and `o` is
-// not one of that Build's allowed origins. A host with one trailing dot is its dotless form throughout: the allowed
-// check, the limits and the stored origin of the Incident and its Detections. Then, per API
+// not one of that Build's allowed origins, nor a page of one as Google Translate serves it (slice 35, `g` of the report).
+// A host with one trailing dot is its dotless form throughout: the allowed check, the limits and the stored origin of the
+// Incident and its Detections. Then, per API
 // process: per Build at most `BEACON_LIMITS.reportsPerHour` reports and `BEACON_LIMITS.newOriginsPerHour` new
 // origins per hour; per App Environment at most `BEACON_LIMITS.newOriginsPerHour` distinct new origins per hour
 // across its Builds; one Detection per Build and origin per hour (the rule's window). Every other report is
@@ -238,7 +240,7 @@ interface AppEnvState {
   origins: Set<string>;
 }
 
-type Judged = { appId: string; token: string; origin: string } | BeaconDropReason;
+type Judged = { appId: string; token: string; origin: string; google: string | undefined } | BeaconDropReason;
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -253,12 +255,12 @@ function judge(request: BeaconRequest): Judged {
   }
   const parsed = BeaconReportSchema.safeParse(value);
   if (!parsed.success) return "malformed";
-  const { a: appId, t: token, o: origin } = parsed.data;
+  const { a: appId, t: token, o: origin, g: google } = parsed.data;
   if (canonicalOrigin(origin) !== origin) return "not-canonical";
   if (isLocalOrigin(origin)) return "local";
   // A browser sets `Origin` on sendBeacon itself; a page cannot. A forger must at least send the same text twice.
   if (request.originHeader !== origin) return "origin-header";
-  return { appId, token, origin };
+  return { appId, token, origin, google };
 }
 
 /** A canonical origin with one trailing dot removed from its host (`https://a.example.:8443` → `…example:8443`). */
@@ -378,7 +380,8 @@ export function createBeaconRecorder(deps: BeaconRecorderDeps): BeaconRecorder {
     const origin = dotlessOrigin(judged.origin);
     const build = known ?? (await lookup(judged.appId, judged.token));
     if (build === null) return drop("unknown-token");
-    if (build.origins.some((allowed) => dotlessOrigin(allowed) === origin)) return drop("allowed", build.buildId);
+    const isPageOf = (allowed: string) => allowed === origin || isTranslationOf(allowed, origin, judged.google);
+    if (build.origins.some((allowed) => isPageOf(dotlessOrigin(allowed)))) return drop("allowed", build.buildId);
     const { organizationId, appId, environment, buildId } = build;
     const busy = inFlight.get(organizationId) ?? 0;
     if (busy >= maxInFlightPerOrg) return drop("busy", buildId);

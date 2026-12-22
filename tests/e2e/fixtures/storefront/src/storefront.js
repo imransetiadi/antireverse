@@ -56,6 +56,9 @@ const SHIPPING = [
 ];
 const FREE_SHIPPING_FROM = 7500;
 const MAX_QUANTITY = 99;
+/** Chest measure in centimetres, up to and including. */
+const SIZES = { XS: 86, S: 94, M: 102, L: 110, XL: 118, XXL: 128 };
+const RETURN_DAYS = 30;
 const CODES = {
   WELCOME10: { pct: 10, minCents: 0, label: "Welcome discount" },
   BUNDLE15: { pct: 15, minCents: 6000, label: "Bundle discount" },
@@ -155,6 +158,32 @@ export function deliveryDate(cart, now) {
     if (day !== 0 && day !== 6) days -= 1;
   }
   return date.toISOString().slice(0, 10);
+}
+
+/** The size that fits a chest measure, one larger for a loose fit; null when we have none. */
+export function sizeFor(chest, loose = false) {
+  const names = Object.keys(SIZES);
+  const fits = names.findIndex((name) => chest <= SIZES[name]);
+  if (!(chest >= 60) || fits === -1) return null;
+  return names[loose ? fits + 1 : fits] ?? null;
+}
+
+/** Whether an order that arrived on `arrived` can still go back at `now`, as a line for the customer. */
+export function returnNote(arrived, now) {
+  const last = new Date(arrived.getTime());
+  last.setDate(last.getDate() + RETURN_DAYS);
+  const left = Math.floor((last.getTime() - now.getTime()) / 86_400_000);
+  if (left < 0) return "The time to return this order is over. Please write to us if something broke.";
+  if (left === 0) return "Today is the last day to return this order.";
+  return `You can return this order for another ${left} ${left === 1 ? "day" : "days"}, unworn and with its label.`;
+}
+
+/** What the product page says about the stock of an item. */
+export function stockNote(sku) {
+  const { stock, name } = product(sku);
+  if (stock === 0) return `${name} is sold out. Leave your address and we tell you when it is back.`;
+  if (stock <= 30) return `Only ${stock} left. We restock on the first Monday of the month.`;
+  return "In stock, leaves our warehouse today when ordered before 14:00.";
 }
 
 /** Problems with a delivery address, as messages for the form (empty when it can be shipped to). */

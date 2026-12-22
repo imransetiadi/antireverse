@@ -81,7 +81,13 @@ describe("Clone Beacon", () => {
 
   /** An App with one registered Build carrying a beacon; a fresh Organization unless `admin` is given. */
   async function setUp(
-    options: { admin?: string; organizationId?: string; appId?: string; environment?: Environment } = {},
+    options: {
+      admin?: string;
+      organizationId?: string;
+      appId?: string;
+      environment?: Environment;
+      origins?: string[];
+    } = {},
   ): Promise<Setup> {
     let admin = options.admin;
     let organizationId = options.organizationId;
@@ -103,7 +109,7 @@ describe("Clone Beacon", () => {
       app_id: appId,
       environment,
       version,
-      beacon: { token, origins: [ALLOWED] },
+      beacon: { token, origins: options.origins ?? [ALLOWED] },
     };
     const res = await request(`/v1/apps/${appId}/builds`, json({ manifest }, bearer(admin)));
     expect(res.status).toBe(201);
@@ -120,9 +126,9 @@ describe("Clone Beacon", () => {
     return res;
   }
 
-  /** A report as a browser's sendBeacon sends it: text/plain, Origin header equal to `o`. */
-  const report = (token: string, origin: string, peer = PEER) =>
-    post(JSON.stringify({ a: appOf(token), t: token, o: origin }), {
+  /** A report as a browser's sendBeacon sends it: text/plain, Origin header equal to `o`; `g` since slice 35. */
+  const report = (token: string, origin: string, peer = PEER, google?: unknown) =>
+    post(JSON.stringify({ a: appOf(token), t: token, o: origin, g: google }), {
       "content-type": "text/plain;charset=UTF-8",
       origin,
       [PEER_HEADER]: peer,
@@ -653,6 +659,40 @@ describe("Clone Beacon", () => {
       // The port still counts: another port is another origin.
       await report(s.token, "https://shop.example.:8443");
       expect((await clones(s.admin)).map((incident) => incident.origin)).toEqual(["https://shop.example:8443"]);
+    });
+
+    it("takes an allowed page for allowed as Google Translate shows it, and a clone for a clone (slice 35)", async () => {
+      clock.ms += 10 * HOUR;
+      const s = await setUp({ origins: ["https://www.shop.example.", ALLOWED] });
+      const before = recorder.dropped().allowed;
+      const translated = "https://shop-example.translate.goog";
+      await report(s.token, translated, PEER, ",");
+      await report(s.token, `${translated}.`, PEER, ",");
+      await report(s.token, "https://www-shop-example.translate.goog", PEER, ",");
+      expect(await clones(s.admin)).toEqual([]);
+      expect(recorder.dropped().allowed).toBe(before + 3);
+      const others = [
+        "https://shop--example-net.translate.goog",
+        "https://m-shop-example.translate.goog",
+        `${translated}:8443`,
+      ];
+      for (const origin of others) await report(s.token, origin, PEER, ",");
+      // The page of evilshop.example, under the same origin.
+      await report(s.token, translated, PEER, "evil,");
+      expect((await clones(s.admin)).map((incident) => incident.origin).sort()).toEqual([translated, ...others].sort());
+    });
+
+    it("counts a report that does not say what Google cut off, or says something odd (slice 35)", async () => {
+      const translated = "https://shop-example.translate.goog";
+      for (const google of [undefined, null, 1, {}, "x".repeat(100)]) {
+        clock.ms += 10 * HOUR;
+        const s = await setUp();
+        await report(s.token, translated, PEER, google);
+        expect(
+          (await clones(s.admin)).map((incident) => incident.origin),
+          String(google),
+        ).toEqual([translated]);
+      }
     });
 
     it("groups both spellings of a host, with and without one trailing dot, as one dotless origin", async () => {

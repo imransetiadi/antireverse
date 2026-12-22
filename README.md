@@ -241,11 +241,11 @@ npx tsx packages/harden/src/cli.ts harden <bundle-dir> --out <out-dir> \
   --register --endpoint <api-url> --key-env AR_ADMIN_KEY --app <appId> --environment production --build-version <v>
 ```
 
-On an allowed origin, or on a local development host (localhost, `.test`, private addresses …), the beacon does nothing, so your visitors never contact Airverse. When a copy of the bundle runs anywhere else — a phishing clone or a mirror — it sends one small report, and a High **Clone detected** Incident opens naming the origin and the Build, with an alert to your channels. The Console shows the origin as plain text, never as a link.
+On an allowed origin, or on a local development host (localhost, `.test`, private addresses …), the beacon does nothing, so your visitors do not contact Airverse. The exception is a visitor who reads your page through Google Translate, which serves it from a name such as `shop-example-com.translate.goog`: the beacon reports that name together with the two parameters by which Google says whose page it is, and the API knows it for yours and opens nothing. A copy read through Google Translate still opens an Incident. When a copy of the bundle runs anywhere else — a phishing clone or a mirror — it sends one small report, and a High **Clone detected** Incident opens naming the origin and the Build, with an alert to your channels. The Console shows the origin as plain text, never as a link.
 
 - `--origin` needs `--register`; up to 20 origins, written exactly as browsers show them (`https://host[:port]`). To allow a new domain, harden and register a new Build.
 - Your Content-Security-Policy `connect-src` must allow the Airverse API, or browsers drop the report.
-- **Limits (honest):** a cloner who edits the bundle can remove the beacon; it catches wholesale copies. Anyone holding a bundle can forge reports, so each App counts at most 20 new origins per hour and the public endpoint is rate-limited. There is no origin lock — the beacon never stops your app.
+- **Limits (honest):** a cloner who edits the bundle can remove the beacon; it catches wholesale copies. Anyone holding a bundle can forge reports, so each App counts at most 20 new origins per hour and the public endpoint is rate-limited. There is no origin lock — the beacon never stops your app. Of the services that show a page under a name of their own only Google Translate is known; a web archive or another translator is reported as a clone. So is your page in Google Translate when its allowed origin has a port, or when the bundle was hardened with version 0.2.0 or older.
 
 ## Tamper detection
 
@@ -609,7 +609,7 @@ What the numbers are not:
 
 - **Detection replay (slice 33a):** `npm run detection-replay` sends labelled attacks and one working day of ordinary traffic (6,280 visits, half of them in a flash sale, after an app signed everybody out, and from devices that keep trying an old password, and 1,000 page reports) through a shop with the real Shield, the API and the Detector, on a clock of its own (about two minutes). An attack counts as found when a rule of its pack opens an Incident; an ordinary session counts against a pack when one of its Incidents covers it, out of the sessions that could have set off one of its rules. The attack sets are written from published attacks, from exploits that work against the vulnerable library, and from the packs SDD §11 names, whether or not a rule exists for them. `qa16-detection` asks each pack for the targets (at least 95 % found, at most 0.1 % false positives); `gate-detection-regression` asks that nothing moved without a new baseline, as CI does on every pull request.
 
-Today the verdict is `blocked` with exit code 1. One line fails: no rule pack meets both detection targets yet ([ticket 33](tickets/33-detection-replay.md) has the numbers). 13 lines cannot be fully checked yet (real-agent RRS, Pentest Campaigns, the browser corpus, SDK signing, staging rehearsals and others).
+Today the verdict is `blocked` with exit code 1. One line fails: of the ten rule packs only the Clone Beacon meets both detection targets ([ticket 33](tickets/33-detection-replay.md) has the numbers). 13 lines cannot be fully checked yet (real-agent RRS, Pentest Campaigns, the browser corpus, SDK signing, staging rehearsals and others).
 
 ## Backup and restore
 
