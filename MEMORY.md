@@ -807,6 +807,7 @@ Next step for whoever continues:
 - **Images built before this slice hold `deploy/.env`**, the database password with it (`.dockerignore` named `.env*` for the root folder only). They were never pushed anywhere by us. Whoever pushed one to a registry changes the password.
 - A new key file of the API must be in `KEY_FILES`; a migration that adds a kind of object other than tables, views, sequences, functions and types needs a line in `CLEAR` (`server-backup.ts`), or a restore over that version fails (and rolls back).
 - Not here: encryption, a copy on another machine, a scheduler, point-in-time recovery.
+- Jev on the diff: gate and review both *escalate* for low confidence only (composite 0.72 and 0.77), all six completion claims verified, no defect named. The weakest claim (no URL or key on a command line, 0.24) was read again in the code: the password goes by `PGPASSWORD`, arguments hold flags and file paths.
 
 **2026-12-22, slice 32a, tests back in CI**
 
