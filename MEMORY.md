@@ -804,6 +804,7 @@ Next step for whoever continues:
 - Done: `tools/gate/test/review.test.ts` runs in the Linux job, `tools/sdk/test/equivalence.test.ts` in the new job "SDK equivalence" (`VITEST_HOST=alone`, `ALONE_FILES` in `vitest.macos.ts`). A developer's machine still runs everything when `VITEST_HOST` is unset. Ticket 32, D-280.
 - What no CI job runs is now only the Prove core and the files that start an engine child (QASUITE.md).
 - On a machine without IPv6 (this cloud container) the equivalence test fails by design: one Express test is skipped there.
+- Independent review: four low findings, fixed (ticket 32). Jev on the diff: the 3 claims verified (0.85 to 0.97), `jev_review` correctness 1.8 of 2, *escalate* only for confidence (0.57 safe to apply), no defect named.
 - Owner: with this job the checks are nine.
 
 **2026-12-22, slice 31a, security scans in CI**
