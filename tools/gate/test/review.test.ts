@@ -1,10 +1,10 @@
 // Slice 18e, independent review (H1, M1–M5, L1, the cheap items) and owner decision D-097. Each case here reproduces a
 // finding: it failed against the first version of the gate.
-import { execFile, execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { SLO_CATALOG } from "@antireverse/protocol";
 import { afterAll, describe, expect, it } from "vitest";
 import { CHECKS, type CheckId, CRITERIA, type Criterion, catalogDrift } from "../src/catalog.ts";
@@ -30,6 +30,13 @@ const temp = (prefix = "gate-review-") => {
 afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
+
+const otherCase = (text: string) =>
+  [...text].map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())).join("");
+const sameDirectory = (a: string, b: string) => {
+  const [one, two] = [a, b].map((path) => statSync(path, { throwIfNoEntry: false }));
+  return one !== undefined && two !== undefined && one.dev === two.dev && one.ino === two.ino;
+};
 
 const PERFORMANCE = readFileSync(join(REPO_ROOT, "PERFORMANCE.md"), "utf8");
 
@@ -291,13 +298,26 @@ describe("M5: the key is never inside the repository", () => {
   });
 
   it("refuses the repository reached through a differently cased path", () => {
-    const upper = REPO_ROOT.replace("/Users/", "/USERS/").replace("scratch", "SCRATCH");
-    expect(upper).not.toBe(REPO_ROOT);
-    let caseInsensitive = false;
-    try {
-      caseInsensitive = execFileSync("stat", ["-f", "%i", upper], { encoding: "utf8" }).length > 0;
-    } catch {}
-    if (caseInsensitive) expect(() => loadOrCreateKey(join(upper, "gate-key.json"))).toThrow(/inside the repository/);
+    // On a case-insensitive disk (most Macs) the path itself in the other case; elsewhere that is another place, so a
+    // link of that name leads there. Either way the text of the path does not start with the repository's.
+    const itself = otherCase(REPO_ROOT);
+    let reached = itself;
+    if (!sameDirectory(itself, REPO_ROOT)) {
+      reached = join(temp(), otherCase(basename(REPO_ROOT)));
+      symlinkSync(REPO_ROOT, reached, "dir");
+    }
+    expect(reached.startsWith(REPO_ROOT)).toBe(false);
+    expect(sameDirectory(reached, REPO_ROOT)).toBe(true);
+    expect(() => loadOrCreateKey(join(reached, "gate-key.json"))).toThrow(/inside the repository/);
+  });
+
+  it("refuses a link to a folder inside the repository, for a key folder that does not exist yet too", () => {
+    const link = join(temp(), "keys");
+    symlinkSync(join(REPO_ROOT, "tools"), link, "dir");
+    for (const file of [join(link, "gate-key.json"), join(link, "not-there-yet", "gate-key.json")]) {
+      expect(() => loadOrCreateKey(file)).toThrow(/inside the repository/);
+    }
+    expect(existsSync(join(REPO_ROOT, "tools", "not-there-yet"))).toBe(false);
   });
 
   it("still accepts a sibling directory whose name starts with the repository's name", () => {

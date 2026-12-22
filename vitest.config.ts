@@ -152,7 +152,7 @@ export default defineConfig({
   test: {
     // No test may reach a real model provider: the provider's variables are removed from every test worker.
     setupFiles: [abs("./vitest.provider-guard.ts")],
-    // CI runs half of the files on each of two hosts (vitest.macos.ts); with VITEST_HOST unset, all of them.
+    // Each CI job runs one part of the files (vitest.macos.ts); with VITEST_HOST unset, all of them.
     projects: forHost(allProjects, hostSplit()),
   },
 });

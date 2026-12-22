@@ -1,43 +1,39 @@
-// Which test files need macOS (the CI split; owner's decision 2026-12-18, Jev picks at 0.6 and 0.99 confidence).
+// Which part of the CI split a test file belongs to (owner's decision 2026-12-18, Jev picks at 0.6 and 0.99 confidence).
 //
-// Most of the suite runs on Linux. What cannot pass there runs on macOS: the Campaign engine's sandbox, which is proven
-// only with macOS sandbox-exec (D-173, D-175) — on Linux an unwrapped engine child can signal its launcher and the
-// engine's memory limit is not measured the same way — and the few tests that expect a case-insensitive file system or
-// the layout of a Mac's paths. CI sets VITEST_HOST to say which half a job runs; unset, everything runs (a developer's
-// Mac). Each test file runs in exactly one half: tools/gate/test/host-split.test.ts proves it with real Vitest runs.
+// Most of the suite runs in the Linux job. Two short lists do not:
+// - what cannot pass on Linux needs macOS: the Campaign engine's sandbox, which is proven only with macOS sandbox-exec
+//   (D-173, D-175); on Linux an unwrapped engine child can signal its launcher and the engine's memory limit is not
+//   measured the same way. No CI job runs these since 2026-12-19 (QASUITE.md, "Tests that no CI job runs").
+// - a file that starts whole Vitest runs with wall-clock budgets needs a machine with nothing beside it: a CI job of its
+//   own (slice 32a, D-280).
+// CI sets VITEST_HOST to say which part a job runs; unset, everything runs (a developer's machine). Each test file is in
+// exactly one part: tools/gate/test/host-split.test.ts proves it with real Vitest runs.
 //
-// A file is added here only when it fails on Linux for a reason of the platform, with the reason written down. It is
-// never skipped, weakened or made optional: it runs, unchanged, on macOS.
+// A file is listed here only when it fails in the Linux job for a reason of the platform or of the load, with the reason
+// written down. It is never skipped, weakened or made optional: it runs, unchanged, in its own part.
 
-import { TIMED_PROJECTS } from "./vitest.timing.ts";
+export type HostSplit = "macos" | "linux" | "alone" | undefined;
 
-export type HostSplit = "macos" | "linux" | undefined;
-
-/** The half this run covers, from VITEST_HOST. Anything but "macos" or "linux" means both halves. */
+/** The part this run covers, from VITEST_HOST. Anything but "macos", "linux" or "alone" means every part. */
 export function hostSplit(env: NodeJS.ProcessEnv = process.env): HostSplit {
   const value = env.VITEST_HOST;
-  return value === "macos" || value === "linux" ? value : undefined;
+  return value === "macos" || value === "linux" || value === "alone" ? value : undefined;
 }
 
 /** Projects that run wholly on macOS, late twins included: the Reverse Assessment core and the Campaign sandbox. */
 export const MACOS_PROJECTS: readonly string[] = ["prove", "prove-timing"];
 
-export interface MacosFile {
+export interface ListedFile {
   /** Relative to the repository root. */
   file: string;
   why: string;
-  /**
-   * The file runs on macOS after every other file of the run, alone (a late group of its own, as vitest.timing.ts does
-   * for its files): it starts whole Vitest runs whose wall-clock budgets a busy machine pushes over.
-   */
-  alone?: true;
 }
 
 const ENGINE = "starts an engine child, the sandbox self-test or the broker child (macOS sandbox-exec)";
-const e2e = (name: string): MacosFile => ({ file: `tests/e2e/${name}`, why: ENGINE });
+const e2e = (name: string): ListedFile => ({ file: `tests/e2e/${name}`, why: ENGINE });
 
 /** Files, outside the macOS projects, that run on macOS. Sorted by path. */
-export const MACOS_FILES: readonly MacosFile[] = [
+export const MACOS_FILES: readonly ListedFile[] = [
   {
     file: "apps/api/test/campaign-model-host.test.ts",
     why: "hostile engine children; M-1 (a child that holds too much memory) does not finish on Linux",
@@ -57,14 +53,13 @@ export const MACOS_FILES: readonly MacosFile[] = [
   e2e("kill-switch-drill.http.test.ts"),
   e2e("reverse-assessment-12b.http.test.ts"),
   e2e("reverse-assessment.http.test.ts"),
-  {
-    file: "tools/gate/test/review.test.ts",
-    why: "M5 builds a differently cased path from /Users/ and detects the file system with macOS `stat -f`",
-  },
+];
+
+/** Files that run with nothing beside them, in a CI job of their own. */
+export const ALONE_FILES: readonly ListedFile[] = [
   {
     file: "tools/sdk/test/equivalence.test.ts",
-    why: "runs the whole shield-node suite again on source and compiled output: far longer than the rest and timed, so it runs alone (the gate runs it too: sdk-equivalence)",
-    alone: true,
+    why: "runs the whole suites of the SDK packages twice, on source and compiled output, with wall-clock budgets a busy machine pushes over (the gate runs it too: sdk-equivalence)",
   },
 ];
 
@@ -74,62 +69,50 @@ interface ProjectLike {
 
 const rootOf = (project: ProjectLike): string => project.test.root.replace(/^\.\//, "").replace(/\/$/, "");
 
-/** The macOS files of a project, relative to its root (as `include` and `exclude` want them). */
-function macosFilesOf(project: ProjectLike, alone: boolean): string[] {
+/** The files of a list that belong to a project, relative to its root (as `include` and `exclude` want them). */
+function filesOf(project: ProjectLike, list: readonly ListedFile[]): string[] {
   const prefix = `${rootOf(project)}/`;
-  return MACOS_FILES.filter((entry) => entry.file.startsWith(prefix) && (entry.alone === true) === alone).map((entry) =>
-    entry.file.slice(prefix.length),
-  );
+  return list.filter((entry) => entry.file.startsWith(prefix)).map((entry) => entry.file.slice(prefix.length));
 }
 
-/** The suffix of the project that runs a project's files alone, in the last group. */
+/** The suffix of the project that runs a project's files alone. */
 export const ALONE_SUFFIX = "-alone";
 
 /**
- * The projects of one half. On Linux a project keeps everything but its macOS files. On macOS only the macOS projects
+ * The projects of one part. On Linux a project keeps everything but its listed files. On macOS only the macOS projects
  * and, of the others, only their macOS files: an ordinary project keeps its own exclusions (so a late file still runs
- * only in its late twin), and a late twin, which names its files, keeps those that are macOS files. A file marked
- * `alone` leaves its project for a project of its own, one file at a time, in a group after every late group.
+ * only in its late twin), and a late twin, which names its files, keeps those that are macOS files. "alone" is only the
+ * files of ALONE_FILES, each project's in a project of its own, one file at a time and one project after the other.
  */
 export function forHost<T extends ProjectLike>(projects: T[], split: HostSplit): T[] {
   if (split === undefined) return projects;
   const out: T[] = [];
-  const alone: T[] = [];
   for (const project of projects) {
     if (MACOS_PROJECTS.includes(project.test.name)) {
       if (split === "macos") out.push(project);
       continue;
     }
-    const all = [...macosFilesOf(project, false), ...macosFilesOf(project, true)];
+    const exclude = project.test.exclude ?? [];
     if (split === "linux") {
+      const elsewhere = [...filesOf(project, MACOS_FILES), ...filesOf(project, ALONE_FILES)];
       out.push(
-        all.length === 0
+        elsewhere.length === 0
           ? project
-          : { ...project, test: { ...project.test, exclude: [...(project.test.exclude ?? []), ...all] } },
+          : { ...project, test: { ...project.test, exclude: [...exclude, ...elsewhere] } },
       );
       continue;
     }
-    const exclude = project.test.exclude ?? [];
     const named = !project.test.include.some((pattern) => pattern.includes("*"));
-    const mine = (files: string[]) =>
-      named
-        ? files.filter((file) => project.test.include.includes(file))
-        : files.filter((file) => !exclude.includes(file));
-    const own = mine(macosFilesOf(project, false));
-    if (own.length > 0) out.push({ ...project, test: { ...project.test, include: own } });
-    const lonely = mine(macosFilesOf(project, true));
-    if (lonely.length > 0) {
-      alone.push({
-        ...project,
-        test: {
-          ...project.test,
-          name: `${project.test.name}${ALONE_SUFFIX}`,
-          include: lonely,
-          fileParallelism: false,
-          sequence: { groupOrder: TIMED_PROJECTS.length + 1 },
-        },
-      });
+    const own = filesOf(project, split === "macos" ? MACOS_FILES : ALONE_FILES).filter((file) =>
+      named ? project.test.include.includes(file) : !exclude.includes(file),
+    );
+    if (own.length === 0) continue;
+    const test = { ...project.test, include: own };
+    if (split === "alone") {
+      const name = `${project.test.name}${ALONE_SUFFIX}`;
+      Object.assign(test, { name, fileParallelism: false, sequence: { groupOrder: out.length } });
     }
+    out.push({ ...project, test });
   }
-  return [...out, ...alone];
+  return out;
 }
