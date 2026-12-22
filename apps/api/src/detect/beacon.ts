@@ -13,6 +13,7 @@ import { addressPrefix } from "../prefix.ts";
 import { type BeaconBuild, findBeaconBuild } from "../stores/beacons.ts";
 import { recordDetection } from "../stores/incidents.ts";
 import { recordAndAlert } from "./record.ts";
+import { TRANSLATE_SUFFIX, translatedOrigin } from "./translated.ts";
 
 // The Clone Beacon recorder: judges the reports of `POST /v1/beacon` and records a `clone-origin` Detection for
 // the ones that count, through the Detector's write path (grouping, retry on a unique violation, alerts).
@@ -21,8 +22,9 @@ import { recordAndAlert } from "./record.ts";
 //
 // A report counts only when its body parses to `{ a, t, o }`; `o` is a canonical, non-local origin equal to the
 // request's `Origin` header; `t` names a registered beacon of the App `a` (tokens are unique per App); and `o` is
-// not one of that Build's allowed origins. A host with one trailing dot is its dotless form throughout: the allowed
-// check, the limits and the stored origin of the Incident and its Detections. Then, per API
+// not one of that Build's allowed origins, nor the origin under which Google Translate serves one (slice 35). A host with
+// one trailing dot is its dotless form throughout: the allowed check, the limits and the stored origin of the Incident
+// and its Detections. Then, per API
 // process: per Build at most `BEACON_LIMITS.reportsPerHour` reports and `BEACON_LIMITS.newOriginsPerHour` new
 // origins per hour; per App Environment at most `BEACON_LIMITS.newOriginsPerHour` distinct new origins per hour
 // across its Builds; one Detection per Build and origin per hour (the rule's window). Every other report is
@@ -266,6 +268,11 @@ export function dotlessOrigin(origin: string): string {
   return origin.replace(/^(https?:\/\/[^/[\]]+?)\.(:[0-9]+)?$/, "$1$2");
 }
 
+/** Whether a page on `origin` is one of `allowed`: there, or as Google Translate shows it. */
+function isPageOf(allowed: string, origin: string): boolean {
+  return allowed === origin || (origin.endsWith(TRANSLATE_SUFFIX) && translatedOrigin(allowed) === origin);
+}
+
 export function createBeaconRecorder(deps: BeaconRecorderDeps): BeaconRecorder {
   const { db, notifier } = deps;
   const now = deps.now ?? (() => new Date());
@@ -378,7 +385,8 @@ export function createBeaconRecorder(deps: BeaconRecorderDeps): BeaconRecorder {
     const origin = dotlessOrigin(judged.origin);
     const build = known ?? (await lookup(judged.appId, judged.token));
     if (build === null) return drop("unknown-token");
-    if (build.origins.some((allowed) => dotlessOrigin(allowed) === origin)) return drop("allowed", build.buildId);
+    if (build.origins.some((allowed) => isPageOf(dotlessOrigin(allowed), origin)))
+      return drop("allowed", build.buildId);
     const { organizationId, appId, environment, buildId } = build;
     const busy = inFlight.get(organizationId) ?? 0;
     if (busy >= maxInFlightPerOrg) return drop("busy", buildId);

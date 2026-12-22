@@ -38,7 +38,7 @@ Harden (opt-in, local-first)
 API
 
 - [x] `POST /v1/beacon` is public, takes a body of at most 1 KB, and always answers 204 — it never reveals whether a token is valid.
-- [x] A report counts only when the token belongs to a registered Build, the origin is canonical, not local and not one of that Build's allowed origins, and the request's `Origin` header equals it. Only the reporter's network prefix is kept, never its full address.
+- [x] A report counts only when the token belongs to a registered Build, the origin is canonical, not local and not one of that Build's allowed origins (since 2026-12-22 also not the name under which Google Translate serves one, [ticket 35](35-translated-pages.md)), and the request's `Origin` header equals it. Only the reporter's network prefix is kept, never its full address.
 - [x] Abuse is bounded: at most 20 new origins and 600 reports per Build per hour; one Detection per Build and origin per hour; the excess is dropped and counted.
 - [x] A counted report opens (or joins) a **High "Clone detected"** Incident for the App, Environment and origin, naming the Build, within 60 s; it alerts through the existing channels.
 

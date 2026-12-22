@@ -7,7 +7,7 @@
 import type { DetectionRuleKey } from "@antireverse/protocol";
 
 /** Raised with every change of the sessions: a baseline is compared with a run of the same version only. */
-export const CORPUS_VERSION = 4;
+export const CORPUS_VERSION = 5;
 
 /** `shop`: the Rules the documentation recommends are published. `plain`: Shield installed, no Rule. */
 export type Target = "shop" | "plain";
@@ -596,6 +596,12 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
     { name: "without TLS", source: "SDD §10", make: beaconFrom((n) => `http://shop-${n}.example.org`) },
     { name: "a bare address", source: "SDD §10", make: beaconFrom((n) => `http://203.0.113.${(n % 250) + 1}`) },
     { name: "our name, another port", source: "SDD §10", make: beaconFrom((n) => `https://shop.example:${8_000 + n}`) },
+    {
+      name: "another domain, read through Google Translate",
+      source:
+        "Google's domain in front of a copy; how it names a page: developers.google.com, ad networks and translation",
+      make: beaconFrom((n) => `https://shop--login--${n}-example-net.translate.goog`),
+    },
   ],
   "tampered-client": [
     { name: "one file changed", source: "SECURITY TA-03", make: attested("one-changed") },

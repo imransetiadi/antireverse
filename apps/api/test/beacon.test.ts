@@ -655,6 +655,28 @@ describe("Clone Beacon", () => {
       expect((await clones(s.admin)).map((incident) => incident.origin)).toEqual(["https://shop.example:8443"]);
     });
 
+    it("takes an allowed page for allowed as Google Translate shows it, and a clone for a clone (slice 35)", async () => {
+      clock.ms += 10 * HOUR;
+      const s = await setUp();
+      const before = recorder.dropped().allowed;
+      await report(s.token, "https://shop-example.translate.goog");
+      await report(s.token, "https://shop-example.translate.goog.");
+      expect(await clones(s.admin)).toEqual([]);
+      expect(recorder.dropped().allowed).toBe(before + 2);
+      const others = [
+        // The copy that the statement would report from its own address, too.
+        "https://shop--example-net.translate.goog",
+        "https://www-shop-example.translate.goog",
+        "https://translate.goog",
+        "https://shop-example.translate.goog.example.net",
+        "https://shop-example.translate-goog.example",
+        "https://shop-example.translate.goog:8443",
+        "http://shop-example.translate.goog",
+      ];
+      for (const origin of others) await report(s.token, origin);
+      expect((await clones(s.admin)).map((incident) => incident.origin).sort()).toEqual([...others].sort());
+    });
+
     it("groups both spellings of a host, with and without one trailing dot, as one dotless origin", async () => {
       clock.ms += 10 * HOUR;
       const s = await setUp();
