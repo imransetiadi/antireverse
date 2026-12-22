@@ -798,6 +798,8 @@ Next step for whoever continues:
 
 - Goal: the three findings of the catch-up review about slices 27 and 28f.
 - Done: the Campaign form's production phrase is always in the page and shown by a style rule (works without script, stays after a refusal); reports and three Console texts no longer name an admin key where a person acted; `sdk-upgrade` asks for every released version by name. Evidence: 11 tests seen failing first, then passing; `campaigns.e2e.ts` in Chromium with and without script (fails on the old form); the check's judge on a real run of `sdk-upgrade.http.test.ts` (0.1.0 and 0.2.0) finds nothing wrong. D-274; its own independent review: D-275.
+- Jev on the final diff: the 6 claims verified (0.55 to 0.89); `jev_review` *review* (correctness 1.78 of 2, safe to apply 0.64), `jev_gate` *escalate* on low per-file confidence. Merged under the owner's standing permission when every check is green.
+- CI note: on slice 28g's pull request a test worker of `db.test.ts` (PGlite on a file directory) died with SIGSEGV once in "Tests (PostgreSQL server)"; nine local runs and the one re-run passed, and the change touches no database code. If it comes back, look at PGlite and the Node version, not at the test.
 
 **2026-12-22 — slice 28g, measurement and probe trim after review (cloud session)**
 
