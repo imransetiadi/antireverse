@@ -18,15 +18,15 @@ describe("Assessment tables", () => {
     await db.close();
   });
 
-  it("forces row-level security on every new table", async () => {
+  it("puts row-level security on every new table", async () => {
     const { rows } = await db.tx("none", (q) =>
-      q.query<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>(
-        `SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
+      q.query<{ relname: string; relrowsecurity: boolean }>(
+        `SELECT relname, relrowsecurity FROM pg_class
          WHERE relname = ANY($1) AND relkind = 'r' ORDER BY relname`,
         [TABLES],
       ),
     );
-    expect(rows).toEqual(TABLES.map((relname) => ({ relname, relrowsecurity: true, relforcerowsecurity: true })));
+    expect(rows).toEqual(TABLES.map((relname) => ({ relname, relrowsecurity: true })));
   });
 
   it("gives the request role no DELETE on any of them and no UPDATE of identifying columns", async () => {

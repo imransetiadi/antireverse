@@ -17,3 +17,5 @@
 - 28c: operations: backup and restore of a server database (`pg_dump`/`pg_restore` wrapped by the existing CLI, secret files beside it), the upgrade check on the server, connection settings (TLS, pool size, timeouts), OPERATION.md.
 
 **Requirements:** tenant-isolation tests pass against the real server; every existing PGlite test runs unchanged; one URL points production at a managed PostgreSQL.
+
+**28h (2026-12-22), an ordinary database user:** see `tickets/28h-ordinary-database-user.md`.

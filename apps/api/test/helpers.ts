@@ -18,7 +18,6 @@ import {
   type SignedBundle,
   SignedBundleSchema,
 } from "@antireverse/protocol";
-import pg from "pg";
 import { expect, vi } from "vitest";
 import { type AppDeps, createApp } from "../src/app.ts";
 import { createEventBus, type EventBus } from "../src/bus.ts";
@@ -26,6 +25,7 @@ import { type OwnedDb, openDb } from "../src/db/db.ts";
 import { createIncidentQueue, type IncidentQueue } from "../src/exposure/match.ts";
 import { createNotifier } from "../src/notify/notifier.ts";
 import { createSigner, type Signer } from "../src/signer.ts";
+import { asAdministrator, createPlainDatabase } from "./plain-user.ts";
 
 // Applies to every test file that imports these helpers. PGlite compiles PostgreSQL on start-up: about
 // a second on an idle machine, several when other suites run beside this one.
@@ -60,7 +60,7 @@ export interface TestApi {
 /**
  * With `AR_TEST_ALL_ON_SERVER=1` and `AR_TEST_DATABASE_URL` (an administrator connection to a PostgreSQL server), the
  * database of a test that does not bring its own is a fresh one on that server, dropped when the test closes it
- * (slice 28b: the API's route tests run against the real server).
+ * (slice 28b: the API's route tests run against the real server), and owned by an ordinary user (slice 28h).
  */
 async function openTestDb(): Promise<{ db: OwnedDb; drop: () => Promise<void> }> {
   const admin = process.env.AR_TEST_DATABASE_URL;
@@ -68,20 +68,8 @@ async function openTestDb(): Promise<{ db: OwnedDb; drop: () => Promise<void> }>
     return { db: await openDb(), drop: async () => {} };
   }
   const name = `ar_t_${Date.now()}_${Math.floor(Math.random() * 1e9)}`;
-  const run = async (sql: string) => {
-    const client = new pg.Client({ connectionString: admin });
-    await client.connect();
-    try {
-      await client.query(sql);
-    } finally {
-      await client.end();
-    }
-  };
-  await run(`CREATE DATABASE ${name}`);
-  const url = new URL(admin);
-  url.pathname = `/${name}`;
-  const db = await openDb({ databaseUrl: url.toString() });
-  return { db, drop: () => run(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`) };
+  const db = await openDb({ databaseUrl: await createPlainDatabase(admin, name) });
+  return { db, drop: () => asAdministrator(admin, [`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`]) };
 }
 
 /**

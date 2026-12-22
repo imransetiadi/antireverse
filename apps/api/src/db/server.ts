@@ -4,12 +4,13 @@
 //     request role with `SET LOCAL ROLE ar_app` and sets `app.tenant_id` for that transaction only; both end with
 //     the transaction, and a connection goes back to the pool as the owner with no tenant.
 //   - Migrations run as the URL's user, once, under a session advisory lock on one dedicated connection, so two API
-//     instances starting together do not race. The role `ar_app` is created by the first migration.
+//     instances starting together do not race. That user owns the tables and may be an ordinary one (request-role.ts).
 //   - No pid lock and no in-process lock: the server is the arbiter.
 import pg from "pg";
 import type { Db, OwnedDb, Queryable } from "./db.ts";
 import type { SqlEngine, SqlRunner } from "./engine.ts";
 import { migrate } from "./migrate.ts";
+import { MAKE_ROLE_ONCE, prepareRequestRole, REQUEST_ROLE } from "./request-role.ts";
 
 /**
  * A server is shared: a role is global to the cluster, so it may exist already (a second database on the server, or a
@@ -17,16 +18,10 @@ import { migrate } from "./migrate.ts";
  * unconditionally; on a server that statement only runs when the role is missing.
  */
 export function tolerateExistingRole(sql: string): string {
-  return sql.replace(
-    /^CREATE ROLE ar_app ([^;]*);/m,
-    // Not a bare IF NOT EXISTS: two databases on one server may migrate at the same moment (an advisory lock is per
-    // database, a role is per cluster), and the loser of the race gets duplicate_object or unique_violation.
-    "DO $role$ BEGIN CREATE ROLE ar_app $1; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $role$;",
-  );
+  return sql.replace(/^CREATE ROLE ar_app [^;]*;/m, () => MAKE_ROLE_ONCE);
 }
 
 const MIGRATION_LOCK_KEY = 7_283_001_001; // arbitrary, fixed: "Airverse migrations"
-const REQUEST_ROLE = "ar_app";
 
 /** `AR_DATABASE_POOL_SIZE`: connections per API process, 1 to 100; default 10. A wrong value fails the start. */
 function poolSizeFromEnvironment(): number {
@@ -80,6 +75,7 @@ export async function openServerDb(options: ServerDbOptions): Promise<OwnedDb> {
     try {
       await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK_KEY]);
       try {
+        await prepareRequestRole(client);
         await migrate(singleConnection(client), options.migrationsDirectory, tolerateExistingRole);
       } finally {
         await client.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]).catch(() => {});
