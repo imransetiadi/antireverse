@@ -7,7 +7,7 @@
 import type { DetectionRuleKey } from "@antireverse/protocol";
 
 /** Raised with every change of the sessions: a baseline is compared with a run of the same version only. */
-export const CORPUS_VERSION = 6;
+export const CORPUS_VERSION = 7;
 
 /** `shop`: the Rules the documentation recommends are published. `plain`: Shield installed, no Rule. */
 export type Target = "shop" | "plain";
@@ -30,7 +30,7 @@ export const PACKS = {
     evidence: "http",
     on: BOTH,
   },
-  scraping: { title: "Scraping", rules: [], evidence: "http", on: BOTH },
+  scraping: { title: "Scraping", rules: ["scraping"], evidence: "http", on: BOTH },
   enumeration: { title: "Enumeration", rules: ["enumeration"], evidence: "http", on: BOTH },
   // Nothing is blocked, and no Build is registered, on `plain`.
   "api-probing": { title: "API probing", rules: ["blocked-burst"], evidence: "http", on: ["shop"] },
@@ -253,6 +253,22 @@ const amongLogins =
     return [...attack(random, networks), ...real].sort((a, b) => a.at - b.at);
   };
 
+/**
+ * An attack on a shop that has visitors: forty of them within the hour that ends an hour before it. An attack session
+ * begins eight days after the one before, so without them it would meet a shop that nobody has used.
+ */
+const afterVisitors =
+  (attack: Make): Make =>
+  (random, networks) => {
+    const visits = Array.from({ length: 40 }, () => {
+      const from = random.int(0, HOUR);
+      return browse(random, networks.v4()(), "").map((step) => ({ ...step, at: from + step.at }));
+    });
+    const later = attack(random, networks).map((step) => ({ ...step, at: 2.5 * HOUR + step.at }));
+    return [...visits.flat(), ...later].sort((a, b) => a.at - b.at);
+  };
+const VISITED = "and the forty visitors before it";
+
 /** One stolen pair after another; 1 % of them work (Shape Security: 0.2 to 2 %). */
 const stolenPair = (at: number, client: string, n: number, random: Random) =>
   login(at, client, `victim-${n}`, random.chance(0.01));
@@ -445,23 +461,37 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
   scraping: [
     {
       name: "every product, fast",
+      source: `OWASP OAT-011; rate, count and addresses, ${VISITED}: ${OWN}`,
+      make: afterVisitors(spread(600, 600, 200, 1, (at, client, n) => get(at, client, `/api/products/${n + 1}`))),
+    },
+    {
+      name: "every product, slowly",
+      source: `OWASP OAT-011; rate, count and addresses, ${VISITED}: ${OWN}`,
+      make: afterVisitors(
+        spread(600, 600, 4 * SECOND, 1, (at, client, n) => get(at, client, `/api/products/${n + 1}`)),
+      ),
+    },
+    {
+      name: "every product, fast, where nobody was before",
       source: `OWASP OAT-011; rate, count and addresses: ${OWN}`,
       make: spread(600, 600, 200, 1, (at, client, n) => get(at, client, `/api/products/${n + 1}`)),
     },
     {
-      name: "every product, slowly",
-      source: `OWASP OAT-011; rate, count and addresses: ${OWN}`,
-      make: spread(600, 600, 4 * SECOND, 1, (at, client, n) => get(at, client, `/api/products/${n + 1}`)),
-    },
-    {
       name: "every page of the list, data centres",
-      source: `OWASP OAT-011; rate, count and addresses: ${OWN}`,
-      make: spread(600, 30, 500, 10, (at, client, n) => get(at, client, `/products?page=${n + 1}`)),
+      source: `OWASP OAT-011; rate, count and addresses, ${VISITED}: ${OWN}`,
+      make: afterVisitors(spread(600, 30, 500, 10, (at, client, n) => get(at, client, `/products?page=${n + 1}`))),
     },
     {
       name: "every product, homes",
-      source: `OWASP OAT-011; rate, count and addresses: ${OWN}`,
-      make: spread(600, 5, 500, 1, (at, client, n) => get(at, client, `/api/products/${n + 1}`)),
+      source: `OWASP OAT-011; rate, count and addresses, ${VISITED}: ${OWN}`,
+      make: afterVisitors(spread(600, 5, 500, 1, (at, client, n) => get(at, client, `/api/products/${n + 1}`))),
+    },
+    {
+      name: "19 hours, 500,000 homes: ten seconds of it",
+      source: "DataDome: 15.5 million requests in 19 hours from more than 500,000 addresses, so 227 a second",
+      make: piece(10, 15_500_000 / (19 * 3_600), 500_000, 1, (at, client, n) =>
+        get(at, client, `/api/products/${1 + (n % 1_000)}`),
+      ),
     },
   ],
   enumeration: [
@@ -849,6 +879,41 @@ const MISSING_OBJECTS: readonly [name: string, persona: Persona, people: number]
   ["crawler, moved articles", movedCrawler, 1],
   ["partner's export of an old list", oldList, 1],
 ];
+/** The networks that the shop has on its never block list, as the documentation says for a partner. */
+export const PARTNERS = ["203.0.113.20/32", "203.0.113.21/32"] as const;
+/** A partner of the shop that it knows, or one of the other target, where nobody has allowed any. */
+const partnerAt = (on: Target, which: 0 | 1, networks: Networks) =>
+  on === "shop" ? PARTNERS[which].replace("/32", "") : networks.v4()();
+
+/** Looks at a map: each move and each zoom asks for the pieces that come into sight. */
+const mapVisitor: Persona = (random, client) => {
+  // Few people move a map for long: 60 pieces for half of them, 300 and more for one in ten.
+  const pieces = Math.min(
+    900,
+    Math.round(
+      60 * Math.exp(1.25 * Math.sqrt(-2 * Math.log(1 - random.next())) * Math.cos(2 * Math.PI * random.next())),
+    ),
+  );
+  const [x, y] = [random.int(0, 9_000), random.int(0, 9_000)];
+  return Array.from({ length: Math.max(12, pieces) }, (_, n) =>
+    get(
+      Math.floor(n / 12) * 5 * SECOND + 30 * (n % 12),
+      client,
+      `/api/tiles/${x + Math.floor(n / 12)}/${y + (n % 12)}`,
+    ),
+  );
+};
+/** Watches a film of an hour, which comes in pieces of six seconds. */
+const filmViewer: Persona = (random, client) => {
+  const film = random.int(1, 500);
+  return Array.from({ length: 600 }, (_, n) => get(6 * SECOND * n, client, `/api/films/${film}/${n}`));
+};
+/** What reads a lot and means no harm, on each target over the day: own choice. */
+const READERS: readonly [name: string, persona: Persona, people: number][] = [
+  ["visitor of a map", mapVisitor, 40],
+  ["viewer of a film", filmViewer, 5],
+];
+
 /**
  * People and pages that send the shop a line of its own bundle, the one with the decoy key, as text: an error report with
  * the source around the error, and a post that asks about it. Own choice.
@@ -865,6 +930,7 @@ export const VISITS =
   EVERYDAY_VISITS +
   2 * (SALE + SIGNED_OUT + OLD_PASSWORDS[7]) +
   2 * MISSING_OBJECTS.reduce((sum, [, , people]) => sum + people, 0) +
+  2 * (1 + READERS.reduce((sum, [, , people]) => sum + people, 0)) +
   QUOTES.reduce((sum, [, , people]) => sum + people, 0);
 export const PAGE_REPORTS = 1_000;
 /** The share of page views through Google Translate, which serves the page under a name of its own: own choice. */
@@ -909,7 +975,7 @@ export function benignSessions(seed: number): BenignSession[] {
     );
     const monitor = networks.v4()();
     add("monitor", () => Array.from({ length: 480 }, (_, n) => get(n * MINUTE, monitor, "/")), monitor, 0, on);
-    const partner = networks.v4()();
+    const partner = partnerAt(on, 0, networks);
     add(
       "partner's export",
       () => Array.from({ length: 300 }, (_, n) => get(n * SECOND, partner, `/api/products/${n + 1}`, "user-7")),
@@ -960,13 +1026,27 @@ export function benignSessions(seed: number): BenignSession[] {
       for (let n = 0; n < people; n++) {
         // The crawler and the partner come once the day is on its way.
         const start = people === 1 ? 3 * HOUR : random.int(0, DAY - 10 * MINUTE);
-        add(name, persona, networks.v4()(), start, on, "enumeration");
+        const client = persona === oldList ? partnerAt(on, 1, networks) : networks.v4()();
+        add(name, persona, client, start, on, "enumeration");
       }
     }
   }
   // To the shop alone: only its Policy holds the decoys.
   for (const [name, persona, people] of QUOTES) {
     for (let n = 0; n < people; n++) add(name, persona, networks.v4()(), random.int(0, DAY), "shop", "canary-use");
+  }
+  // After all others, so that these stay as they were.
+  for (const on of ["shop", "plain"] as const) {
+    // From a network that Google publishes.
+    const google = "66.249.66.33";
+    const crawl: Persona = (_random, client) =>
+      Array.from({ length: 700 }, (_, n) => get(n * 5 * SECOND, client, `/api/products/${(n * 7) % 900}`));
+    add("search engine's crawler", crawl, google, 5 * HOUR, on, "scraping");
+    for (const [name, persona, people] of READERS) {
+      for (let n = 0; n < people; n++) {
+        add(name, persona, networks.v4()(), random.int(0, DAY - HOUR), on, "scraping");
+      }
+    }
   }
   return sessions;
 }

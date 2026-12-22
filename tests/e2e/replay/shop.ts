@@ -43,6 +43,8 @@ export function createShop(shield: Shield): Express {
     res.status(own ? 200 : 404).json({});
   });
   app.get("/api/pictures/:name", (req, res) => void res.status(req.params.name.startsWith("lost-") ? 404 : 200).end());
+  app.get("/api/tiles/:x/:y", (_req, res) => void res.end());
+  app.get("/api/films/:id/:piece", (_req, res) => void res.end());
   app.get("/api/jobs/:id", (_req, res) => void res.status(404).json({}));
   app.get("/api/articles/:id", (_req, res) => void res.status(404).json({}));
   app.post("/api/orders", (_req, res) => void res.status(201).json({}));

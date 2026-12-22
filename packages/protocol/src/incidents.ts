@@ -112,6 +112,9 @@ export const CONFIRMATION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
  * `ENUMERATION_REFUSED` answered with 403, 404 or 410. It records its Detection only when at least half of the client's
  * new objects on the route were refused, and the route does not refuse most other networks too. A `failed-signin-burst`
  * that consists mostly of such refusals is recorded under this rule instead.
+ * `scraping` (slice 37) counts, per client and route, the objects that were new to the client and that the application
+ * gave it (GET, 2xx). It records its Detection from `threshold` on, when they are ten times what the other clients of the
+ * route usually get in an hour.
  * Deeply frozen: no consumer can change a threshold at run time.
  */
 export const DETECTION_RULES = deepFreeze([
@@ -131,6 +134,7 @@ export const DETECTION_RULES = deepFreeze([
     window_s: 300,
   },
   { key: "enumeration", title: "Enumeration", severity: "high", threshold: 30, window_s: 300 },
+  { key: "scraping", title: "Scraping", severity: "high", threshold: 300, window_s: 3600 },
 ] as const satisfies readonly {
   key: string;
   title: string;
@@ -200,8 +204,8 @@ const ObservedSha256Schema = z
   .default(null);
 /**
  * The route a Detection is about, as "METHOD /route/template": for `distributed-stuffing` the sign-in route, which its
- * Incident is about as well; for `enumeration` the route that was walked, while its Incident is about the network and has
- * null. Null for every other rule. Additive (slice 33b): one from before the slice parses with null.
+ * Incident is about as well; for `enumeration` the route that was walked, and for `scraping` the one that was read, while
+ * their Incidents are about the network and have null. Null for every other rule. Additive (slice 33b): one from before the slice parses with null.
  */
 const DetectionRouteSchema = text(HTTP_METHOD_MAX + 1 + LIMITS.routeMax)
   .min(1)

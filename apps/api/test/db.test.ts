@@ -323,6 +323,7 @@ describe("data directory", () => {
         { version: "0068_owner_reads_own_tables.sql" },
         { version: "0069_distributed_stuffing.sql" },
         { version: "0070_enumeration.sql" },
+        { version: "0071_scraping.sql" },
       ]);
     } finally {
       await second.close();

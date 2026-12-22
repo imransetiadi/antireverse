@@ -16,6 +16,8 @@ import { findCanaryBuild } from "../stores/canaries.ts";
 import { recordDetection } from "../stores/incidents.ts";
 import { currentVersion, findPolicyRules } from "../stores/policies.ts";
 import { type Coverage, covers, limitCoverage, namesRule } from "./coverage.ts";
+import { isCrawlerNetwork } from "./crawlers.ts";
+import { addRead, createReadingCheck, type Reader, readWithinHour, type SpanRead } from "./reading.ts";
 import { type Recorded, recordAndAlert } from "./record.ts";
 import {
   type LegacyCoverage,
@@ -51,6 +53,9 @@ import { createWindows } from "./windows.ts";
 // A 403 counts toward `failed-signin-burst` as well: when that is reached and at least half of it is one client's new
 // objects on one route, the same questions are asked first. A walk is recorded under the new name, unless a Detection
 // says so already, and the rest of the burst counts on; otherwise the burst is recorded as ever.
+// `scraping` (slice 37) counts what the app gave, per client and route, for an hour. Ordinary visitors do that all day: so
+// it keeps numbers and no Events (`reading.ts`), and has bounds of its own as well. At its threshold it asks the database
+// how much the other clients of the route usually get, and asks again only once the client got as much as it takes.
 // It runs on the bus, after the ingest transaction committed, and never on the ingest path: an error here is
 // logged without data and swallowed. Its memory is bounded: at most `maxKeysPerOrg` windows per Organization
 // (over it, that Organization's least recently updated window is evicted), at most `maxKeys` windows in all
@@ -235,6 +240,11 @@ interface Window {
 type Group = Pick<Window, "canaryId" | "patchId" | "route" | "client" | "ipPrefix">;
 
 const ENUMERATION = DETECTION_RULES.find((rule) => rule.key === "enumeration") as DetectionRule;
+const SCRAPING = DETECTION_RULES.find((rule) => rule.key === "scraping") as DetectionRule;
+/** After a Detection of `scraping`, or an answer that says none is due, how long its client is not asked about. */
+const READING_REST_MS = 600_000;
+/** The same after an error. */
+const READING_RETRY_MS = 60_000;
 
 /** Whether the counted Events reach the rule. */
 function reached(rule: DetectionRule, entries: readonly Entry[]): boolean {
@@ -275,8 +285,11 @@ export function createDetector(deps: DetectorDeps): Detector {
   const windows = createWindows<Window>(bounds);
   /** Those of `enumeration`. */
   const walks = createWindows<Window>(bounds, (window) => window.ipPrefix);
+  /** The clients that `scraping` counts. The least recently active gives way: one that goes on stays. */
+  const readers = createWindows<Reader>(bounds);
   const writes = new Set<Promise<void>>();
   const isWalk = createWalkCheck();
+  const neededToScrape = createReadingCheck();
   let unsubscribe: (() => void) | undefined;
 
   const coverage = new Map<string, OrgCoverage>();
@@ -382,6 +395,71 @@ export function createDetector(deps: DetectorDeps): Detector {
       window.entries = window.entries.filter((entry) => !counted.has(entry));
       return record(window, entries, detectedAt);
     });
+  }
+
+  /** Counts an object that the app gave, and asks about the client when it got enough of them. */
+  function countRead(event: StoredEvent, at: Date): void {
+    const { ip_prefix: ipPrefix, ip_hash: ipHash = null } = event.actor;
+    if (ipPrefix === null || isCrawlerNetwork(ipPrefix)) return;
+    const ms = at.getTime();
+    const organizationId = event.organization_id;
+    const reader = { appId: event.app_id, environment: event.environment, ipPrefix, ipHash, route: walkedRoute(event) };
+    const key = JSON.stringify(Object.values(reader));
+    const known: Reader = readers.get(organizationId, key) ?? {
+      ...reader,
+      slots: [],
+      needed: SCRAPING.threshold,
+      quietUntil: 0,
+    };
+    addRead(known, ms, Date.parse(event.ts));
+    readers.set(organizationId, key, known);
+    if (ms < known.quietUntil || readWithinHour(known, ms).count < known.needed) return;
+    // Nothing is asked while an answer is awaited.
+    known.quietUntil = Number.POSITIVE_INFINITY;
+    track(Date.parse(event.received_at), async () => {
+      try {
+        const recorded = await recordReading(organizationId, known, at);
+        known.quietUntil = recorded === "wait" ? 0 : ms + READING_REST_MS;
+        return recorded === "wait" ? null : recorded;
+      } catch (error) {
+        known.quietUntil = ms + READING_RETRY_MS;
+        throw error;
+      }
+    });
+  }
+
+  /** `"wait"` when the client has to get more than it did: `needed` says how much. Null when it may read all it likes. */
+  async function recordReading(organizationId: string, reader: Reader, at: Date): Promise<Recorded | "wait" | null> {
+    let answer: "wait" | null = null;
+    let told: SpanRead | undefined;
+    const recorded = await recordAndAlert(db, notifier, organizationId, async (q) => {
+      const needed = await neededToScrape(q, reader, at);
+      if (needed === null) return null;
+      reader.needed = Math.max(SCRAPING.threshold, needed);
+      // With what came in the meantime.
+      const read = readWithinHour(reader, at.getTime());
+      if (read.count < reader.needed) {
+        answer = "wait";
+        return null;
+      }
+      told = read;
+      return recordDetection(q, {
+        organizationId,
+        appId: reader.appId,
+        environment: reader.environment,
+        rule: SCRAPING,
+        ipPrefix: reader.ipPrefix,
+        count: read.count,
+        windowStart: new Date(read.from).toISOString(),
+        windowEnd: new Date(read.to).toISOString(),
+        detectedAt: at,
+        walk: { route: reader.route },
+      });
+    });
+    // The next Detection is about what it gets from here on, by the measure of then.
+    if (told !== undefined) reader.slots = [];
+    if (answer === null) reader.needed = SCRAPING.threshold;
+    return recorded ?? answer;
   }
 
   async function record(window: Window, entries: readonly Entry[], detectedAt: Date): Promise<Recorded | null> {
@@ -593,8 +671,9 @@ export function createDetector(deps: DetectorDeps): Detector {
     legacy: LegacyCoverage = NOT_COVERED,
   ): void {
     const ipPrefix = event.actor.ip_prefix;
+    if (matching.includes(SCRAPING)) countRead(event, at);
     // Without a prefix only `exploit-attempt` counts: its Incident is grouped by advisory, not by network.
-    const rules = matching.filter((rule) => ipPrefix !== null || rule.key === "exploit-attempt");
+    const rules = matching.filter((rule) => rule !== SCRAPING && (ipPrefix !== null || rule.key === "exploit-attempt"));
     if (rules.length === 0) return;
     const walked = rules.includes(ENUMERATION) ? walkedRoute(event) : undefined;
     const ms = at.getTime();
@@ -708,6 +787,7 @@ export function createDetector(deps: DetectorDeps): Detector {
         unsubscribe = undefined;
         windows.clear();
         walks.clear();
+        readers.clear();
         coverage.clear();
       };
     },
@@ -716,11 +796,12 @@ export function createDetector(deps: DetectorDeps): Detector {
       while (writes.size > 0) await Promise.allSettled([...writes]);
     },
 
-    trackedKeys: () => windows.size() + walks.size(),
+    trackedKeys: () => windows.size() + walks.size() + readers.size(),
 
     forget(organizationId) {
       windows.forget(organizationId);
       walks.forget(organizationId);
+      readers.forget(organizationId);
       if ((coverage.get(organizationId)?.waiting ?? 0) === 0) coverage.delete(organizationId);
     },
     waitingEvents: () => waiting,

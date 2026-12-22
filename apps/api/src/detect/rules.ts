@@ -168,6 +168,13 @@ const refusedObject = (event: StoredEvent) =>
   !enforcedThrottle(event) &&
   !(failedResponse(event) && (stampOf(event) ?? null) !== null);
 
+/** An object new to the client that the app gave it (slice 37). A redirect or "not modified" gives nothing. */
+const givenObject = (event: StoredEvent) =>
+  event.request.new_object === true &&
+  event.request.method === "GET" &&
+  event.request.status >= 200 &&
+  event.request.status < 300;
+
 /** The route of an Event as "METHOD /route/template". */
 export const walkedRoute = (event: StoredEvent): string => `${event.request.method} ${event.request.route}`;
 
@@ -205,6 +212,8 @@ const COUNTS: Record<DetectionRuleKey, (event: StoredEvent, legacy: LegacyCovera
     signInRoute(event) !== null,
   // Counted per client and route, and for `failed-signin-burst` as well when it is a 403: the Detector settles which.
   enumeration: refusedObject,
+  // Counted per client and route by the readers' counters (`reading.ts`), not in a window of Events.
+  scraping: givenObject,
 };
 
 const ENFORCED_BLOCK_SQL = "(payload->'decision'->>'action' = 'block' AND payload->'decision'->>'mode' = 'enforce')";
@@ -267,6 +276,7 @@ export const signInSql = (route: `$${number}`) => {
 /**
  * A client's objects on a route, over the `payload` column of `events`: `refused` is `refusedObject` without the route,
  * and `served` an object new to the client that it got (2xx or 3xx). Any other answer, such as 400 or 500, is neither.
+ * `given` is what `scraping` counts.
  */
 export const OBJECT_SQL = {
   refused: `(payload->'request'->>'new_object' = 'true'
@@ -274,6 +284,9 @@ export const OBJECT_SQL = {
     AND NOT ${sql.enforcedBlock("payload")} AND NOT ${sql.enforcedThrottle("payload")}
     AND NOT (${sql.failed("payload")} AND ${sql.stamp("payload")} IS NOT NULL))`,
   served: "(payload->'request'->>'new_object' = 'true' AND payload->'request'->>'status' ~ '^[23]')",
+  /** `givenObject`. */
+  given: `(payload->'request'->>'new_object' = 'true' AND payload->'request'->>'method' = 'GET'
+    AND payload->'request'->>'status' ~ '^2')`,
   route: "(payload->'request'->>'method' || ' ' || (payload->'request'->>'route'))",
 } as const;
 
@@ -317,8 +330,8 @@ export const NEEDS_COVERAGE_SQL = `(${sql.unstamped("payload")} AND (${sql.throt
 /**
  * The same conditions as `COUNTS`, over the `payload` column of `events`. Constant text: no value goes in.
  * `clone-origin`, `vulnerable-component` and `tampered-build` have none: their Incidents have no Events as evidence.
- * `canary-touched`, `credential-stuffing`, `failed-signin-burst`, `distributed-stuffing` and `enumeration` take a
- * parameter and are written in `ruleConditionSql`.
+ * `canary-touched`, `credential-stuffing`, `failed-signin-burst`, `distributed-stuffing`, `enumeration` and `scraping`
+ * take a parameter and are written in `ruleConditionSql`.
  */
 const COUNTS_SQL: Record<
   Exclude<
@@ -331,6 +344,7 @@ const COUNTS_SQL: Record<
     | "tampered-build"
     | "distributed-stuffing"
     | "enumeration"
+    | "scraping"
   >,
   string
 > = {
@@ -352,7 +366,7 @@ const isParam = (param: string | undefined): param is `$${number}` =>
 
 /**
  * An SQL condition over `events.payload` that holds exactly for the Events `rule` counts. The condition itself is
- * constant text; five rules take a query parameter, named by `param` (e.g. "$6"):
+ * constant text; six rules take a query parameter, named by `param` (e.g. "$6"):
  * - `canary-touched` is about one Canary: the Events carrying its signal, `canary.touched:<id>`, whose text is the
  *   parameter;
  * - `credential-stuffing` is about the login protections of the Policy versions its older Shield's Events name: the
@@ -362,7 +376,7 @@ const isParam = (param: string | undefined): param is `$${number}` =>
  * - `failed-signin-burst` takes the same parameter: a failure those Rules cover is not its Event, but a refused login
  *   that they throttled is. With `scope`, a client's first throttle in its window is left out, and so is a wave's;
  * - `distributed-stuffing` is about one sign-in route: the parameter is its name (`signInRoute`);
- * - `enumeration` is about the routes its Detections name: the parameter is the id of the Incident.
+ * - `enumeration` and `scraping` are about the routes their Detections name: the parameter is the id of the Incident.
  */
 export function ruleConditionSql(rule: DetectionRuleKey, param?: `$${number}`, scope?: LoginScope): string {
   if (rule === "clone-origin") throw new TypeError("clone-origin counts Clone Beacon reports, not Events.");
@@ -391,9 +405,9 @@ export function ruleConditionSql(rule: DetectionRuleKey, param?: `$${number}`, s
     const { answered, refused } = signInSql(param);
     return `(${answered} AND ${refused})`;
   }
-  if (rule === "enumeration") {
-    if (!isParam(param)) throw new TypeError("enumeration needs the parameter holding the Incident.");
-    return `(${OBJECT_SQL.refused} AND ${OBJECT_SQL.route} IN (SELECT route FROM detections WHERE incident_id = ${param}))`;
+  if (rule === "enumeration" || rule === "scraping") {
+    if (!isParam(param)) throw new TypeError(`${rule} needs the parameter holding the Incident.`);
+    return `(${rule === "enumeration" ? OBJECT_SQL.refused : OBJECT_SQL.given} AND ${OBJECT_SQL.route} IN (SELECT route FROM detections WHERE incident_id = ${param}))`;
   }
   if (rule !== "canary-touched") return COUNTS_SQL[rule];
   if (!isParam(param)) throw new TypeError("canary-touched needs the parameter holding the Canary's signal id.");

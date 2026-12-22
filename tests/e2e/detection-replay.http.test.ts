@@ -185,6 +185,46 @@ describe("the detection replay", () => {
     expect(await rulesOf(session("orders of others, homes"))).toEqual([]);
   }, 60_000);
 
+  it("finds a client that copies the catalogue, fast or slowly, once there are visitors to compare it with", async () => {
+    expect(await rulesOf(session("every product, fast"))).toEqual(["scraping"]);
+    expect(await rulesOf(session("every product, slowly"))).toEqual(["scraping"]);
+    expect(await rulesOf(session("every product, fast, where nobody was before"))).toEqual([]);
+    expect(await rulesOf(session("every product, homes"))).toEqual([]);
+    expect(await rulesOf(session("every page of the list, data centres"))).toEqual([]);
+  }, 60_000);
+
+  it("flags the network of a scraper, and neither a known partner nor a search engine", async () => {
+    const reads = (
+      persona: string,
+      client: string,
+      count: number,
+      target: "shop" | "plain" = "shop",
+    ): BenignSession => ({
+      persona,
+      target,
+      start: 0,
+      steps: Array.from({ length: count }, (_, n) => ({
+        ...failedLogin(n * 100, client),
+        method: "GET",
+        path: `/api/invoices/${n}`,
+      })),
+    });
+    const outcomes = await world.benignDay([
+      reads("reads all", "10.6.1.1", 1_000),
+      reads("its neighbour", "10.6.1.2", 5),
+      reads("partner", "203.0.113.20", 1_000),
+      reads("search engine", "66.249.66.33", 1_000),
+      reads("partner that nobody allowed", "203.0.113.20", 1_000, "plain"),
+    ]);
+    expect(Object.fromEntries(outcomes.map(({ persona, rules }) => [persona, rules]))).toEqual({
+      "reads all": ["scraping"],
+      "its neighbour": ["scraping"],
+      partner: [],
+      "search engine": [],
+      "partner that nobody allowed": ["scraping"],
+    });
+  }, 60_000);
+
   it("finds a published attack from thousands of networks, with a Rule and without, and not under ten real logins each", async () => {
     const whole = "4 days, 18,300 addresses: ten minutes of it";
     expect(await rulesOf(session(whole))).toEqual(["distributed-stuffing"]);
