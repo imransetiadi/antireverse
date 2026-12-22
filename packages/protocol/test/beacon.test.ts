@@ -26,7 +26,13 @@ const originOfLength = (length: number): string => {
 
 describe("beacon constants", () => {
   it("has the limits of contract P1", () => {
-    expect(BEACON_LIMITS).toEqual({ originsMax: 20, bodyBytesMax: 1024, newOriginsPerHour: 20, reportsPerHour: 600 });
+    expect(BEACON_LIMITS).toEqual({
+      originsMax: 20,
+      bodyBytesMax: 1024,
+      googleMax: 99,
+      newOriginsPerHour: 20,
+      reportsPerHour: 600,
+    });
   });
 });
 
@@ -237,6 +243,16 @@ describe("BeaconReportSchema", () => {
     const parsed = BeaconReportSchema.parse({ ...report, path: "/checkout", cookie: "a=b" });
     expect(parsed).toEqual(report);
     expect(parsed).not.toHaveProperty("path");
+  });
+
+  it("keeps g, what Google Translate says of the host, and never refuses a report because of it (slice 35)", () => {
+    const report: BeaconReport = { a: APP, t: TOKEN, o: "https://clone.example" };
+    for (const g of [",", "www-l,", ",0,1", "x".repeat(99)]) {
+      expect(BeaconReportSchema.parse({ ...report, g })).toEqual({ ...report, g });
+    }
+    for (const g of [undefined, null, 1, {}, "x".repeat(100)]) {
+      expect(BeaconReportSchema.parse({ ...report, g }).g, String(g)).toBeUndefined();
+    }
   });
 
   it("requires the App id a, as an App id", () => {

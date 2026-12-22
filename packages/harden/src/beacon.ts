@@ -1,7 +1,7 @@
 // The Clone Beacon statement (slice 10). Planted beside the Canaries, after all transforms, as plain text. It is
 // one self-contained statement: an IIFE in try/catch that does nothing unless `location`, `navigator` and
 // `navigator.sendBeacon` exist; reads `location.origin`; returns when the origin is allowed or local; otherwise
-// calls `navigator.sendBeacon("<endpoint>/v1/beacon", JSON.stringify({a:"<appId>",t:"<token>",o:origin}))` once
+// calls `navigator.sendBeacon("<endpoint>/v1/beacon", JSON.stringify({a:"<appId>",t:"<token>",o:origin,g:google}))` once
 // (review F4: the App id travels with the report). No global binding (everything is a local of the IIFE), no
 // timers, no listeners, no other side effect. Every embedded string goes through JSON.stringify with `<`, `>`
 // and `&` escaped as \u003c, \u003e, \u0026 (review F6: the bundle may be inlined in HTML), and every input is
@@ -12,8 +12,14 @@
 // local check runs on that host too, as `isLocalOrigin` does; allowed origins are embedded the same way. The
 // report still carries the origin exactly as the browser gave it.
 //
-// Size: at most 700 bytes before gzip apart from the embedded origins (Jev: restore_guards, 0.94; the plan's
-// 600 bytes for 20 origins cannot hold the local check). About 670 bytes with one origin.
+// Google Translate (D-289) serves a page of shop.example from `https://shop-example.translate.goog`, and that origin
+// alone does not name the host: `g` holds the two parameters that Google adds to say the rest, `_x_tr_hp` and
+// `_x_tr_enc`, read as Google reads them, and nothing else of the query. It is cut, so that no address makes the report
+// larger than the API reads.
+//
+// Size: at most 720 bytes before gzip apart from the embedded origins (700 with the guards, Jev: restore_guards, 0.94;
+// 720 with `g`, Jev: report_enc_too_limit_720, 0.69). With the API address of the test it is 720: that is why the
+// condition is one expression and `location` has a short name.
 //
 // The client-side local check mirrors the protocol's `isLocalOrigin` for the host forms a browser produces in
 // `location.origin` (the WHATWG serialisation: lower-case host, punycode IDN, dotted-decimal IPv4, bracketed
@@ -27,7 +33,13 @@
 // Anything that is not `http(s)://host[:port]` (`null`, `file://`, an extension origin) does not match the
 // shape and is treated as local: only a well-formed foreign origin is ever reported. The test suite pins this
 // against `isLocalOrigin` over a corpus by running the statement in a `vm` context.
-import { BEACON_TOKEN_PATTERN, ID_PATTERNS, ManifestBeaconSchema, withoutTrailingSlashes } from "@antireverse/protocol";
+import {
+  BEACON_LIMITS,
+  BEACON_TOKEN_PATTERN,
+  ID_PATTERNS,
+  ManifestBeaconSchema,
+  withoutTrailingSlashes,
+} from "@antireverse/protocol";
 import { literal } from "./marker.ts";
 
 /** The beacon a Build plants: its App id, token, the allowed origins and the API base URL reports go to. */
@@ -40,11 +52,11 @@ export interface BeaconConfig {
 
 // The host of an http(s) origin: group 2 is a bracketed IPv6 address, group 1 otherwise; an optional port.
 // Applied to the origin with one trailing dot already removed from its host.
-const SHAPE = String.raw`/^https?:\/\/(\[(.+)\]|[^:\/]+)(:\d+)?$/`;
+const SHAPE = String.raw`/^https?:\/\/(\[(.+)\]|[^:/]+)(:\d+)?$/`;
 // One trailing dot of the host (just before the optional port, at the end of the origin).
 const TRAILING_DOT = String.raw`/\.(?=(:\d+)?$)/`;
 // The local hosts (see the header). Kept as source text: it is embedded verbatim in the planted statement.
-const LOCAL = String.raw`/(^|\.)localhost$|\.(local|test|internal)$|^(127|10|172\.(1[6-9]|2\d|3[01])|192\.168|169\.254)\.[\d.]+$|^0\.0\.0\.0$|^::(1|ffff:(0:0|(7f\w\w|a\w\w|ac1\w|c0a8|a9fe):\w+))?$|^f[cd]\w\w:|^fe[89ab]\w:/`;
+const LOCAL = String.raw`/(^|\.)localhost$|\.(local|test|internal)$|^(127|10|172\.(1[6-9]|2\d|3[01])|192\.168|169\.254)\.[\d.]+$|^0(\.0){3}$|^::(1|ffff:(0:0|(7f\w\w|a\w\w|ac1\w|c0a8|a9fe):\w+))?$|^f([cd]\w|e[89ab])\w:/`;
 
 /**
  * The report URL for an `--endpoint` value: any trailing slash removed, then `/v1/beacon`. Throws unless the
@@ -105,9 +117,10 @@ export function beaconStatement(appId: string, token: string, origins: readonly 
     // The typeof guards return before anything is touched outside a browser, so nothing throws there at all
     // (Jev: restore_guards, 0.94). A non-string origin throws a TypeError inside the try and is swallowed.
     'if(typeof location>"u"||typeof navigator>"u"||typeof navigator.sendBeacon!="function")return;' +
-    `var o=location.origin,n=o.replace(${TRAILING_DOT},""),m=${SHAPE}.exec(n);` +
-    `if(!m||${list}.indexOf(" "+n+" ")>=0||${LOCAL}.test(m[2]||m[1]))return;` +
-    `navigator.sendBeacon(${literal(url)},JSON.stringify({a:${literal(appId)},t:${literal(token)},o:o}))` +
+    `var l=location,o=l.origin,n=o.replace(${TRAILING_DOT},""),m=${SHAPE}.exec(n),u=new URLSearchParams(l.search);` +
+    `m&&!${list}.includes(" "+n+" ")&&!${LOCAL}.test(m[2]||m[1])&&` +
+    `navigator.sendBeacon(${literal(url)},JSON.stringify({a:${literal(appId)},t:${literal(token)},o:o,` +
+    `g:([u.get("_x_tr_hp"),u.get("_x_tr_enc")]+"").slice(0,${BEACON_LIMITS.googleMax})}))` +
     "}catch(e){}})();"
   );
 }

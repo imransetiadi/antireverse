@@ -141,7 +141,8 @@
         "without TLS": "3/3",
         "a bare address": "3/3",
         "our name, another port": "3/3",
-        "another domain, read through Google Translate": "3/3"
+        "another domain, read through Google Translate": "3/3",
+        "a domain that ends in ours, under our name in Google Translate": "3/3"
       },
       "benign": 1000,
       "flagged": {}

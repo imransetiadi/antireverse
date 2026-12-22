@@ -1,32 +1,30 @@
 // Google Translate serves a page of `shop.example` from `https://shop-example.translate.goog` (slice 35). A Clone Beacon
 // in the page reports that origin, and it is no clone.
 //
-// How Google names a host is written down for ad networks, which decode it:
-// https://developers.google.com/search/docs/appearance/ad-network-and-translation. A hyphen becomes two and a dot one;
-// `xn--` in front becomes `0-`. The first label of a DNS name is held to more: 63 characters, no hyphen in front, and
-// none of the reserved names with hyphens in the third and fourth place. So `1-` goes in front of what would be reserved,
-// and of what is too long only the end stays, from the first character on that makes a valid label; Google puts the
-// rest into the query, which the beacon does not report.
+// Which host such a page has is written down for ad networks, and this follows it step by step:
+// https://developers.google.com/search/docs/appearance/ad-network-and-translation. In a host a hyphen becomes two and a
+// dot one; an internationalised name begins with `0-` in place of `xn--`; `1-` goes in front of a name that DNS would
+// refuse. The front part of a name that is too long for DNS is the parameter `_x_tr_hp`, and `_x_tr_enc` lists the
+// prefixes that are not part of the host. Google takes both from any link: `brand-com.translate.goog` with the front part
+// `evil` is a page of evilbrand.com. So a report that does not say what they were is not taken for an allowed page.
 
-export const TRANSLATE_SUFFIX = ".translate.goog";
-const LABEL_MAX = 63;
-
-const isReserved = (label: string) => label.slice(2, 4) === "--";
+const TRANSLATED = /^https:\/\/([^.:/]+)\.translate\.goog$/;
 
 /**
- * The origin under which Google Translate serves the pages of a canonical origin without a trailing dot; null where
- * there is none: for an address, and for an origin with a port.
+ * Whether a page on `origin` whose report says `google` (`g` of `BeaconReportSchema`) is a page of the origin `allowed`
+ * that Google Translate shows. Both origins are canonical, without a trailing dot. Never for an allowed origin with a
+ * port: the port is a parameter that the beacon does not report.
  */
-export function translatedOrigin(origin: string): string | null {
-  const host = /^https?:\/\/([^:/[\]]+)$/.exec(origin)?.[1];
-  if (host === undefined || /^[\d.]+$/.test(host)) return null;
-  const isIdn = host.startsWith("xn--");
-  const name = (isIdn ? host.slice("xn--".length) : host).replaceAll("-", "--").replaceAll(".", "-");
-  let label = isIdn ? `0-${name}` : name;
-  if (isReserved(label)) label = `1-${label}`;
-  if (label.length > LABEL_MAX) {
-    label = label.slice(-LABEL_MAX);
-    while (label.startsWith("-") || isReserved(label)) label = label.slice(1);
-  }
-  return `https://${label}${TRANSLATE_SUFFIX}`;
+export function isTranslationOf(allowed: string, origin: string, google: string | undefined): boolean {
+  const label = TRANSLATED.exec(origin)?.[1];
+  const host = /^https?:\/\/([^:/[\]]+)$/.exec(allowed)?.[1];
+  const [, front, encodings] = /^([^,]*),(|0|1|0,1)$/.exec(google ?? "") ?? [];
+  if (label === undefined || host === undefined || front === undefined || encodings === undefined) return false;
+  let name = front + label;
+  if (encodings.includes("1") && name.startsWith("1-")) name = name.slice(2);
+  const isIdn = encodings.includes("0") && name.startsWith("0-");
+  if (!isIdn) return name === encoded(host);
+  return host.startsWith("xn--") && name.slice(2) === encoded(host.slice("xn--".length));
 }
+
+const encoded = (host: string) => host.replaceAll("-", "--").replaceAll(".", "-");

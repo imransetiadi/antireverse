@@ -163,6 +163,7 @@ describe("review fixes F4/F5/F6 in the CLI", () => {
       .find((l) => l.startsWith(";(function"));
     const calls: unknown[][] = [];
     runInNewContext(line ?? "", {
+      URLSearchParams,
       location: { origin: "https://clone.example.net" },
       navigator: { sendBeacon: (...args: unknown[]) => calls.push(args) },
     });
@@ -170,6 +171,7 @@ describe("review fixes F4/F5/F6 in the CLI", () => {
       a: EXAMPLE_BUILD.app_id,
       t: JSON.parse(r.out).beacon.token,
       o: "https://clone.example.net",
+      g: ",",
     });
   });
 
@@ -343,6 +345,7 @@ describe("--origin with --register: planting, report, --json and Manifest", () =
     const browser = (origin: string) => {
       const calls: unknown[][] = [];
       const context: Record<string, unknown> = {
+        URLSearchParams,
         location: { origin },
         navigator: { sendBeacon: (...args: unknown[]) => calls.push(args) },
       };
@@ -353,7 +356,7 @@ describe("--origin with --register: planting, report, --json and Manifest", () =
       calls: [
         [
           `${ENDPOINT}/v1/beacon`,
-          JSON.stringify({ a: EXAMPLE_BUILD.app_id, t: token, o: "https://clone.example.net" }),
+          JSON.stringify({ a: EXAMPLE_BUILD.app_id, t: token, o: "https://clone.example.net", g: "," }),
         ],
       ],
       probe: 42,

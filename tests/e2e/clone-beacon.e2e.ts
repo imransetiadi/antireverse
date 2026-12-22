@@ -196,7 +196,7 @@ test("a protected bundle on its allowed origin sends nothing; a clone reports it
   const beacon = await sent;
   expect(beacon.method()).toBe("POST");
   expect(beacon.url()).toBe(`${API_URL}/v1/beacon`);
-  expect(JSON.parse(beacon.postData() ?? "")).toEqual({ a: appId, t: token, o: CLONE });
+  expect(JSON.parse(beacon.postData() ?? "")).toEqual({ a: appId, t: token, o: CLONE, g: "," });
   await shop.waitForTimeout(QUIET_MS);
   expect(beacons).toHaveLength(1);
 
