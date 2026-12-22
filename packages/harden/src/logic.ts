@@ -3,7 +3,7 @@
 // protocol's `LogicFileSchema` — in a file of at most 1 MB. The hidden vectors are what W3 is judged against, so the
 // file is never given to the agent, never written into the output bundle and never printed: error messages name a
 // place in the file (`functions[0].vectors`), never a value.
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { LOGIC_LIMITS, type LogicFile, LogicFileSchema } from "@antireverse/protocol";
 
 export type ReadLogicResult = { logic: LogicFile } | { error: string };
@@ -20,12 +20,17 @@ function placeOf(path: readonly PropertyKey[]): string {
 export function readLogic(file: string): ReadLogicResult {
   let raw: string;
   try {
-    // Checked before reading, so an oversized file is refused without being loaded.
-    const bytes = statSync(file).size;
-    if (bytes > LOGIC_LIMITS.fileBytesMax) {
-      return { error: `is larger than 1 MB (${count(bytes)} bytes; at most ${count(LOGIC_LIMITS.fileBytesMax)})` };
+    const descriptor = openSync(file, "r");
+    try {
+      // Checked before reading, on the same opened file, so an oversized file is refused without being loaded.
+      const bytes = fstatSync(descriptor).size;
+      if (bytes > LOGIC_LIMITS.fileBytesMax) {
+        return { error: `is larger than 1 MB (${count(bytes)} bytes; at most ${count(LOGIC_LIMITS.fileBytesMax)})` };
+      }
+      raw = readFileSync(descriptor, "utf8");
+    } finally {
+      closeSync(descriptor);
     }
-    raw = readFileSync(file, "utf8");
   } catch {
     return { error: "cannot be read" };
   }

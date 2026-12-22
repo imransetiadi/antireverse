@@ -2,7 +2,7 @@
 // materials per package, and sign a manifest of everything. Every folder comes from the layout. The allowlist is
 // checked before anything is packed: a pack that fails it writes no tarball and signs nothing.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { REPO_ROOT } from "../../gate/src/paths.ts";
 import type { GateKey } from "../../gate/src/sign.ts";
@@ -74,9 +74,10 @@ async function toolchain(work: string): Promise<SdkManifest["toolchain"]> {
 function filesDigest(dir: string): string {
   const hash = createHash("sha256");
   const walk = (at: string): void => {
-    for (const entry of readdirSync(at).sort()) {
-      const path = join(at, entry);
-      if (statSync(path).isDirectory()) walk(path);
+    const entries = readdirSync(at, { withFileTypes: true });
+    for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const path = join(at, entry.name);
+      if (entry.isDirectory()) walk(path);
       else {
         hash.update(`${relative(dir, path).split(sep).join("/")}\0`);
         hash.update(readFileSync(path));

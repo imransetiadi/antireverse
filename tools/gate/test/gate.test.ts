@@ -72,12 +72,15 @@ describe("parseArgs", () => {
 });
 
 describe("runGate", () => {
-  it("runs every offline check; npm audit is not checkable without --online; the verdict is blocked", async () => {
+  it("runs every offline check; the online ones are not checkable without --online; the verdict is blocked", async () => {
     const { ran, executors: ex } = executors();
     const out = await runGate({ only: null, skipSlow: false, online: false }, { ...env(), executors: ex });
-    expect(ran.sort()).toEqual(ALL.filter((id) => id !== "npm-audit").sort());
-    const audit = out.report.checks.find((c) => c.id === "npm-audit");
-    expect(audit).toMatchObject({ state: "not-checkable", summary: expect.stringMatching(/--online/) });
+    const online = ["npm-audit", "security-scans"];
+    expect(ran.sort()).toEqual(ALL.filter((id) => !online.includes(id)).sort());
+    for (const id of online) {
+      const check = out.report.checks.find((c) => c.id === id);
+      expect(check).toMatchObject({ state: "not-checkable", summary: expect.stringMatching(/--online/) });
+    }
     expect(out.report.verdict).toBe("blocked");
     expect(out.report.all_checkable_passed).toBe(true);
     expect(out.exitCode).toBe(2);
@@ -161,6 +164,15 @@ describe("runGate", () => {
 });
 
 describe("renderMarkdown", () => {
+  it("keeps a table cell whole when its text ends in a backslash or holds a bar", async () => {
+    const { executors: ex } = executors();
+    const out = await runGate({ only: ["npm-audit"], skipSlow: true, online: false }, { ...env(), executors: ex });
+    const criterion = out.report.criteria[0] as (typeof out.report.criteria)[number];
+    criterion.checks = ["a | b \\"];
+    // An odd number of backslashes before the closing bar would escape it and join the next cell.
+    expect(renderMarkdown(out.report)).toContain("a \\| b \\\\ |");
+  });
+
   it("states the verdict, the all-checkable line, the reasons and every criterion with its source line", async () => {
     const { executors: ex } = executors(["bench-shield"]);
     const out = await runGate({ only: null, skipSlow: false, online: false }, { ...env(), executors: ex });

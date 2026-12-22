@@ -67,6 +67,7 @@ Production data never leaves production. Tests use synthetic data only.
 - **The API's volume `/data` holds the key files** (the API writes them beside its data directory, `/data/pg`, which stays empty on a server): the Policy Bundle signing key, the attestation keys and the mail hash key. The database is on PostgreSQL, but a new `/data` is a new identity: Shields stop trusting new bundles. Back it up with the database (`npm run data:backup-server`, §10) and never share one volume between two API processes.
 - **Start-up** is the same path as everywhere: the API migrates the database under an advisory lock, so a rolling start of several API containers is safe; one container per `/data` volume.
 - **Upgrade** is a rebuild and a restart; the images are never patched in place.
+- **What the images hold** (slice 31a): Node, the source and the runtime dependencies. No npm, npx or yarn, no compiler and no test tool: start a command inside a container with `node` (the API's own commands with `node --import tsx <file>`). The backup command needs `pg_dump`, which the API image does not hold.
 - Still to decide with the owner (not in the package): where it runs, the domain, mail sending, and the managed PostgreSQL service if not the container.
 
 ## 4. Development workflow
@@ -104,6 +105,30 @@ Rules:
 - **Policy-affecting changes** (rule engine, bundle format, managed rule packs) additionally replay 24 hours of staging traffic and compare decisions before and after; any unexplained difference blocks the release.
 - **Rollback** is one command and is rehearsed for every release (SECURITY.md §12).
 - Services deploy on demand, typically daily. Freeze windows apply when a service has exhausted its error budget.
+
+### 5.1 Security scans (slice 31a)
+
+`.github/workflows/scans.yml` runs on every pull request, on every push to main and every Monday, because the vulnerability data changes without a commit. It can also be started by hand (Actions → Security scans → Run workflow).
+
+| Check | Scanner | Fails on |
+|---|---|---|
+| Secret scan | gitleaks, over every file version in the git history of what is checked out: also in merge commits, in files marked as binary and in lines or files the repository asks scanners to skip. Before each scan a self-test plants keys in those places | Any key, token or password that is not in the accepted list; a history that is not whole |
+| Static analysis | CodeQL, over our TypeScript and JavaScript and the workflow files | A finding of severity 7.0 (High) or more that is not in the list; an entry of the list that matches nothing |
+| Image scan | Grype, over the API and the Console image | A High or Critical vulnerability with a published fix that is not in the list |
+
+`tools/gate/src/scan-cli.ts` judges the three reports against one list, `tools/gate/baselines/scan-accepted.json`. The log and the run's summary show what is new, what is below the bar and which entries can go. Pull requests also run `npm audit` ("Lint and type-check").
+
+When a check fails:
+
+1. **A real key:** revoke it where it was issued, at once. The repository is public, and deleting the line does not take the key out of the history or out of a copy. Then remove it from the code, and accept the dead value in the list with a reason that says when it was revoked.
+2. **A weakness in our code:** fix it test-first (SC-SDL-05). If it is not one, accept it: the log prints the entry to add, and the reason says why the code is safe.
+3. **A vulnerable package in an image:** rebuild on the current base image, or update the package. Accept it only when it cannot be reached here, and say why.
+
+An accepted secret is one exact value in one file; an accepted code finding is one exact line in one file, as many times as `count` says. Moving the line keeps it accepted, changing it does not.
+
+A High or Critical vulnerability without a published fix does not fail the check, since no rebuild removes it. The image scan lists them, together with those nobody has rated yet, and the release gate asks a person to read the list before a release.
+
+The scanners are pinned: the two that are not GitHub's own run as container images named by digest. To update one, take the new version's digest from its publisher's registry, change it in the workflow together with the version in the comment, and read the findings of the pull request as new ones. No scan job has a secret or a token that can write.
 
 ## 6. SDK release management
 

@@ -118,9 +118,11 @@ describe("the catalog", () => {
         "bench-shield",
         "load-smoke",
         "npm-audit",
+        "security-scans",
       ].sort(),
     );
     expect(CHECKS["npm-audit"].online).toBe(true);
+    expect(CHECKS["security-scans"].online).toBe(true);
     for (const id of ["verify", "e2e-browser", "bench-shield"] as const) expect(CHECKS[id].slow).toBe(true);
     for (const id of [
       "matrix-audit",

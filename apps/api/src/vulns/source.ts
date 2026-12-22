@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { type Advisory, AdvisorySchema } from "@antireverse/protocol";
 import { readZip, ZIP_LIMITS, ZipError, type ZipLimits } from "./zip.ts";
@@ -49,6 +49,17 @@ export function fixtureSourceFromFile(path: string): VulnerabilitySource & { sta
   return fixtureSource(records);
 }
 
+/** The file's bytes, its size looked at first on the same opened file. */
+function readBounded(path: string, bytesMax: number): Buffer {
+  const descriptor = openSync(path, "r");
+  try {
+    if (fstatSync(descriptor).size > bytesMax) throw new ZipError("The archive is larger than the limit.");
+    return readFileSync(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
 /**
  * The OSV ecosystem archive (`npm/all.zip`) at a local path: one OSV record per `*.json` entry. The file is
  * bounded before it is read; the archive is read by the in-house reader (`readZip`), which refuses a malicious
@@ -63,8 +74,7 @@ export function osvZipSource(
   return {
     stats,
     async *advisories() {
-      if (statSync(path).size > archiveBytesMax) throw new ZipError("The archive is larger than the limit.");
-      for (const entry of readZip(readFileSync(path), limits)) {
+      for (const entry of readZip(readBounded(path, archiveBytesMax), limits)) {
         stats.entries++;
         if (!entry.name.endsWith(".json")) {
           stats.skipped++;

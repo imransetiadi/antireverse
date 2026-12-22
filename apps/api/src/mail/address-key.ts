@@ -1,17 +1,7 @@
 import { createHmac, randomBytes } from "node:crypto";
-import {
-  chmodSync,
-  closeSync,
-  fsyncSync,
-  linkSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeSync,
-} from "node:fs";
+import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
+import { OWNER_ONLY, readOwnerOnly } from "../owner-file.ts";
 
 // The key of the confirmation-mail count (slice 06b, Jev review change 1): the count is kept across Organizations by
 // a hash of the address, and an unkeyed hash of an address can be reversed with a list of addresses. So the hash is
@@ -26,7 +16,6 @@ export interface AddressHasher {
 const FILE_FORMAT = 1;
 const PURPOSE = "confirmation-mail-address-hmac";
 const SECRET_TEXT = /^[A-Za-z0-9_-]{43}$/;
-const OWNER_ONLY = 0o600;
 
 function hasherOf(secret: Buffer): AddressHasher {
   return Object.freeze({
@@ -52,8 +41,7 @@ function parse(text: string): Buffer | null {
 function load(file: string): Buffer | null {
   let text: string;
   try {
-    if ((statSync(file).mode & 0o077) !== 0) chmodSync(file, OWNER_ONLY);
-    text = readFileSync(file, "utf8");
+    text = readOwnerOnly(file);
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code === "ENOENT") return null;

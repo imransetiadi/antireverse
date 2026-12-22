@@ -11,7 +11,17 @@ import {
   sign,
   verify,
 } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { REPO_ROOT } from "./paths.ts";
@@ -58,22 +68,43 @@ function insideRepo(path: string): boolean {
 const rawOf = (publicKey: KeyObject) => (publicKey.export({ format: "jwk" }) as { x: string }).x;
 const fingerprintOf = (raw: string) => createHash("sha256").update(Buffer.from(raw, "base64url")).digest("hex");
 
+/** The text of the key file, null when there is none. Opened once: the file whose mode is checked is the one read. */
+function readPrivate(file: string): string | null {
+  let descriptor: number;
+  try {
+    descriptor = openSync(file, "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  try {
+    const mode = fstatSync(descriptor).mode & 0o777;
+    if ((mode & 0o077) !== 0) {
+      throw new Error(`the gate key file ${file} has mode ${mode.toString(8)}; it must be 600 (chmod 600 it)`);
+    }
+    return readFileSync(descriptor, "utf8");
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+/** Writes a new key file, never over one that appeared meanwhile; returns its text. */
+function newKeyFile(file: string): string {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const { privateKey } = generateKeyPairSync("ed25519");
+  const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+  const body = { version: 1, algorithm: "Ed25519", created_at: new Date().toISOString(), private_key: pem };
+  const content = `${JSON.stringify(body, null, 2)}\n`;
+  writeFileSync(file, content, { mode: 0o600, flag: "wx" });
+  return content;
+}
+
 export function loadOrCreateKey(file: string): GateKey {
   if (insideRepo(file)) throw new Error(`the gate key file must not be inside the repository: ${file}`);
-  let created = false;
-  if (!existsSync(file)) {
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    const { privateKey } = generateKeyPairSync("ed25519");
-    const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
-    const body = { version: 1, algorithm: "Ed25519", created_at: new Date().toISOString(), private_key: pem };
-    writeFileSync(file, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    created = true;
-  }
-  const mode = statSync(file).mode & 0o777;
-  if ((mode & 0o077) !== 0) {
-    throw new Error(`the gate key file ${file} has mode ${mode.toString(8)}; it must be 600 (chmod 600 it)`);
-  }
-  const stored = JSON.parse(readFileSync(file, "utf8")) as { private_key?: string };
+  const existing = readPrivate(file);
+  const created = existing === null;
+  const content = existing ?? newKeyFile(file);
+  const stored = JSON.parse(content) as { private_key?: string };
   if (typeof stored.private_key !== "string") throw new Error(`the gate key file ${file} holds no private key`);
   const privateKey = createPrivateKey(stored.private_key);
   if (privateKey.asymmetricKeyType !== "ed25519") throw new Error(`the gate key file ${file} is not an Ed25519 key`);

@@ -62,9 +62,10 @@ export function coveragePattern(path: string): string {
   const segments = path.slice(1).split("/");
   const everythingBelow = segments.at(-1) === "**";
   if (everythingBelow) segments.pop();
-  // Of a literal segment's characters only the dot means something in a regular expression.
+  // Of a literal segment's characters only the dot means something in a regular expression; a backslash, which no
+  // valid pattern holds, would undo the escape.
   const prefix = segments
-    .map((segment) => (segment === "*" ? `/${ONE_SEGMENT}` : `/${asciiLower(segment).replace(/\./g, "\\.")}`))
+    .map((segment) => (segment === "*" ? `/${ONE_SEGMENT}` : `/${asciiLower(segment).replace(/[\\.]/g, "\\$&")}`))
     .join("");
   return everythingBelow ? `^${prefix}(/.*)?$` : `^${prefix}/?$`;
 }

@@ -1,0 +1,109 @@
+# Security scans (slice 31a, SECURITY.md SC-SDL-03): secrets in the git history, our own code, the container images.
+# Every pull request, every push to main, and once a week: the vulnerability data changes without a commit.
+#
+# Each scanner writes a report; tools/gate/src/scan-cli.ts judges it against the one list of accepted findings,
+# tools/gate/baselines/scan-accepted.json. A finding that is not in it fails (OPERATION.md §5.1).
+#
+# The scanners themselves are a risk (in March 2026 the tags of a popular scanner's action were replaced to steal CI
+# secrets, CVE-2026-33634). So: only GitHub's own actions; the other scanners are container images pinned by digest,
+# which cannot change under the name; no job has a secret or a token that can write; the checkout keeps no token; and
+# the secret scanner, which sees every value, runs without a network.
+name: Security scans
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scans-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # gitleaks v8.30.1
+      GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    steps:
+      # The whole history of what is checked out: a key deleted in a later commit is still public.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      # The report holds the values it found: it stays on this machine, and nothing prints it. The rules are the
+      # scanner's own; a config, an ignore list or a `gitleaks:allow` comment in the repository is not followed.
+      - name: The scan finds keys planted where one could hide
+        run: .github/scripts/secret-scan-self-test.sh
+      - name: gitleaks
+        run: .github/scripts/secret-scan.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/secrets.json"
+      - name: Judge the findings
+        run: node tools/gate/src/scan-cli.ts secrets "$RUNNER_TEMP/secrets.json"
+
+  code:
+    name: Static analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: javascript-typescript, actions
+          config-file: ./.github/codeql.yml
+      # Not uploaded to the code-scanning page: that needs a token that can write, and would be a second opinion that
+      # does not know the accepted list.
+      - uses: github/codeql-action/analyze@v4
+        with:
+          output: ${{ runner.temp }}/sarif
+          upload: never
+          upload-database: false
+      - name: Judge the findings
+        run: node tools/gate/src/scan-cli.ts code "$RUNNER_TEMP/sarif"
+
+  images:
+    name: Image scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Grype v0.124.0
+      GRYPE: ghcr.io/anchore/grype@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Build the images
+        run: |
+          docker build --pull -f deploy/Dockerfile --target api -t airverse-api .
+          docker build -f deploy/Dockerfile --target console -t airverse-console .
+      # From a saved file, not through the Docker socket: whoever holds the socket holds the machine.
+      - name: Grype
+        run: |
+          mkdir -p "$RUNNER_TEMP/scan" "$RUNNER_TEMP/db"
+          for image in airverse-api airverse-console; do
+            docker save "$image" -o "$RUNNER_TEMP/scan/$image.tar"
+            docker run --rm --user "$(id -u):$(id -g)" -e GRYPE_DB_CACHE_DIR=/db -e TMPDIR=/db -e HOME=/db \
+              -v "$RUNNER_TEMP/scan:/scan:ro" -v "$RUNNER_TEMP/db:/db" \
+              "$GRYPE" "docker-archive:/scan/$image.tar" --quiet -o json > "$RUNNER_TEMP/$image.json"
+            rm "$RUNNER_TEMP/scan/$image.tar"
+          done
+      - name: Judge the findings
+        run: node tools/gate/src/scan-cli.ts images "$RUNNER_TEMP/airverse-api.json" "$RUNNER_TEMP/airverse-console.json"

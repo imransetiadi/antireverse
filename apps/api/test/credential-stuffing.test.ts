@@ -181,6 +181,8 @@ describe("coverage of a route template by a limit Rule", () => {
     expect(coveragePattern("/API/v1.0/*/Export")).toBe("^/api/v1\\.0/[^/{}()*]+/export/?$");
     expect(coveragePattern("/api/admin/**")).toBe("^/api/admin(/.*)?$");
     expect(coveragePattern("/**")).toBe("^(/.*)?$");
+    // No valid pattern holds a backslash; if one ever did, it must not undo the escape after it.
+    expect(coveragePattern("/a\\.b")).toBe("^/a\\\\\\.b/?$");
   });
 });
 

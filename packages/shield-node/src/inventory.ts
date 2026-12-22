@@ -2,7 +2,8 @@
 // lockfile and posted to `POST /v1/inventory`. Only names, versions and the dev flag leave the process; nothing
 // here is logged except fixed sentences without package names. Never on the request path, never throws.
 import { randomBytes } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { describeError } from "./emitter.ts";
 import type { Transport } from "./types.ts";
@@ -169,9 +170,15 @@ export function selectComponents(components: readonly InventoryComponent[]): Inv
 
 async function readText(path: string): Promise<string | null> {
   try {
-    const info = await stat(path);
-    if (!info.isFile() || info.size > LOCKFILE_BYTES_MAX) return null;
-    return await readFile(path, "utf8");
+    // Opened once: the file whose kind and size are checked is the file that is read. A pipe is not waited for.
+    const file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.size > LOCKFILE_BYTES_MAX) return null;
+      return await file.readFile("utf8");
+    } finally {
+      await file.close();
+    }
   } catch {
     return null;
   }

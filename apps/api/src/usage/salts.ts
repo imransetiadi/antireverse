@@ -1,17 +1,7 @@
 import { randomBytes } from "node:crypto";
-import {
-  chmodSync,
-  closeSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeSync,
-} from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
+import { OWNER_ONLY, readOwnerOnly } from "../owner-file.ts";
 
 // The month salts of the Guard device references (slice 17a, review M3, Jev memory_key_file_per_month). A device's
 // monthly reference is HMAC-SHA-256 (salt of its UTC month, per-App device subject), computed in this process. The salt
@@ -34,7 +24,6 @@ const FILE_FORMAT = 1;
 const PURPOSE = "usage-device-month-salts";
 const MONTH = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
 const SALT_TEXT = /^[A-Za-z0-9_-]{43}$/;
-const OWNER_ONLY = 0o600;
 
 function invalid(file: string): Error {
   return new Error(
@@ -46,8 +35,7 @@ function invalid(file: string): Error {
 function load(file: string): Map<string, Buffer> | null {
   let text: string;
   try {
-    if ((statSync(file).mode & 0o077) !== 0) chmodSync(file, OWNER_ONLY);
-    text = readFileSync(file, "utf8");
+    text = readOwnerOnly(file);
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code === "ENOENT") return null;

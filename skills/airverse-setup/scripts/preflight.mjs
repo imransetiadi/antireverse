@@ -15,7 +15,17 @@
 // Exit 0 when everything needed is there, 1 otherwise (the reasons are in "problems").
 
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 const MIN = [22, 12];
@@ -88,6 +98,29 @@ function signerOf(manifest) {
 const MANIFEST_MAX_BYTES = 1024 * 1024;
 
 /**
+ * A plain file of an accepted size, opened once: what is checked is what is read. A link is not followed and a pipe is
+ * not waited for (Windows has no flag for either: there the name is looked at first).
+ * { state: "read", bytes } | { state: "size", size } | { state: "missing" | "not-regular" } | { state: "unreadable", code }
+ */
+function readRegular(path, accepts = () => true) {
+  let descriptor;
+  try {
+    if (constants.O_NOFOLLOW === undefined && !lstatSync(path).isFile()) return { state: "not-regular" };
+    descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const stat = fstatSync(descriptor);
+    if (!stat.isFile()) return { state: "not-regular" };
+    if (!accepts(stat.size)) return { state: "size", size: stat.size };
+    return { state: "read", bytes: readFileSync(descriptor) };
+  } catch (error) {
+    if (error.code === "ENOENT") return { state: "missing" };
+    if (["ELOOP", "EMLINK", "ENXIO"].includes(error.code)) return { state: "not-regular" };
+    return { state: "unreadable", code: error.code };
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
+  }
+}
+
+/**
  * Checks a folder of tarballs against its manifest. Reads only.
  *   intact:  every listed file is there with its size and SHA-256, nothing else is, and the signature verifies
  *            against the key the manifest embeds. Anyone can make a folder intact by signing it themselves.
@@ -119,18 +152,22 @@ function checkTarballs(dir, expectedSigner) {
     problems.push(`${dir} does not exist.`);
     return done();
   }
-  const file = join(dir, MANIFEST);
-  if (!existsSync(file)) {
+  const read = readRegular(join(dir, MANIFEST), (size) => size <= MANIFEST_MAX_BYTES);
+  if (read.state === "missing") {
     problems.push(`${MANIFEST} is missing in ${dir}: this is not a folder written by \`npm run sdk:pack\`.`);
     return done();
   }
-  if (!lstatSync(file).isFile() || lstatSync(file).size > MANIFEST_MAX_BYTES) {
+  if (read.state === "unreadable") {
+    problems.push(`${MANIFEST} cannot be read (${read.code}).`);
+    return done();
+  }
+  if (read.state !== "read") {
     problems.push(`${MANIFEST} is not a regular file or is larger than ${MANIFEST_MAX_BYTES} bytes.`);
     return done();
   }
   let manifest;
   try {
-    manifest = JSON.parse(readFileSync(file, "utf8"));
+    manifest = JSON.parse(read.bytes.toString("utf8"));
   } catch {
     problems.push(`${MANIFEST} is not JSON.`);
     return done();
@@ -166,20 +203,12 @@ function checkTarballs(dir, expectedSigner) {
         continue;
       }
       listed.add(name);
-      let stat;
-      try {
-        stat = lstatSync(join(dir, name));
-      } catch {
-        problems.push(`${name} is missing.`);
-        continue;
-      }
-      if (!stat.isFile()) problems.push(`${name} is not a regular file.`);
-      else if (stat.size !== item.size) problems.push(`${name} has size ${stat.size}, the manifest says ${item.size}.`);
-      else if (
-        createHash("sha256")
-          .update(readFileSync(join(dir, name)))
-          .digest("hex") !== item.sha256
-      )
+      const found = readRegular(join(dir, name), (size) => size === item.size);
+      if (found.state === "missing") problems.push(`${name} is missing.`);
+      else if (found.state === "not-regular") problems.push(`${name} is not a regular file.`);
+      else if (found.state === "unreadable") problems.push(`${name} cannot be read (${found.code}).`);
+      else if (found.state === "size") problems.push(`${name} has size ${found.size}, the manifest says ${item.size}.`);
+      else if (createHash("sha256").update(found.bytes).digest("hex") !== item.sha256)
         problems.push(`${name} does not have the SHA-256 the manifest lists.`);
     }
     const key = Object.keys(TARBALLS).find((k) => TARBALLS[k] === entry.name);
@@ -188,8 +217,10 @@ function checkTarballs(dir, expectedSigner) {
   }
   for (const name of readdirSync(dir).sort()) {
     if (listed.has(name)) continue;
-    if (name === MARKER && lstatSync(join(dir, name)).isFile() && readFileSync(join(dir, name), "utf8") === MARKER_TEXT)
-      continue;
+    if (name === MARKER) {
+      const marker = readRegular(join(dir, name));
+      if (marker.state === "read" && marker.bytes.toString("utf8") === MARKER_TEXT) continue;
+    }
     problems.push(`${name} is in the folder but not listed in the manifest.`);
   }
   for (const [key, name] of Object.entries(TARBALLS))

@@ -7,8 +7,9 @@
 // the files, and anyone can sign a changed folder with a key of their own — which is why a signer is trusted only
 // when it is the fingerprint the caller expects or, when the caller names none, the local gate key.
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { readRegular } from "../../gate/src/regular-file.ts";
 import { type GateKey, signReport, verifyReport } from "../../gate/src/sign.ts";
 import { BUILD_MARKER, MARKER_TEXT } from "./safe.ts";
 
@@ -103,14 +104,14 @@ export function verifyArtifacts(
     trusted: false,
     packages: [],
   });
-  const path = join(dir, MANIFEST_FILE);
-  if (!existsSync(path)) return fail(`${MANIFEST_FILE}: missing`);
-  const stat = lstatSync(path);
-  if (!stat.isFile()) return fail(`${MANIFEST_FILE}: not a regular file`);
-  if (stat.size > MANIFEST_MAX_BYTES) return fail(`${MANIFEST_FILE}: larger than ${MANIFEST_MAX_BYTES} bytes`);
+  const read = readRegular(join(dir, MANIFEST_FILE), (size) => size <= MANIFEST_MAX_BYTES);
+  if (read.state === "missing") return fail(`${MANIFEST_FILE}: missing`);
+  if (read.state === "not-regular") return fail(`${MANIFEST_FILE}: not a regular file`);
+  if (read.state === "unreadable") return fail(`${MANIFEST_FILE}: cannot be read (${read.code})`);
+  if (read.state === "size") return fail(`${MANIFEST_FILE}: larger than ${MANIFEST_MAX_BYTES} bytes`);
   let manifest: Partial<SdkManifest>;
   try {
-    manifest = JSON.parse(readFileSync(path, "utf8")) as Partial<SdkManifest>;
+    manifest = JSON.parse(read.bytes.toString("utf8")) as Partial<SdkManifest>;
   } catch {
     return fail(`${MANIFEST_FILE}: not JSON`);
   }
@@ -147,24 +148,13 @@ export function verifyArtifacts(
         continue;
       }
       listed.add(file.file);
-      const at = join(dir, file.file);
-      let stat: ReturnType<typeof lstatSync>;
-      try {
-        stat = lstatSync(at);
-      } catch {
-        problems.push(`${file.file}: missing`);
-        continue;
-      }
-      if (!stat.isFile()) {
-        problems.push(`${file.file}: not a regular file`);
-        continue;
-      }
-      if (stat.size !== file.size) {
-        problems.push(`${file.file}: size ${stat.size}, the manifest says ${file.size}`);
-        continue;
-      }
-      const sha256 = createHash("sha256").update(readFileSync(at)).digest("hex");
-      if (sha256 !== file.sha256) problems.push(`${file.file}: SHA-256 does not match the manifest`);
+      const read = readRegular(join(dir, file.file), (size) => size === file.size);
+      if (read.state === "missing") problems.push(`${file.file}: missing`);
+      else if (read.state === "not-regular") problems.push(`${file.file}: not a regular file`);
+      else if (read.state === "unreadable") problems.push(`${file.file}: cannot be read (${read.code})`);
+      else if (read.state === "size") problems.push(`${file.file}: size ${read.size}, the manifest says ${file.size}`);
+      else if (createHash("sha256").update(read.bytes).digest("hex") !== file.sha256)
+        problems.push(`${file.file}: SHA-256 does not match the manifest`);
     }
   }
   for (const name of readdirSync(dir).sort()) {
