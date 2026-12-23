@@ -207,20 +207,21 @@ export const MATRICES: readonly Matrix[] = [
   // The runtime closure, the CycloneDX documents and the dependency allowlist.
   { id: "sdk-sbom-allowlist", projects: ["sdk"], files: ["tools/sdk/test/sbom-allowlist.test.ts"] },
   // Slice 28f: every released SDK version (`releases/<version>/`) against this checkout's API. A new release record
-  // joins by itself, and the check asks for every one of them by name.
+  // joins by itself, and the check asks for every one of them by name. Slice 45: the packages of this checkout against
+  // the API of the newest release.
   {
     id: "sdk-upgrade",
     projects: ["e2e"],
-    files: ["tests/e2e/sdk-upgrade.http.test.ts"],
+    files: ["tests/e2e/sdk-upgrade.http.test.ts", "tests/e2e/sdk-ahead.http.test.ts"],
     groups: releasedSdkGroups,
   },
   // The signed manifest and sdk:verify.
   // Slice 23b: with the release shape — the three publishable tarballs, their manifest and the owner's two checks
-  // against a loopback registry. No network, no npm login.
+  // against a loopback registry. No network, no npm login. Slice 45: the list of changes that each tarball carries.
   {
     id: "sdk-signed-manifest",
     projects: ["sdk"],
-    files: ["tools/sdk/test/manifest.test.ts", "tools/sdk/test/release.test.ts"],
+    files: ["tools/sdk/test/manifest.test.ts", "tools/sdk/test/release.test.ts", "tools/sdk/test/changes.test.ts"],
   },
 ];
 

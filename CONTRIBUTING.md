@@ -35,6 +35,7 @@ Also:
 - Format and lint with `npx biome check --write .`; type-check with `npm run typecheck`.
 - A test whose bound is a clock (a p99, a race with a few milliseconds of slack) belongs in `vitest.timing.ts`, so that it runs alone.
 - A new database change is a new numbered file in `apps/api/migrations/`; never edit one that has been merged.
+- What a user of Shield, Guard or Harden can notice gets a line in [CHANGELOG.md](CHANGELOG.md), under the version of the packages. A test says when that version has to be raised.
 - Keep a pull request to one slice. Describe what changed, why, and how you checked it.
 - Do not put keys, tokens, passwords or customer data in a commit, an issue or a pull request.
 

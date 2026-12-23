@@ -72,11 +72,12 @@ describe("the packed shape", () => {
       .sort();
   const staged = (short: string) => stagedA.find((entry) => entry.pkg.short === short) as StagedPackage;
 
-  it("each tarball holds package.json, README.md, LICENSE, NOTICE and dist/, and no TypeScript source", () => {
+  it("each tarball holds package.json, README.md, LICENSE, NOTICE and dist/, a released one its changes, and no TypeScript source", () => {
     for (const pkg of SDK_PACKAGES) {
       const names = entriesOf(pkg.short);
       const top = names.filter((name) => !name.startsWith("package/dist/"));
       expect(top, pkg.short).toEqual([
+        ...(pkg.released ? ["package/CHANGELOG.md"] : []),
         "package/LICENSE",
         "package/NOTICE",
         "package/README.md",

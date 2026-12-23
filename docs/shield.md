@@ -1,6 +1,6 @@
 # Shield
 
-Shield is a middleware for your Node server. It records every request as an Event in the Console and applies your App's Policy. It has no runtime dependencies and never sends the concrete URL: only the method, the route template, the status, the latency and the network prefix of the client.
+Shield is a middleware for your Node server. It records every request as an Event in the Console and applies your App's Policy. It has no runtime dependencies. It never sends the concrete URL, a header, a cookie, a body or the address of the client: [What Shield sends](#what-shield-sends) lists every field.
 
 Supported today: **Express** 4 and 5 and a plain **Node `http`** server. Next.js, Fastify, Koa and other frameworks are not supported yet.
 
@@ -100,7 +100,7 @@ Without a router Shield cannot name routes: the live feed shows `(unmatched)` as
 | `logger` | `console` | Receives at most one line per distinct condition. |
 | `counterStore` | in memory, per instance | Where limit Rules count. |
 
-`shield.stats()` reports what Shield is doing: Events sent and dropped, the applied Policy version, why the last Policy fetch changed nothing, whether actor hashing is on, and the inventory state. It never contains a key. From 0.2.0 (in the repository; npm has 0.1.0), `safeMode` says whether the applied Policy was served in safe mode: `{ scope, since }` with `scope` `app` (this App Environment's switch), `global` (the operator's) or `both`, or `null`. It only reports: the bundle already carries every Rule and patch in Monitor, and Shield 0.1.0 applies the same modes without saying why.
+`shield.stats()` reports what Shield is doing: Events sent and dropped, the applied Policy version, why the last Policy fetch changed nothing, whether actor hashing is on, and the inventory state. It never contains a key. From 0.2.0, `safeMode` says whether the applied Policy was served in safe mode: `{ scope, since }` with `scope` `app` (this App Environment's switch), `global` (the operator's) or `both`, or `null`. It only reports: the bundle already carries every Rule and patch in Monitor, and Shield 0.1.0 applies the same modes without saying why.
 
 ## Monitor and enforce
 
@@ -150,12 +150,33 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 
 Without it Shield sends no hash: Incidents show no Actors and only network blocks are possible.
 
+## What Shield sends
+
+One Event for each request, in batches, after the response. This is all that is in it:
+
+| Part | Fields | What it says |
+|---|---|---|
+| The Event | `event_id`, `ts`, `type`, `surface`, `instance_id` | A random id, the time, two constants, and a random id of the server process |
+| `request` | `method`, `route`, `status`, `latency_ms` | The route is the template (`/api/orders/:id`), never the address that was asked for |
+| | `new_object` | On a route with a parameter, from 0.3.0: whether this client asked for this object for the first time in five minutes. Not which one |
+| | `object_tag` | With it, for a GET answered with 2xx and only with an actor key: 16 bits of a hash of client and object under your key. Different objects can be counted, none can be named |
+| `decision` | `action`, `mode`, `rule_id`, `policy_version`, `containment_id`, `patch_id`, `patch_body`, `limit_rule_id` | What Shield did, and which Rule, block or patch decided it |
+| `actor` | `ip_prefix`, `ip_hash` | The network of the client (the first 24 bits of an IPv4 address, 48 of an IPv6 address), and the [keyed hash](#actor-identities) of its address, or `null` without a key |
+| `signals` | `id`, `confidence` | What Shield noticed, such as the use of a decoy key: the id of the Canary, not the key |
+| `attestation` | `status`, `verdict`, `risk` | What came of checking the token of Guard. Never the token |
+| `signature` | `status`, `body`, `body_listed` | What came of checking a signed request. Never the signature or the hash of the body |
+| | `copy`, `others_answered` | Of a request that was sent before, from 0.3.0: which copy it is, and how many others were answered |
+
+Each batch also says which Shield sent it: `protocol`, `sdk.name` and `sdk.version`.
+
+Apart from Events, Shield sends the list of installed packages at start and every six hours: the name and version of each, whether it is for development only, and the random id of the server process that the Events carry too (`instance_id`). The option `inventory` turns the list off. It asks for the Policy every few seconds.
+
 ## Honest limits
 
 - Counters of limit Rules are per Shield instance; several instances multiply the limit.
 - Replay protection of signed requests is per Shield instance, and so is the count of copies behind a **Replayed request** Incident.
 - Shield records the route template, never the concrete URL. A regular-expression mount is recorded as `(unmatched)`.
-- A Rule holds against every spelling of its path that the server may read: percent-encoded, with `..` or empty segments, with a backslash, in capitals. On Windows also against the other names that NTFS gives a file, seen with `express.static`: `private::$INDEX_ALLOCATION`, `secret.txt::$DATA`, and short names such as `CONFID~1` (from the version after 0.2.0). On a Windows server a Rule on `/v1/things/a` therefore also matches `/v1/things/a:run`; elsewhere those are two paths. A virtual patch that names a path compares the path as it is written and once decoded.
+- A Rule holds against every spelling of its path that the server may read: percent-encoded, with `..` or empty segments, with a backslash, in capitals. On Windows also against the other names that NTFS gives a file, seen with `express.static`: `private::$INDEX_ALLOCATION`, `secret.txt::$DATA`, and short names such as `CONFID~1` (from 0.3.0). On a Windows server a Rule on `/v1/things/a` therefore also matches `/v1/things/a:run`; elsewhere those are two paths. A virtual patch that names a path compares the path as it is written and once decoded.
 - Policies and blocks arrive by polling; there is no push channel yet.
 
 See also: [Getting started](getting-started.md), [Guard](guard.md).

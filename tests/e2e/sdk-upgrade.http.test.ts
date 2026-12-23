@@ -1,16 +1,21 @@
 // GA upgrade check for the SDKs: every released version of Guard and Shield (releases/<version>/sdk-manifest.json, the
 // code of that release's commit) must still work against the API of this checkout, which customers upgrade first.
 // Each version: Shield fetches and verifies the signed Policy and enforces it, Guard attests, a signed request passes,
-// and Shield's Events reach the API. A new release record adds its version to this matrix without a change here.
+// and Shield's Events reach the API, and Harden registers a Build. A new release record adds its version to this matrix without a change here.
+import { execFile } from "node:child_process";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { type RunningApi, startApi } from "@antireverse/api";
 import { CreateAppResponseSchema, CreateOrganizationResponseSchema } from "@antireverse/protocol";
 import type { Shield } from "@antireverse/shield-node";
 import express from "express";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadReleased, releasedVersions } from "./fixtures/published.ts";
+import { plainEnvironment, releasedCheckout } from "./fixtures/released-api.ts";
 
+const ROOT = join(import.meta.dirname, "../..");
 const BUDGET_MS = 10_000;
 const versions = releasedVersions();
 
@@ -132,6 +137,29 @@ describe.each(versions)("Guard and Shield %s against this API", (version) => {
       if ((body.events?.length ?? 0) > 0) return;
       if (Date.now() - started > BUDGET_MS) throw new Error("no Event arrived");
       await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  });
+
+  it("Harden registers a Build", async () => {
+    const { dir, remove } = releasedCheckout(version);
+    try {
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        [
+          ...["--import", "tsx", "packages/harden/src/cli.ts", "harden", join(ROOT, "apps/range/web")],
+          ...["--seed", "3", "--origin", "https://shop.example", "--json"],
+          ...["--register", "--endpoint", api.url, "--key-env", "UPGRADE_ADMIN_KEY", "--app", appId],
+          ...["--environment", "development", "--build-version", version],
+        ],
+        { cwd: dir, env: { ...plainEnvironment(), UPGRADE_ADMIN_KEY: adminKey }, timeout: BUDGET_MS },
+      );
+      const { build_id: id } = JSON.parse(stdout).registered;
+      const { builds } = (await (await call(`/v1/apps/${appId}/builds`, { key: adminKey })).json()) as {
+        builds: { build_id: string; version: string }[];
+      };
+      expect(builds.map((build) => [build.build_id, build.version])).toEqual([[id, version]]);
+    } finally {
+      remove();
     }
   });
 });

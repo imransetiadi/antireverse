@@ -111,7 +111,7 @@ export const CHECKS = {
   },
   "sdk-upgrade": {
     title:
-      "SDK upgrade: every released Shield and Guard version (from the release records) against this API: signed Policy applied, attestation, signed request, Events (slice 28f); source of the released commit, not the registry tarball",
+      "SDK upgrade: every released Shield and Guard version (from the release records) against this API: signed Policy applied, attestation, signed request, Events (slice 28f); and Shield, Guard and Harden of this checkout against the API of the newest release (slice 45); source of the released commit, not the registry tarball",
     slow: false,
     online: false,
   },
@@ -266,8 +266,8 @@ export const CRITERIA: readonly Criterion[] = [
     gaps: [],
     requires: [],
     notes: [
-      "Every released version has a record in releases/<version>/ (0.1.0, 0.2.0): the check runs each against this checkout's API, so a new release joins by itself. The code that runs is the source of the released commit from git, not the tarball from the registry; the tarball's bytes are checked by the release record (record-check --online), not here.",
-      "Supported minors are taken to be every released one; no older-support policy exists. Guard and Shield are tested together at one version at a time, not mixed across minors. The database schema's own upgrade is gate-upgrade-local.",
+      "Every released version has a record in releases/<version>/: the check runs each against this checkout's API, so a new release joins by itself. The code that runs is the source of the released commit from git, not the tarball from the registry; the tarball's bytes are checked by the release record (record-check --online), not here.",
+      "Supported minors are taken to be every released one; no older-support policy exists. Guard and Shield are tested together at one version at a time, not mixed across minors. The other order, new packages with an API that is not upgraded yet, is tried with the newest release only (slice 45). The database schema's own upgrade is gate-upgrade-local.",
     ],
   },
   {

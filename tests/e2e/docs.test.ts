@@ -9,7 +9,10 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { EventBatchSchema, InventorySchema, ShieldEventSchema } from "@antireverse/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { en } from "../../apps/console/src/lib/messages/en.ts";
 import { main } from "../../packages/harden/src/cli.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -19,6 +22,9 @@ const docFiles = readdirSync(docsDir)
   .sort()
   .map((name) => join(docsDir, name));
 const readme = join(root, "README.md");
+
+/** `text` as a part of a regular expression that means only itself. */
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const EXPECTED_DOCS = ["getting-started.md", "guard.md", "harden.md", "reverse-assessment.md", "shield.md"];
 
@@ -148,6 +154,59 @@ describe("docs/", () => {
       expect(broken).toEqual([]);
     },
   );
+
+  it("the guide of Shield names every field that leaves the server, and no other", () => {
+    // People decide by this list what may leave their server. It had named five things; there were thirty.
+    type Node = { anyOf?: Node[]; properties?: Record<string, Node>; items?: Node; type?: string };
+    const leaves = (node: Node, part: string, name: string): string[] => {
+      if (node.anyOf) return node.anyOf.filter((one) => one.type !== "null").flatMap((one) => leaves(one, part, name));
+      if (node.items) return leaves(node.items, part, name);
+      if (!node.properties) return [`${part === "" ? "The Event" : part}: ${name}`];
+      return Object.entries(node.properties).flatMap(([key, one]) => leaves(one, name, key));
+    };
+    const read = (schema: z.ZodType) => z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) as Node;
+    const fields = [...new Set(leaves(read(ShieldEventSchema), "", ""))];
+    expect(fields.length).toBeGreaterThan(25);
+
+    const guide = readFileSync(join(docsDir, "shield.md"), "utf8");
+    const section = /^## What Shield sends\n([\s\S]*?)^## /m.exec(guide)?.[1] ?? "";
+    let part = "";
+    const named = [...section.matchAll(/^\|([^|]*)\|([^|]+)\|/gm)].slice(2).flatMap(([, first = "", names = ""]) => {
+      part = first.trim().replaceAll("`", "") || part;
+      return [...names.matchAll(/`([^`]+)`/g)].map((match) => `${part}: ${match[1]}`);
+    });
+    expect(named.sort()).toEqual(fields.sort());
+
+    // What stands around the Events of a batch, and what the inventory has beside the packages.
+    const { events: _events, ...batch } = read(EventBatchSchema).properties as Record<string, Node>;
+    const { components, ...inventory } = read(InventorySchema).properties as Record<string, Node>;
+    const around = [...leaves({ properties: { ...batch, ...inventory } }, "", "")].map((leaf) =>
+      leaf.replace("The Event: ", "").replace(": ", "."),
+    );
+    expect(around.length).toBeGreaterThan(3);
+    const prose = section.replace(/^\|.*$/gm, "");
+    for (const name of around) expect(prose, name).toContain(`\`${name}\``);
+    expect(leaves(components as Node, "", "").map((leaf) => leaf.split(": ")[1])).toEqual(["name", "version", "dev"]);
+  });
+
+  it("Getting started names, in bold, only what the Console shows", () => {
+    // The guide told people to sign in with an admin key for weeks after the Console had stopped offering it.
+    const shown = Object.values(en).map(
+      (text) =>
+        new RegExp(
+          `^${text
+            .split(/\{[^}]*\}/)
+            .map(literal)
+            .join(".+")}$`,
+        ),
+    );
+    const guide = readFileSync(join(docsDir, "getting-started.md"), "utf8")
+      .replace(/^```[\s\S]*?^```$/gm, "")
+      .replace(/`[^`\n]*`/g, "");
+    const names = [...guide.matchAll(/\*\*([^*\n]+)\*\*/g)].map((match) => match[1] as string);
+    expect(names.length).toBeGreaterThan(30);
+    expect(names.filter((name) => !shown.some((text) => text.test(name)))).toEqual([]);
+  });
 
   it("links from the README to every page", () => {
     const targets = new Set(relativeLinks(readme).map((link) => link.target));

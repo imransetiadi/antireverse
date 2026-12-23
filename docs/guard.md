@@ -175,7 +175,7 @@ Browsers differ in what Resource Timing records. Chromium lists the modules a sc
 
 ## Kill switch
 
-From Guard 0.2.0, which is in the repository; the release on npm is 0.1.0, which does not have it. Each challenge answer carries the App's Guard level, `on`, `integrity_off` or `off`, as a configuration signed by a key of its own. Copy that key once from your API and pin it in the page, as Shield pins its Policy key:
+From Guard 0.2.0. Each challenge answer carries the App's Guard level, `on`, `integrity_off` or `off`, as a configuration signed by a key of its own. Copy that key once from your API and pin it in the page, as Shield pins its Policy key:
 
 ```js
 const guard = createGuard({ appId: "app_…", endpoint: "https://api.example.com", configKey: "<public_key of GET /v1/guard-config-key>" });
