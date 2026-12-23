@@ -52,3 +52,5 @@ They grew with the Events of the App, that of the data subject with those of all
 ## Independent review
 
 One round, on PostgreSQL 16 with a million Events. It found the same answers for 15 odd payloads, the migration sound for an ordinary owner, backup and restore the same, and no statement slower. Corrected, each with a test that failed first: a test in `data-subjects.test.ts` that looked for the old index (high; it had not been run); the evidence of a long Incident about a route, and safe mode in a quiet Environment (medium); the tests did not see the statement inside `subject_erase`, the exploit evidence, the hits of the patches or an index without its time (medium). Nine mutants, eight caught at once, the ninth after one more expectation. Sentences here and in OPERATION.md put right (low). Left as limits: the set-up page (slice 39), the first minutes after a restore.
+
+Jev on the diff: gate *escalate* and review *review*, for low confidence (composite 0.73 and 0.79; lowest for the migration, 0.38 safe to apply, because it rewrites the table), no defect named; all four claims verified.
