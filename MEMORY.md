@@ -824,7 +824,7 @@ Next step for whoever continues:
 
 - Done: migration 0072, conditions over `ip_prefix` and `ip_hash`, `apps/api/test/event-reads.test.ts`. Ticket 38, D-292.
 - **Rule:** a condition on `events` that is to find an index names a column, never a part of `payload`. A new read of `events` gets a case in `event-reads.test.ts`, which explains each statement as the request role; an `EXPLAIN` as the owner proves nothing.
-- **Lesson:** before a change to an index, `grep` the tests for its definition; the review found one red that had not been run.
+- **Lesson:** before a change to an index, a statement or who writes a table, `grep` the tests for its name and its first words, and run all of them: it cost one red review and two red runs of CI here (`credential-stuffing.test.ts` knows the wave question by its text).
 - **Lesson:** a test with `enable_seqscan = off` on a small table shows that an index can serve, not that PostgreSQL takes it. For `ORDER BY … LIMIT` measure on a server with a million rows.
 - **Lesson:** a minor version of PostgreSQL can take an index away. Under row-level security 16.16 uses none for `column >= f(value of an outer row)` when `f` is not leakproof (`-`, `*` on times are not). Work such values out in the API and pass them. To see what CI sees, run the newest 16 (`apt.postgresql.org`, unpacked with `dpkg -x`).
 - Partial indexes over an expression do work where the expression stands in their `WHERE` alone (`events_by_patch`, `events_first_attested`): PostgreSQL proves the predicate when it plans.

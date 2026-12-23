@@ -122,7 +122,7 @@ const txCounted = <T>(db: Db, scope: Scope, fn: (q: Queryable) => Promise<T>, co
     let asked = false;
     return fn({
       query: (sql, params) => {
-        if (!asked && !sql.startsWith("WITH spans")) counted();
+        if (!asked && !sql.includes("AS spans(")) counted();
         asked = true;
         return q.query(sql, params);
       },
