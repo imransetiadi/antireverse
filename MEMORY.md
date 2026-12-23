@@ -840,7 +840,12 @@ Next step for whoever continues:
 - **Rule:** which version is on npm stands in the install lines, in `released-version.ts` and in the skill, and in no sentence: nobody goes back to change a sentence.
 - **Rule:** a new field of an Event goes into "What Shield sends" of `docs/shield.md`; `docs.test.ts` asks for it. That page is what customers decide by.
 - **Lesson:** a guide with commands and names of buttons is code without a test. Getting started had been impossible to follow since slice 24a, and nobody noticed for two weeks. What a guide names is held against the program now.
-- After publishing: run *Release record*, commit `releases/0.3.0/`, move the lines that the tests name.
+- **Lesson:** a list of changes is a claim about two versions. Each sentence that says what may now stop, or what could be passed by, was tried with both: 0.2.0 from its commit beside today's code. The first list named one case in which the build step may stop; there are five.
+- **Lesson:** a test that compares names does not notice a step that is missing. `getting-started.e2e.ts` does what the guide says and takes every name from it, in its order; the review had found three missing steps by hand.
+- **Lesson:** the accessibility scan reads for about a second, and a link of Next.js changes the page without a load: on main one journey failed with the address of one page and the heading of the next. A reading during which the title or the address changed is thrown away (`support/test.ts`).
+- After publishing: run *Release record*, commit `releases/0.3.0/`, run `release.test.ts`: it lists all lines to move (18 when rehearsed). After those the other tests pass as well.
+- The independent review found no defect in the code of the packages, and twelve in the list of changes, the guides, the strictness of its reader and the steps of a release; all corrected; a test run that is killed still leaves its folder in `/tmp`.
+- Jev on the diff: gate and review *escalate* for low confidence (composite 0.70 and 0.66 to 0.75; lowest for `stage.ts`, 0.31 to 0.38 safe to apply); no defect named, no claim contradicted. Four claims verified above 0.8, two between 0.2 and 0.4; the scan's repeated attempt was *unsupported* because that code is older than the diff, and a journey proves it.
 - Next: bundlers (Vite, Webpack, Rollup, esbuild, Next.js); the Console tells of an App on an outdated Shield.
 
 **2026-12-23, slice 44, Shield and Harden are tried where customers run them**
