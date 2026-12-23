@@ -804,6 +804,110 @@ describe("the owner's checks, against a loopback registry", () => {
       await registry.close();
     }
   });
+
+  // Seen on 2026-12-23: npm lists a version minutes after `npm publish` has answered, and the release run asked two
+  // seconds later. It was red although every package was published with the right bytes.
+  describe("published-check with a wait", () => {
+    /** A clock that only the waiting moves, and what was waited for. */
+    const clock = (during: (nth: number) => void = () => {}) => {
+      const waits: number[] = [];
+      let at = 0;
+      const told: string[][] = [];
+      const wait = {
+        seconds: 40,
+        now: () => at,
+        sleep: async (ms: number) => {
+          waits.push(ms);
+          at += ms;
+          during(waits.length);
+        },
+        onWait: (names: string[]) => void told.push(names),
+      };
+      return { wait, waits, told };
+    };
+    const stub = (name: string) => ({
+      manifest: { name, version: "0.0.1" },
+      tarball: { ...released.tarballs[0], name, version: "0.0.1" },
+    });
+
+    it("asks again while a version is not listed yet, and passes once it is", async () => {
+      const [shield, guard, harden] = served() as [
+        ReturnType<typeof served>[number],
+        ReturnType<typeof served>[number],
+        ReturnType<typeof served>[number],
+      ];
+      // Shield is listed; Guard is known by an older version; Harden is not known yet.
+      const registry = await startRegistry([shield, stub("@antireverse/guard") as never]);
+      const { wait, waits, told } = clock((nth) => {
+        if (nth === 1) registry.add(guard);
+        if (nth === 2) registry.add(harden);
+      });
+      try {
+        const result = await publishedCheck(layout.release, { ...options(registry.url), wait });
+        expect(result.problems).toEqual([]);
+        expect(result.ok).toBe(true);
+        expect(result.tarballs.map((t) => t.registry)).toEqual(["same", "same", "same"]);
+        expect(waits).toEqual([15_000, 15_000]);
+        expect(told).toEqual([["@antireverse/guard", "@antireverse/harden"], ["@antireverse/harden"]]);
+      } finally {
+        await registry.close();
+      }
+    });
+
+    it("does not wait when the registry lists other bytes: time does not change those", async () => {
+      const other = join(base, "other-harden-wait");
+      mkdirSync(other, { recursive: true });
+      writeFileSync(join(other, "package.json"), JSON.stringify({ name: "@antireverse/harden", version }));
+      const [different] = await npmPack([other], join(base, "other-wait-out"), work);
+      const [shield] = served();
+      const registry = await startRegistry([
+        shield as ReturnType<typeof served>[number],
+        { manifest: { name: "@antireverse/harden", version }, tarball: different as never },
+      ]);
+      const { wait, waits } = clock();
+      try {
+        const result = await publishedCheck(layout.release, { ...options(registry.url), wait });
+        expect(result.ok).toBe(false);
+        expect(result.tarballs.map((t) => t.registry)).toEqual(["same", "absent", "different"]);
+        expect(waits).toEqual([]);
+      } finally {
+        await registry.close();
+      }
+    });
+
+    it("gives up when the time is over, and says what it says without a wait", async () => {
+      const registry = await startRegistry(served().slice(0, 1));
+      const { wait, waits } = clock();
+      try {
+        const result = await publishedCheck(layout.release, { ...options(registry.url), wait });
+        const once = await publishedCheck(layout.release, options(registry.url));
+        expect(result).toEqual(once);
+        expect(result.ok).toBe(false);
+        // 40 seconds: asked at 0, 15 and 30; a fourth time would be after the end.
+        expect(waits).toEqual([15_000, 15_000]);
+      } finally {
+        await registry.close();
+      }
+    });
+
+    it("a registry that does not answer is asked again too, and the end says that it did not answer", async () => {
+      const { wait, waits, told } = clock();
+      const result = await publishedCheck(layout.release, { ...options("http://127.0.0.1:9/"), wait });
+      expect(result.ok).toBe(false);
+      expect(result.asked).toBe(true);
+      expect(result.problems.join("\n")).toMatch(/the registry could not be reached/);
+      expect(waits).toEqual([15_000, 15_000]);
+      expect(told[0]).toEqual(["@antireverse/shield-node", "@antireverse/guard", "@antireverse/harden"]);
+    });
+
+    it("a folder that is refused is refused at once", async () => {
+      const { wait, waits } = clock();
+      const result = await publishedCheck(ordinary.out, { ...options("http://127.0.0.1:9/"), wait });
+      expect(result.ok).toBe(false);
+      expect(result.asked).toBe(false);
+      expect(waits).toEqual([]);
+    });
+  });
 });
 
 describe("the commands", () => {
@@ -829,6 +933,25 @@ describe("the commands", () => {
       expect(refused.stdout, command).not.toMatch(/npm publish/);
       expect((await run([command])).code, command).toBe(2);
     }
+  });
+
+  it("--wait is a number of seconds for published-check, and nothing for release-check", async () => {
+    for (const wait of ["", "soon", "0", "-5", "1.5", "3601"]) {
+      const refused = await run(["published-check", ordinary.out, "--wait", wait]);
+      expect(refused.code, wait).toBe(2);
+      expect(refused.stderr, wait).toMatch(/--wait needs a number of seconds from 1 to 3600/);
+    }
+    expect((await run(["published-check", ordinary.out, "--wait"])).code).toBe(2);
+    expect((await run(["release-check", ordinary.out, "--wait", "60"])).code).toBe(2);
+    // With a good number the folder is looked at as ever, and refused at once.
+    const refused = await run(["published-check", ordinary.out, "--wait", "600"]);
+    expect(refused.code).toBe(1);
+    expect(refused.stdout).toMatch(/not a release folder/);
+  });
+
+  it("the release workflow lets the registry have ten minutes", () => {
+    const workflow = readFileSync(join(REPO_ROOT, ".github/workflows/release.yml"), "utf8");
+    expect(workflow).toMatch(/sdk:published-check -- dist\/sdk-release --expect "\$fingerprint" --wait 600\n/);
   });
 
   it("the usage names the release commands and says who publishes", async () => {

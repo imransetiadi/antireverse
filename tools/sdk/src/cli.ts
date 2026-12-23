@@ -19,7 +19,9 @@
 //                                                    dirty tree and a HEAD that is not origin/main (nothing is fetched)
 //   npm run sdk:release-check -- <dir> [--expect <fingerprint>]     before publishing: verifies the folder, asks the
 //                                                    registry (read-only) that no version exists yet, prints the commands
-//   npm run sdk:published-check -- <dir> [--expect <fingerprint>]   after: the registry has the same bytes
+//   npm run sdk:published-check -- <dir> [--expect <fingerprint>] [--wait <seconds>]
+//                                                 after: the registry has the same bytes; --wait asks again that long
+//                                                 while a version is not listed yet
 // None of them publishes, logs in or changes npm's configuration. Publishing is done by the owner, by hand.
 import { existsSync, mkdtempSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,7 +46,7 @@ const USAGE = `usage:
   npm run sdk:allowlist
   npm run sdk:release                                            (owner: builds the publishable tarballs; publishes nothing)
   npm run sdk:release-check -- <dir> [--expect <fingerprint>]    (before publishing; read-only)
-  npm run sdk:published-check -- <dir> [--expect <fingerprint>]  (after publishing; read-only)
+  npm run sdk:published-check -- <dir> [--expect <fingerprint>] [--wait <seconds>]  (after publishing; read-only)
   npm run sdk:record-check -- <releases/x.y.z> [--online] [--expect <fingerprint>]  (anyone; read-only)
 `;
 
@@ -174,6 +176,7 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "release-check" || command === "published-check") {
     let expect: string | undefined;
+    let waitSeconds: number | undefined;
     const paths: string[] = [];
     for (let i = 0; i < args.length; i++) {
       const arg = args[i] as string;
@@ -183,6 +186,13 @@ async function main(argv: string[]): Promise<number> {
           err(`--expect needs a 64-character hex fingerprint\n${USAGE}`);
           return 2;
         }
+      } else if (arg === "--wait" && command === "published-check") {
+        const seconds = args[++i] ?? "";
+        if (!/^[1-9]\d{0,3}$/.test(seconds) || Number(seconds) > 3600) {
+          err(`--wait needs a number of seconds from 1 to 3600\n${USAGE}`);
+          return 2;
+        }
+        waitSeconds = Number(seconds);
       } else if (arg.startsWith("--")) {
         err(USAGE);
         return 2;
@@ -212,6 +222,15 @@ async function main(argv: string[]): Promise<number> {
         work,
         localFingerprint: local,
         ...(expect === undefined ? {} : { expect }),
+        ...(waitSeconds === undefined
+          ? {}
+          : {
+              wait: {
+                seconds: waitSeconds,
+                onWait: (names: string[]) =>
+                  err(`published-check: not listed yet: ${names.join(", ")}; asking again\n`),
+              },
+            }),
       };
       result = command === "release-check" ? await releaseCheck(dir, options) : await publishedCheck(dir, options);
     } finally {

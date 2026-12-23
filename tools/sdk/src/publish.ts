@@ -23,7 +23,21 @@ export interface CheckOptions {
   work: string;
   localFingerprint?: string | null;
   expect?: string;
+  /**
+   * published-check only: for how long to ask again while a version is not listed. npm answers `npm publish` at once
+   * and lists the version some minutes later. The clock and the pause can be given, for tests.
+   */
+  wait?: {
+    seconds: number;
+    now?: () => number;
+    sleep?: (ms: number) => Promise<void>;
+    /** Called before each pause, with the packages that are waited for. */
+    onWait?: (names: string[]) => void;
+  };
 }
+
+/** The pause between two questions of a published-check that waits. */
+const ASK_AGAIN_MS = 15_000;
 
 export interface CheckedTarball {
   name: string;
@@ -188,8 +202,27 @@ export async function releaseCheck(dir: string, options: CheckOptions): Promise<
   return result;
 }
 
-/** After publishing: the registry has each version, with the bytes of the local tarball. */
+/**
+ * After publishing: the registry has each version, with the bytes of the local tarball. With `options.wait` a version
+ * that is not listed yet, and a registry that does not answer, are asked again until the time is over; other bytes
+ * than the local ones fail at once, because time does not change them.
+ */
 export async function publishedCheck(dir: string, options: CheckOptions): Promise<CheckResult> {
+  const { wait } = options;
+  const now = wait?.now ?? (() => performance.now());
+  const sleep = wait?.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const end = now() + (wait?.seconds ?? 0) * 1000;
+  for (;;) {
+    const result = await publishedOnce(dir, options);
+    const states = result.tarballs.map((tarball) => tarball.registry);
+    const mayCome = result.asked && !result.ok && !states.includes("different");
+    if (!mayCome || now() + ASK_AGAIN_MS > end) return result;
+    wait?.onWait?.(result.tarballs.filter((tarball) => tarball.registry !== "same").map((tarball) => tarball.name));
+    await sleep(ASK_AGAIN_MS);
+  }
+}
+
+async function publishedOnce(dir: string, options: CheckOptions): Promise<CheckResult> {
   const result = releaseFolder(dir, options);
   if (result.problems.length > 0) return result;
   result.asked = true;

@@ -2,7 +2,7 @@
 
 Guard is a small browser library: plain ES modules, no dependency, no build step, about 19 KB gzip. It gets a short-lived Attestation Token from Airverse and lets your frontend send it with API calls. Shield, on your server, verifies the token offline and records the result for every request. Guard reports; Shield decides.
 
-`@antireverse/guard` is on npm: `npm install --save-exact @antireverse/guard@0.2.0`. Its files are then in `node_modules/@antireverse/guard/dist`. In a clone of the Airverse repository the same modules are in `packages/guard/src`, and `npm run sdk:pack` there writes a tarball (`npm install --ignore-scripts <path>/antireverse-guard-<version>.tgz`) with the same `dist` folder.
+`@antireverse/guard` is on npm: `npm install --save-exact @antireverse/guard@0.3.0`. Its files are then in `node_modules/@antireverse/guard/dist`. In a clone of the Airverse repository the same modules are in `packages/guard/src`, and `npm run sdk:pack` there writes a tarball (`npm install --ignore-scripts <path>/antireverse-guard-<version>.tgz`) with the same `dist` folder.
 
 ## Script tag
 
