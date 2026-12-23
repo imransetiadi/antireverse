@@ -249,6 +249,30 @@ if (got !== process.env.EXPECTED) { console.error("got " + got); process.exit(1)
     assert.ok(components.some((component) => component.name === "express"));
   });
 
+  await step("a file nested too deep for the first stack is read in a thread with a larger one", async () => {
+    // 20,000 arrays, one inside the other: no system's first thread reads that. How large the stack of a thread can
+    // be made is the system's and the Node line's business, so this is asked of the packed command on each of them.
+    put("dist/assets/table.js", `export const table = ${"[".repeat(20_000)}7${"]".repeat(20_000)};\n`);
+    const result = await shell("npx --no-install antireverse harden dist --out dist-deep --json");
+    ran(result);
+    assert.equal(
+      result.stderr
+        .split(/\r?\n/)
+        .filter((line) => line.includes("larger stack"))
+        .join("|"),
+      "harden: assets/table.js: nested very deep; the bundle is read again with a larger stack, which takes longer.",
+    );
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual(report.files.map((file) => file.path).sort(), [
+      "assets/app.js",
+      "assets/table.js",
+      "assets/vendor.js",
+    ]);
+    assert.match(read("dist-deep/assets/table.js").toString("utf8"), /^export const table=\[{20000}7\]{20000};/);
+    const after = await shell("node run.mjs dist-deep");
+    assert.equal(after.stdout.trim(), EXPECTED, after.stderr);
+  });
+
   put(
     "server.mjs",
     `import http from "node:http";

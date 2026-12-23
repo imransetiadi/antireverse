@@ -77,6 +77,11 @@ export const DIST_OUTSIDE_THE_GUARD: ReadonlyArray<{
     how: "the words `new Worker` stand in scripts that the tests hand to Harden as text (slice 47): no test starts a worker or a process, and each imports through the plugin, so it runs on the compiled files",
   },
   {
+    file: "packages/harden/test/deep.test.ts",
+    runs: "compiled",
+    how: "starts the thread with the larger stack (slice 48c): a worker thread on the module that the plugin gave the test, so in the compiled run on the compiled deep.js, whose own imports are compiled files; NODE_OPTIONS reaches the thread, so the child guard refuses a source module there as well",
+  },
+  {
     file: "packages/harden/test/typescript.test.ts",
     runs: "compiled",
     how: "starts the TypeScript compiler on files that Harden wrote, then Node on what the compiler made of them (slice 48a): neither child loads a file of a package, and the test itself imports Harden through the plugin, so it runs on the compiled files",

@@ -12,6 +12,7 @@
 import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
 import type { File } from "@babel/types";
+import { noteStackOverflow } from "../stack.ts";
 
 const traverse = _traverse as unknown as typeof import("@babel/traverse").default;
 
@@ -81,9 +82,10 @@ export function containsEsm(code: string): boolean {
       }
     }
     return awaitsAsAName(script);
-  } catch {
+  } catch (error) {
     // A text too deep to read or to walk (thousands of `+` in a row; the fourth review: it was taken for a module):
-    // what its words say.
+    // what its words say. It is counted: on a larger stack it is read (slice 48c).
+    noteStackOverflow(error);
     return words.test(code) || /\bawait\b/.test(code);
   }
 }

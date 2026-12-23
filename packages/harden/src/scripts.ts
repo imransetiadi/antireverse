@@ -11,6 +11,7 @@
 import * as t from "@babel/types";
 import { parseAsLoaded } from "./babel.ts";
 import { anywhere, type Tag, tagsOf } from "./html.ts";
+import { noteStackOverflow } from "./stack.ts";
 
 export interface Loading {
   /** The files without module syntax that are known to be loaded as modules. */
@@ -115,7 +116,7 @@ function isCallOf(node: t.Node, name: string): boolean {
 }
 
 /** What a script says about itself and about other files. `asModule`: it is known to be one (a module in a page). */
-function readScript(path: string, code: string, asModule = false): Script {
+function readScript(path: string, code: string, asModule = false, file = path): Script {
   const script: Script = {
     read: false,
     first: [],
@@ -173,8 +174,10 @@ function readScript(path: string, code: string, asModule = false): Script {
       }
     });
     script.read = true;
-  } catch {
-    // A syntax error, which the engine reports for a file that it protects; or a text too deep to walk.
+  } catch (error) {
+    // A syntax error, which the engine reports for a file that it protects; or a text too deep to walk, which is
+    // counted by the name of its file: on a larger stack it is read (slice 48c).
+    noteStackOverflow(error, file);
   }
   return script;
 }
@@ -432,7 +435,7 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
         if (starts.size < MOST_STARTS) starts.add(to);
         else many = true;
       }
-      return { tags, own, base, loose, starts: [...starts], many };
+      return { path, tags, own, base, loose, starts: [...starts], many };
     });
   const tables: Table[] = [];
   const sameTable = new Set<string>();
@@ -498,7 +501,7 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
   for (const [path, script] of scripts) said(script, addressOfFile(path), addressOfFile(path), everywhere, path);
   /** The names of the scripts of a page with more `<base>` than are tried: each file of such a name is a classic script. */
   const byName = new Set<string>();
-  for (const { tags, base: last, loose, starts, many } of pages) {
+  for (const { path: page, tags, base: last, loose, starts, many } of pages) {
     for (const { tag, base } of tags) {
       const href = tag.attributes.get("href");
       if (tag.name === "link" && href !== undefined) {
@@ -527,7 +530,7 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
       }
       const isModule = exact === "module";
       if (!isModule && !JS_TYPE.test(type)) continue;
-      const script = readScript("page.js", tag.body ?? "", isModule);
+      const script = readScript("page.js", tag.body ?? "", isModule, page);
       // What it starts while it runs is read from where the page's addresses start then: before or after a <base>.
       const then = [...new Set([base, last])];
       // What a browser does not run says nothing of a module: a script that is never closed, one in a picture or a
