@@ -122,6 +122,11 @@ export const CONFIRMATION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
  * on. And one about the
  * route, High and with `networks`, when `FAKE_ACCOUNT_NETWORKS` different networks made an account and asked the
  * application for nothing else: at least half of those that made one, and three times as many as is usual there.
+ * `replayed-request` (slice 41) counts copies of signed requests, per client (actor hash, or the prefix without one) and
+ * route: a request with a signature that Shield had seen, when at least one other with it was answered
+ * (`signature.others_answered`), or from the `REPLAY_COPIES`th on. It records its Detection from `threshold` on, at the
+ * `REPLAY_COPIES`th, and once `REPLAY_OTHERS_ANSWERED` others were answered. Its Incident is about the route, and a
+ * Detection names the network, if it is known.
  * Deeply frozen: no consumer can change a threshold at run time.
  */
 export const DETECTION_RULES = deepFreeze([
@@ -143,6 +148,7 @@ export const DETECTION_RULES = deepFreeze([
   { key: "enumeration", title: "Enumeration", severity: "high", threshold: 30, window_s: 300 },
   { key: "scraping", title: "Scraping", severity: "high", threshold: 300, window_s: 3600 },
   { key: "fake-accounts", title: "Fake accounts", severity: "medium", threshold: 50, window_s: 3600 },
+  { key: "replayed-request", title: "Replayed request", severity: "high", threshold: 3, window_s: 3600 },
 ] as const satisfies readonly {
   key: string;
   title: string;
@@ -167,6 +173,17 @@ export const ENUMERATION_STATUSES = [403, 404, 410] as const;
  * many as `distributed-stuffing` takes.
  */
 export const FAKE_ACCOUNT_NETWORKS = 100;
+
+/**
+ * Other requests with the same signature that were answered before `replayed-request` is reached by one copy: the third
+ * request, when each had its answer. One answer can get lost on the way, and the browser sends the request again.
+ */
+export const REPLAY_OTHERS_ANSWERED = 2;
+/**
+ * The copy that reaches `replayed-request` though none was answered. A browser sends a request once more for each
+ * connection that it has open to the host, when all of them break: seven in all at most.
+ */
+export const REPLAY_COPIES = 10;
 
 export const INCIDENT_LIMITS = {
   /** Incidents returned by the Incident list. */
@@ -194,7 +211,8 @@ const RuleKeySchema = z.enum(RULE_KEYS);
 /**
  * The network prefix of a Detection or Incident. Event-counting rules always have one (Events with
  * `ip_prefix: null` are never counted), except `distributed-stuffing` and a `fake-accounts` Detection with `networks`,
- * which are about many networks and have null; a
+ * which are about many networks and have null; an `exploit-attempt` or `replayed-request` Detection has it when Shield
+ * knew the address, and their Incidents null; a
  * `clone-origin` Detection has the reporter's prefix or null, and a `clone-origin` Incident null.
  */
 const IpPrefixSchema = z.string().regex(IP_PREFIX_PATTERN).nullable();
@@ -221,7 +239,8 @@ const ObservedSha256Schema = z
  * The route a Detection is about, as "METHOD /route/template": for `distributed-stuffing` the sign-in route, which its
  * Incident is about as well; for `enumeration` the route that was walked, and for `scraping` the one that was read, while
  * their Incidents are about the network and have null; for `fake-accounts` the sign-up route, which its Incident is
- * about when it has no network. Null for every other rule. Additive (slice 33b): one from before the slice parses with null.
+ * about when it has no network; for `replayed-request` the route of the copies, which its Incident is about. Null for every
+ * other rule. Additive (slice 33b): one from before the slice parses with null.
  */
 const DetectionRouteSchema = text(HTTP_METHOD_MAX + 1 + LIMITS.routeMax)
   .min(1)
@@ -259,7 +278,7 @@ export type Detection = z.infer<typeof DetectionSchema>;
 
 /**
  * Detections of one (App, Environment, rule, prefix) — for `clone-origin`, of one (App, Environment, origin), for
- * `distributed-stuffing`, and `fake-accounts` of many networks, of one (App, Environment, route) — grouped while the
+ * `distributed-stuffing`, `replayed-request`, and `fake-accounts` of many networks, of one (App, Environment, route) — grouped while the
  * Incident is open or acknowledged.
  */
 export const IncidentSchema = z.object({
@@ -293,7 +312,7 @@ export const IncidentSchema = z.object({
    * from before the field parses with false.
    */
   detections_capped: z.boolean().default(false),
-  /** The group of a `distributed-stuffing` Incident, and of a `fake-accounts` one of many networks. */
+  /** The group of a `distributed-stuffing` or `replayed-request` Incident, and of a `fake-accounts` one of many networks. */
   route: DetectionRouteSchema,
 });
 export type Incident = z.infer<typeof IncidentSchema>;

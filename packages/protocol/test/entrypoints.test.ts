@@ -430,6 +430,8 @@ describe("entry points", () => {
       "ProveOperatorStateSchema",
       "PublishPolicyRequestSchema",
       "RATE_LIMITED_RESPONSE_BODY",
+      "REPLAY_COPIES",
+      "REPLAY_OTHERS_ANSWERED",
       "RESISTANCE_VALUES",
       "RETENTION_FIXED_DAYS",
       "ROE_LIMITS",

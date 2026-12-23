@@ -23,6 +23,8 @@ export const SIGNATURE_LIMITS = {
   nonceKeepS: 61,
   /** Nonces one Shield instance remembers at most. A store full of live entries evicts none. */
   nonceStoreMax: 100_000,
+  /** The highest number that an Event says of the copies of one signed request (`copy`, `others_answered`). */
+  copiesMax: 1_000_000,
 } as const;
 
 /**
@@ -112,6 +114,18 @@ export const EventSignatureSchema = z
      * Shield with an enforced requirement refuses a signed body at once; where it is true, the body hook decides.
      */
     body_listed: z.boolean().optional(),
+    /**
+     * Of a replayed request (slice 41), which request with this signature it was on this Shield: 2 is the first copy.
+     * Absent for any other status and from a Shield that does not record it, as is `others_answered`.
+     */
+    copy: z.number().int().min(2).max(SIGNATURE_LIMITS.copiesMax).optional(),
+    /**
+     * How many of the other requests with this signature had been answered, or were still being answered, when this one
+     * ended. A browser or a proxy sends a request again by itself when the connection breaks, when the answer is a 5xx, or
+     * when it asks for the same request once more (401, 407, 408, 421, a redirect to the same address): that is no answer.
+     * Whoever sends a copy of a request that was answered is hardly such a client.
+     */
+    others_answered: z.number().int().min(0).max(SIGNATURE_LIMITS.copiesMax).optional(),
   })
   .refine(
     ({ status, body }) => (status === "missing") === (body === null),
@@ -125,5 +139,10 @@ export const EventSignatureSchema = z
     ({ body, body_listed }) =>
       body_listed === undefined || body === "checked" || body === "unchecked" || body === "mismatch",
     "body_listed is recorded only for a request that has a body.",
+  )
+  .refine(
+    ({ status, copy, others_answered }) =>
+      status === "replayed" || (copy === undefined && others_answered === undefined),
+    "copy and others_answered are recorded only for a replayed request.",
   );
 export type EventSignature = z.infer<typeof EventSignatureSchema>;

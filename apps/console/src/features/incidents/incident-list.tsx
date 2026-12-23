@@ -115,7 +115,7 @@ export function IncidentList({
                         {incident.origin}
                       </span>
                     )}
-                    {/* A Distributed credential stuffing Incident names the sign-in route. */}
+                    {/* An Incident about a route names it. */}
                     {incident.route === null ? null : (
                       <span data-testid="incident-route" className="mt-0.5 block break-all code-3 text-fg-muted">
                         {incident.route}

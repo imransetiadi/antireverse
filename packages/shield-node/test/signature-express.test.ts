@@ -115,6 +115,7 @@ async function setup(
   config: Partial<ShieldConfig> = {},
   withShield = true,
   after?: (app: express.Express, shield: Shield) => void,
+  before?: (app: express.Express) => void,
 ): Promise<Setup> {
   const api = fakeApi();
   const warnings: string[] = [];
@@ -142,6 +143,7 @@ async function setup(
   app.disable("etag");
   if (withShield) app.use(shield.express());
   app.use(withShield ? express.json({ verify: shield.verifyBody }) : express.json());
+  before?.(app);
   app.get("/api/data", (_req, res) => {
     calls.push("data");
     res.setHeader("x-data", "yes");
@@ -224,6 +226,195 @@ describe("the signature on every Event", () => {
     await exchange(`${s.base}/api/data`, { headers });
     const events = await s.events(2);
     expect(events.map((e) => e.signature?.status)).toEqual(["valid", "replayed"]);
+  });
+
+  describe("a replayed request says which copy it is, and how many others the App answered (slice 41)", () => {
+    const at = "/api/data";
+    const signatures = async (s: Setup, count: number) => (await s.events(count)).map((event) => event.signature);
+    const replayed = (copy: number, others_answered: number) => ({
+      status: "replayed",
+      body: "none",
+      copy,
+      others_answered,
+    });
+    const VALID = { status: "valid", body: "none" };
+    /** A route whose answers the test holds back, gives, or breaks off. */
+    const held = () => {
+      const waiting: express.Response[] = [];
+      const arrived = async (count: number) => {
+        for (let i = 0; i < 400 && waiting.length < count; i++) await sleep(5);
+        expect(waiting).toHaveLength(count);
+      };
+      const route = (app: express.Express) => void app.get("/held", (_req, res) => void waiting.push(res));
+      return { waiting, arrived, route };
+    };
+    // Before the route that answers 404.
+    const withRoute = (route: (app: express.Express) => void) => setup({}, {}, true, undefined, route);
+
+    it("sent again after each answer: one more was answered each time", async () => {
+      const s = await setup();
+      const headers = signedHeaders({ method: "GET", target: at });
+      for (let i = 0; i < 4; i++) await exchange(`${s.base}${at}`, { headers });
+      // Another request has a count of its own.
+      const other = signedHeaders({ method: "GET", target: at });
+      for (let i = 0; i < 2; i++) await exchange(`${s.base}${at}`, { headers: other });
+      expect(await signatures(s, 6)).toEqual([
+        VALID,
+        replayed(2, 1),
+        replayed(3, 2),
+        replayed(4, 3),
+        VALID,
+        replayed(2, 1),
+      ]);
+    });
+
+    it("refused by an enforced Rule: Shield's own answer is one", async () => {
+      const s = await setup({
+        signature_rules: [rule(41, { path: at, mode: "enforce" })],
+      });
+      const headers = signedHeaders({ method: "GET", target: at });
+      const statuses: number[] = [];
+      for (let i = 0; i < 3; i++) statuses.push((await exchange(`${s.base}${at}`, { headers })).status);
+      expect(statuses).toEqual([200, 403, 403]);
+      expect(await signatures(s, 3)).toEqual([VALID, replayed(2, 1), replayed(3, 2)]);
+    });
+
+    it("what a browser sends again because the connection broke has no answer before it", async () => {
+      const { waiting, arrived, route } = held();
+      const s = await withRoute(route);
+      const headers = signedHeaders({ method: "GET", target: "/held" });
+      for (let i = 0; i < 7; i++) {
+        const sent = exchange(`${s.base}/held`, { headers }).catch(() => null);
+        await arrived(i + 1);
+        if (i < 6) waiting[i]?.destroy();
+        else waiting[i]?.json({ ok: true });
+        await sent;
+      }
+      expect(await signatures(s, 7)).toEqual([VALID, ...[2, 3, 4, 5, 6, 7].map((copy) => replayed(copy, 0))]);
+    });
+
+    it("nor has what a proxy sends again after a 5xx; an answer below that counts, whatever it says", async () => {
+      const answers = [503, 500, 404, 200];
+      const s = await withRoute(
+        (app) => void app.get("/held", (_req, res) => void res.sendStatus(answers.shift() ?? 0)),
+      );
+      const headers = signedHeaders({ method: "GET", target: "/held" });
+      for (let i = 0; i < 4; i++) await exchange(`${s.base}/held`, { headers });
+      expect(await signatures(s, 4)).toEqual([VALID, replayed(2, 0), replayed(3, 0), replayed(4, 1)]);
+    });
+
+    // Seen in Chromium (slice 41): each of these makes the browser send the very request again by itself.
+    it.each<[string, (res: express.Response) => void]>([
+      ["a question who it is", (res) => void res.set("www-authenticate", 'Digest realm="shop"').sendStatus(401)],
+      ["a timeout", (res) => void res.sendStatus(408)],
+      ["a wrong connection", (res) => void res.sendStatus(421)],
+      ["a redirect to itself", (res) => void res.cookie("seen", "1").redirect(307, "/held?page=2")],
+      ["the same in full", (res) => void res.redirect(302, "https://shop.example/x/../held?page=2")],
+      ["a redirect that Express does not know", (res) => void res.writeHead(307, ["location", "/held?page=2"]).end()],
+    ])("%s is no answer: the browser sends the request again", async (_name, ask) => {
+      const asked = 2;
+      let count = 0;
+      const s = await withRoute(
+        (app) => void app.get("/held", (_req, res) => (count++ < asked ? ask(res) : void res.json({ ok: true }))),
+      );
+      const headers = signedHeaders({ method: "GET", target: "/held?page=2" });
+      // Node's own `fetch` does it too, after a 421.
+      while (count < 4) await exchange(`${s.base}/held?page=2`, { headers, redirect: "manual" });
+      expect(await signatures(s, 4)).toEqual([VALID, replayed(2, 0), replayed(3, 0), replayed(4, 1)]);
+    });
+
+    it.each<[string, (res: express.Response) => void]>([
+      ["a redirect to another page", (res) => void res.redirect(303, "/thanks")],
+      ["a redirect to another query", (res) => void res.redirect("/held?page=3")],
+      ["what has not changed", (res) => void res.status(304).end()],
+      ["a choice of pages", (res) => void res.status(300).end()],
+      ["a refusal", (res) => void res.sendStatus(403)],
+    ])("%s is an answer", async (_name, answer) => {
+      const s = await withRoute((app) => void app.get("/held", (_req, res) => answer(res)));
+      const headers = signedHeaders({ method: "GET", target: "/held?page=2" });
+      for (let i = 0; i < 3; i++) await exchange(`${s.base}/held?page=2`, { headers, redirect: "manual" });
+      expect(await signatures(s, 3)).toEqual([VALID, replayed(2, 1), replayed(3, 2)]);
+    });
+
+    // Chromium asks for the target with a GET then, and Shield says `invalid` of that.
+    it.each([301, 302, 303])("a POST sent on with a %i to its own address is answered", async (status) => {
+      const s = await withRoute((app) => void app.post("/held", (_req, res) => res.redirect(status, "/held")));
+      const headers = signedHeaders({ method: "POST", target: "/held" });
+      for (let i = 0; i < 3; i++) await exchange(`${s.base}/held`, { method: "POST", headers, redirect: "manual" });
+      expect(await signatures(s, 3)).toEqual([VALID, replayed(2, 1), replayed(3, 2)]);
+    });
+
+    it.each([307, 308])(
+      "a POST sent on with a %i to its own address is not: the browser sends it again",
+      async (status) => {
+        const s = await withRoute((app) => void app.post("/held", (_req, res) => res.redirect(status, "/held")));
+        const headers = signedHeaders({ method: "POST", target: "/held" });
+        for (let i = 0; i < 2; i++) await exchange(`${s.base}/held`, { method: "POST", headers, redirect: "manual" });
+        expect(await signatures(s, 2)).toEqual([VALID, replayed(2, 0)]);
+      },
+    );
+
+    it("an answer that the App breaks off is none", async () => {
+      let count = 0;
+      const s = await withRoute(
+        (app) =>
+          void app.get("/held", (_req, res) => {
+            if (count++ > 0) return void res.json({ ok: true });
+            res.write("the first half", () => res.destroy());
+          }),
+      );
+      const headers = signedHeaders({ method: "GET", target: "/held" });
+      await exchange(`${s.base}/held`, { headers }).catch(() => null);
+      for (let i = 0; i < 2; i++) await exchange(`${s.base}/held`, { headers });
+      expect(await signatures(s, 3)).toEqual([VALID, replayed(2, 0), replayed(3, 1)]);
+    });
+
+    it("sent at once: each sees the others, which are still being answered", async () => {
+      const { waiting, arrived, route } = held();
+      const s = await withRoute(route);
+      const headers = signedHeaders({ method: "GET", target: "/held" });
+      const sent = Array.from({ length: 10 }, () => exchange(`${s.base}/held`, { headers }));
+      await arrived(10);
+      for (const response of waiting) response.json({ ok: true });
+      await Promise.all(sent);
+      const all = await signatures(s, 10);
+      expect(all.filter((signature) => signature?.status === "valid")).toEqual([VALID]);
+      expect(
+        all.filter((signature) => signature?.status === "replayed").sort((a, b) => (a?.copy ?? 0) - (b?.copy ?? 0)),
+      ).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10].map((copy) => replayed(copy, 9)));
+    });
+
+    it("the end of the old connection is noticed though the new request came first", async () => {
+      const { waiting, arrived, route } = held();
+      const s = await withRoute(route);
+      const headers = signedHeaders({ method: "GET", target: "/held" });
+      const first = exchange(`${s.base}/held`, { headers }).catch(() => null);
+      await arrived(1);
+      const second = exchange(`${s.base}/held`, { headers });
+      await arrived(2);
+      const gone = new Promise((resolve) => waiting[0]?.once("close", resolve));
+      waiting[0]?.destroy();
+      await Promise.all([first, gone]);
+      waiting[1]?.json({ ok: true });
+      await second;
+      expect(await signatures(s, 2)).toEqual([VALID, replayed(2, 0)]);
+    });
+
+    it("a copy with another body is a mismatch, and carries no numbers", async () => {
+      const s = await setup();
+      const body = '{"item":"book"}';
+      const headers = {
+        ...JSON_TYPE,
+        ...signedHeaders({ method: "POST", target: "/api/orders", body, contentType: "application/json" }),
+      };
+      for (const sent of [body, '{"item":"cars"}', body])
+        await exchange(`${s.base}/api/orders`, { method: "POST", headers, body: sent });
+      expect(await signatures(s, 3)).toEqual([
+        { status: "valid", body: "checked", body_listed: false },
+        { status: "invalid", body: "mismatch", body_listed: false },
+        { status: "replayed", body: "checked", body_listed: false, copy: 3, others_answered: 2 },
+      ]);
+    });
   });
 
   it("stale beyond 60 s in both directions", async () => {

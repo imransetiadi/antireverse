@@ -3,12 +3,13 @@ import type { ShieldEvent } from "@antireverse/protocol";
 import { type AttestationResult, INVALID_RESULT } from "./attestation.ts";
 import type { Signal } from "./canary.ts";
 import { type Client, type ContainmentHit, subjectOf, UNKNOWN_CLIENT } from "./containment.ts";
+import { closeCopy, wasAnswered } from "./copies.ts";
 import { truncateIp } from "./ip.ts";
 import { type LimitInput, type LimitOutcome, RATE_LIMITED_BODY, type ThrottleDecision } from "./limits.ts";
 import { hasParameter, type ObjectUse } from "./objects.ts";
 import { type PatchBody, type PatchState, recordedPatch } from "./patches.ts";
 import { trackRoute } from "./route.ts";
-import type { SignatureState } from "./signature.ts";
+import { type SignatureState, targetOf } from "./signature.ts";
 import type { DecideInput, Decision, ShieldErrorHandler, ShieldMiddleware } from "./types.ts";
 import { uuidv7 } from "./uuidv7.ts";
 
@@ -147,12 +148,14 @@ function signatureOf(
   state: SignatureState,
   request: IncomingMessage,
   types: ReadonlySet<string> | undefined,
-): { status: SignatureState["status"]; body: SignatureState["body"]; body_listed?: boolean } {
+  response: ServerResponse,
+): NonNullable<ShieldEvent["signature"]> {
   const hasBody = state.body === "checked" || state.body === "unchecked" || state.body === "mismatch";
   return {
     status: state.status,
     body: state.body,
     ...(hasBody ? { body_listed: types?.has(mediaTypeOf(request)) === true } : {}),
+    ...(state.copy === null ? {} : closeCopy(state, wasAnswered(request.method, targetOf(request), response))),
   };
 }
 
@@ -244,7 +247,8 @@ function block(response: ServerResponse): void {
  * - records exactly one Event, on the response's 'close' — the only event that also fires when the client aborts;
  * - records only the allowlist: method, route, status, latency, whether the object asked for is new to the client
  *   (never which), network prefix, actor hash, Decision, Containment id, signals, attestation status with verdict and risk (never the token), signature status and body state (never
- *   the signature, nonce, content hash or body). The route is the route template, or, for a request a Rule blocked, the path pattern of the Rule,
+ *   the signature, nonce, content hash or body), for a replayed request which copy it is and how many others were
+ *   answered. The route is the route template, or, for a request a Rule blocked, the path pattern of the Rule,
  *   and `(unmatched)` for a request a Containment blocked. A signal names a Canary the request used by its id,
  *   never by its value.
  */
@@ -394,7 +398,7 @@ export function createExpressMiddleware(deps: AdapterDeps): ShieldMiddleware {
             attestation === null
               ? null
               : { status: attestation.status, verdict: attestation.verdict, risk: attestation.risk },
-          signature: signature === null ? null : signatureOf(signature, request, deps.bodyTypes),
+          signature: signature === null ? null : signatureOf(signature, request, deps.bodyTypes, response),
           ...(deps.instanceId === undefined ? {} : { instance_id: deps.instanceId }),
         });
       } catch {
@@ -455,7 +459,7 @@ export function createExpressMiddleware(deps: AdapterDeps): ShieldMiddleware {
       }
     } catch {
       contained();
-      signature = { status: "invalid", body: "none", deferred: undefined, refuse: false };
+      signature = { status: "invalid", body: "none", deferred: undefined, refuse: false, copy: null };
       signed = false;
     }
     // Containments before Rules. Whatever fails here contains nothing: the Rules still decide.

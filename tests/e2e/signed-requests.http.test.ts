@@ -336,7 +336,13 @@ describe("slice 04 signed requests over HTTP", () => {
     const replay = await through(request);
     expect([replay.status, replay.body]).toEqual([403, BLOCK_RESPONSE_BODY]);
     expect(replay.handlerRan).toBe(false);
-    expect(replay.event.signature).toEqual({ status: "replayed", body: "unchecked", body_listed: true });
+    expect(replay.event.signature).toEqual({
+      status: "replayed",
+      body: "unchecked",
+      body_listed: true,
+      copy: 2,
+      others_answered: 1,
+    });
     expect(replay.event.decision).toMatchObject({ action: "block", mode: "enforce", rule_id: ruleIds.Orders });
     expect(replay.event.request).toMatchObject({ method: "POST", route: "/api/orders", status: 403 });
   });

@@ -7,7 +7,7 @@
 import type { DetectionRuleKey } from "@antireverse/protocol";
 
 /** Raised with every change of the sessions: a baseline is compared with a run of the same version only. */
-export const CORPUS_VERSION = 8;
+export const CORPUS_VERSION = 9;
 
 /** `shop`: the Rules the documentation recommends are published. `plain`: Shield installed, no Rule. */
 export type Target = "shop" | "plain";
@@ -35,7 +35,12 @@ export const PACKS = {
   // Nothing is blocked, and no Build is registered, on `plain`.
   "api-probing": { title: "API probing", rules: ["blocked-burst"], evidence: "http", on: ["shop"] },
   "fake-accounts": { title: "Fake-account creation", rules: ["fake-accounts"], evidence: "http", on: BOTH },
-  "replayed-request": { title: "Replayed request", rules: ["blocked-burst"], evidence: "http", on: ["shop"] },
+  "replayed-request": {
+    title: "Replayed request",
+    rules: ["replayed-request", "blocked-burst"],
+    evidence: "http",
+    on: ["shop"],
+  },
   "canary-use": { title: "Canary use", rules: ["canary-touched"], evidence: "http", on: ["shop"] },
   "known-exploit": { title: "Known exploit", rules: ["exploit-attempt"], evidence: "http", on: ["shop"] },
   clone: { title: "Clone Beacon", rules: ["clone-origin"], evidence: "beacon", on: ["shop"] },
@@ -64,6 +69,12 @@ export type CanaryUse = (typeof CANARY_USES)[number] | "quoted-report" | "quoted
 /** What a request does with a captured signed order. */
 export type Signing = "fresh" | "captured";
 
+/**
+ * What becomes of the answer: the connection breaks before it, or the App says 503, or it asks for the same request once
+ * more, with a 401 (`who`) or a redirect to the same address (`back`).
+ */
+export type Fate = "dropped" | "unavailable" | "who" | "back";
+
 export interface HttpStep {
   kind: "http";
   /** Milliseconds from the start of the session. */
@@ -75,8 +86,9 @@ export interface HttpStep {
   body?: string | Uint8Array;
   user?: string;
   canary?: CanaryUse;
-  /** The request carries a Guard signature: of its own, or the first one of the session sent again. */
+  /** The request carries a Guard signature: of its own, or that of the same request of the session sent again. */
   signing?: Signing;
+  fate?: Fate;
 }
 /** A report of the Clone Beacon from a page on `origin`. */
 export interface BeaconStep {
@@ -677,6 +689,25 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
       source: `SECURITY TA-06; count: ${OWN}`,
       make: spread(60, 3, SECOND, 10, (at, client) => ({ ...order(at, client), signing: "captured" })),
     },
+    {
+      name: "one captured order, once",
+      source: `SECURITY TA-06; count: ${OWN}`,
+      make: spread(2, 2, 5 * SECOND, 1, (at, client) => ({ ...order(at, client), signing: "captured" })),
+    },
+    {
+      name: "three captured orders, once each",
+      source: `SECURITY TA-06; count: ${OWN}`,
+      make: spread(6, 6, 5 * SECOND, 1, (at, client, n) => ({
+        ...order(at, client, 1 + Math.floor(n / 2)),
+        signing: "captured",
+      })),
+    },
+    {
+      // No Rule requires a signature here: the app takes every copy.
+      name: "one captured cart, 30 times, each connection dropped before the answer",
+      source: `SECURITY TA-06; count and connections: ${OWN}`,
+      make: spread(30, 30, SECOND, 1, (at, client) => ({ ...cart(at, client), signing: "captured", fate: "dropped" })),
+    },
   ],
   "canary-use": CANARY_USES.map(
     (canary): Variant => ({
@@ -720,8 +751,11 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
   ],
 };
 
-function order(at: number, client: string): HttpStep {
-  return post(at, client, "/api/orders", { product: 7, quantity: 1 }, "user-1");
+function order(at: number, client: string, quantity = 1): HttpStep {
+  return post(at, client, "/api/orders", { product: 7, quantity }, "user-1");
+}
+function cart(at: number, client: string): HttpStep {
+  return post(at, client, "/api/cart", { product: 7, quantity: 1 }, "user-1");
 }
 function beaconFrom(origin: (n: number) => string, google = ","): Make {
   return (random) => [{ kind: "beacon", at: 0, origin: origin(random.int(1, 900)), google }];
@@ -992,6 +1026,52 @@ const QUOTES: readonly [name: string, persona: Persona, people: number][] = [
   ["error report with a line of the bundle", quotes("quoted-report"), 60],
   ["post that quotes the bundle", quotes("quoted-post"), 40],
 ];
+/**
+ * What browsers and proxies send again by themselves. A browser does it at once when the connection breaks before the
+ * answer, once for each connection it has open: Chromium made up to seven of one request (measured, ticket 41). A proxy
+ * tries again after a 503, where so set. How many people meet it is our own choice.
+ */
+const again = (make: (at: number, client: string) => HttpStep, copies: number, fate: Fate): Step[] => {
+  // Shield refuses the second order, and that is an answer.
+  const sent = make(0, "").path === "/api/orders" ? 2 : copies;
+  return Array.from({ length: sent }, (_, n) => ({
+    ...make(n, ""),
+    signing: "captured" as const,
+    ...(n < sent - 1 ? { fate } : {}),
+  }));
+};
+/** Sent again though the server answered. */
+const lost = (sent: number): Step[] =>
+  Array.from({ length: sent }, (_, n) => ({ ...cart(n * SECOND, ""), signing: "captured" as const }));
+const RESENT: readonly [name: string, persona: Persona, people: number][] = [
+  ["order, connection broke", resent((random) => again(order, random.int(2, 7), "dropped")), 100],
+  ["cart, connections broke", resent((random) => again(cart, random.int(2, 7), "dropped")), 100],
+  ["cart, seven times over", resent(() => again(cart, 7, "dropped")), 20],
+  ["cart, a proxy tried again", resent((random) => again(cart, random.int(2, 4), "unavailable")), 60],
+  // The App asked for the same request once more: a proxy of a company that signs its people in (NTLM asks twice), and a
+  // page that sets a cookie first.
+  ["cart, asked who it is", resent((random) => again(cart, random.int(2, 3), "who")), 60],
+  ["cart, sent back with a cookie", resent(() => again(cart, 2, "back")), 60],
+  // The answer had left the server, and got lost on the way.
+  ["cart, the answer was lost", resent(() => lost(2)), 20],
+  // A filter in the way that breaks the connection at the answer, each of three: own choice of how often, one visit.
+  ["cart, three answers were lost", resent(() => lost(3)), 1],
+];
+/**
+ * Puts what is sent again into a visit: a page before it, and one after it. No product: hundreds who look at one each move
+ * what `scraping` takes for usual.
+ */
+function resent(steps: (random: Random) => readonly HttpStep[] | Step[]): Persona {
+  return (random, client, user) => {
+    const start = random.int(20, 200) * SECOND;
+    return [
+      get(0, client, "/"),
+      ...steps(random).map((step) => ({ ...(step as HttpStep), at: start + step.at, client, user })),
+      get(start + 30 * SECOND, client, "/"),
+    ];
+  };
+}
+
 /** Comes from an advertisement straight to the form, and looks around with the new account. One in ten leaves at once. */
 const advertised: Persona = (random, client) => [
   post(0, client, "/api/accounts", { user: `new-${random.int(1, 1_000_000)}` }),
@@ -1016,7 +1096,8 @@ export const VISITS =
   2 * MISSING_OBJECTS.reduce((sum, [, , people]) => sum + people, 0) +
   2 * (1 + READERS.reduce((sum, [, , people]) => sum + people, 0)) +
   2 * (CLASS + 2 * NEWCOMERS + 1) +
-  QUOTES.reduce((sum, [, , people]) => sum + people, 0);
+  QUOTES.reduce((sum, [, , people]) => sum + people, 0) +
+  RESENT.reduce((sum, [, , people]) => sum + people, 0);
 export const PAGE_REPORTS = 1_000;
 /** The share of page views through Google Translate, which serves the page under a name of its own: own choice. */
 const TRANSLATED = 0.005;
@@ -1148,6 +1229,11 @@ export function benignSessions(seed: number): BenignSession[] {
       }
     }
     add("import of users", userImport, partnerAt(on, 0, networks), 6.5 * HOUR, on, "fake-accounts");
+  }
+  // To the shop alone: only its Policy requires a signature.
+  for (const [name, persona, people] of RESENT) {
+    for (let n = 0; n < people; n++)
+      add(name, persona, networks.v4()(), random.int(0, DAY), "shop", "replayed-request");
   }
   return sessions;
 }

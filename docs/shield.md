@@ -153,7 +153,7 @@ Without it Shield sends no hash: Incidents show no Actors and only network block
 ## Honest limits
 
 - Counters of limit Rules are per Shield instance; several instances multiply the limit.
-- Replay protection of signed requests is per Shield instance.
+- Replay protection of signed requests is per Shield instance, and so is the count of copies behind a **Replayed request** Incident.
 - Shield records the route template, never the concrete URL. A regular-expression mount is recorded as `(unmatched)`.
 - HEAD against a Rule limited to GET is not blocked.
 - Policies and blocks arrive by polling; there is no push channel yet.

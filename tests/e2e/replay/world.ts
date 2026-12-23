@@ -48,6 +48,8 @@ const SHOP_ORIGIN = "https://shop.example";
 const DAY = 86_400_000;
 /** Shield's Events reach the API at most this much later on the replay's clock. */
 const FLUSH_EVERY_MS = 10_000;
+/** After the last request the API still tells what it held for a minute, or could only judge then. */
+const SETTLED_MS = 120_000;
 /**
  * Before a day and before an attack session: more than a rule looks back (`distributed-stuffing`: a week), so that no
  * attack is what was usual before the next.
@@ -323,6 +325,7 @@ export async function createWorld(): Promise<World> {
             headers: {
               "x-forwarded-for": step.client,
               ...(step.user === undefined ? {} : { "x-user": step.user }),
+              ...(step.fate === undefined ? {} : { "x-fate": step.fate }),
               ...(step.type === undefined ? {} : { "content-type": step.type }),
               ...(step.body === undefined ? {} : { "content-length": String(Buffer.byteLength(step.body)) }),
               ...headers,
@@ -333,7 +336,7 @@ export async function createWorld(): Promise<World> {
             response.on("end", () => resolve(response.statusCode ?? 0));
           },
         );
-        outgoing.on("error", reject);
+        outgoing.on("error", (error) => (step.fate === "dropped" ? resolve(0) : reject(error)));
         outgoing.end(step.body);
       });
     }
@@ -345,14 +348,21 @@ export async function createWorld(): Promise<World> {
       await api.judged();
     }
 
+    /** The end of a day or of an attack: nobody comes any more, and the clock goes on. */
+    async function settle(): Promise<void> {
+      await flush();
+      clock += SETTLED_MS;
+      await flush();
+    }
+
     /** Moves the clock, never back. Events that would have been sent by then are sent first. */
     async function moveTo(time: number): Promise<void> {
       if (waitingSince !== null && time - waitingSince >= FLUSH_EVERY_MS) await flush();
       if (time > clock) clock = time;
     }
 
-    /** `captured`: the signed headers this session holds; the first request that asks for them makes them. */
-    async function send(target: Target, step: Step, captured: { headers?: Record<string, string> }): Promise<void> {
+    /** `captured`: the signed headers this session holds, by request; the first one that asks for them makes them. */
+    async function send(target: Target, step: Step, captured: Map<string, Record<string, string>>): Promise<void> {
       sent++;
       if (step.kind === "beacon") {
         const response = await fetch(`${api.url}/v1/beacon`, {
@@ -369,8 +379,10 @@ export async function createWorld(): Promise<World> {
       }
       const { headers, ...resolved } = withCanary(step);
       if (step.signing === "captured") {
-        captured.headers ??= await signed(resolved);
-        Object.assign(headers, captured.headers);
+        const same = `${step.method} ${step.path} ${step.body}`;
+        const held = captured.get(same) ?? (await signed(resolved));
+        captured.set(same, held);
+        Object.assign(headers, held);
       } else if (step.signing === "fresh" && target === "shop") {
         Object.assign(headers, await signed(resolved));
       }
@@ -415,13 +427,12 @@ export async function createWorld(): Promise<World> {
           session.steps.map((step) => ({ n, at: start + session.start + step.at, target: session.target, step })),
         );
         timeline.sort((a, b) => a.at - b.at || a.n - b.n);
-        const captured = new Map<number, { headers?: Record<string, string> }>();
+        const captured = sessions.map(() => new Map<string, Record<string, string>>());
         for (const { n, at, target, step } of timeline) {
           await moveTo(at);
-          if (!captured.has(n)) captured.set(n, {});
-          await send(target, step, captured.get(n) ?? {});
+          await send(target, step, captured[n] ?? new Map());
         }
-        await flush();
+        await settle();
 
         // A rule that counts accuses a network: whoever came from it between the Incident's first Detection and its last
         // is under it. One about a login route accuses everybody who used the route in that time. A rule that one request
@@ -470,12 +481,12 @@ export async function createWorld(): Promise<World> {
         await moveTo(clock + BETWEEN_SESSIONS_MS);
         await refresh();
         const start = clock;
-        const captured = {};
+        const captured = new Map<string, Record<string, string>>();
         for (const step of steps) {
           await moveTo(start + step.at);
           await send(target, step, captured);
         }
-        await flush();
+        await settle();
         return { pack, variant, target, rules: await takeIncidents() };
       },
 

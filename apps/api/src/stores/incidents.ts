@@ -133,7 +133,8 @@ export interface DetectionInput {
   rule: DetectionRule;
   /**
    * The network prefix counted; for `clone-origin` the reporter's prefix, or null when unknown. A clone
-   * Incident has no prefix: only its Detections carry the reporter's. Null for `distributed-stuffing`.
+   * Incident has no prefix: only its Detections carry the reporter's. Null for `distributed-stuffing`, and for a
+   * `replayed-request` when Shield did not know the address.
    */
   ipPrefix: string | null;
   count: number;
@@ -180,6 +181,11 @@ export interface DetectionInput {
    * was walked, read or used. Its Detection names it; the Incident is about the network, whichever routes the client takes.
    */
   walk?: { route: string } | undefined;
+  /**
+   * For `replayed-request` only (slice 41): the route of the copies, which is the group: one Incident per (App,
+   * Environment, route), without a prefix; the Detection keeps the client's (or none).
+   */
+  replay?: { route: string } | undefined;
   /** The severity of the Incident where it is not the rule's. */
   severity?: Severity | undefined;
 }
@@ -200,18 +206,19 @@ export async function recordDetection(
   const buildId =
     input.canary?.buildId ?? input.clone?.buildId ?? input.vulnerability?.buildId ?? input.tamper?.buildId ?? null;
   // A clone Incident is grouped by origin and has no prefix of its own; a vulnerable-component Incident by advisory;
-  // a tampered-build Incident by Build.
+  // a tampered-build Incident by Build; a replayed-request Incident by route.
   const incidentPrefix =
     input.clone === undefined &&
     input.vulnerability === undefined &&
     input.exploit === undefined &&
-    input.tamper === undefined
+    input.tamper === undefined &&
+    input.replay === undefined
       ? input.ipPrefix
       : null;
   // A tampered-build Detection names the page's origin; its Incident has none (the Build is the group).
   const detectionOrigin = input.tamper?.origin ?? origin;
   const groupBuildId = input.tamper?.buildId ?? null;
-  const route = input.wave?.route ?? null;
+  const route = input.wave?.route ?? input.replay?.route ?? null;
   const severity = input.vulnerability?.severity ?? input.severity ?? input.rule.severity;
   // The row is locked, so that a status change and a Detection never interleave.
   const found = await q.query<IncidentRow>(
@@ -324,6 +331,22 @@ export async function recordDetection(
   return { incident, detection: toDetection(detectionRow), opened };
 }
 
+/**
+ * When the last Incident about copies on the route was resolved (slice 41); null when one is open or acknowledged, or none
+ * ever was. A resolved Incident is final: its `updated_at` is that time.
+ */
+export async function replaysResolvedAt(
+  q: Queryable,
+  { appId, environment, route }: { appId: string; environment: StoredEvent["environment"]; route: string },
+): Promise<Date | null> {
+  const { rows } = await q.query<{ at: Date | null }>(
+    `SELECT CASE WHEN bool_and(status = 'resolved') THEN max(updated_at) END AS at FROM incidents
+     WHERE app_id = $1 AND environment = $2 AND rule = 'replayed-request' AND route = $3`,
+    [appId, environment, route],
+  );
+  return rows[0]?.at ?? null;
+}
+
 /** The Incidents of the transaction's Organization, newest first by `last_seen`, then by id; optionally filtered. */
 export async function listIncidents(
   q: Queryable,
@@ -384,7 +407,7 @@ interface EvidenceRow {
 /**
  * The time in which the Events behind an Incident were received, for a rule with a window of an hour: from an hour before
  * its first Detection to its last. It takes nothing away. It is for the indexes that hold only the Events of the rule and
- * have the time of receipt in them (`events_by_patch`, `events_sign_ups`): PostgreSQL does not know how few those are, and
+ * have the time of receipt in them (`events_by_patch`, `events_sign_ups`, `events_copies`): PostgreSQL does not know how few those are, and
  * without this it read another index over all Events of the App. `param` holds the Incident's id.
  */
 const receivedFor = (param: `$${number}`) => {
@@ -406,6 +429,7 @@ const receivedFor = (param: `$${number}`) => {
  * An enumeration Incident (slice 34) has the refused objects of its network on the routes that its Detections name, a
  * scraping Incident (slice 37) those that the app gave.
  * A fake-accounts Incident (slice 40) has the accounts made on its routes: by its network, or without one by everybody.
+ * A replayed-request Incident (slice 41) has the counted copies on its route, of everybody.
  * A credential-stuffing Incident (slice 08) counts, beside throttle decisions, failed and refused responses on routes
  * a limit Rule covers: the condition takes the limit Rules of the Policy versions those Events name (`coveredBy`).
  */
@@ -432,6 +456,21 @@ async function evidenceScope(
       where: `app_id = $1 AND environment = $2 AND type = 'request.decision'
        AND ts BETWEEN $3::timestamptz AND $4::timestamptz AND ${ruleConditionSql(incident.rule, "$5")}`,
       params: [incident.app_id, incident.environment, incident.first_seen, incident.last_seen, incident.route],
+    };
+  }
+  if (incident.rule === "replayed-request") {
+    return {
+      where: `app_id = $1 AND environment = $2
+       AND ts BETWEEN $3::timestamptz AND $4::timestamptz AND ${receivedFor("$6")}
+       AND ${ruleConditionSql(incident.rule, "$5")}`,
+      params: [
+        incident.app_id,
+        incident.environment,
+        incident.first_seen,
+        incident.last_seen,
+        incident.route,
+        incident.id,
+      ],
     };
   }
   if (incident.rule === "fake-accounts") {

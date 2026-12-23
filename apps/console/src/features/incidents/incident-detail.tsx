@@ -210,8 +210,20 @@ function TamperFacts({ incident, build }: { incident: Incident; build: Build | n
   );
 }
 
-/** What a Detection counted: Events, refused logins of many networks, accounts, or objects of a route, refused or given. */
+/** What an Incident about a route is about, by the names of its texts. */
+const OF_ROUTE: Partial<Record<Incident["rule"], "accounts" | "replays">> = {
+  "fake-accounts": "accounts",
+  "replayed-request": "replays",
+};
+
+/**
+ * What a Detection counted: Events, refused logins of many networks, accounts, copies of requests, or objects of a route,
+ * refused or given.
+ */
 function countText(detection: Detection) {
+  if (detection.rule === "replayed-request") {
+    return detection.count === 1 ? "incident.detection.replays.one" : "incident.detection.replays";
+  }
   if (detection.rule === "fake-accounts") {
     return detection.networks === null ? "incident.detection.accounts" : "incident.detection.accounts.many";
   }
@@ -233,7 +245,9 @@ function countText(detection: Detection) {
  * only a few times it has no containment, Actors or blocks; a note says what helps instead. The timeline of an
  * Enumeration Incident (slice 34) names the route of each Detection, and a note says to look at what the app gave. So
  * does that of a Scraping Incident (slice 37), whose note says how to allow a reader that is known. A Fake accounts
- * Incident (slice 40) is about a network, with a note of that kind, or about a sign-up route, as one about logins is.
+ * Incident (slice 40) is about a network, with a note of that kind, or about a sign-up route, as one about logins is. A
+ * Replayed request Incident (slice 41) is about a route as well, but the copies come from few addresses: it has Actors
+ * that can be blocked, and a note.
  */
 export function IncidentDetail({
   incident,
@@ -254,9 +268,11 @@ export function IncidentDetail({
   const tamper = incident.rule === "tampered-build";
   /** Reported from a browser rather than counted from Events: no network of its own, no Actors, no evidence. */
   const reported = clone || tamper;
-  /** The sign-in or sign-up route the Incident is about, if it is about one. */
+  /** The route the Incident is about, if it is about one. */
   const route = incident.route;
-  const ofRoute = incident.rule === "fake-accounts" ? "accounts" : "wave";
+  const ofRoute = OF_ROUTE[incident.rule] ?? "wave";
+  /** The route on which many networks did a little each: there is nobody to block. */
+  const crowd = ofRoute === "replays" ? null : route;
   const network = incident.ip_prefix ?? t("incident.fact.none");
   const evidenceCaption =
     route === null
@@ -293,12 +309,14 @@ export function IncidentDetail({
           >
             {t(tamper ? "incident.tamper.containment" : "incident.clone.containment")}
           </p>
-        ) : route !== null ? (
+        ) : crowd !== null ? (
           <p
             data-testid="containment-wave-note"
             className="rounded-card border border-border bg-surface p-3 text-fg-muted"
           >
-            {t(`incident.${ofRoute}.containment`, { route })}{" "}
+            {t(ofRoute === "accounts" ? "incident.accounts.containment" : "incident.wave.containment", {
+              route: crowd,
+            })}{" "}
             <Link href={ROUTES.policy(incident.app_id, incident.environment)} prefetch={false}>
               {t("incident.wave.policy")}
             </Link>
@@ -316,6 +334,14 @@ export function IncidentDetail({
         {incident.rule === "enumeration" ? (
           <p data-testid="incident-walk-note" className="max-w-3xl body-5 text-fg-muted">
             {t("incident.walk.note")}
+          </p>
+        ) : null}
+        {incident.rule === "replayed-request" && route !== null ? (
+          <p data-testid="incident-replays-note" className="max-w-3xl body-5 text-fg-muted">
+            {t("incident.replays.note", { route })}{" "}
+            <Link href={ROUTES.policy(incident.app_id, incident.environment)} prefetch={false}>
+              {t("incident.wave.policy")}
+            </Link>
           </p>
         ) : null}
         {incident.rule === "fake-accounts" && route === null ? (
@@ -436,7 +462,7 @@ export function IncidentDetail({
         ) : null}
       </section>
 
-      {reported || route !== null ? null : (
+      {reported || crowd !== null ? null : (
         <>
           <section aria-labelledby="incident-actors-title" className={SECTION}>
             <h2 id="incident-actors-title" className={SECTION_TITLE}>
@@ -532,6 +558,7 @@ export function IncidentDetail({
                     {t(countText(detection), {
                       count: detection.count,
                       networks: detection.networks ?? 0,
+                      network: detection.ip_prefix ?? t("incident.detection.network.others"),
                       route: detection.route ?? "",
                       start: formatTime(detection.window_start).text,
                       end: formatTime(detection.window_end).text,

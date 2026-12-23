@@ -65,6 +65,8 @@ type Routed = IncomingMessage & { baseUrl?: string; params?: Record<string, stri
 class ResponseDouble {
   statusCode = 200;
   headersSent = false;
+  /** All of it was handed over: what `close` of an answered request finds. */
+  writableFinished = true;
   close: (() => void) | undefined;
   setHeader(): this {
     return this;
@@ -635,7 +637,7 @@ for (const run of ["built-in", "rules", "canaries", "containment", "attestation"
     const sentSigned = sentBodies.join("\n");
     if (
       !sentSigned.includes('"signature":{"status":"valid","body":"none"}') ||
-      !sentSigned.includes('"signature":{"status":"replayed","body":"none"}')
+      !sentSigned.includes('"signature":{"status":"replayed","body":"none","copy":2,"others_answered":1}')
     ) {
       console.error("FAIL: a signed request was not recorded valid, or its replay not recorded replayed.");
       console.error(

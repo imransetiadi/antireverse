@@ -72,7 +72,7 @@ What Airverse defends against, which module answers, and how the answer is measu
 | TA-03 | Tampering and repackaging | Patching checks out, removing paywalls, injecting code | Harden, Guard, Shield | MASVS-RESILIENCE-2; CWE-353 | RRS OBJ-W4 |
 | TA-04 | Cloning and phishing mirrors | Copying the frontend to another origin | Harden (origin lock), Radar (Clone Beacon) | ATT&CK T1566 | Clone Beacon test |
 | TA-05 | Secret extraction | Harvesting keys, tokens and internal URLs from builds | Harden (leak scan, Canaries) | CWE-798 | RRS OBJ-W2; Canary time-to-detect |
-| TA-06 | Scripted API abuse and replay | Replaying captured requests outside the app | Guard (signing), Shield | CWE-294; API2:2023 | RRS OBJ-W5; replay suite |
+| TA-06 | Scripted API abuse and replay | Replaying captured requests outside the app | Guard (signing), Shield, Radar (`replayed-request`: copies within 60 seconds at one Shield; later ones are refused as stale where a Rule requires a signature) | CWE-294; API2:2023 | RRS OBJ-W5; replay suite recall |
 | TA-07 | Credential stuffing and account takeover | High-volume login attempts with breached pairs | Shield, Radar | OAT-008; ATT&CK T1110.004; CWE-307 | Replay suite recall |
 | TA-08 | Scraping and data harvesting | Systematic traversal of pages or endpoints | Shield (`throttle`, `deceive`), Radar (`scraping`: one client that reads far more than others; not a scraper spread over many addresses) | OAT-011 | Replay suite recall |
 | TA-09 | Enumeration and object-level probing | Walking identifiers to reach other users' objects | Shield, Radar | API1:2023; CWE-639 | Replay suite recall |

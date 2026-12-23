@@ -13,8 +13,9 @@ import { exploitAdvisory } from "../patches/activation.ts";
 import { PATCH_CATALOG, type PatchCatalog } from "../patches/catalog.ts";
 import type { SloSink } from "../slo/recorder.ts";
 import { findCanaryBuild } from "../stores/canaries.ts";
-import { recordDetection } from "../stores/incidents.ts";
+import { recordDetection, replaysResolvedAt } from "../stores/incidents.ts";
 import { currentVersion, findPolicyRules } from "../stores/policies.ts";
+import { type CopyRoute, createCopyCounts, type Tally } from "./copies.ts";
 import { type Coverage, covers, limitCoverage, namesRule } from "./coverage.ts";
 import { isCrawlerNetwork } from "./crawlers.ts";
 import {
@@ -38,6 +39,7 @@ import {
   STUFFING_WINDOW_S,
   signInRoute,
   stuffingKind,
+  tellsAlone,
   touchedCanaries,
   WAVE_COVERS_MS,
   walkedRoute,
@@ -73,6 +75,9 @@ import { createWindows } from "./windows.ts";
 // `fake-accounts` (slice 40) reads all of its numbers from the stored Events (`sign-ups.ts`). In memory it only knows when
 // to ask (`sign-up-times.ts`), and a clock of its own asks when nobody comes any more. One question may find several
 // networks, and the many.
+// `replayed-request` (slice 41) has its counts in `copies.ts`, and the same clock: what comes in the minute after a
+// Detection is told when it is over. Shield refuses copies where a Rule says so: those that are told there do not count
+// toward `blocked-burst` as well. The others do, such as one copy each of twenty requests to twenty routes.
 // It runs on the bus, after the ingest transaction committed, and never on the ingest path: an error here is
 // logged without data and swallowed. Its memory is bounded: at most `maxKeysPerOrg` windows per Organization
 // (over it, that Organization's least recently updated window is evicted), at most `maxKeys` windows in all
@@ -122,8 +127,8 @@ export interface DetectorDeps {
   /** Windows kept at once for one Organization. Default 1,000. */
   maxKeysPerOrg?: number | undefined;
   /**
-   * How often it asks what is due though no Event comes (`fake-accounts`). Default: every 5 seconds, and with a `now` of
-   * the caller's never: then `flush` does.
+   * How often it asks what is due though no Event comes (`fake-accounts`, `replayed-request`). Default: every 5 seconds,
+   * and with a `now` of the caller's never: then `flush` does.
    */
   askEveryMs?: number | undefined;
   /** The Virtual patch catalog, for the advisory of an `exploit-attempt` Event. Default: `PATCH_CATALOG`. */
@@ -145,7 +150,8 @@ const ASK_EVERY_MS = 5_000;
 
 /**
  * SLO-05's bound (PB-14): a Detection recorded within 10 s of its triggering Event's receipt. For `fake-accounts`, which
- * rests between its questions and judges after a minute, within 10 s of the time at which it could first be asked for.
+ * rests between its questions and judges after a minute, within 10 s of the time at which it could first be asked for; for
+ * what `replayed-request` counted while a route rested, of the end of the rest.
  */
 export const DETECTION_GOOD_MS = 10_000;
 
@@ -228,6 +234,8 @@ interface Entry {
   once?: string | undefined;
   /** The actor hash. */
   by: string | null;
+  /** For `blocked-burst`: a copy of a signed request that no Detection tells of yet; its route and client. */
+  copyOf?: string | undefined;
   /** For `failed-signin-burst`: a throttled login of a client that a login protection holds back (`heldBack`). */
   held?: boolean | undefined;
   /** An object that was new to the client and refused (`enumeration`): the route, as `walkedRoute` gives it. */
@@ -268,6 +276,7 @@ interface Window {
 type Group = Pick<Window, "canaryId" | "patchId" | "route" | "client" | "ipPrefix">;
 
 const ENUMERATION = DETECTION_RULES.find((rule) => rule.key === "enumeration") as DetectionRule;
+const REPLAYED = DETECTION_RULES.find((rule) => rule.key === "replayed-request") as DetectionRule;
 const SCRAPING = DETECTION_RULES.find((rule) => rule.key === "scraping") as DetectionRule;
 /** Clients that `scraping` counts at once, all Organizations together and for one. Most take less than a kilobyte. */
 export const MAX_READERS = 50_000;
@@ -332,6 +341,7 @@ export function createDetector(deps: DetectorDeps): Detector {
     },
   );
   const signUps = createSignUpTimes({ now, bounds, ask: askForSignUps, asking: waitFor });
+  const copies = createCopyCounts({ now, bounds, tell: recordCopies });
   /** With a clock of the caller's nothing goes by itself, unless he says so. */
   const askEveryMs = deps.askEveryMs ?? (deps.now === undefined ? ASK_EVERY_MS : null);
   let ticking: NodeJS.Timeout | undefined;
@@ -553,6 +563,46 @@ export function createDetector(deps: DetectorDeps): Detector {
     }
   }
 
+  /**
+   * Records what `copies` tells of one route. After an Incident was resolved, copies from before open no other one, nor does
+   * a client that only went on: one of them has to reach the threshold anew.
+   */
+  function recordCopies(
+    organizationId: string,
+    { appId, environment, route }: CopyRoute,
+    told: readonly Tally[],
+    detectedAt: Date,
+    due: number,
+  ): Promise<boolean> {
+    const detection = { organizationId, appId, environment, rule: REPLAYED, detectedAt, replay: { route } };
+    const written = recordAllAndAlert(db, notifier, organizationId, async (q) => {
+      const resolved = (await replaysResolvedAt(q, { appId, environment, route }))?.getTime() ?? null;
+      const later = resolved === null ? told : told.filter(({ lastAt }) => lastAt > resolved);
+      const anew = later.some(
+        ({ reachedFrom }) => resolved === null || (reachedFrom !== null && reachedFrom > resolved),
+      );
+      const all: Recorded[] = [];
+      if (!anew) return all;
+      for (const { ipPrefix, count, from, to } of later) {
+        const span = { windowStart: new Date(from).toISOString(), windowEnd: new Date(to).toISOString() };
+        all.push(await recordDetection(q, { ...detection, ...span, ipPrefix, count }));
+      }
+      return all;
+    }).then(
+      (recorded) => {
+        for (const _ of recorded) observe(true, due);
+        return true;
+      },
+      (error: unknown) => {
+        observe(false, due);
+        failed(error);
+        return false;
+      },
+    );
+    waitFor(written.then(() => {}));
+    return written;
+  }
+
   async function record(window: Window, entries: readonly Entry[], detectedAt: Date): Promise<Recorded | null> {
     const times = entries.map((entry) => entry.ts);
     const { organizationId, appId, environment, canaryId, patchId, route } = window;
@@ -767,11 +817,30 @@ export function createDetector(deps: DetectorDeps): Detector {
       const signUp = { appId: event.app_id, environment: event.environment, route: walkedRoute(event) };
       signUps.heard(event.organization_id, signUp, at);
     }
+    const copied =
+      matching.includes(REPLAYED) &&
+      copies.heard(
+        event.organization_id,
+        { appId: event.app_id, environment: event.environment, route: walkedRoute(event) },
+        {
+          ipPrefix,
+          client: event.actor.ip_hash ?? null,
+          ts: Date.parse(event.ts),
+          receivedAt: Date.parse(event.received_at),
+          alone: tellsAlone(event),
+        },
+        at,
+      );
     // Without a prefix only `exploit-attempt` counts: its Incident is grouped by advisory, not by network.
     const rules = matching.filter(
-      (rule) => rule !== SCRAPING && rule !== FAKE_ACCOUNTS && (ipPrefix !== null || rule.key === "exploit-attempt"),
+      (rule) =>
+        rule !== SCRAPING &&
+        rule !== FAKE_ACCOUNTS &&
+        rule !== REPLAYED &&
+        !(copied && rule.key === "blocked-burst") &&
+        (ipPrefix !== null || rule.key === "exploit-attempt"),
     );
-    if (rules.length === 0) return;
+    if (rules.length === 0 && !copied) return;
     const walked = rules.includes(ENUMERATION) ? walkedRoute(event) : undefined;
     const ms = at.getTime();
     const by = event.actor.ip_hash ?? null;
@@ -796,6 +865,12 @@ export function createDetector(deps: DetectorDeps): Detector {
         group.client,
       ]);
     const organizationId = event.organization_id;
+    const copyOf = matching.includes(REPLAYED) ? JSON.stringify([walkedRoute(event), by]) : undefined;
+    if (copied) {
+      // The first copies of its client counted there, as long as nothing was told of them.
+      const burst = windows.get(organizationId, keyOf("blocked-burst", none));
+      if (burst !== undefined) burst.entries = burst.entries.filter((entry) => entry.copyOf !== copyOf);
+    }
     // What `credential-stuffing` knows of the network, before it counts this Event.
     const stuffing = windows.get(organizationId, keyOf("credential-stuffing", none));
     const client = stuffingKind(event, legacy) === "throttle" ? onceKey(event, STUFFING_WINDOW_S) : undefined;
@@ -839,7 +914,7 @@ export function createDetector(deps: DetectorDeps): Detector {
         const [ts, received] = [Date.parse(event.ts), Date.parse(event.received_at)];
         // The window's own text: each Event brings another copy.
         const from = rule === ENUMERATION ? { by: window.client, walked: window.route ?? undefined } : { by, walked };
-        window.entries.push({ at: ms, ts, received, once, held, ...from, status: event.request.status });
+        window.entries.push({ at: ms, ts, received, once, held, ...from, status: event.request.status, copyOf });
       }
       if (rule === ENUMERATION) {
         window.entries = window.entries.slice(-WALK_ENTRIES_MAX);
@@ -879,7 +954,12 @@ export function createDetector(deps: DetectorDeps): Detector {
           failed(error);
         }
       });
-      if (askEveryMs !== null) ticking ??= setInterval(() => signUps.askDue(), askEveryMs).unref();
+      if (askEveryMs !== null) {
+        ticking ??= setInterval(() => {
+          signUps.askDue();
+          copies.tellDue();
+        }, askEveryMs).unref();
+      }
       return () => {
         clearInterval(ticking);
         ticking = undefined;
@@ -889,6 +969,9 @@ export function createDetector(deps: DetectorDeps): Detector {
         walks.clear();
         readers.clear();
         signUps.clear();
+        // What came in the last minute is told, not lost: whoever stops the Detector waits for `flush`.
+        copies.tellAll();
+        copies.clear();
         for (const written of usual.end()) waitFor(written.catch(failed));
         coverage.clear();
       };
@@ -896,16 +979,18 @@ export function createDetector(deps: DetectorDeps): Detector {
 
     async flush() {
       signUps.askDue();
+      copies.tellDue();
       while (writes.size > 0) await Promise.allSettled([...writes]);
     },
 
-    trackedKeys: () => windows.size() + walks.size() + readers.size() + signUps.size(),
+    trackedKeys: () => windows.size() + walks.size() + readers.size() + signUps.size() + copies.size(),
 
     forget(organizationId) {
       windows.forget(organizationId);
       walks.forget(organizationId);
       readers.forget(organizationId);
       signUps.forget(organizationId);
+      copies.forget(organizationId);
       usual.forget(organizationId);
       if ((coverage.get(organizationId)?.waiting ?? 0) === 0) coverage.delete(organizationId);
     },

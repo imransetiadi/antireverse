@@ -345,6 +345,12 @@ export const en = {
   "signature.help.mismatch": "The body differed from the one Guard signed. Shield refused it before your handler.",
   "signature.help.stale": "The signature time was more than 60 seconds away from the time Shield checked it.",
   "signature.help.replayed": "This Shield saw the same signed request within the last 120 seconds.",
+  "signature.help.replayed.answered":
+    "This Shield saw the same signed request before. It is number {copy} with this signature, and {others} others were answered.",
+  "signature.help.replayed.answered.one":
+    "This Shield saw the same signed request before. It is number {copy} with this signature, and one other was answered.",
+  "signature.help.replayed.broken":
+    "This Shield saw the same signed request before. It is number {copy} with this signature, and no other was answered for good: a browser sends a request again when the connection breaks or the app asks for it.",
   "signature.help.unreported": "This Shield version does not report request signatures.",
 
   // Policy (/apps/[appId]/policy)
@@ -602,6 +608,7 @@ export const en = {
     "Containment does not apply to a tampered Build: the reports come from visitors who received changed files, not from an attacker's network. Check where the files are served from — the deployment, the CDN and any step that rewrites them after Harden.",
   "incident.fact.route.wave": "Login route",
   "incident.fact.route.accounts": "Route for new accounts",
+  "incident.fact.route.replays": "Route",
   "incident.wave.containment":
     "Blocking networks one by one does little against this attack: it comes from many at once. A Rule on {route} that requires a signed request refuses scripts without Guard, and a second factor protects accounts whose password is known. Check the accounts that logged in during this time.",
   "incident.wave.policy": "Open the Policy",
@@ -614,6 +621,8 @@ export const en = {
     "The app made these accounts for one network. Check them before they are used. If you know the network, such as a school, an event or an import of your own, add it to the never block list: then it opens no Fake accounts Incident, and containment and request limits leave it alone.",
   "incident.accounts.containment":
     "Blocking networks one by one does little: each made an account or two. Check the accounts made during this time before they are used, and ask for a confirmed email address or a challenge before an account is made. A Rule on {route} that requires a signed request refuses scripts without Guard.",
+  "incident.replays.note":
+    "The same signed request came again after it was answered, or at least ten times. A browser does that by itself only if the answers got lost on the way. Where a Rule on {route} requires a signed request in Enforce mode, Shield refuses every copy; otherwise the app carried them out: check what it did twice. If the copies come from many of your visitors, your own code may keep the headers of Guard and send them again: sign each request anew.",
   "incident.time.utc": "{time} UTC",
   "incident.actions": "Status",
   "incident.acknowledge": "Acknowledge",
@@ -628,11 +637,14 @@ export const en = {
     "Resolve {title} on {app} ({environment})? A later mismatch of this Build's files will open a new Incident.",
   "incident.confirm.resolve.wave":
     "Resolve {title} on {app} ({environment})? A later wave on {route} will open a new Incident.",
+  "incident.confirm.resolve.replays":
+    "Resolve {title} on {app} ({environment})? Later copies on {route} will open a new Incident.",
   "incident.confirm.required": "Nothing was changed. Confirm the change first.",
   "incident.resolved.note": "This Incident is resolved. A later burst from the same network opens a new one.",
   "incident.resolved.note.clone": "This Incident is resolved. A later report from the same origin opens a new one.",
   "incident.resolved.note.tamper": "This Incident is resolved. A later mismatch of this Build's files opens a new one.",
   "incident.resolved.note.wave": "This Incident is resolved. A later wave on the same route opens a new one.",
+  "incident.resolved.note.replays": "This Incident is resolved. Later copies on the same route open a new one.",
   "incident.timeline": "Timeline",
   "incident.detection.title": "Detection: {rule}",
   "incident.detection.at": "Detected {time} UTC",
@@ -643,6 +655,9 @@ export const en = {
   "incident.detection.accounts": "{count} accounts made on {route} between {start} and {end} UTC",
   "incident.detection.accounts.many":
     "{count} accounts from {networks} networks that asked for nothing else, between {start} and {end} UTC",
+  "incident.detection.replays": "{count} copies from {network} between {start} and {end} UTC",
+  "incident.detection.replays.one": "{count} copy from {network} between {start} and {end} UTC",
+  "incident.detection.network.others": "other or unknown networks",
   "incident.detection.none": "No Detection is recorded for this Incident.",
   "incident.detection.reporter": "Reporter network",
   "incident.detection.reporter.unknown": "Unknown network",
@@ -661,6 +676,10 @@ export const en = {
     "Up to 20 accounts made on this route in the Incident's time span, newest first, as stored. Those of real newcomers are among them.",
   "incident.evidence.accounts.caption": "Accounts made on {route} in {app}, newest first",
   "incident.evidence.accounts.none": "No stored accounts made on this route in the Incident's time span.",
+  "incident.evidence.replays.lead":
+    "Up to 20 copies of signed requests on this route in the Incident's time span, newest first, as stored.",
+  "incident.evidence.replays.caption": "Copies of signed requests on {route} in {app}, newest first",
+  "incident.evidence.replays.none": "No stored copies on this route in the Incident's time span.",
 
   // Alert channels (/settings/alerts)
   "alerts.title": "Alert channels",
