@@ -38,7 +38,7 @@ In order, Harden:
 
 1. **Scans for leaks** before it changes anything: source maps, private keys, known secret-key formats, random-looking values assigned to secret-like names, internal URLs. A finding fails the run with exit 3; nothing is written or registered.
 2. **Protects** each file according to the profile.
-3. **Plants Canaries**: one decoy API key and two decoy internal routes. Shield watches for them once the Build is registered: the key as the whole value of any header, cookie, query parameter or body field or as the credential in `Authorization`, and the routes.
+3. **Plants Canaries**: one decoy API key and two decoy internal routes. Shield watches for them once the Build is registered: the key as the whole value of any header, cookie, query parameter or body field or as the credential in `Authorization`, and the routes. Of a body it sees what a body parser put on `request.body`: the first 1,000 values, when the request declares at most 100 KB and is neither compressed nor sent in chunks.
 4. **Proves equivalence**: with `--test`, it runs your test command against the protected copy and fails if anything differs.
 
 | Option | What it does |

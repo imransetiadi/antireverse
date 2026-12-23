@@ -1,5 +1,5 @@
 // The API of a released version (releases/<version>/sdk-manifest.json), started as a customer starts it, in a process of
-// its own (slice 45). Customers run the API from the repository and install the packages from npm, so one of them may be
+// its own (slice 45), and the released packages with their own dependencies. Customers run the API from the repository and install the packages from npm, so one of them may be
 // upgraded long before the other. The sources come from the commit of the release (`git archive`) into a temporary
 // folder; what they import from npm is what this checkout has installed, and what they import from the workspace is the
 // folder itself, never this checkout.
@@ -20,7 +20,10 @@ const WORKSPACES = {
   guard: "packages/guard",
   harden: "packages/harden",
 } as const;
+/** Each of the two processes. Together less than the time limit of the hook that waits, so that the folder is removed. */
 const START_BUDGET_MS = 25_000;
+/** Ends the API with the process that started it, whatever ended that one: its standard input is then closed. */
+const WITH_PARENT = `data:text/javascript,${encodeURIComponent('process.stdin.on("end", () => process.exit(1)).resume().unref?.();')}`;
 
 export interface ReleasedApi {
   url: string;
@@ -41,13 +44,43 @@ function linkModules(dir: string): void {
     symlinkSync(join(dir, folder), join(modules, "@antireverse", name));
 }
 
+/** The code of the release `version` in a temporary folder, with what it imports. `remove()` deletes it. */
+export function releasedCheckout(version: string): { dir: string; commit: string; remove(): void } {
+  const commit = releasedCommit(version);
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), `airverse-api-${version}-`)));
+  const remove = () => rmSync(dir, { recursive: true, force: true });
+  try {
+    const archive = execFileSync(
+      "git",
+      ["archive", "--format=tar", commit, "tsconfig.base.json", ...Object.values(WORKSPACES)],
+      { cwd: ROOT, maxBuffer: 256 * 1024 * 1024 },
+    );
+    execFileSync("tar", ["-x", "-C", dir], { input: archive });
+    linkModules(dir);
+    const shield = realpathSync(join(dir, "node_modules/@antireverse/shield-node"));
+    if (!shield.startsWith(dir + sep) || !readFileSync(join(shield, "src/types.ts"), "utf8").includes(`"${version}"`))
+      throw new Error(`the Shield beside the code of ${version} is not its own: ${shield}`);
+    return { dir, commit, remove };
+  } catch (error) {
+    remove();
+    throw error;
+  }
+}
+
+/** The environment without the settings of a developer's own API (mail server, database, keys). */
+export function plainEnvironment(): NodeJS.ProcessEnv {
+  return {
+    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AR_"))),
+    NODE_OPTIONS: "",
+  };
+}
+
 /**
  * Starts the API of `version` on an empty database with the advisories of `advisories` (a file for `vulns:sync
  * --fixture`). `close()` stops it and removes the folder.
  */
 export async function startReleasedApi(version: string, advisories: string): Promise<ReleasedApi> {
-  const commit = releasedCommit(version);
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), `airverse-api-${version}-`)));
+  const { dir, commit, remove } = releasedCheckout(version);
   let child: ChildProcess | undefined;
   const close = async (): Promise<void> => {
     if (child !== undefined && child.exitCode === null && child.signalCode === null) {
@@ -57,41 +90,26 @@ export async function startReleasedApi(version: string, advisories: string): Pro
       await gone;
       clearTimeout(late);
     }
-    rmSync(dir, { recursive: true, force: true });
+    remove();
   };
   try {
-    const archive = execFileSync(
-      "git",
-      ["archive", "--format=tar", commit, "tsconfig.base.json", ...Object.values(WORKSPACES)],
-      {
-        cwd: ROOT,
-        maxBuffer: 256 * 1024 * 1024,
-      },
-    );
-    execFileSync("tar", ["-x", "-C", dir], { input: archive });
-    linkModules(dir);
-    const shield = realpathSync(join(dir, "node_modules/@antireverse/shield-node"));
-    if (!shield.startsWith(dir + sep) || !readFileSync(join(shield, "src/types.ts"), "utf8").includes(`"${version}"`))
-      throw new Error(`the API's own Shield is not that of ${version}: ${shield}`);
-
     const env = {
-      ...process.env,
+      ...plainEnvironment(),
       HOST: "127.0.0.1",
       PORT: "0",
       AR_DATA_DIR: join(dir, "data/pg"),
       AR_PUBLIC_ORGANIZATIONS: "1",
-      AR_DATABASE_URL: "",
-      NODE_OPTIONS: "",
     };
     const tsx = ["--import", "tsx"];
     await promisify(execFile)(process.execPath, [...tsx, "apps/api/src/vulns/cli.ts", "--fixture", advisories], {
       cwd: dir,
       env,
+      timeout: START_BUDGET_MS,
     });
     const started = spawn(
       process.execPath,
-      ["--import", "./apps/api/src/no-inspector.mjs", ...tsx, "apps/api/src/main.ts"],
-      { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] },
+      ["--import", "./apps/api/src/no-inspector.mjs", "--import", WITH_PARENT, ...tsx, "apps/api/src/main.ts"],
+      { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"] },
     );
     child = started;
     let output = "";

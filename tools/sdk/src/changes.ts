@@ -13,6 +13,12 @@ const UPGRADING = "Upgrading";
 const VERSION = /^\d+\.\d+\.\d+$/;
 /** A link to a file of the repository, which a reader of the tarball does not have. */
 const RELATIVE_LINK = /\]\((?!https:\/\/)([^)]*)\)/;
+/** The headings of a list: its title, the versions and their parts. */
+const HEADING = /^(?:# \D|## \S|### \S)/;
+/** HTML (a comment as well) and links whose address stands elsewhere: what they hold escapes the reading below. */
+const HIDDEN = /<[a-z!/]|^ *\[[^\]]+\]:|\]\[/im;
+/** An unfinished merge, an unfinished text, and a block of code, whose lines may look like headings. */
+const UNFINISHED = /^(?:<{7}|={7}|>{7})|\b(?:TODO|TBD|FIXME)\b|```/m;
 
 export interface VersionChanges {
   version: string;
@@ -34,11 +40,26 @@ function split(text: string, mark: string): { before: string; sections: { title:
   };
 }
 
-/** Reads the whole list, newest version first. Throws with what is wrong with it. */
-export function readChanges(list: string): { head: string; versions: VersionChanges[] } {
-  const link = RELATIVE_LINK.exec(list);
+/** Refuses what a reader of the tarball could not follow, and what the list is not made of. */
+function checkText(list: string): void {
+  const unfinished = UNFINISHED.exec(list);
+  if (unfinished) throw new Error(`${CHANGES_FILE} has "${unfinished[0]}", which does not belong in it`);
+  const text = list.replace(/`[^`\n]*`/g, "``");
+  const link = RELATIVE_LINK.exec(text);
   if (link)
     throw new Error(`${CHANGES_FILE} has a link to ${link[1]}: the packages carry it, so write the whole address`);
+  const hidden = text.split("\n").find((line) => HIDDEN.test(line));
+  if (hidden !== undefined)
+    throw new Error(
+      `${CHANGES_FILE} has HTML or a link with its address elsewhere, write it as [text](address): ${hidden}`,
+    );
+  const heading = text.split("\n").find((line) => /^\s*#/.test(line) && !HEADING.test(line));
+  if (heading !== undefined) throw new Error(`${CHANGES_FILE} has the heading "${heading}", which is none of a list`);
+}
+
+/** Reads the whole list, newest version first. Throws with what is wrong with it. */
+export function readChanges(list: string): { head: string; versions: VersionChanges[] } {
+  checkText(list);
   const { before: head, sections } = split(list.replaceAll("\r\n", "\n"), "##");
   if (sections.length === 0) throw new Error(`${CHANGES_FILE} names no version`);
   const names = RELEASED_PACKAGES.map((pkg) => pkg.name);
@@ -57,6 +78,7 @@ export function readChanges(list: string): { head: string; versions: VersionChan
       if (parts.has(part.title)) throw new Error(`${CHANGES_FILE}: ${version} has two parts named "${part.title}"`);
       parts.set(part.title, part.text);
     }
+    if (parts.get(UPGRADING) === "") throw new Error(`${CHANGES_FILE}: ${version} has an empty part "${UPGRADING}"`);
     for (const name of names) {
       if (!parts.get(name)) throw new Error(`${CHANGES_FILE}: ${version} does not say what changed in ${name}`);
     }

@@ -74,11 +74,14 @@ async function scan(page: Page): Promise<void> {
   await page.waitForFunction(() => document.title !== "", undefined, { timeout: APPEAR_MS }).catch(() => undefined);
   // The address of an Incident that shows "Page not found" is not the page of an Incident.
   const route = (await shownInstead(page)) ?? routeOf(url.pathname, routes) ?? "not found";
-  const state = `${route} ${await page.title()} ${withoutNumbers(await page.evaluate(() => document.body.outerHTML))}`;
+  const title = await page.title();
+  const state = `${route} ${title} ${withoutNumbers(await page.evaluate(() => document.body.outerHTML))}`;
   if (states.has(state)) return;
   // The walk with the Tab key takes longer: once for each set of controls that a route shows.
   const controls = `${route} ${await controlsOf(page)}`;
   const defects = await defectsOf(page, { keyboard: !walked.has(controls) });
+  // A link of the Console changes the page without loading one: half of what was read is of the page that was left.
+  if ((await page.title()) !== title || page.url() !== url.href) throw new Error("navigation without a load");
   // Only now: a page that moved on in the middle is looked at again.
   states.add(state);
   walked.add(controls);

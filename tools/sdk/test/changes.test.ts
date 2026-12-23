@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
 import { REPO_ROOT } from "../../gate/src/paths.ts";
 import { CHANGES_FILE, changesFor, readChanges } from "../src/changes.ts";
@@ -70,9 +71,32 @@ describe("the list of changes", () => {
       sample.replace("- Do this.", "- Read [this](docs/shield.md)."),
       /a link to docs\/shield\.md/,
     ],
+    [
+      "the same link with its address elsewhere",
+      sample.replace("- Do this.", "- Read [this].\n\n[this]: docs/a.md"),
+      /HTML or a link/,
+    ],
+    ["the same link as HTML", sample.replace("- Do this.", '- Read <a href="docs/a.md">this</a>.'), /HTML or a link/],
+    ["what nobody sees", sample.replace("- Ten.", "<!-- what changed? -->"), /HTML or a link/],
+    ["what is still to be written", sample.replace("- Ten.", "- TODO"), /has "TODO"/],
+    ["an upgrade that says nothing", sample.replace("- Do this.\n", ""), /0\.10\.0 has an empty part "Upgrading"/],
+    ["a merge that was not finished", sample.replace("- Do this.", "<<<<<<< HEAD\n- Do this."), /has "<<<<<<<"/],
+    [
+      "a block of code, whose lines may look like headings",
+      sample.replace("- Do this.", "```\n## 0.9.9\n```"),
+      /has "```"/,
+    ],
+    ["a version with a space before it", sample.replace("## 0.9.1", " ## 0.9.1"), /the heading " ## 0\.9\.1"/],
+    ["a version as a title", sample.replace("## 0.9.1", "# 0.9.1"), /the heading "# 0\.9\.1"/],
+    ["a heading within a part", sample.replace("- Do this.", "#### First\n\n- Do this."), /the heading "#### First"/],
   ])("refuses %s", (_what, text, reason) => {
     expect(text).not.toBe(sample);
     expect(() => readChanges(text)).toThrow(reason);
+  });
+
+  it("takes code for code", () => {
+    const text = sample.replace("- Do this.", "- `list[0](x)`, `<script>` and `# one` are code; 1 < 2.");
+    expect(readChanges(text).versions[0]?.parts.get("Upgrading")).toContain("`list[0](x)`");
   });
 });
 
@@ -83,11 +107,21 @@ describe("the version in the repository", () => {
       .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
       .at(-1) as string;
     const manifest = JSON.parse(readFileSync(join(REPO_ROOT, "releases", newest, "sdk-manifest.json"), "utf8"));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8" });
     const folders = SDK_PACKAGES.map((pkg) => `packages/${pkg.short}/src`);
-    const changed = execFileSync("git", ["diff", "--name-only", manifest.source.commit, "--", ...folders], {
-      cwd: REPO_ROOT,
-      encoding: "utf8",
+    // What a package needs, runs on and exports is what customers meet as much as its code is.
+    const described = SDK_PACKAGES.map((pkg) => `packages/${pkg.short}/package.json`).filter((file) => {
+      const { version: _was, ...then } = JSON.parse(git("show", `${manifest.source.commit}:${file}`));
+      const { version: _is, ...now } = JSON.parse(readFileSync(join(REPO_ROOT, file), "utf8"));
+      return !isDeepStrictEqual(then, now);
     });
+    const changed = [
+      git("diff", "--name-only", manifest.source.commit, "--", ...folders).trim(),
+      git("ls-files", "--others", "--exclude-standard", "--", ...folders).trim(),
+      ...described,
+    ]
+      .filter((files) => files !== "")
+      .join("\n");
     const order = sdkVersion().localeCompare(newest, "en", { numeric: true });
     expect(
       order > 0 || (order === 0 && changed === ""),

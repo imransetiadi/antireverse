@@ -3,7 +3,7 @@
 // with a clean working tree; Guard's tarball holds its src files as they are (kind "copy"), Shield's their compiled
 // form. No tarball is kept in the repository, so the sources are taken from that commit with `git archive` into a
 // temporary folder and imported from there (Shield's TypeScript through Vitest's transform). The workspace packages
-// are the next version (0.2.0) and are not used.
+// are the next version and are not used.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

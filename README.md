@@ -74,7 +74,7 @@ The slices are the delivery plan in [PRD.md](PRD.md) §18. Slices 01–14, 16, 1
 
 Requirements: Node.js 22.12 or newer and npm. No Docker, no database to install.
 
-**What is on npm, and what is not.** Three packages are on npm at version 0.2.0 (0.1.0 since 2026-11-28; 0.2.0 published from CI with provenance on 2026-12-20; [what changed](CHANGELOG.md)): `@antireverse/shield-node`, `@antireverse/guard` and `@antireverse/harden`. Not on npm: `@antireverse/protocol` (Harden carries its own copy) and the Airverse API and Console, which you run from a clone of this repository as described below; there is no hosted service. In a project of your own:
+**What is on npm, and what is not.** Three packages are on npm at version 0.2.0 ([what changed](CHANGELOG.md)), published from CI with provenance: `@antireverse/shield-node`, `@antireverse/guard` and `@antireverse/harden`. Not on npm: `@antireverse/protocol` (Harden carries its own copy) and the Airverse API and Console, which you run from a clone of this repository as described below; there is no hosted service. In a project of your own:
 
 ```bash
 npm install --save-exact @antireverse/shield-node@0.2.0            # the server middleware
@@ -656,12 +656,12 @@ npm run sdk:verify -- <dir> --expect <fingerprint> # on another machine: the fin
 
 ### Publishing (owner only)
 
-Shield, Guard and Harden are published together, with one version (`@antireverse/protocol` never is: Harden carries its own copy). 0.1.0 was published by hand on 2026-11-28, 0.2.0 from CI on 2026-12-20. A release from CI:
+Shield, Guard and Harden are published together, with one version (`@antireverse/protocol` never is: Harden carries its own copy). 0.1.0 was published by hand on 2026-11-28, every version since from CI. A release from CI:
 
 1. **Before.** The packages have a version of their own as soon as their code differs from the published one, and `CHANGELOG.md` has a section for it: tests ask for both. What CI does can be tried in a clean clone with the commands below.
 2. **Build.** On GitHub, Actions → *Release SDK* → *Run workflow*, on `main`. The first job builds the three tarballs and asks npm that the version is not there yet. It publishes nothing.
 3. **Approve.** The second job waits for the owner (the environment `npm-release`). Once approved it publishes exactly those tarballs with provenance, and compares what npm then holds. This cannot be taken back: a published version is used up for good.
-4. **Record.** Actions → *Release record*, with the number of that run and the version, prints the files of `releases/<version>/`. Commit them; the tests then name each line that must move to the new version (the install lines of the guides, the Console, the skill).
+4. **Record.** Actions → *Release record*, with the number of that run and the version, prints the files of `releases/<version>/`. Commit them, then run `npx vitest run --project sdk tools/sdk/test/release.test.ts`: it lists every line of the README, the guides, the Console and the skill that must move to the new version.
 
 By hand, and to try a release out, these prepare and check. None of them publishes:
 

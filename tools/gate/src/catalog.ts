@@ -266,7 +266,7 @@ export const CRITERIA: readonly Criterion[] = [
     gaps: [],
     requires: [],
     notes: [
-      "Every released version has a record in releases/<version>/ (0.1.0, 0.2.0): the check runs each against this checkout's API, so a new release joins by itself. The code that runs is the source of the released commit from git, not the tarball from the registry; the tarball's bytes are checked by the release record (record-check --online), not here.",
+      "Every released version has a record in releases/<version>/: the check runs each against this checkout's API, so a new release joins by itself. The code that runs is the source of the released commit from git, not the tarball from the registry; the tarball's bytes are checked by the release record (record-check --online), not here.",
       "Supported minors are taken to be every released one; no older-support policy exists. Guard and Shield are tested together at one version at a time, not mixed across minors. The other order, new packages with an API that is not upgraded yet, is tried with the newest release only (slice 45). The database schema's own upgrade is gate-upgrade-local.",
     ],
   },

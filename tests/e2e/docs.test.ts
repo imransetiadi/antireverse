@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ShieldEventSchema } from "@antireverse/protocol";
+import { EventBatchSchema, InventorySchema, ShieldEventSchema } from "@antireverse/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { en } from "../../apps/console/src/lib/messages/en.ts";
@@ -155,7 +155,7 @@ describe("docs/", () => {
     },
   );
 
-  it("the guide of Shield names every field of an Event, and no other", () => {
+  it("the guide of Shield names every field that leaves the server, and no other", () => {
     // People decide by this list what may leave their server. It had named five things; there were thirty.
     type Node = { anyOf?: Node[]; properties?: Record<string, Node>; items?: Node; type?: string };
     const leaves = (node: Node, part: string, name: string): string[] => {
@@ -164,8 +164,8 @@ describe("docs/", () => {
       if (!node.properties) return [`${part === "" ? "The Event" : part}: ${name}`];
       return Object.entries(node.properties).flatMap(([key, one]) => leaves(one, name, key));
     };
-    const event = z.toJSONSchema(ShieldEventSchema, { io: "input", unrepresentable: "any" }) as Node;
-    const fields = [...new Set(leaves(event, "", ""))];
+    const read = (schema: z.ZodType) => z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) as Node;
+    const fields = [...new Set(leaves(read(ShieldEventSchema), "", ""))];
     expect(fields.length).toBeGreaterThan(25);
 
     const guide = readFileSync(join(docsDir, "shield.md"), "utf8");
@@ -176,6 +176,17 @@ describe("docs/", () => {
       return [...names.matchAll(/`([^`]+)`/g)].map((match) => `${part}: ${match[1]}`);
     });
     expect(named.sort()).toEqual(fields.sort());
+
+    // What stands around the Events of a batch, and what the inventory has beside the packages.
+    const { events: _events, ...batch } = read(EventBatchSchema).properties as Record<string, Node>;
+    const { components, ...inventory } = read(InventorySchema).properties as Record<string, Node>;
+    const around = [...leaves({ properties: { ...batch, ...inventory } }, "", "")].map((leaf) =>
+      leaf.replace("The Event: ", "").replace(": ", "."),
+    );
+    expect(around.length).toBeGreaterThan(3);
+    const prose = section.replace(/^\|.*$/gm, "");
+    for (const name of around) expect(prose, name).toContain(`\`${name}\``);
+    expect(leaves(components as Node, "", "").map((leaf) => leaf.split(": ")[1])).toEqual(["name", "version", "dev"]);
   });
 
   it("Getting started names, in bold, only what the Console shows", () => {

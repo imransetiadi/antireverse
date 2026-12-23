@@ -67,6 +67,7 @@ test("App safe mode is thrown from the Policy page with a reason, shown everywhe
   await expect(row.getByTestId("rule-served-monitor")).toBeVisible();
   // The banner is on every page of the App.
   await page.getByRole("link", { name: "Builds" }).click();
+  await expect(page).toHaveURL(/\/builds/);
   await expect(page.getByTestId("switches-banner")).toContainText("Safe mode in development");
   await banner.getByRole("link", { name: "Open Policy" }).click();
 

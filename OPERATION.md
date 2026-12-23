@@ -332,7 +332,7 @@ The rollout that keeps customers safe — also the default path in the Console.
 
 Rollback options, fastest first: rule to monitor (Console, seconds) → App safe mode (Console, seconds) → local Shield switch by environment variable (customer deploy) → Guard kill switch (minutes).
 
-> **As built (slice 18i, 2026-12-17).** All four exist. App safe mode is on the Policy page of each App Environment. The Guard kill switch is on the App's Set-up page, and Guard 0.2.0 (not yet published) obeys within 5 minutes. A banner on every page of the App shows a switch in force: who threw it, since when and why. Percentage rollout and the per-route fail stance do not exist yet.
+> **As built (slice 18i, 2026-12-17).** All four exist. App safe mode is on the Policy page of each App Environment. The Guard kill switch is on the App's Set-up page, and Guard from 0.2.0 obeys within 5 minutes. A banner on every page of the App shows a switch in force: who threw it, since when and why. Percentage rollout and the per-route fail stance do not exist yet.
 
 ## 16. Support
 

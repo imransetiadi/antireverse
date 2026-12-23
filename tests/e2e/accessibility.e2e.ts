@@ -151,6 +151,24 @@ test("a page that moves on in the middle of a scan is scanned where it arrives",
   expect(await tab.evaluate(() => innerWidth)).toBe(1280);
 });
 
+test("a link followed in the middle of a scan is no defect of the page it leaves", async ({ page: tab }) => {
+  // As Next.js follows a link: the address and the page change at once, without a load, and the title a while later.
+  const follow = `<script>addEventListener("focusin", () => {
+    if (location.pathname !== "/apps") return;
+    history.pushState(null, "", "/incidents");
+    document.querySelector("h1").textContent = "Incidents";
+    document.title = "";
+    setTimeout(() => { document.title = "Incidents · Airverse Console"; }, 3_000);
+  })</script>`;
+  // A control that no page above has: the walk with the Tab key, which sets it off, is made once for each set of them.
+  const html = page(`${follow}<p>One</p><button name="followed">Add</button>`);
+  await tab.route("**/apps", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: html }));
+  await tab.goto("/apps");
+  const { defects, routes } = await scanned(() => tab.getByText("One").click());
+  expect(defects).toEqual([]);
+  expect(routes).toEqual(["/incidents"]);
+});
+
 test("a page seen before is looked at again when what a person meets has changed", async ({ page: tab }) => {
   let html = "";
   await tab.route("**/apps", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: html }));

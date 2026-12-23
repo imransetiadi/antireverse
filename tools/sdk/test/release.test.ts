@@ -985,13 +985,38 @@ describe("the guides after the first release", () => {
     ["README.md", /npm install --save-dev --save-exact @antireverse\/harden@(\S+)/],
   ];
 
-  it("each guide installs from npm by the exact version of the last recorded release", () => {
+  it("each guide installs from npm, and every line that names the released version names the last recorded one", () => {
     expect(latest).toMatch(/^\d/);
-    for (const [file, pattern] of installs) {
-      const version = pattern.exec(read(file))?.[1]?.replace(/[`.,;:)]+$/, "");
-      expect(version, file).toBe(latest);
-    }
-    expect(read("skills/airverse-setup/scripts/preflight.mjs")).toContain(`RELEASED_VERSION = "${latest}"`);
+    for (const [file, pattern] of installs) expect(pattern.test(read(file)), file).toBe(true);
+    const naming = [
+      /@antireverse\/[a-z-]+@(\d+\.\d+\.\d+)/g,
+      /\breleases\/(\d+\.\d+\.\d+)/g,
+      /\bon npm,? at version (\d+\.\d+\.\d+)/g,
+      /\bexact version it names \(`(\d+\.\d+\.\d+)`\)/g,
+      /\bRELEASED_VERSION = "(\d+\.\d+\.\d+)"/g,
+    ];
+    const files = [
+      "README.md",
+      ...readdirSync(join(REPO_ROOT, "docs"), { encoding: "utf8" }).map((name) => `docs/${name}`),
+      ...readdirSync(join(REPO_ROOT, "skills"), { encoding: "utf8", recursive: true }).map((name) => `skills/${name}`),
+      "apps/console/src/lib/released-version.ts",
+    ].filter((file) => /\.(?:md|mjs|ts)$/.test(file));
+    const met = naming.map(() => 0);
+    // All of them at once: on the day of a release this is the list of what to change.
+    const stale = files.flatMap((file) =>
+      read(file)
+        .split("\n")
+        .flatMap((line, index) =>
+          naming.flatMap((pattern, which) =>
+            [...line.matchAll(pattern)].flatMap(([text, version]) => {
+              met[which] = (met[which] ?? 0) + 1;
+              return version === latest ? [] : [`${file}:${index + 1} says ${text}`];
+            }),
+          ),
+        ),
+    );
+    expect(stale, `the newest release is ${latest}`).toEqual([]);
+    expect(met.every((times) => times > 0)).toBe(true);
   });
 
   it("no guide, policy text or skill still says the packages are not on npm", () => {
@@ -1016,8 +1041,8 @@ describe("the guides after the first release", () => {
     expect(readme).toMatch(/0\.0\.0-stage/);
     expect(readme).toMatch(/Staged Packages/);
     expect(readme).toMatch(/409 Conflict/);
-    expect(readme).toContain(`npm view @antireverse/shield-node@${latest} dist.integrity`);
-    expect(readme).toContain(`npm run sdk:record-check -- releases/${latest}`);
+    expect(readme).toMatch(/npm view @antireverse\/shield-node@\d\S* dist\.integrity/);
+    expect(readme).toMatch(/npm run sdk:record-check -- releases\/\d/);
     expect(readme).toMatch(/`integrity\.json` is derived[^.]*\*\*not signed\*\*/);
     expect(JSON.parse(read("package.json")).scripts["sdk:record-check"]).toBeDefined();
   });
