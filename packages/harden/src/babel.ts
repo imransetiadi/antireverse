@@ -23,6 +23,26 @@ export function parseSource(code: string, path: string): File {
   return parse(code, { sourceType: "module", plugins: pluginsFor(path) });
 }
 
+/** A file whose name says that Node loads it as CommonJS: in a function of its own. */
+const isCommonJs = (path: string) => path.toLowerCase().endsWith(".cjs");
+
+/**
+ * Parses `code` as it is loaded: as a module when it has module syntax or is known to be one, else as a classic
+ * script, which may be written in ways that a module may not (`with`, `010`). `program.sourceType` says which.
+ * TypeScript and JSX are never loaded as they are, and stay modules.
+ */
+export function parseAsLoaded(code: string, path: string, isModule: boolean): File {
+  if (isCommonJs(path)) return parse(code, { sourceType: "commonjs" });
+  const plugins = pluginsFor(path);
+  if (isModule || plugins.length > 0) return parseSource(code, path);
+  return parse(code, { sourceType: "unambiguous" });
+}
+
+/** True when the names at the top of this file may be shared with the other scripts of a page. */
+export function sharesItsNames(ast: File, path: string): boolean {
+  return ast.program.sourceType !== "module" && !isCommonJs(path);
+}
+
 /** Generates code from an AST. Comments are dropped so the output carries no original identifiers or notes. */
 export function generateCode(ast: File): string {
   return generate(ast, { comments: false }).code;

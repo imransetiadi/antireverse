@@ -93,6 +93,7 @@ import {
   type WaitIo,
   waitForAssessment,
 } from "./gate.ts";
+import { staleHashes } from "./hashes.ts";
 import { DEFAULT_ALLOWLIST_PATH, type LeakFinding, loadAllowlist } from "./leaks/scan.ts";
 import { readLogic } from "./logic.ts";
 import { buildManifest } from "./manifest.ts";
@@ -388,15 +389,26 @@ function parseFlags(args: string[]): { dir: string | undefined; flags: Flags; un
   return { dir, flags, unknown };
 }
 
+/** A folder of the bundle that is not read because of its name, and the scripts that it holds. */
+interface LeftOut {
+  folder: string;
+  scripts: number;
+}
+
 /**
  * Reads every source file under `dir`, keyed by its path relative to `dir` (posix separators, sorted). A file that is
  * not UTF-8 is in `notUtf8`, as bytes: Harden cannot know which letters a browser would read in it, so it is written
- * as it is (Jev copy_bytes, 0.93).
+ * as it is (Jev copy_bytes, 0.93). `leftOut` says which folders with scripts were skipped by name.
  */
-function readSources(dir: string): { sources: Record<string, string>; notUtf8: Map<string, Buffer> } {
+function readSources(dir: string): {
+  sources: Record<string, string>;
+  notUtf8: Map<string, Buffer>;
+  leftOut: LeftOut[];
+} {
   const entries = readdirSync(dir, { recursive: true, withFileTypes: true });
   const files: Array<[string, string]> = [];
   const notUtf8 = new Map<string, Buffer>();
+  const skipped = new Map<string, number>();
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     if (!isSource(entry.name)) continue;
@@ -404,20 +416,24 @@ function readSources(dir: string): { sources: Record<string, string>; notUtf8: M
     const rel = relative(dir, full).split(sep).join("/");
     // The skip list applies to directories INSIDE the bundle, so it is checked on the relative path: a bundle
     // that itself lives under e.g. /ci/build/app must still be read.
-    if (
-      rel
-        .split("/")
-        .slice(0, -1)
-        .some((part) => SKIP_DIRS.has(part))
-    )
+    const folders = rel.split("/").slice(0, -1);
+    const at = folders.findIndex((part) => SKIP_DIRS.has(part));
+    if (at !== -1) {
+      const folder = folders.slice(0, at + 1).join("/");
+      skipped.set(folder, (skipped.get(folder) ?? 0) + 1);
       continue;
+    }
     const bytes = readFileSync(full);
     const text = utf8OrNull(bytes);
     if (text === null) notUtf8.set(rel, bytes);
     else files.push([rel, text]);
   }
   files.sort(([a], [b]) => byName(a, b));
-  return { sources: Object.fromEntries(files), notUtf8 };
+  const leftOut = [...skipped]
+    .filter(([folder]) => !SCAN_SKIP_DIRS.has(folder.split("/").at(-1) as string))
+    .map(([folder, scripts]) => ({ folder, scripts }))
+    .sort((a, b) => byName(a.folder, b.folder));
+  return { sources: Object.fromEntries(files), notUtf8, leftOut };
 }
 
 const isSource = (name: string) => SOURCE_EXTENSIONS.some((ext) => name.endsWith(ext));
@@ -683,11 +699,18 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
 
   let sources: Record<string, string>;
   let notUtf8: Map<string, Buffer>;
+  let leftOut: LeftOut[];
   try {
-    ({ sources, notUtf8 } = readSources(dir));
+    ({ sources, notUtf8, leftOut } = readSources(dir));
   } catch (error) {
     io.stderr(`harden: cannot read ${dir} (${error instanceof Error ? error.message : String(error)})\n`);
     return 2;
+  }
+  for (const { folder, scripts } of leftOut) {
+    const what = `${scripts} script${scripts === 1 ? "" : "s"}`;
+    io.stderr(
+      `harden: ${folder}: ${what} left out, not protected: a folder of this name is not part of a bundle. Run Harden on that folder itself to protect ${scripts === 1 ? "it" : "them"}.\n`,
+    );
   }
   if (Object.keys(sources).length === 0) {
     io.stderr(
@@ -808,6 +831,21 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
   }
 
   const protectedFiles = Object.fromEntries(codeByPath);
+
+  // A page that names the hash of a script as it was would not run it: stop, instead of a bundle that loads nothing.
+  const stale = staleHashes(sources, protectedFiles, [
+    ...Object.entries(sources).map(([path, text]) => ({ path, text })),
+    ...bundleFiles.extraFiles,
+  ]);
+  if (stale.length > 0) {
+    for (const { script, namedIn } of stale) {
+      io.stderr(
+        `harden: ${namedIn} holds the hash of ${script} as it is now, and Harden changes that script: a browser would refuse to run it. ` +
+          "Write the hashes after Harden has run, or leave the script as it is with --map. Nothing was written or registered.\n",
+      );
+    }
+    return 1;
+  }
 
   // Equivalence gate (only when a test command is given in this slice).
   let equivalence: "passed" | "skipped" = "skipped";
@@ -965,6 +1003,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     transform,
     files: fileReports,
     mapUnmatched,
+    leftOut,
     registered,
     flags,
     leakScan: result.leakScan,
@@ -1334,6 +1373,8 @@ interface ReportInput {
   files: FileReport[];
   /** The entries of the --map file that name no file of the bundle, as written; undefined without --map. */
   mapUnmatched: string[] | undefined;
+  /** The folders that were not read because of their name. */
+  leftOut: LeftOut[];
   registered?: { build_id: string } | { error: string } | undefined;
   flags: Flags;
   leakScan: BundleLeakScan;
@@ -1367,6 +1408,7 @@ function emitReport(io: CliIo, input: ReportInput): void {
       transform: input.transform,
       files: input.files,
       ...(input.mapUnmatched ? { map_unmatched: input.mapUnmatched } : {}),
+      ...(input.leftOut.length > 0 ? { left_out: input.leftOut } : {}),
       leak_scan: leakScanReport(input.leakScan, input.coverage),
       // Decoy values are not secrets: the developer may want to test with them.
       canaries: input.canaries,
@@ -1418,7 +1460,7 @@ function emitReport(io: CliIo, input: ReportInput): void {
   lines.push(`harden: profile ${input.profile}, ${input.files.length} file(s)`);
   lines.push(`  mangled bindings: ${input.transform.mangled}`);
   lines.push(`  strings encrypted: ${input.transform.strings_encrypted}`);
-  lines.push(`  files mangle-only (over size budget): ${input.transform.files_mangle_only}`);
+  lines.push(`  files protected in part: ${input.transform.files_mangle_only}`);
   lines.push(`  integrity self-check: ${input.integrity ? "on" : "off"}`);
   lines.push(`  equivalence: ${input.equivalence}`);
   for (const f of input.files) {

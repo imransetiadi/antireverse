@@ -52,6 +52,15 @@ In order, Harden:
 | `--leak-allow <file>` | The leak allowlist. Default: `.antireverse/leak-allow.json` in the working directory. |
 | `--json` | Prints a machine-readable report. |
 
+### After the bundler, before the hashes
+
+Run Harden on what your bundler wrote, and let nothing rewrite the scripts afterwards. It is tried in a browser with the output of Vite, Webpack, Rspack, Rollup, esbuild and Parcel, and with scripts written by hand.
+
+- **Names.** A module has its names to itself, and Harden changes all that are not exported. The names at the top of any other script belong to the whole page: another script, or an `onclick` in the HTML, may use them. They stay, and only the names inside functions change. Harden takes a file for a module when it has `import` or `export`, when an HTML file of the bundle loads it with `type="module"`, when another file imports it, or when it is named `.mjs`. So give Harden the folder with the HTML in it.
+- **Strings.** They stay plain, and the report says why, in files that import each other in a circle and in a file that makes a worker out of the text of its own functions: there a function may run where the decoder does not exist.
+- **Hashes.** A page may name the hash of each script (`integrity="sha384-…"`, an import map, the list of Angular's service worker), and the browser refuses a script that has another. When a file of the bundle holds the hash of a script that Harden changes, the run ends with exit code 1 and names both; nothing is written. Write the hashes after Harden, or leave that script as it is with `--map`. A hash that your server adds later, or a `Content-Security-Policy` in its settings, is not in the bundle: Harden does not see it.
+- **Folders.** Folders named `node_modules`, `dist`, `build`, `.next`, `coverage` or `.git` *inside* the bundle are left out. When one of them holds scripts (other than `node_modules` and `.git`), Harden says how many (`left_out` with `--json`): run it on that folder itself to protect them.
+
 A script that is not UTF-8 (windows-1252, for example) is emitted byte for byte, and the report names it: Harden cannot know which letters a browser would read in it. The leak scan still reads it. A bundle in which no script is UTF-8 leaves nothing to protect: the run ends with exit code 2. The JSON files you give to Harden may be UTF-8 or, as Windows PowerShell writes them, UTF-16.
 
 A module is never shipped more than 35 % larger (gzip). If a transform would exceed that, the file falls back to mangle-only or is emitted unchanged, with the reason in the report.
@@ -195,7 +204,7 @@ Both forms print the score, the threshold, the status and the two weakest Object
 | Code | Meaning |
 |---|---|
 | 0 | OK |
-| 1 | Failure: a parse error, an equivalence failure, a budget even mangle-only cannot meet, a registration error, or a gate that could not be evaluated |
+| 1 | Failure: a parse error, a hash of a script that Harden changes, an equivalence failure, a budget even mangle-only cannot meet, a registration error, or a gate that could not be evaluated |
 | 2 | Usage or input error, checked before any work |
 | 3 | The leak scan found something; nothing was written or registered |
 | 4 | Open Findings at or above `--fail-on` |
@@ -208,7 +217,10 @@ When 4 and 5 or 6 both apply, 4 wins and both gates are reported.
 
 - Mangling and string encryption are obfuscation, not secrecy: the decoder ships in the bundle. Never put real secrets in client code.
 - `--integrity` is a tamper signal for already-bundled code, not tamper-proofing.
-- A file that calls `eval` is left unmangled. Public export names, imports and property keys are preserved by design.
+- **A bundle that is minified already often does not fit the size budget yet.** Harden gives names of two to five letters where the minifier gave one, so such a file is emitted unchanged, and when no file can hold the Canaries the run ends with exit code 1 ("cannot plant Canaries within the 35% size budget"). Turn the minifier of your bundler off for the scripts that you give to Harden: it changes the names itself.
+- What a program reads of its own names changes: `constructor.name`, `fn.name` and the text of a function are not what they were, as after a minifier.
+- With `--integrity`, `let`, `const` and `class` at the top of a script are no longer seen by the other scripts of the page.
+- A file that calls `eval` or uses `with` is left unmangled. Public export names, imports and property keys are preserved by design.
 - The leak scan matches patterns; multi-line or computed secrets and symlinked files are not caught, nor is what stands in UTF-16 text without a byte order mark.
 - Canaries are only seen where Shield runs. A cloner who edits the bundle can remove the Clone Beacon.
 - The integrity marker catches tampering that does not adapt to it. Someone who changes the files can also remove the marker, remove Guard, or report the registered hashes. An origin that was changed before it ever served the registered files is never seen matching, so it is never watched. A page of an older Build that is neither among the newest 20 Builds of its App Environment nor registered in the last 30 days, and is still served somewhere (a long-lived cache, a forgotten host), is reported as tampered when it loads a file of a newer Build: register Builds for what you serve, and take old deployments down. Anyone who knows the public App ID can report a false mismatch for a watched Build, and can also use up the limits so that real reports of the same hour are not recorded. The limits are per Build: 20 new file-and-hash pairs an hour and 50 in any 24 hours, one Detection per file and hash per hour, and 600 reports an hour that carry a mismatch. When a limit hid something, the Incident says so ("More distinct hashes were reported than are recorded."). Guard hashes only files the page loads from its own origin; see [Guard](guard.md#tamper-detection) for what it sends and its limits.

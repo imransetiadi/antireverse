@@ -11,7 +11,12 @@
 //
 // NOT transformed: template literals, import/export source strings, and non-computed object/class property
 // keys. Computed keys and string *values* ARE encrypted (a decoded string is byte-identical, so access and
-// comparison behave the same).
+// comparison behave the same). A string with half of a surrogate pair stays too: UTF-8 has no bytes for it.
+//
+// In a file that may be a classic script (slice 47) the names above would be seen by every script of the page, and a
+// second script with the same ones would not run at all. When the file declares nothing at the top but `var`, which a
+// block lets out, the prelude and the file are put in one block. Otherwise the names are `var`s with an ending of the
+// file's own; not `const`, because a page may run the same script twice.
 
 import type { NodePath } from "@babel/traverse";
 import _traverse from "@babel/traverse";
@@ -48,19 +53,39 @@ function mustKeep(path: NodePath<StringLiteral>): boolean {
   if ((t.isObjectProperty(parent) || t.isObjectMethod(parent)) && parent.key === path.node && !parent.computed) {
     return true; // plain object key
   }
-  if ((t.isClassProperty(parent) || t.isClassMethod(parent)) && parent.key === path.node && !parent.computed) {
+  if (!path.node.value.isWellFormed()) return true; // half of a surrogate pair
+  if (
+    (t.isClassProperty(parent) || t.isClassMethod(parent) || t.isClassAccessorProperty(parent)) &&
+    parent.key === path.node &&
+    !parent.computed
+  ) {
     return true; // plain class member key
   }
+  if (t.isImportSpecifier(parent) || t.isExportSpecifier(parent) || t.isExportNamespaceSpecifier(parent)) {
+    return true; // `import { "a name" as x }`, `export { x as "a name" }`
+  }
+  if (t.isImportAttribute(parent)) return true; // `with { type: "json" }`
   if (t.isTSLiteralType(parent) || t.isTSEnumMember(parent)) return true; // a TS type-level string
   if (t.isJSXAttribute(parent)) return true; // a JSX attribute value needs to stay a literal
   return false;
 }
+
+/** True when the statement declares a name at the top of a script that a block would keep to itself. */
+const declaresShared = (node: t.Statement): boolean =>
+  t.isFunctionDeclaration(node) ||
+  t.isClassDeclaration(node) ||
+  (t.isVariableDeclaration(node) && node.kind !== "var") ||
+  (t.isLabeledStatement(node) && declaresShared(node.body));
 
 export function createStringsPass(): Pass {
   return {
     name: "strings",
     run(ast: File, ctx: PassContext): { count: number } {
       const key = keyFromSeed(ctx.seed);
+      const { body } = ast.program;
+      const inBlock = ctx.shared !== undefined && !body.some(declaresShared);
+      const ending = ctx.shared === undefined || inBlock ? "" : `_${ctx.shared}`;
+      const [KEY, DEC] = [`${KEY_ID}${ending}`, `${DEC_ID}${ending}`];
       const table: string[] = [];
       const index = new Map<string, number>();
 
@@ -77,7 +102,7 @@ export function createStringsPass(): Pass {
         StringLiteral(path) {
           if (mustKeep(path)) return;
           const idx = intern(path.node.value);
-          path.replaceWith(t.identifier(`${PREFIX}${idx}`));
+          path.replaceWith(t.identifier(`${PREFIX}${idx}${ending}`));
           path.skip();
         },
       });
@@ -86,13 +111,18 @@ export function createStringsPass(): Pass {
 
       // Build the decoder prelude as source and splice it in after the last import declaration.
       const keyB64 = key.toString("base64");
-      const decls = table.map((b64, i) => `${PREFIX}${i} = ${DEC_ID}(${JSON.stringify(b64)})`).join(", ");
-      const prelude = `const ${KEY_ID} = Uint8Array.from(atob(${JSON.stringify(keyB64)}), (c) => c.charCodeAt(0));
-const ${DEC_ID} = (s) => { const b = Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); const o = new Uint8Array(b.length); for (let j = 0; j < b.length; j++) o[j] = b[j] ^ ${KEY_ID}[j % ${KEY_ID}.length]; return new TextDecoder().decode(o); };
-const ${decls};`;
+      const decls = table.map((b64, i) => `${PREFIX}${i}${ending} = ${DEC}(${JSON.stringify(b64)})`).join(", ");
+      const declare = ending === "" ? "const" : "var";
+      // `ignoreBOM`: without it a mark at the start of a string would be taken for the mark of a file, and left out.
+      const prelude = `${declare} ${KEY} = Uint8Array.from(atob(${JSON.stringify(keyB64)}), (c) => c.charCodeAt(0));
+${declare} ${DEC} = (s) => { const b = Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); const o = new Uint8Array(b.length); for (let j = 0; j < b.length; j++) o[j] = b[j] ^ ${KEY}[j % ${KEY}.length]; return new TextDecoder("utf-8", { ignoreBOM: true }).decode(o); };
+${declare} ${decls};`;
 
       const preludeBody = parseSource(prelude, "prelude.mjs").program.body;
-      const body = ast.program.body;
+      if (inBlock) {
+        ast.program.body = [t.blockStatement([...preludeBody, ...body])];
+        return { count: table.length };
+      }
       let at = 0;
       while (at < body.length && t.isImportDeclaration(body[at])) at++;
       body.splice(at, 0, ...preludeBody);

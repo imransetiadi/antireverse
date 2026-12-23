@@ -149,11 +149,12 @@ A red night is a finding, not a flaky test. The log says which property failed, 
 2. Decide what is wrong: the product, or what the property expects. A way past Shield is reported as a vulnerability (.github/SECURITY.md), not in a public issue.
 3. Write a test with that input in the package at fault, see it fail, and correct the code. Then run the property again with the same seed.
 
-### 5.3 Compatibility (slice 44)
+### 5.3 Compatibility (slices 44 and 47)
 
 `.github/workflows/compatibility.yml` uses the SDK packages where customers run them: every night at 19:23 UTC, by hand, and on a pull request that touches the packages or what they are built from.
 
 - **"Installed" is red:** a customer on that system and Node meets the same. Run the step there: `npm run sdk:pack`, then `node tools/sdk/compat/installed.mjs dist/sdk` (with `--express 4` where the job says so). When it became red without a change of ours, look at what npm installed: the script asks the registry for the newest Express of that major version.
+- **"Bundled" is red:** a page that a bundler made says something else, or reports an error, after Harden. Run it here: `npm run sdk:pack`, then `node tools/sdk/compat/bundled.mjs dist/sdk webpack` (one build by its name, all without one). The project with both pages stays in the temporary folder that it names. The versions of the bundlers are in `tools/sdk/compat/bundlers.json` and change only by hand: raise them there when a bundler has a new major version. What they depend on is the newest that npm finds: when the job became red without a change of ours and already the page *as it was built* fails, a bundler broke with one of its own dependencies; pin that one under `overrides` in the script, as for Parcel.
 - **"Tests" is red:** the test names the difference. It is a defect of the package, or a test that expects what only one system does. Such a test says what it expects on each system; it is not skipped, because the comparison with the compiled packages refuses skipped tests.
 - **"The list of Node lines" is red:** Node began or ended an LTS line. Change `tools/sdk/compat/node-lines.json` as the log says. When a line ends that holds the oldest version we accept, raising that version is a decision of the owner and part of a release (§6).
 

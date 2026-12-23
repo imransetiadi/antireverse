@@ -69,6 +69,73 @@ async function run(argv: string[], cwd: string, env: Record<string, string> = {}
   return { code, out, err };
 }
 
+describe("a bundle that holds the hash of a script (slice 47)", () => {
+  const hash = (kind: string, text: string) => `${kind}-${createHash(kind).update(text).digest("base64")}`;
+  const html = (integrity: string) => `<script type="module" src="/main.js" integrity="${integrity}"></script>`;
+  const refused = async (files: Record<string, string>, ...more: string[]) => {
+    const d = folder(files);
+    const work = folder({ "map.json": JSON.stringify({ "main.js": "skip" }) });
+    const out = join(work, "out");
+    const r = await run(["harden", d, "--seed", "1", "--out", out, ...more.map((m) => m.replace("$W", work))], work);
+    return { ...r, written: existsSync(out) };
+  };
+
+  it.each(["sha256", "sha384", "sha512"])("is refused, for the browser would not run it (%s)", async (kind) => {
+    const r = await refused({ "main.js": MODULE, "index.html": html(hash(kind, MODULE)) });
+    expect(r.code).toBe(1);
+    expect(r.written).toBe(false);
+    expect(r.err).toBe(
+      "harden: index.html holds the hash of main.js as it is now, and Harden changes that script: a browser would refuse to run it. " +
+        "Write the hashes after Harden has run, or leave the script as it is with --map. Nothing was written or registered.\n",
+    );
+  });
+
+  it("wherever it is: in a script, with an escaped slash, one of several, or in the list of Angular's service worker", async () => {
+    // A script whose hash holds a slash.
+    let slashed = MODULE;
+    while (!hash("sha384", slashed).includes("/")) slashed += "\n";
+    const escaped = hash("sha384", slashed).replaceAll("/", "\\/");
+    const loader = `export const hashes = { main: "${escaped}" };\n`;
+    expect((await refused({ "main.js": slashed, "loader.js": loader })).err).toContain(
+      "loader.js holds the hash of main.js",
+    );
+    const two = html(`${hash("sha256", "another")} ${hash("sha512", MODULE)}`);
+    expect((await refused({ "main.js": MODULE, "index.html": two })).code).toBe(1);
+    const ngsw = JSON.stringify({ hashTable: { "/main.js": createHash("sha1").update(MODULE).digest("hex") } });
+    expect((await refused({ "main.js": MODULE, "ngsw.json": ngsw })).err).toContain(
+      "ngsw.json holds the hash of main.js",
+    );
+  });
+
+  it("is no problem when the hash is of something else, or of a script that stays as it is", async () => {
+    const files = { "main.js": MODULE, "other.js": MODULE.replace("free", "none") };
+    expect((await refused({ ...files, "index.html": html(hash("sha384", "another")) })).code).toBe(0);
+    expect((await refused({ ...files, "index.html": html(hash("sha384", MODULE)) }, "--map", "$W/map.json")).code).toBe(
+      0,
+    );
+  });
+});
+
+it("says which folders it leaves out because of their name, and how many scripts they hold (slice 47)", async () => {
+  const d = folder({
+    "main.js": MODULE,
+    "static/build/a.js": SMALL,
+    "static/build/b/c.mjs": SMALL,
+    "static/build/logo.svg": "<svg/>",
+    "coverage/index.html": "<p>none</p>",
+    "node_modules/x/index.js": SMALL,
+  });
+  const human = await run(["harden", d, "--seed", "1"], d);
+  expect(human.code).toBe(0);
+  expect(human.err).toBe(
+    "harden: static/build: 2 scripts left out, not protected: a folder of this name is not part of a bundle. Run Harden on that folder itself to protect them.\n",
+  );
+  const json = await run(["harden", d, "--seed", "1", "--json"], d);
+  expect(JSON.parse(json.out).left_out).toEqual([{ folder: "static/build", scripts: 2 }]);
+  const alone = await run(["harden", join(d, "static/build"), "--json"], d);
+  expect(alone.err).not.toContain("left out");
+});
+
 describe("--map", () => {
   it.each(["assets\\app.js", "./assets/app.js", ".\\assets\\app.js", "assets/app.js"])(
     "%j names assets/app.js: it is emitted unchanged",
