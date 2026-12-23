@@ -66,6 +66,15 @@ function stateOf(signature: EventSignature | null): SignatureState {
   return signature.status;
 }
 
+/** What the word means; for a copy of a request, which one it is and whether another was answered (slice 41). */
+function helpOf(signature: EventSignature | null, state: SignatureState): string {
+  const { copy, others_answered: others } = signature ?? {};
+  if (state !== "replayed" || copy === undefined || others === undefined) return t(HELP[state]);
+  if (others === 0) return t("signature.help.replayed.broken", { copy });
+  if (others === 1) return t("signature.help.replayed.answered.one", { copy });
+  return t("signature.help.replayed.answered", { copy, others });
+}
+
 /**
  * The request signature Shield verified for one request, as an icon, a word and a colour — never the colour
  * alone (UIUX.md §8). A request that carried a signature is tinted like a severity badge; one without is a hollow
@@ -80,7 +89,7 @@ export function SignatureChip({ signature }: { signature: EventSignature | null 
       data-signature={state}
       data-status={signature?.status ?? "unreported"}
       data-body={signature?.body ?? undefined}
-      title={t(HELP[state])}
+      title={helpOf(signature, state)}
       className={`inline-flex h-6 items-center gap-1 rounded-control border border-current border-solid px-2 caption-1 whitespace-nowrap ${fill} ${TONE[state]}`}
     >
       <Icon name={ICON[state]} />

@@ -46,7 +46,7 @@ describe("constants (contract P1)", () => {
     const body: BodyState = "checked";
     expect(SIGNATURE_HEADER).toBe("ar-signature");
     expect(CONTENT_HASH_HEADER).toBe("ar-content-sha256");
-    expect(SIGNATURE_LIMITS).toEqual({ windowS: 60, nonceKeepS: 61, nonceStoreMax: 100_000 });
+    expect(SIGNATURE_LIMITS).toEqual({ windowS: 60, nonceKeepS: 61, nonceStoreMax: 100_000, copiesMax: 1_000_000 });
     // F5: a nonce is kept until t + nonceKeepS, exactly as long as its signature is not stale.
     expect(SIGNATURE_LIMITS.nonceKeepS).toBe(SIGNATURE_LIMITS.windowS + 1);
     expect(SIGNATURE_STATUSES).toEqual([status, "missing", "invalid", "stale", "replayed"]);
@@ -275,6 +275,32 @@ describe("EventSignatureSchema", () => {
       status: "valid",
       body: "checked",
     });
+  });
+
+  it("may record which copy of a replayed request it was, and how many others were answered (slice 41)", () => {
+    const value = { status: "replayed", body: "checked", body_listed: true, copy: 3, others_answered: 2 } as const;
+    expect(EventSignatureSchema.parse(JSON.parse(JSON.stringify(value)))).toEqual(value);
+    expect(accepts({ status: "replayed", body: "none", copy: 2, others_answered: 0 })).toBe(true);
+    // An older Shield sends neither.
+    expect(EventSignatureSchema.parse({ status: "replayed", body: "none" })).toEqual({
+      status: "replayed",
+      body: "none",
+    });
+    for (const status of ["valid", "invalid", "stale"] as const) {
+      expect(accepts({ status, body: "none", copy: 2 }), status).toBe(false);
+      expect(accepts({ status, body: "none", others_answered: 1 }), status).toBe(false);
+    }
+    expect(accepts({ status: "missing", body: null, copy: 2 })).toBe(false);
+    for (const wrong of [
+      { copy: 1 },
+      { copy: 2.5 },
+      { copy: "2" },
+      { others_answered: -1 },
+      { others_answered: null },
+      { copy: SIGNATURE_LIMITS.copiesMax + 1 },
+      { others_answered: SIGNATURE_LIMITS.copiesMax + 1 },
+    ])
+      expect(accepts({ status: "replayed", body: "none", ...wrong }), JSON.stringify(wrong)).toBe(false);
   });
 
   it("never carries the signature, the nonce or the hash (privacy allowlist)", () => {

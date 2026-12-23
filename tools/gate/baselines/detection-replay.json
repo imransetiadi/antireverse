@@ -1,7 +1,7 @@
 {
-  "decision": "D-294",
+  "decision": "D-295",
   "recorded": "2026-12-23",
-  "corpusVersion": 8,
+  "corpusVersion": 9,
   "packs": {
     "credential-stuffing": {
       "variants": {
@@ -93,11 +93,14 @@
     "replayed-request": {
       "variants": {
         "one captured order, 60 times": "6/6",
-        "one captured order, three times": "0/6",
+        "one captured order, three times": "6/6",
         "one captured order, an hour later": "6/6",
-        "one captured order, data centres": "6/6"
+        "one captured order, data centres": "6/6",
+        "one captured order, once": "0/6",
+        "three captured orders, once each": "6/6",
+        "one captured cart, 30 times, each connection dropped before the answer": "6/6"
       },
-      "benign": 1500,
+      "benign": 1800,
       "flagged": {}
     },
     "canary-use": {

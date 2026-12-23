@@ -47,7 +47,12 @@ export function createShop(shield: Shield): Express {
   app.get("/api/films/:id/:piece", (_req, res) => void res.end());
   app.get("/api/jobs/:id", (_req, res) => void res.status(404).json({}));
   app.get("/api/articles/:id", (_req, res) => void res.status(404).json({}));
-  app.post("/api/orders", (_req, res) => void res.status(201).json({}));
+  // What becomes of the answer: the replay says it, and no visitor of a shop could.
+  app.post(["/api/orders", "/api/cart"], (req, res) => {
+    const fate = req.get("x-fate");
+    if (fate === "dropped") req.socket.destroy();
+    else res.status(fate === "unavailable" ? 503 : 201).json({});
+  });
   app.post("/api/accounts", (req, res) => void res.status(req.body?.user === "taken" ? 409 : 201).json({}));
   app.post("/api/comments", (_req, res) => void res.status(201).json({}));
   app.post("/api/import", (_req, res) => void res.status(202).json({}));

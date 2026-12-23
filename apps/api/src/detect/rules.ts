@@ -5,6 +5,8 @@ import {
   ENUMERATION_STATUSES,
   LIMIT_FAILURE_STATUSES,
   parseCanarySignal,
+  REPLAY_COPIES,
+  REPLAY_OTHERS_ANSWERED,
   type StoredEvent,
 } from "@antireverse/protocol";
 import { ASCII_LOWER_SQL, asciiLower } from "./coverage.ts";
@@ -197,12 +199,24 @@ const madeAccount = (event: StoredEvent) =>
   event.request.status < 400 &&
   SIGN_UP_PATTERN.test(asciiLower(event.request.route).replace(/[-_]/g, ""));
 
+/**
+ * A copy of a signed request that no browser and no proxy sends by itself (slice 41): another one with its signature was
+ * answered, or it is the tenth. An older Shield says neither.
+ */
+const countedCopy = ({ signature }: StoredEvent): boolean =>
+  signature?.status === "replayed" && ((signature.others_answered ?? 0) >= 1 || (signature.copy ?? 0) >= REPLAY_COPIES);
+
+/** One such copy is enough to tell of. */
+export const tellsAlone = ({ signature }: StoredEvent): boolean =>
+  (signature?.others_answered ?? 0) >= REPLAY_OTHERS_ANSWERED || (signature?.copy ?? 0) >= REPLAY_COPIES;
+
 /** The route of an Event as "METHOD /route/template". */
 export const walkedRoute = (event: StoredEvent): string => `${event.request.method} ${event.request.route}`;
 
 /** `legacy`: what the coverage guess says of an Event of an older Shield; only two rules ask. */
 const COUNTS: Record<DetectionRuleKey, (event: StoredEvent, legacy: LegacyCoverage) => boolean> = {
-  "blocked-burst": (event) => enforcedBlock(event) && !containmentBlock(event) && !patchDecision(event),
+  "blocked-burst": (event) =>
+    enforcedBlock(event) && !containmentBlock(event) && !patchDecision(event) && !countedCopy(event),
   // A 401 or 403 from the app. Shield's own enforced block also ends in 403; counting it here would open a
   // second Incident for one blocked attack. Nor does a failure on a request a login protection matched (D-064): it
   // counts toward `credential-stuffing`, so that one wave of failed logins opens one Incident. Only a client that tries
@@ -238,6 +252,8 @@ const COUNTS: Record<DetectionRuleKey, (event: StoredEvent, legacy: LegacyCovera
   scraping: givenObject,
   // Counted per route, to know when to ask; the numbers come from the stored Events (`sign-ups.ts`).
   "fake-accounts": madeAccount,
+  // Counted per client and route; the Incident is about the route.
+  "replayed-request": countedCopy,
 };
 
 const ENFORCED_BLOCK_SQL = "(payload->'decision'->>'action' = 'block' AND payload->'decision'->>'mode' = 'enforce')";
@@ -246,6 +262,14 @@ const CONTAINMENT_BLOCK_SQL = "(payload->'decision'->>'containment_id' IS NOT NU
 /** `patchDecision`, likewise. */
 const PATCH_DECISION_SQL =
   "(payload->'decision'->>'patch_id' IS NOT NULL AND COALESCE(payload->'decision'->>'patch_body', 'checked') NOT IN ('unchecked', 'undecodable'))";
+
+/**
+ * `countedCopy` over the `payload` column of `events`. Word for word the condition of the index `events_copies`:
+ * PostgreSQL uses it for a query that has this one.
+ */
+export const REPLAY_SQL = `(payload->'signature'->>'status' = 'replayed'
+    AND (COALESCE((payload->'signature'->>'others_answered')::int, 0) >= 1
+      OR COALESCE((payload->'signature'->>'copy')::int, 0) >= ${REPLAY_COPIES}))`;
 
 /** SQL over the payload column `c` (`payload`, or a qualified one). `->>` is SQL NULL for JSON null and for absence. */
 const sql = {
@@ -363,8 +387,8 @@ export const NEEDS_COVERAGE_SQL = `(${sql.unstamped("payload")} AND (${sql.throt
 /**
  * The same conditions as `COUNTS`, over the `payload` column of `events`. Constant text: no value goes in.
  * `clone-origin`, `vulnerable-component` and `tampered-build` have none: their Incidents have no Events as evidence.
- * `canary-touched`, `credential-stuffing`, `failed-signin-burst`, `distributed-stuffing`, `enumeration`, `scraping` and
- * `fake-accounts` take a parameter and are written in `ruleConditionSql`.
+ * `canary-touched`, `credential-stuffing`, `failed-signin-burst`, `distributed-stuffing`, `enumeration`, `scraping`,
+ * `fake-accounts` and `replayed-request` take a parameter and are written in `ruleConditionSql`.
  */
 const COUNTS_SQL: Record<
   Exclude<
@@ -379,10 +403,12 @@ const COUNTS_SQL: Record<
     | "enumeration"
     | "scraping"
     | "fake-accounts"
+    | "replayed-request"
   >,
   string
 > = {
-  "blocked-burst": `(${ENFORCED_BLOCK_SQL} AND NOT ${CONTAINMENT_BLOCK_SQL} AND NOT ${PATCH_DECISION_SQL})`,
+  "blocked-burst": `(${ENFORCED_BLOCK_SQL} AND NOT ${CONTAINMENT_BLOCK_SQL} AND NOT ${PATCH_DECISION_SQL}
+    AND ${REPLAY_SQL} IS NOT TRUE)`,
   "exploit-attempt": PATCH_DECISION_SQL,
 };
 
@@ -400,7 +426,7 @@ const isParam = (param: string | undefined): param is `$${number}` =>
 
 /**
  * An SQL condition over `events.payload` that holds exactly for the Events `rule` counts. The condition itself is
- * constant text; seven rules take a query parameter, named by `param` (e.g. "$6"):
+ * constant text; eight rules take a query parameter, named by `param` (e.g. "$6"):
  * - `canary-touched` is about one Canary: the Events carrying its signal, `canary.touched:<id>`, whose text is the
  *   parameter;
  * - `credential-stuffing` is about the login protections of the Policy versions its older Shield's Events name: the
@@ -409,7 +435,8 @@ const isParam = (param: string | undefined): param is `$${number}` =>
  *   throttle holds.
  * - `failed-signin-burst` takes the same parameter: a failure those Rules cover is not its Event, but a refused login
  *   that they throttled is. With `scope`, a client's first throttle in its window is left out, and so is a wave's;
- * - `distributed-stuffing` is about one sign-in route: the parameter is its name (`signInRoute`);
+ * - `distributed-stuffing` and `replayed-request` are about one route: the parameter is its name (`signInRoute`,
+ *   `walkedRoute`);
  * - `enumeration`, `scraping` and `fake-accounts` are about the routes their Detections name: the parameter is the id of
  *   the Incident.
  */
@@ -439,6 +466,10 @@ export function ruleConditionSql(rule: DetectionRuleKey, param?: `$${number}`, s
     if (!isParam(param)) throw new TypeError("distributed-stuffing needs the parameter holding the route.");
     const { answered, refused } = signInSql(param);
     return `(${answered} AND ${refused})`;
+  }
+  if (rule === "replayed-request") {
+    if (!isParam(param)) throw new TypeError("replayed-request needs the parameter holding the route.");
+    return `(${REPLAY_SQL} AND ${OBJECT_SQL.route} = ${param})`;
   }
   if (rule === "enumeration" || rule === "scraping" || rule === "fake-accounts") {
     if (!isParam(param)) throw new TypeError(`${rule} needs the parameter holding the Incident.`);

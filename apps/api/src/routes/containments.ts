@@ -93,9 +93,10 @@ export function containmentRoutes(deps: {
         // down at its host).
         // An exploit-attempt Incident (slice 20) is grouped by advisory, not network: its Actors can be blocked, a
         // network cannot (it has no prefix of its own). A distributed-stuffing Incident (slice 33b) is about a route:
-        // its attack uses an address once, so that a block of one stops nothing.
+        // its attack uses an address once, so that a block of one stops nothing. A replayed-request Incident (slice 41)
+        // is about a route too, but its copies come from the few addresses of whoever made them: those can be blocked.
         const ipPrefix = incident.ip_prefix;
-        const actorsOnly = incident.rule === "exploit-attempt";
+        const actorsOnly = incident.rule === "exploit-attempt" || incident.rule === "replayed-request";
         if (incident.rule === "clone-origin" || (ipPrefix === null && !actorsOnly)) {
           return { kind: "conflict", reason: "containment-not-applicable" };
         }

@@ -244,7 +244,7 @@ describe("the detection replay", () => {
   it("finds what a rule finds: by requests, by a decoy, by a patch, by a page's report", async () => {
     expect(await rulesOf(session("ten minutes, data centres, 30 per address"))).toEqual(["credential-stuffing"]);
     expect(await rulesOf(session("one address, fast", "plain"))).toEqual(["failed-signin-burst"]);
-    expect(await rulesOf(session("one captured order, 60 times"))).toEqual(["blocked-burst"]);
+    expect(await rulesOf(session("one captured order, 60 times"))).toEqual(["replayed-request"]);
     expect(await rulesOf(session("decoy: route-encoded"))).toEqual(["canary-touched"]);
     expect(await rulesOf(session("lodash, merged object, UTF-16"))).toEqual(["exploit-attempt"]);
     expect(await rulesOf(session("a look-alike domain"))).toEqual(["clone-origin"]);
@@ -274,8 +274,18 @@ describe("the detection replay", () => {
       ...session("one captured order, 60 times"),
       steps: Array.from({ length: 25 }, (_, n) => order(n, signing)),
     });
-    // Twenty refusals in five minutes make an Incident: 25 fresh orders make none, 24 copies do.
+    // 25 fresh orders make no Incident, 24 copies one, and no second one for the burst of refusals.
     expect(await rulesOf(orders("fresh"))).toEqual([]);
-    expect(await rulesOf(orders("captured"))).toEqual(["blocked-burst"]);
+    expect(await rulesOf(orders("captured"))).toEqual(["replayed-request"]);
+  }, 60_000);
+
+  it("tells of copies that were answered, and of the tenth in any case, not of what a browser sends again", async () => {
+    expect(await rulesOf(session("one captured order, three times"))).toEqual(["replayed-request"]);
+    expect(await rulesOf(session("three captured orders, once each"))).toEqual(["replayed-request"]);
+    const dropped = session("one captured cart, 30 times, each connection dropped before the answer");
+    expect(await rulesOf(dropped)).toEqual(["replayed-request"]);
+    expect(await rulesOf({ ...dropped, steps: dropped.steps.slice(0, 7) })).toEqual([]);
+    // A limit that the ticket names.
+    expect(await rulesOf(session("one captured order, once"))).toEqual([]);
   }, 60_000);
 });

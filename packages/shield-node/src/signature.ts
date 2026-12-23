@@ -11,6 +11,7 @@
 // records `{ status, body }` only.
 import { createHash, createPublicKey, type KeyObject, timingSafeEqual, verify } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import type { Copies, Copy } from "./copies.ts";
 import { BLOCK_BODY } from "./express.ts";
 
 /** Equal to `SIGNATURE_HEADER` of the protocol. */
@@ -216,6 +217,8 @@ export interface NonceStore {
    * nothing is remembered and nothing is evicted.
    */
   check(key: string, nowMs: number, expiresMs: number): "fresh" | "seen" | "full";
+  /** The requests with a remembered nonce; undefined for one that is not. */
+  copiesOf(key: string): Copies | undefined;
   size(): number;
 }
 
@@ -233,29 +236,30 @@ const FULL_SWEEP_EVERY_MS = 1_000;
 export function createNonceStore(options: { max?: number } = {}): NonceStore {
   const max =
     Number.isSafeInteger(options.max) && (options.max as number) > 0 ? (options.max as number) : NONCE_STORE_MAX;
-  const entries = new Map<string, number>();
+  const entries = new Map<string, Copies & { readonly expires: number }>();
   let lastFullSweep = Number.NEGATIVE_INFINITY;
   return {
     max,
     check(key, nowMs, expiresMs) {
-      for (const [oldest, expires] of entries) {
+      for (const [oldest, { expires }] of entries) {
         if (expires > nowMs) break;
         entries.delete(oldest);
       }
-      const expires = entries.get(key);
-      if (expires !== undefined) {
-        if (expires > nowMs) return "seen";
+      const known = entries.get(key);
+      if (known !== undefined) {
+        if (known.expires > nowMs) return "seen";
         entries.delete(key);
       }
       if (!(expiresMs > nowMs)) return "fresh"; // already past its expiry: nothing to remember
       if (entries.size >= max && Math.abs(nowMs - lastFullSweep) >= FULL_SWEEP_EVERY_MS) {
         lastFullSweep = nowMs;
-        for (const [entry, until] of entries) if (until <= nowMs) entries.delete(entry);
+        for (const [entry, { expires }] of entries) if (expires <= nowMs) entries.delete(entry);
       }
       if (entries.size >= max) return "full";
-      entries.set(key, expiresMs);
+      entries.set(key, { expires: expiresMs, sent: 0, standing: 0 });
       return "fresh";
     },
+    copiesOf: (key) => entries.get(key),
     size: () => entries.size,
   };
 }
@@ -275,6 +279,8 @@ export interface SignatureState {
    * (403). Otherwise a mismatch is only recorded and the parser goes on: Monitor never changes a response.
    */
   refuse: boolean;
+  /** The requests with its nonce, and which of them this one is; null unless the signature verified (slice 41). */
+  copy: Copy | null;
 }
 
 /**
@@ -353,6 +359,7 @@ const MISSING: InternalState = Object.freeze({
   body: null,
   deferred: undefined,
   refuse: false,
+  copy: null,
   expected: null,
 });
 
@@ -364,19 +371,19 @@ export function createSignatureChecker(options: { nonceMax?: number; keyMax?: nu
   function evaluate(request: IncomingMessage, binding: SessionBinding | null, nowMs: number, body: BodyState) {
     const headers = request.headers ?? {};
     const parsed = parseSignatureHeader(headers[SIGNATURE_HEADER]);
-    if (parsed === null) return { status: "invalid" as const, expected: null };
+    if (parsed === null) return { status: "invalid" as const, expected: null, copy: null };
     const hash = headers[CONTENT_HASH_HEADER];
     if (typeof hash !== "string" || !CONTENT_SHA256_PATTERN.test(hash))
-      return { status: "invalid" as const, expected: null };
+      return { status: "invalid" as const, expected: null, copy: null };
     const expected = body === "unchecked" ? Buffer.from(hash, "base64url") : null;
     // Without a body the signed hash must be that of no bytes.
-    if (body === "none" && hash !== EMPTY_CONTENT_SHA256) return { status: "invalid" as const, expected };
-    if (binding === null || binding.jwk === null) return { status: "invalid" as const, expected };
+    if (body === "none" && hash !== EMPTY_CONTENT_SHA256) return { status: "invalid" as const, expected, copy: null };
+    if (binding === null || binding.jwk === null) return { status: "invalid" as const, expected, copy: null };
     const method = typeof request.method === "string" ? request.method : "";
     const target = targetOf(request);
-    if (typeof target !== "string") return { status: "invalid" as const, expected };
+    if (typeof target !== "string") return { status: "invalid" as const, expected, copy: null };
     const contentType = contentTypeOf(request);
-    if (contentType === null) return { status: "invalid" as const, expected };
+    if (contentType === null) return { status: "invalid" as const, expected, copy: null };
     const verified = verifyParsed(
       {
         method,
@@ -391,12 +398,19 @@ export function createSignatureChecker(options: { nonceMax?: number; keyMax?: nu
       parsed,
       keys,
     );
-    if (verified !== "valid") return { status: verified, expected };
+    if (verified !== "valid") return { status: verified, expected, copy: null };
     // Only now is the nonce consumed, and kept until the signature would be stale (t + 61 s). A full store cannot
     // rule a replay out: invalid.
-    const seen = nonces.check(binding.jti + parsed.n, nowMs, (parsed.t + NONCE_KEEP_S) * 1000);
-    const status: SignatureStatus = seen === "fresh" ? "valid" : seen === "seen" ? "replayed" : "invalid";
-    return { status, expected };
+    const nonce = binding.jti + parsed.n;
+    const seen = nonces.check(nonce, nowMs, (parsed.t + NONCE_KEEP_S) * 1000);
+    if (seen === "full") return { status: "invalid" as const, expected, copy: null };
+    const of = nonces.copiesOf(nonce);
+    if (of !== undefined) {
+      of.sent++;
+      of.standing++;
+    }
+    const status: SignatureStatus = seen === "fresh" ? "valid" : "replayed";
+    return { status, expected, copy: of === undefined ? null : { of, number: of.sent } };
   }
 
   return {
@@ -406,8 +420,8 @@ export function createSignatureChecker(options: { nonceMax?: number; keyMax?: nu
         return MISSING;
       }
       const body: BodyState = hasBody(request) ? "unchecked" : "none";
-      const { status, expected } = evaluate(request, binding, nowMs, body);
-      const state: InternalState = { status, body, deferred: undefined, refuse: false, expected };
+      const { status, expected, copy } = evaluate(request, binding, nowMs, body);
+      const state: InternalState = { status, body, deferred: undefined, refuse: false, copy, expected };
       states.set(request, state);
       return state;
     },

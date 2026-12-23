@@ -173,6 +173,7 @@ describe("the corpus", () => {
     expect(madeFor("canary-use")).toBe(100);
     expect(madeFor("scraping")).toBe(306);
     expect(madeFor("fake-accounts")).toBe(1_262);
+    expect(madeFor("replayed-request")).toBe(300);
     for (const pack of PACK_IDS) {
       // The visits of an ordinary day, and those made for the pack.
       if (PACKS[pack].evidence === "http" && PACKS[pack].on.length === 2)
@@ -210,6 +211,11 @@ describe("the corpus", () => {
       "newcomer of a sale",
       "newcomer of an advertisement",
       "import of users",
+      "order, connection broke",
+      "cart, connections broke",
+      "cart, seven times over",
+      "cart, a proxy tried again",
+      "cart, the answer was lost",
     ]) {
       expect(personas).toContain(persona);
     }

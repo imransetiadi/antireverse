@@ -71,7 +71,7 @@ describe("incident constants", () => {
     expect(ALERT_CHANNEL_KINDS).toEqual([kind, "slack", "email"]);
   });
 
-  it("has the twelve managed rules of the plans' tables", () => {
+  it("has the thirteen managed rules of the plans' tables", () => {
     const key: DetectionRuleKey = "blocked-burst";
     expect(DETECTION_RULES).toEqual([
       { key, title: "Blocked burst", severity: "high", threshold: 20, window_s: 300 },
@@ -92,6 +92,7 @@ describe("incident constants", () => {
       { key: "enumeration", title: "Enumeration", severity: "high", threshold: 30, window_s: 300 },
       { key: "scraping", title: "Scraping", severity: "high", threshold: 300, window_s: 3600 },
       { key: "fake-accounts", title: "Fake accounts", severity: "medium", threshold: 50, window_s: 3600 },
+      { key: "replayed-request", title: "Replayed request", severity: "high", threshold: 3, window_s: 3600 },
     ]);
     for (const rule of DETECTION_RULES) expect(SEVERITIES).toContain(rule.severity);
   });

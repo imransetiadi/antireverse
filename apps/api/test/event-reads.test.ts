@@ -42,6 +42,7 @@ const BOUNDED: Readonly<Record<string, RegExp>> = {
   events_recent: /\(received_at [<>]/,
   events_pkey: /\(event_id [=<>]/,
   events_sign_ups: /\(received_at [<>]/,
+  events_copies: /\(received_at [<>]/,
   // These hold only a few of the Events: those that name a Virtual patch, and those with a Guard's word.
   events_by_patch: /^/,
   events_first_attested: /^/,
@@ -137,6 +138,8 @@ describe("Reads of Events", () => {
     method?: ShieldEvent["request"]["method"];
     fresh?: boolean;
     patch?: string;
+    /** A copy of a signed request: how many others with its signature were answered. */
+    answered?: number;
   }
   const event = ({
     network = 0,
@@ -146,6 +149,7 @@ describe("Reads of Events", () => {
     method = "GET",
     fresh = true,
     patch,
+    answered,
   }: Answer) => ({
     ...EXAMPLE_SHIELD_EVENT,
     event_id: uuidv7(clock.ms),
@@ -160,6 +164,9 @@ describe("Reads of Events", () => {
       ip_prefix: `10.${network >> 8}.${network & 255}.0/24`,
       ip_hash: actorHash(key, `10.${network >> 8}.${network & 255}.${host}`),
     },
+    ...(answered === undefined
+      ? {}
+      : { signature: { status: "replayed" as const, body: "checked" as const, copy: 2, others_answered: answered } }),
   });
   async function ingest(events: readonly ReturnType<typeof event>[]): Promise<void> {
     for (let from = 0; from < events.length; from += 100) {
@@ -255,6 +262,16 @@ describe("Reads of Events", () => {
     }
   });
 
+  it("shows an Incident about copies of signed requests, whose evidence is of many networks", async () => {
+    const copy = { status: 201, method: "POST", route: "/api/orders", fresh: false, answered: 2 } as const;
+    await ingest(Array.from({ length: 30 }, (_, n) => event({ ...copy, network: 4_000 + (n % 3) })));
+    await bounded(async () => {
+      const { evidence, actors } = await detailOf("replayed-request");
+      expect([evidence.length, actors.length]).toEqual([20, 3]);
+    }, 2);
+    for (const { scans } of seen) expect(scans.join("\n")).toMatch(/events_copies/);
+  });
+
   it("shows an Incident about an exploit, and the hits of the Virtual patches", async () => {
     const hit = { patch: "vp_fixture_range_query", network: 3, fresh: false } as const;
     await ingest(Array.from({ length: 5 }, () => event(hit)));
@@ -322,7 +339,7 @@ describe("Reads of Events", () => {
         [organizationId],
       ),
     );
-    expect(rows).toEqual([{ same: true, events: 1_200 + 40 + 40 + 30 + 120 + 180 + 5 - 24 }]);
+    expect(rows).toEqual([{ same: true, events: 1_200 + 40 + 40 + 30 + 120 + 180 + 30 + 5 - 24 }]);
     await expect(
       api.db.tx({ organizationId }, (q) =>
         q.query(
