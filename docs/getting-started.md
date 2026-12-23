@@ -81,7 +81,7 @@ Within seconds the Set up page says **First protected request received**, withou
 
 Open the App's **Policy** page. Under **Add a Rule**, enter a **Rule name** such as `Admin area` and a **Path pattern** such as `/api/admin/**`, and press **Add Rule**. A new Rule starts in monitor mode: it marks matching requests and blocks nothing.
 
-Press **Promote to enforce**, enter a **Reason** (the audit log keeps it) and press **Promote to enforce** below it. The first time, the Console asks for more: **Confirm it is you**. Press **Email me a code**, enter the six digits from the API's terminal as **Code of six digits** and press **Confirm**. That holds for ten minutes and brings you back to the Policy page, where nothing has changed yet: press **Promote to enforce** again, enter the **Reason** and press **Promote to enforce** below it.
+Press **Promote to enforce**, enter a **Reason** (the audit log keeps it) and press **Promote to enforce** below it. The first time, the Console asks for more: **Confirm it is you**. Press **Email me a code**, enter the six digits from the API's terminal as **Code of six digits** and press **Confirm**. That holds for ten minutes and brings you back to the Rule with your reason filled in. Nothing has changed yet: press **Promote to enforce** again.
 
 The page now says **Version 2**, and the Rule is marked **Enforce**. Shields with the policy public key apply the new version within 15 seconds:
 
