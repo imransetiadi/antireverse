@@ -79,6 +79,12 @@ export const TIMING_FILES: readonly TimingFile[] = [
   },
   {
     project: "harden",
+    file: "packages/harden/test/mangle-slow.test.ts",
+    kind: "cpu",
+    why: "Slice 48a: 20,000 names of one file renamed under 10 s. Alone about a second; with one walk of the scope per name, as until 0.3.0, 4,001 names took 10 s and this file minutes: CPU work under a bound.",
+  },
+  {
+    project: "harden",
     file: "packages/harden/test/leaks.test.ts",
     kind: "ratio",
     why: "L4: ten times the findings cost under thirty times the scan time. A ratio of two measured times; it failed once under load in the equivalence run.",

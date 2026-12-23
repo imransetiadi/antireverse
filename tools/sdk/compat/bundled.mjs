@@ -1,6 +1,7 @@
 // Slice 47: Harden on what bundlers really make. It installs the tarballs and the bundlers with npm in an empty
 // project, builds one small shop with each of them, protects the output with the documented command, and opens both the
 // page as it was built and the protected one in Chromium. They must say the same, and no page may report an error.
+// Since slice 48a each bundler builds twice, the second time minified, as a production build is.
 //
 //   node tools/sdk/compat/bundled.mjs <folder with the tarballs> [name of a build ...]
 //
@@ -165,12 +166,12 @@ const classic = (src) => `<script defer src="./${src}"></script>`;
 const module = (src) => `<script type="module" src="./${src}"></script>`;
 put("index.html", page('<script type="module" src="./src/main.js"></script>'));
 
-const webpackLike = (out, extra) => `
+const webpackLike = (out, minimize) => `
 import { writeFileSync } from "node:fs";
 export default {
-  mode: "production", entry: "./src/main.js", devtool: false, ${extra}
+  mode: "production", entry: "./src/main.js", devtool: false,
   output: { path: import.meta.dirname + "/out/${out}", filename: "[name].[contenthash:8].js", publicPath: "auto" },
-  optimization: { minimize: false, runtimeChunk: "single", splitChunks: { chunks: "all", minSize: 0, cacheGroups: {
+  optimization: { minimize: ${minimize}, runtimeChunk: "single", splitChunks: { chunks: "all", minSize: 0, cacheGroups: {
     catalogue: { test: /catalogue/, name: "catalogue", enforce: true } } } },
   plugins: [{ apply(compiler) { compiler.hooks.afterEmit.tap("page", ({ entrypoints, outputOptions }) => {
     const scripts = [...entrypoints.get("main").getFiles()].map((file) => '<script defer src="./' + file + '"></script>');
@@ -178,61 +179,95 @@ export default {
   }); } }],
 };
 `;
-put("webpack.config.mjs", webpackLike("webpack", ""));
-put("rspack.config.mjs", webpackLike("rspack", ""));
-
-/** Each build writes a page with its scripts to `out/<name>`. */
-const BUILDS = {
-  classic: () => {
-    cpSync(join(project, "classic"), join(project, "out/classic"), { recursive: true });
-    put("out/classic/index.html", page(classic("a-shop.js"), classic("b-page.js")));
+/**
+ * Each bundler writes a page with its scripts to `out/<name>`, twice: as it was until slice 48a, with the names and the
+ * lines of the source still there, which is where a wrong renaming shows; and minified, which is what is shipped
+ * (slice 48a, Jev both_for_every_bundler, 0.34 at a confidence of 0.23).
+ */
+const BUNDLERS = {
+  vite: (out, minified) =>
+    run(bin("vite"), [
+      "build",
+      ...(minified ? [] : ["--minify", "false"]),
+      "--base",
+      "./",
+      "--outDir",
+      `out/${out}`,
+      "--logLevel",
+      "warn",
+    ]),
+  webpack: (out, minified) => {
+    put(`${out}.config.mjs`, webpackLike(out, minified));
+    run(bin("webpack"), ["--config", `${out}.config.mjs`]);
   },
-  vite: () =>
-    run(bin("vite"), ["build", "--minify", "false", "--base", "./", "--outDir", "out/vite", "--logLevel", "warn"]),
-  webpack: () => run(bin("webpack"), ["--config", "webpack.config.mjs"]),
-  rspack: () => run(bin("rspack"), ["build", "--config", "rspack.config.mjs"]),
-  "rollup modules": () => {
+  rspack: (out, minified) => {
+    put(`${out}.config.mjs`, webpackLike(out, minified));
+    run(bin("rspack"), ["build", "--config", `${out}.config.mjs`]);
+  },
+  "rollup modules": (out, minified) => {
     // The two modules of the circle in a file each: a circle of files.
     const chunks = `(id) => (/customer|order|price/.exec(id) ?? [])[0]`;
     put(
-      "rollup.config.mjs",
-      `export default { input: ["src/single.js"], output: { dir: "out/rollup modules", format: "es", entryFileNames: "[name].js", chunkFileNames: "[name].js", manualChunks: ${chunks} } };\n`,
+      `${out}.config.mjs`,
+      `${minified ? 'import terser from "@rollup/plugin-terser";\n' : ""}export default { input: ["src/single.js"], plugins: [${minified ? "terser()" : ""}], output: { dir: "out/${out}", format: "es", entryFileNames: "[name].js", chunkFileNames: "[name].js", manualChunks: ${chunks} } };\n`,
     );
-    run(bin("rollup"), ["-c", "rollup.config.mjs", "--silent"]);
-    put("out/rollup modules/index.html", page(module("single.js")));
+    run(bin("rollup"), ["-c", `${out}.config.mjs`, "--silent"]);
+    put(`out/${out}/index.html`, page(module("single.js")));
   },
-  "rollup script": () => {
-    run(bin("rollup"), ["src/single.js", "--format", "iife", "--file", "out/rollup script/shop.js", "--silent"]);
-    put("out/rollup script/index.html", page(classic("shop.js")));
+  "rollup script": (out, minified) => {
+    const plugin = minified ? ["--plugin", "@rollup/plugin-terser"] : [];
+    run(bin("rollup"), ["src/single.js", "--format", "iife", "--file", `out/${out}/shop.js`, ...plugin, "--silent"]);
+    put(`out/${out}/index.html`, page(classic("shop.js")));
   },
-  "esbuild modules": () => {
+  "esbuild modules": (out, minified) => {
     run(bin("esbuild"), [
       "src/single.js",
       "src/details.js",
       "--bundle",
       "--splitting",
       "--format=esm",
-      "--outdir=out/esbuild modules",
+      ...(minified ? ["--minify"] : []),
+      `--outdir=out/${out}`,
       "--log-level=warning",
     ]);
-    put("out/esbuild modules/index.html", page(module("single.js")));
+    put(`out/${out}/index.html`, page(module("single.js")));
   },
-  "esbuild script": () => {
-    run(bin("esbuild"), ["src/single.js", "--bundle", "--outfile=out/esbuild script/shop.js", "--log-level=warning"]);
-    put("out/esbuild script/index.html", page(classic("shop.js")));
+  "esbuild script": (out, minified) => {
+    const minify = minified ? ["--minify"] : [];
+    run(bin("esbuild"), [
+      "src/single.js",
+      "--bundle",
+      ...minify,
+      `--outfile=out/${out}/shop.js`,
+      "--log-level=warning",
+    ]);
+    put(`out/${out}/index.html`, page(classic("shop.js")));
   },
-  parcel: () =>
+  parcel: (out, minified) =>
     run(bin("parcel"), [
       "build",
       "index.html",
-      "--no-optimize",
+      ...(minified ? [] : ["--no-optimize"]),
       "--no-source-maps",
       "--no-cache",
       "--public-url",
       "./",
       "--dist-dir",
-      "out/parcel",
+      `out/${out}`,
     ]),
+};
+const MINIFIED = " minified";
+const BUILDS = {
+  classic: () => {
+    cpSync(join(project, "classic"), join(project, "out/classic"), { recursive: true });
+    put("out/classic/index.html", page(classic("a-shop.js"), classic("b-page.js")));
+  },
+  ...Object.fromEntries(
+    Object.entries(BUNDLERS).flatMap(([name, build]) => [
+      [name, () => build(name, false)],
+      [name + MINIFIED, () => build(name + MINIFIED, true)],
+    ]),
+  ),
 };
 
 const SCRIPT = /\.[cm]?js$/;
@@ -297,14 +332,18 @@ try {
       for (const file of files) {
         const [before, after] = ["out", "protected"].map((folder) => join(project, folder, name, file.path));
         assert.ok(existsSync(after), `${file.path} was not written`);
-        // No build here is minified, so no file may go out as it came: a Harden that left the lazy chunk alone would
-        // pass otherwise (the second review).
+        // No file may go out as it came: a Harden that left the lazy chunk alone would pass otherwise (the second
+        // review of slice 47). A minified file is written again too, without white space of the printer's own.
         assert.ok(!file.skipped, `${file.path} went out as it came`);
         assert.notEqual(readFileSync(after, "utf8"), readFileSync(before, "utf8"), file.path);
+        // What slice 48a is for: no file is refused for its size because a minifier made it.
+        assert.ok(!/^emitted unchanged/.test(file.mangle_only ?? ""), `${file.path}: ${file.mangle_only}`);
       }
       assert.deepEqual(await look(browser, `protected/${name}`), built);
       const whole = files.filter((file) => !file.skipped && !file.mangle_only).length;
-      assert.ok(transform.mangled > 0 && transform.strings_encrypted > 0, JSON.stringify(files, null, 1));
+      // The names of a minifier stay as they are: of a minified build only the strings are counted on.
+      const named = name.endsWith(MINIFIED) || transform.mangled > 0;
+      assert.ok(named && transform.strings_encrypted > 0, JSON.stringify(files, null, 1));
       const did = `${transform.mangled} names and ${transform.strings_encrypted} strings in ${files.length} scripts, ${whole} of them in full`;
       console.log(`✓ ${name}: the page says the same (${did})`);
       for (const file of files) if (file.mangle_only) console.log(`    ${file.path}: ${file.mangle_only}`);

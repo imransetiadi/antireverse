@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { generateCode, parseSource } from "../src/babel.ts";
+import { harden } from "../src/index.ts";
 import { createStringsPass } from "../src/passes/strings.ts";
 import { mulberry32 } from "../src/rng.ts";
 import { cleanupModules, importModule } from "./helpers.ts";
@@ -13,6 +14,67 @@ function strings(code: string, seed = 1, path = "s.mjs"): { code: string; count:
   const { count } = pass.run(ast, { rng: mulberry32(seed), seed, types: undefined as never });
   return { code: generateCode(ast), count };
 }
+
+// Slice 48a: the minifier of Vite 8 writes every string of a build in backticks, and none was encrypted (Jev
+// plain_templates_into_48a, 0.97). A template with an expression in it, and a tagged one, wait for slice 48b.
+describe("a string in backticks", () => {
+  it("is encrypted when it has no expression and no tag, and is the same string", async () => {
+    const src = [
+      "export const greeting = `hello world`;",
+      "export const lines = `first line\n  second line`;",
+      'export const same = `hello world` === "hello world";',
+      "export const empty = ``;",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of a script
+      "export const escaped = `a\\`b\\${c}\\n\\u0041 \\\\ end`;",
+      "export const key = { [`computed key`]: `its value` };",
+      "export const chosen = [`first`, `second`][1].length + `third`.length;",
+    ].join("\n");
+    const { code, count } = strings(src);
+    expect(count).toBe(9);
+    for (const plain of ["hello world", "first line", "second line", "computed key", "its value", "third", "end"]) {
+      expect(code).not.toContain(plain);
+    }
+    expect(code).not.toContain("`");
+    const before = await importModule(src);
+    const after = await importModule(code);
+    expect(after).toEqual(before);
+    expect(after.lines).toBe("first line\n  second line");
+    expect(after.escaped).toBe(["a`b$", "{c}\nA \\ end"].join(""));
+    expect(after.same).toBe(true);
+  });
+
+  it("stays when a tag reads it, or when an expression stands in it", async () => {
+    const src = [
+      "const tag = (parts, ...values) => [parts, parts.raw, values];",
+      "const once = () => tag`the same parts`;",
+      "export const raw = String.raw`a\\nb`;",
+      "export const sameParts = once()[0] === once()[0];",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of a script
+      "export const parts = tag`left ${1 + 1} right`;",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of a script
+      "export const mixed = `two is ${1 + 1}, said plainly`;",
+    ].join("\n");
+    const { code, count } = strings(src);
+    expect(count).toBe(0);
+    expect(code).toContain("String.raw`a\\nb`");
+    expect(code).toContain("tag`the same parts`");
+    expect(code).toContain("said plainly`");
+    const after = await importModule(code);
+    expect(after).toEqual(await importModule(src));
+    expect(after.raw).toBe("a\\nb");
+    expect(after.sameParts).toBe(true);
+  });
+
+  it("stays where a string stays: with half of a surrogate pair, and in the body of with", () => {
+    expect(strings("export const half = `\\ud83d`, whole = `\\ud83d\\ude00`;").count).toBe(1);
+    const script = "var box = { word: 1 }; with (box) { var inside = `stays plain`; } var outside = `is encrypted`;";
+    const file = harden({ "s.js": script }, { profile: "balanced", seed: 1, budget: { sizePct: 1e6, runPct: 1e6 } })
+      .files[0];
+    expect(file?.stringsEncrypted).toBe(1);
+    expect(file?.code).toContain("`stays plain`");
+    expect(file?.code).not.toContain("is encrypted");
+  });
+});
 
 describe("strings pass", () => {
   it("encrypts plain string literals and preserves behaviour", async () => {
@@ -41,7 +103,7 @@ describe("strings pass", () => {
     // The use site inside the loop is a bare identifier reference (declaration + use = 2+ occurrences).
     const refs = code.match(/__ar_s0/g) ?? [];
     expect(refs.length).toBeGreaterThanOrEqual(2);
-    expect(code).toMatch(/acc \+ __ar_s0/);
+    expect(code).toMatch(/acc\+__ar_s0/);
   });
 
   it("leaves template literals, import/export sources and plain keys untouched", async () => {

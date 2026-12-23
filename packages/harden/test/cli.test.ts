@@ -5,7 +5,7 @@ import { gzipSync } from "node:zlib";
 import { EXAMPLE_BUILD } from "@antireverse/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli.ts";
-import { hardenBundle } from "../src/engine.ts";
+import { harden, hardenBundle } from "../src/engine.ts";
 
 let dir = "";
 afterEach(() => {
@@ -227,6 +227,78 @@ describe("antireverse CLI", () => {
         expect(overhead, `${profile} seed ${seed}`).toBeLessThanOrEqual(30);
       }
     }
+  });
+
+  it("strings give way to the Canaries: a file whose encrypted strings leave no room is taken again with names only, and says so", () => {
+    // Slice 48a (Jev strings_give_way_in_one_file, 0.86). Printed without white space, the strings of this module fit
+    // the budget for some seeds, narrowly, and the Canaries then did not: one build in fifty ended with exit 1.
+    let gaveWay = 0;
+    for (let i = 0; i < 200; i++) {
+      const seed = (Math.imul(i + 1, 0x9e3779b1) ^ i) >>> 0;
+      const alone = harden({ "index.mjs": DEFAULT_MODULE }, { profile: "balanced", seed }).files[0];
+      if (!alone || alone.stringsEncrypted === 0) continue;
+      const result = hardenBundle(
+        { sources: { "index.mjs": DEFAULT_MODULE, "tiny.mjs": "export const q = (n) => n;\n" } },
+        { profile: "balanced", seed },
+      );
+      expect(result.plantError, `seed ${seed}`).toBeUndefined();
+      expect(result.plantedIn).toBe("index.mjs");
+      const file = result.files.find((f) => f.path === "index.mjs");
+      if (file?.stringsEncrypted !== 0) continue;
+      gaveWay++;
+      expect(file.mangleOnly).toBe("string encryption skipped: the file needed the room for the Canaries");
+      expect(file.code).toContain("unknown tier: ");
+      expect(result.transform.strings_encrypted).toBe(0);
+      expect(result.transform.files_mangle_only).toBe(1);
+    }
+    expect(gaveWay).toBeGreaterThan(0);
+  });
+
+  describe("strings give way to the Canaries, at a budget set between the two (review of slice 48a)", () => {
+    const WIDE = { sizePct: 1e6, runPct: 1e6 };
+    const grown = (before: string, after: string): number => {
+      const size = (text: string) => gzipSync(Buffer.from(text, "utf8")).length;
+      return ((size(after) - size(before)) / size(before)) * 100;
+    };
+    const moduleOf = (tag: string, extra = ""): string => {
+      let code = `${extra}\nexport function describe_${tag}(kind) {\n  const table = {};\n`;
+      for (let i = 0; i < 30; i++)
+        code += `  table["key ${tag} ${i}"] = "the value number ${i} of ${tag}, in words";\n`;
+      code += `  return table[kind] ?? "unknown kind: " + kind;\n}\n`;
+      for (let i = 0; i < 40; i++) {
+        code += `export function helper_${tag}_${i}(first, second) { const total = first * ${i} + second; return total > ${i * 3} ? total - ${i} : total + ${i}; }\n`;
+      }
+      return code;
+    };
+    /** A budget at which every file keeps its strings and none has room for the Canaries after them. */
+    const tight = (sources: Record<string, string>): number => {
+      const files = harden(sources, { profile: "balanced", seed: 7, budget: WIDE }).files;
+      return Math.max(...files.map((file) => grown(sources[file.path] ?? "", file.code))) + 0.01;
+    };
+
+    it("the first file by path gives way, whatever the order they were given in, and the other keeps its strings", () => {
+      const sources = { "b.mjs": moduleOf("b"), "a.mjs": moduleOf("a") };
+      const options = { profile: "balanced", seed: 7, budget: { sizePct: tight(sources), runPct: 15 } } as const;
+      const result = hardenBundle({ sources }, options);
+      expect(result.plantError).toBeUndefined();
+      expect(result.plantedIn).toBe("a.mjs");
+      const [first, second] = ["a.mjs", "b.mjs"].map((path) => result.files.find((file) => file.path === path));
+      expect(first?.stringsEncrypted).toBe(0);
+      expect(first?.mangleOnly).toBe("string encryption skipped: the file needed the room for the Canaries");
+      expect(second?.stringsEncrypted).toBeGreaterThan(30);
+      expect(second?.mangleOnly).toBeUndefined();
+      expect(result.transform.strings_encrypted).toBe(second?.stringsEncrypted);
+      expect(JSON.stringify(hardenBundle({ sources }, options).files)).toBe(JSON.stringify(result.files));
+    });
+
+    it("a file that keeps its names because it calls eval says that its strings gave way too", () => {
+      const sources = { "a.mjs": moduleOf("a", "export const viaEval = (text) => eval(text);") };
+      const options = { profile: "balanced", seed: 7, budget: { sizePct: tight(sources), runPct: 15 } } as const;
+      const file = hardenBundle({ sources }, options).files[0];
+      expect(file?.stringsEncrypted).toBe(0);
+      expect(file?.mangleOnly).toContain("the file calls eval");
+      expect(file?.mangleOnly).toContain("the file needed the room for the Canaries");
+    });
   });
 
   it("validates --register arguments before any scan or transform (a missing key wins over an unplantable bundle)", async () => {
