@@ -1,7 +1,7 @@
 {
-  "decision": "D-291",
-  "recorded": "2026-12-22",
-  "corpusVersion": 7,
+  "decision": "D-294",
+  "recorded": "2026-12-23",
+  "corpusVersion": 8,
   "packs": {
     "credential-stuffing": {
       "variants": {
@@ -74,12 +74,21 @@
     },
     "fake-accounts": {
       "variants": {
-        "one address, fast": "0/5",
-        "data centres": "0/5",
-        "homes, one or two per address": "0/5"
+        "one address, fast": "3/3",
+        "one address, fast (no Rule)": "3/3",
+        "one address, 40 in half an hour": "0/3",
+        "data centres": "3/3",
+        "homes, one or two per address": "3/3",
+        "homes, one or two per address (no Rule)": "3/3",
+        "homes, 476 an hour: twenty minutes of it": "3/3",
+        "homes, one or two per address, among 100 real newcomers": "3/3",
+        "homes, 40 an hour for five hours": "0/3",
+        "homes, one or two per address, each opens a page first": "0/3"
       },
-      "benign": 0,
-      "flagged": {}
+      "benign": 4262,
+      "flagged": {
+        "import of users": 1
+      }
     },
     "replayed-request": {
       "variants": {

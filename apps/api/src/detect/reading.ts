@@ -85,7 +85,7 @@ export function readWithinHour(reader: Reader): SpanRead {
 }
 
 /** So many times what others got is far more. */
-const FACTOR = 10;
+export const FACTOR = 10;
 /**
  * What others got is what this many networks got at least, or on a large route this part of them: fewer could raise the
  * measure for the next, or are readers as unusual as the one in question.
@@ -93,7 +93,7 @@ const FACTOR = 10;
 const OTHERS = 5;
 const OTHERS_PART = 0.05;
 /** Networks to compare with at least. Of fewer nothing certain follows. */
-const NETWORKS_MIN = 100;
+export const NETWORKS_MIN = 100;
 /** Objects that it takes in any case where there are fewer: somebody who watches a film may be the first. */
 const FEW_MIN = 3_000;
 /** The others are looked at this far back, and kept no longer, … */
@@ -126,6 +126,11 @@ export const NOTE_SQL = `INSERT INTO route_reads AS r
 export const PLAN_SQL =
   "SELECT set_config('enable_bitmapscan', 'off', true), set_config('enable_seqscan', 'off', true)";
 
+/** Of the table expression `networks`, one row with the number `got` for each: how many they are, and what the fifth got. */
+export const FIFTH_SQL = `SELECT (SELECT count(*) FROM networks)::int AS networks,
+    coalesce((SELECT got FROM networks ORDER BY got DESC LIMIT 1
+      OFFSET (SELECT greatest(${OTHERS}, ceil(count(*) * ${OTHERS_PART})) - 1 FROM networks)), 0)::int AS got`;
+
 /**
  * How many networks got something on a route between two times, and what the fifth of them got (the one at 5 % from the
  * top where there are more than a hundred): each stands for its busiest client in its busiest hour. Those told of
@@ -140,11 +145,9 @@ export const USUAL_SQL = `WITH recent AS (
   ), networks AS (
     SELECT max(objects) AS got FROM recent GROUP BY ip_prefix
   )
-  SELECT (SELECT count(*) FROM networks)::int AS networks,
-    coalesce((SELECT got FROM networks ORDER BY got DESC LIMIT 1
-      OFFSET (SELECT greatest(${OTHERS}, ceil(count(*) * ${OTHERS_PART})) - 1 FROM networks)), 0)::int AS got`;
+  ${FIFTH_SQL}`;
 
-interface Usual {
+export interface Usual {
   networks: number;
   /** What the fifth of them got in an hour. */
   got: number;

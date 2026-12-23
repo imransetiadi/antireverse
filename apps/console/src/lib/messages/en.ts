@@ -600,7 +600,8 @@ export const en = {
   "incident.tamper.capped": "More distinct hashes were reported than are recorded.",
   "incident.tamper.containment":
     "Containment does not apply to a tampered Build: the reports come from visitors who received changed files, not from an attacker's network. Check where the files are served from — the deployment, the CDN and any step that rewrites them after Harden.",
-  "incident.fact.route": "Login route",
+  "incident.fact.route.wave": "Login route",
+  "incident.fact.route.accounts": "Route for new accounts",
   "incident.wave.containment":
     "Blocking networks one by one does little against this attack: it comes from many at once. A Rule on {route} that requires a signed request refuses scripts without Guard, and a second factor protects accounts whose password is known. Check the accounts that logged in during this time.",
   "incident.wave.policy": "Open the Policy",
@@ -609,6 +610,10 @@ export const en = {
   "incident.reading.note":
     "The app gave this client far more than others usually get. If you know the reader, such as a partner or a job of your own, add its address to the never block list: then it opens no Scraping Incident, and containment and request limits leave it alone.",
   "incident.reading.allowlist": "Open the never block list",
+  "incident.accounts.note":
+    "The app made these accounts for one network. Check them before they are used. If you know the network, such as a school, an event or an import of your own, add it to the never block list: then it opens no Fake accounts Incident, and containment and request limits leave it alone.",
+  "incident.accounts.containment":
+    "Blocking networks one by one does little: each made an account or two. Check the accounts made during this time before they are used, and ask for a confirmed email address or a challenge before an account is made. A Rule on {route} that requires a signed request refuses scripts without Guard.",
   "incident.time.utc": "{time} UTC",
   "incident.actions": "Status",
   "incident.acknowledge": "Acknowledge",
@@ -635,6 +640,9 @@ export const en = {
   "incident.detection.wave": "{count} refused logins from {networks} networks between {start} and {end} UTC",
   "incident.detection.walk": "{count} different objects refused on {route} between {start} and {end} UTC",
   "incident.detection.reading": "One client got {count} different objects on {route} between {start} and {end} UTC",
+  "incident.detection.accounts": "{count} accounts made on {route} between {start} and {end} UTC",
+  "incident.detection.accounts.many":
+    "{count} accounts from {networks} networks that asked for nothing else, between {start} and {end} UTC",
   "incident.detection.none": "No Detection is recorded for this Incident.",
   "incident.detection.reporter": "Reporter network",
   "incident.detection.reporter.unknown": "Unknown network",
@@ -649,6 +657,10 @@ export const en = {
     "Up to 20 refused logins on this route in the Incident's time span, newest first, as stored.",
   "incident.evidence.wave.caption": "Refused logins on {route} in {app}, newest first",
   "incident.evidence.wave.none": "No stored refused logins on this route in the Incident's time span.",
+  "incident.evidence.accounts.lead":
+    "Up to 20 accounts made on this route in the Incident's time span, newest first, as stored. Those of real newcomers are among them.",
+  "incident.evidence.accounts.caption": "Accounts made on {route} in {app}, newest first",
+  "incident.evidence.accounts.none": "No stored accounts made on this route in the Incident's time span.",
 
   // Alert channels (/settings/alerts)
   "alerts.title": "Alert channels",
@@ -792,7 +804,7 @@ export const en = {
     "Blocks could not be loaded, so Incidents are shown without the Contained marker. Reload the page to try again.",
   "allowlist.title": "Never block list",
   "allowlist.lead":
-    "Address ranges that containment never blocks — your office, monitoring or partners. Shields check this list before any block, and a network block that overlaps it is refused. Such a range opens no Scraping Incident.",
+    "Address ranges that containment never blocks — your office, monitoring or partners. Shields check this list before any block, and a network block that overlaps it is refused. Such a range opens no Scraping and no Fake accounts Incident.",
   "allowlist.caption": "Never block ranges of the organization",
   "allowlist.count": "{count} of {max} ranges",
   "allowlist.col.cidr": "Range",

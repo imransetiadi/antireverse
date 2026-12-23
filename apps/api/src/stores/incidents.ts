@@ -171,15 +171,17 @@ export interface DetectionInput {
    */
   tamper?: { buildId: string; artifactPath: string; observedSha256: string; origin: string } | undefined;
   /**
-   * For `distributed-stuffing` only (slice 33b): the sign-in route, which is the group: one Incident per (App,
-   * Environment, route); and the different networks refused in the window.
+   * For `distributed-stuffing` (slice 33b), and for `fake-accounts` of many networks (slice 40): the route, which is the
+   * group: one Incident per (App, Environment, route); and the different networks counted.
    */
   wave?: { route: string; networks: number } | undefined;
   /**
-   * For `enumeration` (slice 34) and `scraping` (slice 37) only: the route that was walked or read. Its Detection names
-   * it; the Incident is about the network, whichever routes the client takes.
+   * For `enumeration` (slice 34), `scraping` (slice 37) and `fake-accounts` of one network (slice 40) only: the route that
+   * was walked, read or used. Its Detection names it; the Incident is about the network, whichever routes the client takes.
    */
   walk?: { route: string } | undefined;
+  /** The severity of the Incident where it is not the rule's. */
+  severity?: Severity | undefined;
 }
 
 /**
@@ -210,7 +212,7 @@ export async function recordDetection(
   const detectionOrigin = input.tamper?.origin ?? origin;
   const groupBuildId = input.tamper?.buildId ?? null;
   const route = input.wave?.route ?? null;
-  const severity = input.vulnerability?.severity ?? input.rule.severity;
+  const severity = input.vulnerability?.severity ?? input.severity ?? input.rule.severity;
   // The row is locked, so that a status change and a Detection never interleave.
   const found = await q.query<IncidentRow>(
     `SELECT ${INCIDENT_COLUMNS} FROM incidents
@@ -380,6 +382,17 @@ interface EvidenceRow {
 }
 
 /**
+ * The time in which the Events behind an Incident were received, for a rule with a window of an hour: from an hour before
+ * its first Detection to its last. It takes nothing away. It is for the indexes that hold only the Events of the rule and
+ * have the time of receipt in them (`events_by_patch`, `events_sign_ups`): PostgreSQL does not know how few those are, and
+ * without this it read another index over all Events of the App. `param` holds the Incident's id.
+ */
+const receivedFor = (param: `$${number}`) => {
+  const told = (end: string) => `(SELECT ${end} FROM detections WHERE incident_id = ${param})`;
+  return `received_at BETWEEN ${told("min(detected_at) - interval '1 hour'")} AND ${told("max(detected_at)")}`;
+};
+
+/**
  * The Events behind an Incident, as an SQL condition over `events` with its parameters: its App, Environment
  * and network prefix, with `ts` within `first_seen..last_seen`, that the Incident's rule counts (for a Canary
  * Incident: the Events carrying that Canary's signal). A caller appends its own parameters after these. Null
@@ -392,6 +405,7 @@ interface EvidenceRow {
  * A distributed-stuffing Incident (slice 33b) has no prefix either: its Events are the refused sign-ins of its route.
  * An enumeration Incident (slice 34) has the refused objects of its network on the routes that its Detections name, a
  * scraping Incident (slice 37) those that the app gave.
+ * A fake-accounts Incident (slice 40) has the accounts made on its routes: by its network, or without one by everybody.
  * A credential-stuffing Incident (slice 08) counts, beside throttle decisions, failed and refused responses on routes
  * a limit Rule covers: the condition takes the limit Rules of the Policy versions those Events name (`coveredBy`).
  */
@@ -406,10 +420,10 @@ async function evidenceScope(
     if (patchIds.length === 0) return null;
     return {
       where: `app_id = $1 AND environment = $2
-       AND ts BETWEEN $3::timestamptz AND $4::timestamptz
+       AND ts BETWEEN $3::timestamptz AND $4::timestamptz AND ${receivedFor("$6")}
        AND payload->'decision'->>'patch_id' = ANY($5::text[])
        AND COALESCE(payload->'decision'->>'patch_body', 'checked') NOT IN ('unchecked', 'undecodable')`,
-      params: [incident.app_id, incident.environment, incident.first_seen, incident.last_seen, patchIds],
+      params: [incident.app_id, incident.environment, incident.first_seen, incident.last_seen, patchIds, incident.id],
     };
   }
   if (incident.rule === "distributed-stuffing") {
@@ -418,6 +432,15 @@ async function evidenceScope(
       where: `app_id = $1 AND environment = $2 AND type = 'request.decision'
        AND ts BETWEEN $3::timestamptz AND $4::timestamptz AND ${ruleConditionSql(incident.rule, "$5")}`,
       params: [incident.app_id, incident.environment, incident.first_seen, incident.last_seen, incident.route],
+    };
+  }
+  if (incident.rule === "fake-accounts") {
+    const network = incident.ip_prefix === null ? [] : [incident.ip_prefix];
+    return {
+      where: `app_id = $1 AND environment = $2
+       AND ts BETWEEN $3::timestamptz AND $4::timestamptz AND ${receivedFor("$5")}
+       AND ${ruleConditionSql(incident.rule, "$5")}${network.length === 0 ? "" : " AND ip_prefix = $6"}`,
+      params: [incident.app_id, incident.environment, incident.first_seen, incident.last_seen, incident.id, ...network],
     };
   }
   if (incident.rule === "clone-origin" || incident.rule === "vulnerable-component" || incident.ip_prefix === null) {

@@ -116,6 +116,16 @@ describe("the corpus", () => {
     }
   });
 
+  it("makes accounts at the pace of published cases", () => {
+    const forty = of("one address, 40 in half an hour").steps;
+    expect([forty.length, clients(forty).size]).toEqual([40, 1]);
+    expect((forty.at(-1) as Step).at).toBeLessThan(30 * 60_000);
+    const { steps } = of("homes, 476 an hour: twenty minutes of it");
+    expect(steps.length / (20 / 60)).toBeCloseTo(476, -1);
+    // 79 % of the accounts that researchers bought had an address of their own.
+    expect(clients(steps).size / steps.length).toBeGreaterThan(0.79);
+  });
+
   it("marks what its source does not give: only three pieces of published attacks are wholly theirs", () => {
     const paced = [
       "credential-stuffing",
@@ -162,11 +172,10 @@ describe("the corpus", () => {
     expect(madeFor("enumeration")).toBe(734);
     expect(madeFor("canary-use")).toBe(100);
     expect(madeFor("scraping")).toBe(306);
+    expect(madeFor("fake-accounts")).toBe(1_262);
     for (const pack of PACK_IDS) {
-      // Without a rule nothing can be flagged, and no mistake can be ruled out.
-      if (PACKS[pack].rules.length === 0) expect(packs[pack].benign, pack).toBe(0);
       // The visits of an ordinary day, and those made for the pack.
-      else if (PACKS[pack].evidence === "http" && PACKS[pack].on.length === 2)
+      if (PACKS[pack].evidence === "http" && PACKS[pack].on.length === 2)
         expect(packs[pack].benign, pack).toBe(3_000 + madeFor(pack));
       else if (PACKS[pack].evidence === "http") expect(packs[pack].benign, pack).toBe(1_500 + madeFor(pack));
       else expect(packs[pack].benign, pack).toBeGreaterThanOrEqual(MIN_BENIGN_SESSIONS);
@@ -197,6 +206,10 @@ describe("the corpus", () => {
       "visitor of a map",
       "viewer of a film",
       "screen on a wall",
+      "class, one address",
+      "newcomer of a sale",
+      "newcomer of an advertisement",
+      "import of users",
     ]) {
       expect(personas).toContain(persona);
     }
@@ -264,6 +277,33 @@ describe("the corpus", () => {
       for (const [n, { failed }] of hours.entries()) {
         if (n > 0) expect(failed / (hours[n - 1]?.failed ?? 0), `${on} ${n}`).toBeLessThan(2);
       }
+    }
+  });
+
+  it("holds newcomers who make more accounts in ten minutes than an attack does, and look around before or after", () => {
+    const made = (persona: string, on: string) =>
+      benign
+        .filter((session) => session.persona === persona && session.target === on)
+        .map(({ start, steps }) => {
+          const at = steps.findIndex((step) => step.kind === "http" && String(step.body).includes("new-"));
+          return { at: start + (steps[at]?.at ?? 0), first: at === 0, alone: steps.length === 1, steps };
+        });
+    for (const on of ["shop", "plain"]) {
+      const sale = made("newcomer of a sale", on);
+      const advertised = made("newcomer of an advertisement", on);
+      for (const newcomers of [sale, advertised]) {
+        expect(new Set(newcomers.flatMap(({ steps }) => [...clients(steps)].map(network))).size).toBe(300);
+        const times = newcomers.map(({ at }) => at);
+        expect(Math.max(...times) - Math.min(...times)).toBeLessThan(11 * 60_000);
+      }
+      expect(sale.every(({ first }) => !first)).toBe(true);
+      // They come from the advertisement straight to the form, and a few leave after it.
+      expect(advertised.every(({ first }) => first)).toBe(true);
+      const left = advertised.filter(({ alone }) => alone).length;
+      expect(left).toBeGreaterThan(10);
+      expect(left).toBeLessThan(60);
+      const pupils = made("class, one address", on);
+      expect([pupils.length, new Set(pupils.flatMap(({ steps }) => [...clients(steps)])).size]).toEqual([30, 1]);
     }
   });
 
@@ -354,7 +394,7 @@ describe("the judge", () => {
     );
     expect(packs["credential-stuffing"]).toMatchObject({ benign: 4, flagged: { visitor: 2 } });
     expect(packs["api-probing"]).toMatchObject({ benign: 2, flagged: { visitor: 1 } });
-    expect(packs["fake-accounts"]).toMatchObject({ benign: 0, flagged: {} });
+    expect(packs["fake-accounts"]).toMatchObject({ benign: 4, flagged: {} });
     expect(packs.clone).toMatchObject({ benign: 2, flagged: { translated: 1 } });
     expect(packs["tampered-client"]).toMatchObject({ benign: 2, flagged: {} });
     // A pack that flags what it "cannot" flag is defined wrongly: its rate would come out too low.

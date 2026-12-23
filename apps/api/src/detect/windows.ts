@@ -11,6 +11,11 @@ export interface Windows<W> {
   /** Keeps the window as the newest of its Organization, and evicts what is over a bound. */
   set(organizationId: string, key: string, window: W): void;
   remove(organizationId: string, key: string): void;
+  /** The Organizations that have windows, and those of one: the least recently updated first. */
+  organizations(): string[];
+  of(organizationId: string): W[];
+  /** Removes the windows of an Organization that `over` says are. */
+  drop(organizationId: string, over: (window: W) => boolean): void;
   forget(organizationId: string): void;
   clear(): void;
   size(): number;
@@ -117,6 +122,13 @@ export function createWindows<W>(
       }
     },
     remove,
+    organizations: () => [...all.keys()],
+    of: (organizationId) => [...(all.get(organizationId)?.windows.values() ?? [])].map(({ window }) => window),
+    drop(organizationId, over) {
+      for (const [key, { window }] of all.get(organizationId)?.windows ?? []) {
+        if (over(window)) remove(organizationId, key);
+      }
+    },
     forget(organizationId) {
       const own = all.get(organizationId);
       total -= own?.windows.size ?? 0;

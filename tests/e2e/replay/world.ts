@@ -444,9 +444,9 @@ export async function createWorld(): Promise<World> {
             return row.rule === "tampered-build" && timeline.some(first);
           }
           if (at > row.to.getTime()) return false;
-          // A walk is over many paths of one template, and the rule accuses the network that walked.
-          // So is what somebody reads.
-          if (row.route !== null && row.rule !== "enumeration" && row.rule !== "scraping")
+          // Where a Detection has a network and a route, it accuses the network: a walk is over many paths of one
+          // template, and so is what somebody reads. Without a network it accuses whoever used the route.
+          if (row.route !== null && row.ip_prefix === null)
             return row.route === `${step.method} ${step.path.split("?")[0]}`;
           return row.ip_prefix !== null && cidrContains(row.ip_prefix, step.client);
         };

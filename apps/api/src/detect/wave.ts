@@ -7,9 +7,9 @@ import { signInSql } from "./rules.ts";
 // All of it is read from the stored Events, so a restart forgets none of it.
 
 /** The earlier spans that say what is usual, in hours before now: the median of these, … */
-const RECENT_HOURS = [1, 2, 3, 6, 12] as const;
+export const RECENT_HOURS = [1, 2, 3, 6, 12] as const;
 /** … and each of these by itself: yesterday and a week ago, at the same time of the day. */
-const SAME_TIME_HOURS = [24, 168] as const;
+export const SAME_TIME_HOURS = [24, 168] as const;
 /** The shortest span looked at: Shield sends its Events in batches, and a batch arrives in one instant. */
 export const WAVE_SPAN_MIN_MS = 60_000;
 /** After a look at a route, whatever it said, none for this long. */
@@ -17,7 +17,7 @@ export const WAVE_QUIET_MS = 60_000;
 /** An attack: at least this share of the networks that tried is kept out, … */
 const KEPT_OUT_SHARE = 0.5;
 /** … and they are at least this many times the usual ones. */
-const TIMES_USUAL = 3;
+export const TIMES_USUAL = 3;
 
 export interface Wave {
   /** Refused sign-ins, and the different networks they came from. */
@@ -34,6 +34,16 @@ function median(numbers: readonly number[]): number {
   const half = sorted.length / 2;
   const [low = 0, high = 0] = [sorted[Math.ceil(half) - 1], sorted[Math.floor(half)]];
   return (low + high) / 2;
+}
+
+/**
+ * What is usual of the numbers `counted` in earlier spans: the median of the last hours, or yesterday's or last week's
+ * where that is more. A span in which nobody `tried` says nothing.
+ */
+export function usualOf(spans: readonly { hours: number; tried: number; counted: number }[]): number {
+  const earlier = (hours: readonly number[]) =>
+    spans.filter((span) => span.tried > 0 && hours.includes(span.hours)).map((span) => span.counted);
+  return Math.max(median(earlier(RECENT_HOURS)), ...earlier(SAME_TIME_HOURS));
 }
 
 /**
@@ -97,9 +107,7 @@ export async function findWave(
   if (current === undefined || current.networks < rule.threshold) return null;
   if (current.from === null || current.to === null) return null;
   if (current.kept_out < current.tried * KEPT_OUT_SHARE) return null;
-  const earlier = (hours: readonly number[]) =>
-    rows.filter((row) => row.tried > 0 && hours.includes(row.hours)).map((row) => row.kept_out);
-  const usual = Math.max(median(earlier(RECENT_HOURS)), ...earlier(SAME_TIME_HOURS));
+  const usual = usualOf(rows.map(({ hours, tried, kept_out }) => ({ hours, tried, counted: kept_out })));
   if (current.kept_out < usual * TIMES_USUAL) return null;
   return { refused: current.refused, networks: current.networks, from: current.from, to: current.to };
 }

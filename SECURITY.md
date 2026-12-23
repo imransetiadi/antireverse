@@ -76,7 +76,7 @@ What Airverse defends against, which module answers, and how the answer is measu
 | TA-07 | Credential stuffing and account takeover | High-volume login attempts with breached pairs | Shield, Radar | OAT-008; ATT&CK T1110.004; CWE-307 | Replay suite recall |
 | TA-08 | Scraping and data harvesting | Systematic traversal of pages or endpoints | Shield (`throttle`, `deceive`), Radar (`scraping`: one client that reads far more than others; not a scraper spread over many addresses) | OAT-011 | Replay suite recall |
 | TA-09 | Enumeration and object-level probing | Walking identifiers to reach other users' objects | Shield, Radar | API1:2023; CWE-639 | Replay suite recall |
-| TA-10 | Automated business-logic abuse | Fake accounts, coupon and gift-card guessing, inventory hoarding | Shield, Radar | OAT-019, OAT-002, OAT-021; API6:2023 | Custom-rule tests |
+| TA-10 | Automated business-logic abuse | Fake accounts, coupon and gift-card guessing, inventory hoarding | Shield, Radar (`fake-accounts`: many accounts from one network, or from many that ask for nothing else; not a script that behaves like a visitor. Coupons and stock: a Rule of your own) | OAT-019, OAT-002, OAT-021; API6:2023 | Replay suite recall (accounts); custom-rule tests |
 | TA-11 | Exploitation of common web weaknesses | Injection, SSRF, path traversal | Shield heuristics, Prove (Pentest) | API7:2023; ATT&CK T1190 | Pentest Findings |
 | TA-12 | Undocumented and forgotten endpoints | Calls to routes outside the contract | Shield (positive API model) | API9:2023 | Unknown-route tests |
 | TA-13 | Application-layer resource exhaustion | Expensive endpoints called at volume | Shield rate limits | API4:2023; OAT-015 | Load tests |

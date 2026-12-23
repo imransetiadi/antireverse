@@ -370,18 +370,24 @@ async function load(dump: string, url: string, replace: boolean): Promise<void> 
     const says = heard(writer.stdout);
     // Its exit says why it stopped reading; nobody reads pg_restore from then on.
     writer.stdin.on("error", () => {});
+    let refused = false;
     void written.then(() => {
+      refused = true;
       reader.kill();
       reader.stdout.destroy();
     });
     writer.stdin.write(`BEGIN;\n${replace ? CLEAR : ""}`);
     reader.stdout.pipe(writer.stdin, { end: false });
     const readError = await read;
+    // Who ended first says why: psql of a statement that the server refused, pg_restore of a dump that breaks off. Of the
+    // half row that this leaves, psql complains as well.
+    const brokeOff = refused ? null : readError;
     if (readError === null) writer.stdin.write(`\n\\echo ${LOADED}\n`);
     // Without a COMMIT, the end of the input is the end of the connection, and the server rolls back.
     else writer.stdin.end();
     if (readError !== null || !(await Promise.race([says(LOADED), written.then(() => false)]))) {
-      throw (await written) ?? readError ?? new ServerBackupError("psql ended before it had loaded the backup");
+      const writeError = await written;
+      throw brokeOff ?? writeError ?? readError ?? new ServerBackupError("psql ended before it had loaded the backup");
     }
     writer.stdin.end(`COMMIT;\n\\echo ${COMMITTED}\n`);
     const writeError = await written;
