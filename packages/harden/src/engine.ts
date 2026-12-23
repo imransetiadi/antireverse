@@ -9,7 +9,15 @@ import { type CanaryScope, deriveCanaries } from "@antireverse/protocol/server";
 import type * as t from "@babel/types";
 import { generateCode, parseAsLoaded, sharesItsNames } from "./babel.ts";
 import { type BeaconConfig, beaconStatement } from "./beacon.ts";
-import { isDeclarationFile, type PlantedMarker, plantCanaries } from "./canaries.ts";
+import {
+  holdsPlanted,
+  isDeclarationFile,
+  markerIsWhole,
+  type PlantedMarker,
+  plantCanaries,
+  plantedWhole,
+  withStatement,
+} from "./canaries.ts";
 import { EMPTY_ALLOWLIST, type LeakFinding, scanLeaks } from "./leaks/scan.ts";
 import { assertMarkerBuildId } from "./marker.ts";
 import { createManglePass } from "./passes/mangle.ts";
@@ -25,6 +33,8 @@ interface Transformed {
   code: string;
   renamed: number;
   stringsEncrypted: number;
+  /** How long each string is that can be encrypted, each once, the longest first. Empty without the strings pass. */
+  lengths: readonly number[];
   /** Why the mangle pass skipped the whole file: it calls eval (review finding F4) or uses `with`. */
   notMangled: "eval" | "with" | undefined;
   /** Why the strings pass skipped the whole file. */
@@ -50,17 +60,20 @@ function transform(
   let stringsEncrypted = 0;
   let notMangled: Transformed["notMangled"];
   let notEncrypted: Transformed["notEncrypted"];
+  let lengths: readonly number[] = [];
   for (const pass of passes) {
-    const { count, note } = pass.run(ast, ctx);
+    const said = pass.run(ast, ctx);
+    const { count, note } = said;
     if (pass.name === "mangle") {
       renamed = count;
       if (note !== "globalThis") notMangled = note;
     } else {
       stringsEncrypted = count;
+      lengths = said.lengths ?? [];
       if (note === "globalThis") notEncrypted = note;
     }
   }
-  return { code: generateCode(ast), renamed, stringsEncrypted, notMangled, notEncrypted };
+  return { code: generateCode(ast), renamed, stringsEncrypted, lengths, notMangled, notEncrypted };
 }
 
 /** gzip-size overhead of `out` over `original`, as a percentage. 0 when the original is empty. */
@@ -103,15 +116,93 @@ function plainStrings(path: string, code: string, loading: Loading): string | un
 }
 
 /** Why the strings of the file that carries the Canaries stay plain, where they left no room for them. */
-const ROOM_FOR_CANARIES = "string encryption skipped: the file needed the room for the Canaries";
+/**
+ * A Build id of the right shape that names no Build. The room of a marker is measured with it; its letters pack as
+ * badly as those of a real one.
+ */
+const NO_BUILD = "bld_5f3a9c1e7b2d4a6f8c0e1b3d";
+const ROOM_FOR_PLANTED = "string encryption skipped: the file needed the room for what is planted";
+
+/** In the estimate of how many strings fit, what one string weighs beside its length: its line in the decoder. */
+const BESIDE_ITS_LENGTH = 12;
+/**
+ * The size grows more slowly than the weight of what is encrypted: text in base64 packs better the more of it there
+ * is, and the decoder is paid once. The first try takes this exponent (a catalogue of messages gave 0.5 to 0.65); each
+ * later try reads the exponent off the tries before it.
+ */
+const FIRST_EXPONENT = 0.6;
+/** The estimate asks for a little less than the room that is left, so that a try fits more often than not. */
+const A_LITTLE_LESS = 0.9;
+/** Enough of the room is used: no other number of strings is tried. */
+const ENOUGH = 0.85;
+/** How many numbers of strings are tried for one file. Each try reads and writes the file once. */
+const TRIES = 4;
+
+/**
+ * Slice 48b (Jev longest_first, 0.98): the strings of this file are over its budget when all are encrypted. So many of
+ * them are, the longest first, as fit. How many fit is estimated and tried, at most `TRIES` times: the estimate goes
+ * through the lightest file that is known to be too large, which at first is the file with every string.
+ * `undefined` when no try fits.
+ *
+ * `again(n)` is the file with its `n` longest strings encrypted and `size` its overhead in percent; `withNone` and
+ * `withAll` are that overhead with no string and with every string.
+ */
+function withSomeStrings(
+  again: (atMost: number) => Transformed,
+  size: (out: Transformed) => number,
+  lengths: readonly number[],
+  sizePct: number,
+  withNone: number,
+  withAll: number,
+): Transformed | undefined {
+  // upTo[n]: what the n longest strings weigh together.
+  const upTo = [0];
+  for (const length of lengths) upTo.push((upTo.at(-1) as number) + length + BESIDE_ITS_LENGTH);
+  const room = sizePct - withNone;
+  // `used` is what the strings add to the file with names only, in percent of the original.
+  let above = { count: lengths.length, weight: upTo.at(-1) as number, used: withAll - withNone };
+  let below: typeof above | undefined;
+  let best: Transformed | undefined;
+  let exponent = FIRST_EXPONENT;
+  for (let tries = 0; tries < TRIES; tries++) {
+    const weight = above.weight * ((room * A_LITTLE_LESS) / above.used) ** (1 / exponent);
+    let atMost = 0;
+    while (atMost + 1 < above.count && (upTo[atMost + 1] as number) <= weight) atMost++;
+    // The estimate holds none where the decoder is most of what the strings cost. The one longest string is tried
+    // all the same, unless it is known to be too much: "not one string fits" is said of a file that was tried.
+    if (atMost === 0 && below === undefined && above.count > 1) atMost = 1;
+    // No more than the number that fits already: nothing to gain.
+    if (atMost <= (below?.count ?? 0)) break;
+    const some = again(atMost);
+    const tried = { count: atMost, weight: upTo[atMost] as number, used: size(some) - withNone };
+    // The two files that are known and nearest to what is looked for, the lighter first.
+    let nearest: [typeof above, typeof above];
+    if (tried.used <= room) {
+      best = some;
+      below = tried;
+      if (tried.used >= room * ENOUGH) break;
+      nearest = [tried, above];
+    } else {
+      nearest = below === undefined ? [tried, above] : [below, tried];
+      above = tried;
+    }
+    const [lighter, heavier] = nearest;
+    const read = Math.log(heavier.used / lighter.used) / Math.log(heavier.weight / lighter.weight);
+    if (Number.isFinite(read)) exponent = Math.min(1.5, Math.max(0.2, read));
+  }
+  return best;
+}
 
 function hardenOne(
   path: string,
   code: string,
   options: HardenOptions,
   loading: Loading,
-  /** A reason for which the strings of this file stay plain whatever the profile says. */
-  plainBecause?: string,
+  /**
+   * What the bundle plants in this file (slice 48b): the strings leave the room for it. Given for the one file that
+   * holds what is planted, when it is taken again.
+   */
+  beside?: string,
 ): FileResult {
   // A declaration file carries only types: it is emitted unchanged (and is never planted into).
   if (options.protectionMap?.[path] === "skip" || isDeclarationFile(path)) {
@@ -120,7 +211,7 @@ function hardenOne(
 
   const sizePct = options.budget?.sizePct ?? DEFAULT_BUDGET.sizePct;
   const encrypts = options.profile === "balanced" || options.profile === "maximum";
-  const plain = encrypts ? (plainBecause ?? plainStrings(path, code, loading)) : undefined;
+  const plain = encrypts ? plainStrings(path, code, loading) : undefined;
   const wantsStrings = encrypts && plain === undefined;
   const isModule = loading.modules.has(path);
   const isClassic = loading.classic.has(path);
@@ -130,32 +221,70 @@ function hardenOne(
     const passes: Pass[] = wantsStrings ? [manglePass, createStringsPass()] : [manglePass];
     const primary = transform(code, path, passes, options.seed, isModule, isClassic);
 
+    // Both where both hold: a file that calls eval and gives up its strings says the two.
+    const reasons = (ofStrings: string | undefined): string | undefined =>
+      [primary.notMangled ? MANGLING_SKIPPED[primary.notMangled] : undefined, ofStrings]
+        .filter((part) => part !== undefined)
+        .join("; ") || undefined;
     // The candidate we intend to ship, and why it is not fully protected (if so).
-    let candidate = {
+    let candidate: {
+      code: string;
+      renamed: number;
+      stringsEncrypted: number;
+      stringsPlain?: number;
+      reason: string | undefined;
+    } = {
       code: primary.code,
       renamed: primary.renamed,
       stringsEncrypted: primary.stringsEncrypted,
-      // Both where both hold: a file that calls eval and gives up its strings says the two.
-      reason:
-        [
-          primary.notMangled ? MANGLING_SKIPPED[primary.notMangled] : undefined,
-          plain ?? (primary.notEncrypted ? NOT_ENCRYPTED[primary.notEncrypted] : undefined),
-        ]
-          .filter((part) => part !== undefined)
-          .join("; ") || undefined,
+      reason: reasons(plain ?? (primary.notEncrypted ? NOT_ENCRYPTED[primary.notEncrypted] : undefined)),
     };
 
-    // Budget guard 1: if string encryption pushed gzip size over budget, fall back to mangle-only.
+    // Budget guard 1: if string encryption pushed gzip size over budget, the longest strings that fit are encrypted
+    // and the rest stay plain (slice 48b); where not one fits, the file falls back to mangle-only.
     if (wantsStrings && candidate.stringsEncrypted > 0) {
-      const overhead = sizeOverheadPct(code, primary.code);
+      // The size that counts for the strings: the file, and what is planted in it where that is known.
+      const size = (out: string): number =>
+        sizeOverheadPct(code, beside === undefined ? out : withStatement(out, beside));
+      const overhead = size(primary.code);
       if (overhead > sizePct) {
-        const mangleOnly = transform(code, path, [createManglePass()], options.seed, isModule, isClassic);
-        candidate = {
-          code: mangleOnly.code,
-          renamed: mangleOnly.renamed,
-          stringsEncrypted: 0,
-          reason: `string encryption skipped: gzip size +${overhead.toFixed(1)}% over the ${sizePct}% budget`,
-        };
+        const again = (strings?: Pass): Transformed =>
+          transform(code, path, [createManglePass(), ...(strings ? [strings] : [])], options.seed, isModule, isClassic);
+        const mangleOnly = again();
+        const withNone = size(mangleOnly.code);
+        const some =
+          withNone < sizePct
+            ? withSomeStrings(
+                (atMost) => again(createStringsPass({ atMost })),
+                (out) => size(out.code),
+                primary.lengths,
+                sizePct,
+                withNone,
+                overhead,
+              )
+            : undefined;
+        const all = primary.lengths.length;
+        candidate =
+          some === undefined
+            ? {
+                code: mangleOnly.code,
+                renamed: mangleOnly.renamed,
+                stringsEncrypted: 0,
+                reason: reasons(
+                  beside === undefined
+                    ? `string encryption skipped: gzip size +${overhead.toFixed(1)}% over the ${sizePct}% budget`
+                    : ROOM_FOR_PLANTED,
+                ),
+              }
+            : {
+                code: some.code,
+                renamed: some.renamed,
+                stringsEncrypted: some.stringsEncrypted,
+                stringsPlain: all - some.stringsEncrypted,
+                reason: reasons(
+                  `string encryption in part: the ${some.stringsEncrypted} longest of ${all} strings; all of them${beside === undefined ? "" : " beside what is planted"} would be gzip size +${overhead.toFixed(1)}%, over the ${sizePct}% budget`,
+                ),
+              };
       }
     }
 
@@ -174,6 +303,7 @@ function hardenOne(
       ...(candidate.reason ? { mangleOnly: candidate.reason } : {}),
       renamed: candidate.renamed,
       stringsEncrypted: candidate.stringsEncrypted,
+      ...(candidate.stringsPlain ? { stringsPlain: candidate.stringsPlain } : {}),
       ...(isModule ? { module: true as const } : {}),
       ...(makesTextWorker(code) ? { textWorker: true as const } : {}),
     };
@@ -318,38 +448,81 @@ export function hardenBundle(input: BundleInput, options: BundleOptions): Bundle
   try {
     // A bad beacon configuration throws here and becomes a plant error: the engine never throws.
     const beacon = wanted ? beaconStatement(wanted.appId, wanted.token, wanted.origins, wanted.endpoint) : undefined;
-    const plant = (files: readonly FileResult[]) =>
-      plantCanaries(
-        files,
-        canaries,
-        { originals: input.sources, sizePct: budget?.sizePct ?? DEFAULT_BUDGET.sizePct },
-        beacon,
-        options.integrityMarker,
+    const sizeBudget = { originals: input.sources, sizePct: budget?.sizePct ?? DEFAULT_BUDGET.sizePct };
+    const plant = (files: readonly FileResult[], marker: { buildId: string } | undefined) =>
+      plantCanaries(files, canaries, sizeBudget, beacon, marker);
+    // What is planted comes before the strings, in the one file that holds it (slice 48b, Jev
+    // holder_taken_again_with_planted_counted, 0.95). Every file has filled its own budget with strings. The file that
+    // holds what is planted is then hardened once more with the planted text counted beside its strings: it keeps the
+    // longest that fit beside it, and says so. The other files keep their strings. (Slice 48a had the rule for the
+    // Canaries only, and the file gave up every string.)
+    //
+    // Which file that is: the file that held it before this slice (Jev holder_chosen_as_before_the_slice, 0.78, after
+    // the review). Then a file had all its strings or none, and the first by path in which the Canaries still fitted
+    // was taken. A file that has only some of its strings now, because all of them were over its budget, had none
+    // then: it is asked as it is with the planted text counted. As first built it counted as full, and the Canaries
+    // went on to a file where the marker had no room.
+    //
+    // The room is measured with a marker that names no Build, asked for or not (Jev marker_room_counted_always, 0.96):
+    // the strings of a file then depend neither on the Build id, which is new at every run, nor on whether a marker
+    // is planted, and two runs are the same bytes apart from the marker's line, as docs/harden.md promises.
+    const measured = { buildId: NO_BUILD };
+    const holds = (file: FileResult): boolean => holdsPlanted(file, canaries, sizeBudget, beacon);
+    let files: readonly FileResult[] = result.files;
+    const withPlanted = (path: string): FileResult =>
+      hardenOne(
+        path,
+        input.sources[path] as string,
+        hardenOptions,
+        loading,
+        plantedWhole(files, path, canaries, beacon, measured),
       );
-    let planted: ReturnType<typeof plant>;
-    try {
-      planted = plant(result.files);
-    } catch (noRoom) {
-      // Strings give way to the Canaries (slice 48a, Jev strings_give_way_in_one_file, 0.86): where encrypted strings
-      // fit the budget narrowly, nothing more does. The first file, by path, that holds the statement with names only
-      // is taken again without them, and says so. The other files keep their strings.
-      const encrypted = result.files
-        .filter((file) => file.stringsEncrypted > 0)
-        .map((file) => file.path)
-        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-      let lighter: ReturnType<typeof plant> | undefined;
-      for (const path of encrypted) {
-        const again = hardenOne(path, input.sources[path] as string, hardenOptions, loading, ROOM_FOR_CANARIES);
-        try {
-          lighter = plant(result.files.map((file) => (file.path === path ? again : file)));
-          break;
-        } catch {
-          // This file has no room either way.
-        }
+    const swapped = (file: FileResult): FileResult[] => files.map((other) => (other.path === file.path ? file : other));
+    const byPath = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    // 1. The first file by path that holds the Canaries: as it is, or, where it has only a part of its strings, as it
+    //    is with the planted text counted.
+    let holder: FileResult | undefined;
+    let again = false;
+    for (const file of byPath) {
+      if (file.stringsPlain === undefined) {
+        if (!holds(file)) continue;
+        holder = file;
+        break;
       }
-      if (lighter === undefined) throw noRoom;
-      planted = lighter;
+      const lighter = withPlanted(file.path);
+      if (!holds(lighter)) continue;
+      [holder, again, files] = [lighter, true, swapped(lighter)];
+      break;
     }
+    // 2. No file holds them: the strings give way. The first file by path that holds all its strings, and holds the
+    //    Canaries with fewer.
+    if (holder === undefined) {
+      for (const file of byPath) {
+        if (file.stringsEncrypted === 0 || file.stringsPlain !== undefined) continue;
+        const lighter = withPlanted(file.path);
+        if (!holds(lighter)) continue;
+        [holder, again, files] = [lighter, true, swapped(lighter)];
+        break;
+      }
+    }
+    // 3. The file holds the Canaries beside all its strings, and a marker would list fewer files than it could: the
+    //    strings give way to the marker too, where that makes it list more.
+    if (holder !== undefined && !again && holder.stringsEncrypted > 0) {
+      const listed = (theFiles: readonly FileResult[]): ReturnType<typeof plant>["integrity"] => {
+        try {
+          return plant(theFiles, measured).integrity;
+        } catch {
+          return undefined;
+        }
+      };
+      const now = listed(files);
+      if (!markerIsWhole(now)) {
+        const lighter = swapped(withPlanted(holder.path));
+        if ((listed(lighter)?.files.length ?? 0) > (now?.files.length ?? 0)) files = lighter;
+      }
+    }
+    // Throws where the Canaries have no room in any file, with or without strings.
+    const planted = plant(files, options.integrityMarker);
     return {
       ...result,
       transform: summaryOf(planted.files),

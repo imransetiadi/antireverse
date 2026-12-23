@@ -9,7 +9,7 @@
 // dropped: the file is chosen exactly as without it, and the marker is then planted with as many files as the
 // budget still holds — all, fewer, or none. It never fails a build and never moves the Canaries.
 import { gzipSync } from "node:zlib";
-import type { Canary } from "@antireverse/protocol";
+import { type Canary, INTEGRITY_LIMITS } from "@antireverse/protocol";
 import { assertMarkerBuildId, markerFiles, markerStatement } from "./marker.ts";
 
 /** The planted statement for a Build's Canaries (one key, two routes, per `CANARY_PLAN`). */
@@ -48,7 +48,7 @@ function gzipLen(code: string): number {
 }
 
 /** Appends the statement on its own line; a leading newline keeps it out of any trailing line comment. */
-function withStatement(code: string, statement: string): string {
+export function withStatement(code: string, statement: string): string {
   return `${code}${code.endsWith("\n") ? "" : "\n"}${statement}\n`;
 }
 
@@ -56,6 +56,77 @@ function withStatement(code: string, statement: string): string {
 export interface PlantedMarker {
   files: string[];
   eligible: number;
+}
+
+/** True for a file that can hold what is planted: a protected one that may contain a statement. */
+const mayHold = (file: PlantableFile): boolean => !file.skipped && !isDeclarationFile(file.path);
+
+/** The files that can hold what is planted, by path. */
+function candidatesOf(files: readonly PlantableFile[]): string[] {
+  return files
+    .filter(mayHold)
+    .map((f) => f.path)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** The files that a marker planted in `path` lists when it has all the room it wants. */
+function listedIn(files: readonly PlantableFile[], candidates: readonly string[], path: string): string[] {
+  return markerFiles(
+    path,
+    candidates.map((candidate) => ({
+      path: candidate,
+      bytes: Buffer.byteLength((files.find((f) => f.path === candidate) as PlantableFile).code, "utf8"),
+    })),
+  );
+}
+
+/**
+ * Everything that is planted in `path` when all of it fits: the Canary statement, the beacon, and the marker with
+ * every file that it can list. The engine counts this text beside the strings of a file that it takes again, so that
+ * what is planted has its room (slice 48b).
+ */
+export function plantedWhole(
+  files: readonly PlantableFile[],
+  path: string,
+  canaries: readonly Canary[],
+  beacon?: string,
+  marker?: { buildId: string },
+): string {
+  const lines = [canaryStatement(canaries)];
+  if (beacon !== undefined) lines.push(beacon);
+  if (marker !== undefined) lines.push(markerStatement(marker.buildId, listedIn(files, candidatesOf(files), path)));
+  return lines.join("\n");
+}
+
+/** True when `code`, which stands for the file at `path`, is within the budget (always, where none is given). */
+function within(budget: PlantBudget | undefined, path: string, before: string, code: string): boolean {
+  if (!budget) return true;
+  const original = gzipLen(budget.originals[path] ?? before);
+  const overhead = original === 0 ? Number.POSITIVE_INFINITY : ((gzipLen(code) - original) / original) * 100;
+  return overhead <= budget.sizePct;
+}
+
+/** The Canary statement, and the beacon's after it when there is one: what a file must hold to be planted into. */
+function statementOf(canaries: readonly Canary[], beacon?: string): string {
+  return beacon === undefined ? canaryStatement(canaries) : `${canaryStatement(canaries)}\n${beacon}`;
+}
+
+/**
+ * True when `file` can be planted into and holds the Canaries, and the beacon when given, within the budget: the
+ * question that `plantCanaries` asks of each file in turn. The engine asks it of one file (slice 48b).
+ */
+export function holdsPlanted(
+  file: PlantableFile,
+  canaries: readonly Canary[],
+  budget?: PlantBudget,
+  beacon?: string,
+): boolean {
+  return mayHold(file) && within(budget, file.path, file.code, withStatement(file.code, statementOf(canaries, beacon)));
+}
+
+/** True when the marker lists every file that it can list (or none was asked for). */
+export function markerIsWhole(integrity: PlantedMarker | undefined): boolean {
+  return integrity === undefined || integrity.files.length >= Math.min(integrity.eligible, INTEGRITY_LIMITS.filesMax);
 }
 
 /**
@@ -77,36 +148,22 @@ export function plantCanaries<F extends PlantableFile>(
   // A marker that names no Build is the caller's mistake: refused before anything is planted, so that it can never be
   // taken for a planting failure and cost the Canaries.
   if (marker !== undefined) assertMarkerBuildId(marker.buildId);
-  const statement = beacon === undefined ? canaryStatement(canaries) : `${canaryStatement(canaries)}\n${beacon}`;
+  const statement = statementOf(canaries, beacon);
   const what = beacon === undefined ? "Canaries" : "Canaries and the Clone Beacon";
-  const candidates = files
-    .filter((f) => !f.skipped && !isDeclarationFile(f.path))
-    .map((f) => f.path)
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const candidates = candidatesOf(files);
   if (candidates.length === 0) {
     throw new Error(`harden: cannot plant ${what}: no protected file (every file was skipped)`);
   }
   for (const path of candidates) {
     const file = files.find((f) => f.path === path) as F;
-    const fits = (code: string): boolean => {
-      if (!budget) return true;
-      const before = gzipLen(budget.originals[path] ?? file.code);
-      const overhead = before === 0 ? Number.POSITIVE_INFINITY : ((gzipLen(code) - before) / before) * 100;
-      return overhead <= budget.sizePct;
-    };
+    const fits = (code: string): boolean => within(budget, path, file.code, code);
     let planted = withStatement(file.code, statement);
     if (!fits(planted)) continue;
     let integrity: PlantedMarker | undefined;
     if (marker !== undefined) {
       // The file is chosen; the marker takes what room is left: every listed file, else the longest prefix of the
       // list that fits, else nothing.
-      const listed = markerFiles(
-        path,
-        candidates.map((candidate) => ({
-          path: candidate,
-          bytes: Buffer.byteLength((files.find((f) => f.path === candidate) as F).code, "utf8"),
-        })),
-      );
+      const listed = listedIn(files, candidates, path);
       integrity = { files: [], eligible: candidates.length };
       for (let count = listed.length; count >= 1; count--) {
         const kept = listed.slice(0, count);

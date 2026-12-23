@@ -26,7 +26,15 @@ export interface Pass {
    * `note` says why the pass did nothing: for mangling, the file calls eval or uses `with`, which reach a local by its
    * name; for strings, the file has names of its own for `globalThis` and for what the decoder needs.
    */
-  run(ast: File, ctx: PassContext): { count: number; note?: "eval" | "with" | "globalThis" };
+  run(
+    ast: File,
+    ctx: PassContext,
+  ): {
+    count: number;
+    note?: "eval" | "with" | "globalThis";
+    /** The strings pass: how long each string is that it can encrypt, each once, the longest first (slice 48b). */
+    lengths?: readonly number[];
+  };
 }
 
 /** Options for `harden`. The budget guards per-file gzip overhead. */
@@ -54,6 +62,8 @@ export interface FileResult {
   error?: string;
   renamed: number;
   stringsEncrypted: number;
+  /** Slice 48b: so many strings stay plain because all of them are over the budget; the longest were encrypted. */
+  stringsPlain?: number;
   /** Slice 47: the file has no `import` or `export`, and the bundle says that it is loaded as a module. */
   module?: true;
   /** Slice 47: the file seems to make a worker out of text; what that worker takes from other files is not followed. */

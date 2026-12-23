@@ -14,7 +14,12 @@
 // string with half of a surrogate pair stays too: UTF-8 has no bytes for it.
 //
 // A string in backticks is a string like any other when no expression stands in it and no tag reads it (slice 48a:
-// the minifier of Vite writes every string so, and none of them was encrypted). With an expression or a tag it stays.
+// the minifier of Vite writes every string so, and none of them was encrypted). Where expressions stand in it, each
+// piece of text of three characters or more becomes one more expression of the same template (slice 48b):
+//     `Hello ${name}, you have ${count} items`   is written   `${__ar_s0}${name}${__ar_s1}${count}${__ar_s2}`
+// It stays a template, because `+` is not the same: a template asks `toString` of what stands in it, `+` asks
+// `valueOf` first. A template that a tag reads stays as it is: the tag gets one array of its pieces, the same at every
+// call, and no page with a real tag library has tried another way yet.
 //
 // A string inside the body of `with` stays: there every name is asked of the object first, the decoder's too. The
 // decoder needs `atob`, `Uint8Array` and `TextDecoder`. A file that declares one of them at its top (a polyfill, a
@@ -29,7 +34,7 @@
 
 import type { NodePath } from "@babel/traverse";
 import _traverse from "@babel/traverse";
-import type { File, StringLiteral, TemplateLiteral } from "@babel/types";
+import type { File, Identifier, StringLiteral, TemplateLiteral } from "@babel/types";
 import * as t from "@babel/types";
 import { parseSource } from "../babel.ts";
 import type { Pass, PassContext } from "../types.ts";
@@ -53,28 +58,65 @@ function xorBase64(value: string, key: Buffer): string {
   return out.toString("base64");
 }
 
+/** A piece of a template with expressions that is shorter stays text (Jev pieces_of_three_or_more, 0.74): `": "`. */
+const SHORTEST_PIECE = 3;
+
 /** True when this string must keep its plaintext form (keys, import/export sources, type positions). */
 function mustKeep(path: NodePath<StringLiteral | TemplateLiteral>, value: string): boolean {
   const parent = path.parent;
   if (t.isImportDeclaration(parent) || t.isExportNamedDeclaration(parent) || t.isExportAllDeclaration(parent)) {
     return true; // module source specifiers
   }
-  if ((t.isObjectProperty(parent) || t.isObjectMethod(parent)) && parent.key === path.node && !parent.computed) {
-    return true; // plain object key
-  }
+  // A key that is not computed, of whatever has one: an object, a class, and in TypeScript the signature of an
+  // interface, a declared or an abstract method (slice 48b: such a key became the decoder's variable).
+  const { key, computed } = parent as { key?: unknown; computed?: boolean };
+  if (key === path.node && computed !== true) return true;
   if (!value.isWellFormed()) return true; // half of a surrogate pair
-  if ((t.isClassProperty(parent) || t.isClassMethod(parent)) && parent.key === path.node && !parent.computed) {
-    return true; // plain class member key
-  }
+  // TypeScript wants a string and no expression in these: `declare module "name"`, `import x = require("name")`,
+  // `typeof import("name")`. The first lost its string and the others stopped the file (slice 48b).
+  if (t.isTSModuleDeclaration(parent) || t.isTSExternalModuleReference(parent) || t.isTSImportType(parent)) return true;
   if (t.isImportSpecifier(parent) || t.isExportSpecifier(parent) || t.isExportNamespaceSpecifier(parent)) {
     return true; // `import { "a name" as x }`, `export { x as "a name" }`
   }
   if (t.isImportAttribute(parent)) return true; // `with { type: "json" }`
   if (t.isTSLiteralType(parent) || t.isTSEnumMember(parent)) return true; // a TS type-level string
   if (t.isJSXAttribute(parent)) return true; // a JSX attribute value needs to stay a literal
+  // One walk up for two rules.
   // In the body of `with` a name may be a property of the object: `with (proxy) { __ar_s0 }` asks the proxy.
-  if (path.findParent((above) => above.key === "body" && above.parentPath?.isWithStatement() === true)) return true;
-  return false;
+  // In an ambient declaration (`declare const mode = "production"`, and what stands in `declare module`, `declare
+  // global`, a declared namespace or class) TypeScript takes a literal and no expression, and nothing of it runs
+  // (the review of slice 48b: Harden could not read its own output again).
+  const kept = path.findParent(
+    (above) =>
+      (above.node as { declare?: boolean | null }).declare === true ||
+      (above.key === "body" && above.parentPath?.isWithStatement() === true),
+  );
+  return kept !== null;
+}
+
+/**
+ * Writes a template again with some of its pieces of text as expressions: `a ${x} b` with both pieces is
+ * `${s0}${x}${s1}`. A piece that is not taken stays text, joined to the text beside it.
+ */
+function withPieces(node: TemplateLiteral, pieces: ReadonlyMap<number, Identifier>): void {
+  const quasis: t.TemplateElement[] = [];
+  const expressions: t.Expression[] = [];
+  let text = { raw: "", cooked: "" };
+  const next = (expression: t.Expression): void => {
+    quasis.push(t.templateElement(text, false));
+    expressions.push(expression);
+    text = { raw: "", cooked: "" };
+  };
+  for (const [at, { value }] of node.quasis.entries()) {
+    const piece = pieces.get(at);
+    if (piece !== undefined) next(piece);
+    else text = { raw: text.raw + value.raw, cooked: text.cooked + (value.cooked ?? "") };
+    const expression = node.expressions[at];
+    if (expression !== undefined) next(expression as t.Expression);
+  }
+  quasis.push(t.templateElement(text, true));
+  node.quasis = quasis;
+  node.expressions = expressions;
 }
 
 /** What the decoder asks the page for. */
@@ -87,10 +129,16 @@ const declaresShared = (node: t.Statement): boolean =>
   (t.isVariableDeclaration(node) && node.kind !== "var") ||
   (t.isLabeledStatement(node) && declaresShared(node.body));
 
-export function createStringsPass(): Pass {
+/**
+ * `atMost` (slice 48b): encrypt so many strings and no more, the longest first, and of two of one length the one that
+ * the pass meets first: the order of the file, except that a string inside the `${…}` of a template comes after the
+ * pieces of that template. The engine asks so where all the strings of a file are over its budget (Jev
+ * longest_first, 0.98): a long string is the one worth the room, and the same file gives the same choice at every run.
+ */
+export function createStringsPass(options: { atMost?: number } = {}): Pass {
   return {
     name: "strings",
-    run(ast: File, ctx: PassContext): { count: number; note?: "globalThis" } {
+    run(ast: File, ctx: PassContext): { count: number; note?: "globalThis"; lengths?: readonly number[] } {
       const key = keyFromSeed(ctx.seed);
       const { body } = ast.program;
       // Whether the file has a name of its own, at its top, for something that the decoder needs.
@@ -148,25 +196,51 @@ export function createStringsPass(): Pass {
         return i;
       };
 
-      const encrypt = (path: NodePath<StringLiteral | TemplateLiteral>, value: string): void => {
-        if (mustKeep(path, value)) return;
-        path.replaceWith(t.identifier(`${PREFIX}${intern(value)}${ending}`));
-        path.skip();
+      // What can be encrypted, in the order of the file: the value, and how its variable is put in its place.
+      const found: { value: string; put: (name: Identifier) => void }[] = [];
+      // The templates with expressions, each with the variables of its pieces by their place.
+      const templates = new Map<TemplateLiteral, Map<number, Identifier>>();
+      const whole = (path: NodePath<StringLiteral | TemplateLiteral>, value: string): void => {
+        if (!mustKeep(path, value)) found.push({ value, put: (name) => void path.replaceWith(name) });
       };
       traverse(ast, {
         StringLiteral(path) {
-          encrypt(path, path.node.value);
+          whole(path, path.node.value);
         },
         TemplateLiteral(path) {
-          const { expressions, quasis } = path.node;
-          if (expressions.length > 0 || path.parentPath.isTaggedTemplateExpression()) return;
+          const { node } = path;
+          if (path.parentPath.isTaggedTemplateExpression()) return;
           // What the script gets: `\n` is a new line here. Only a tag may hold an escape that gives no string.
-          const value = quasis[0]?.value.cooked;
-          if (typeof value === "string") encrypt(path, value);
+          if (node.expressions.length === 0) {
+            const value = node.quasis[0]?.value.cooked;
+            if (typeof value === "string") whole(path, value);
+            return;
+          }
+          for (const [at, { value }] of node.quasis.entries()) {
+            const piece = value.cooked;
+            if (typeof piece !== "string" || piece.length < SHORTEST_PIECE || mustKeep(path, piece)) continue;
+            const pieces = templates.get(node) ?? new Map<number, Identifier>();
+            templates.set(node, pieces);
+            found.push({ value: piece, put: (name) => void pieces.set(at, name) });
+          }
         },
       });
+      // Each value once, the longest first. A value has its number in the table by its first place in the file, as
+      // it had before a limit was known here.
+      const byLength = [...new Set(found.map(({ value }) => value))]
+        .map((value, at) => ({ value, at }))
+        .sort((a, b) => b.value.length - a.value.length || a.at - b.at);
+      const lengths = byLength.map(({ value }) => value.length);
+      const taken =
+        options.atMost === undefined
+          ? undefined
+          : new Set(byLength.slice(0, Math.max(0, options.atMost)).map(({ value }) => value));
+      for (const { value, put } of found) {
+        if (taken === undefined || taken.has(value)) put(t.identifier(`${PREFIX}${intern(value)}${ending}`));
+      }
+      for (const [node, pieces] of templates) if (pieces.size > 0) withPieces(node, pieces);
 
-      if (table.length === 0) return { count: 0 };
+      if (table.length === 0) return { count: 0, lengths };
 
       // Build the decoder prelude as source and splice it in after the last import declaration.
       const keyB64 = key.toString("base64");
@@ -180,13 +254,13 @@ ${declare} ${decls};`;
       const preludeBody = parseSource(prelude, "prelude.mjs").program.body;
       if (inBlock) {
         ast.program.body = [t.blockStatement([...preludeBody, ...body])];
-        return { count: table.length };
+        return { count: table.length, lengths };
       }
       let at = 0;
       while (at < body.length && t.isImportDeclaration(body[at])) at++;
       body.splice(at, 0, ...preludeBody);
 
-      return { count: table.length };
+      return { count: table.length, lengths };
     },
   };
 }

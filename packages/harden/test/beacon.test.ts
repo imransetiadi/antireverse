@@ -15,7 +15,7 @@ import { deriveBeaconToken, deriveCanaries } from "@antireverse/protocol/server"
 import { afterAll, describe, expect, it } from "vitest";
 import { beaconEndpointUrl, beaconStatement } from "../src/beacon.ts";
 import { canaryStatement, plantCanaries } from "../src/canaries.ts";
-import { DEFAULT_BUDGET, harden, hardenBundle } from "../src/engine.ts";
+import { DEFAULT_BUDGET, hardenBundle } from "../src/engine.ts";
 import { beaconHostModule, cleanupModules, importModule } from "./helpers.ts";
 
 afterAll(cleanupModules);
@@ -609,9 +609,16 @@ describe("hardenBundle with a beacon", () => {
     const script = MODULE.replace(/export /g, "");
     const result = hardenBundle({ sources: { "s.js": script } }, { profile: "balanced", seed: 3, beacon: BEACON });
     const code = result.files[0]?.code ?? "";
-    const unplanted = harden({ "s.js": script }, { profile: "balanced", seed: 3 }).files[0]?.code ?? "";
+    // The same file without the beacon's line. (Not the file hardened alone: that one has no need to leave room for
+    // what is planted, keeps more strings, and each string of a classic script is a variable of the page.)
+    const unplanted = code.replace(`${beaconStatement(APP, TOKEN, ORIGINS, ENDPOINT)}\n`, "");
+    expect(unplanted).not.toBe(code);
     const names = (c: string, origin: string) => {
       const context: Record<string, unknown> = {
+        // This context runs a whole protected script, strings and all: the decoder of encrypted strings asks for
+        // what every browser has and a bare context has not. (`runIn` above stays bare: it runs the beacon alone.)
+        atob,
+        TextDecoder,
         URLSearchParams,
         location: { origin },
         navigator: { sendBeacon: () => true },
