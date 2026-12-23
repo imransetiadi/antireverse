@@ -318,7 +318,7 @@ describe("slice 18h: upgrade, rollback and kill switches", () => {
   it("the SDK upgrade line is checked by every released version (slice 28f), and says what that does not show", () => {
     const upgrade = criterion("qa16-upgrade");
     expect(upgrade).toMatchObject({ checks: ["sdk-upgrade"], requires: [], gaps: [] });
-    expect(filesOf("sdk-upgrade")).toEqual(["tests/e2e/sdk-upgrade.http.test.ts"]);
+    expect(filesOf("sdk-upgrade")).toEqual(["tests/e2e/sdk-upgrade.http.test.ts", "tests/e2e/sdk-ahead.http.test.ts"]);
     const notes = (upgrade?.notes ?? []).join(" ");
     expect(notes).toMatch(/source of the released commit/);
     expect(notes).toMatch(/not mixed across minors/);
@@ -512,6 +512,7 @@ describe("slice 23: SDK artifacts", () => {
     expect(filesOf("sdk-signed-manifest")).toEqual([
       "tools/sdk/test/manifest.test.ts",
       "tools/sdk/test/release.test.ts",
+      "tools/sdk/test/changes.test.ts",
     ]);
     for (const id of SDK_CHECKS) {
       for (const file of filesOf(id)) expect(existsSync(join(REPO_ROOT, file)), file).toBe(true);

@@ -26,9 +26,9 @@ export interface ArtifactFile {
   sha256: string;
 }
 
-/** What a release manifest says of itself (slice 23b). Still a local signature. */
+/** What a release manifest says of itself (slices 23b and 45). It holds for a release built by hand and for one built in CI. */
 export const RELEASE_STATEMENT =
-  "Built and signed locally by the publisher, from a clean working tree at the commit named here, for publication to npm. The signature says that the holder of the signing key signed these files on their own machine; it is not provenance from a trusted builder, and nobody else approved the release. Whether a package is on the registry, and with these bytes, is what `npm run sdk:published-check` asks.";
+  "Built from a clean working tree at the commit named here, for publication to npm. The signature says that the holder of the signing key signed these files; it is not provenance from a trusted builder. A release built in CI is signed with a key made for that run alone: its provenance is the attestation that npm shows for the version, which names the workflow and the commit. One person approves a release. Whether a package is on the registry, and with these bytes, is what `npm run sdk:published-check` asks.";
 
 export interface SdkManifest {
   schema: typeof MANIFEST_SCHEMA;

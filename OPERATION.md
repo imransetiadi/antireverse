@@ -171,6 +171,8 @@ A red night is a finding, not a flaky test. The log says which property failed, 
 | Emergency | Kill switch, yank, advisory — runbook RB-05 |
 | Managed rule packs | Versioned like code; new rules always arrive in monitor mode |
 
+> **As built (slices 27 and 45, 2026-12-23).** One channel: a release is a run of the workflow *Release SDK* that the owner starts and approves; the steps are in the README, "Publishing (owner only)". There are no canary or beta channels and no rings, and the Console does not flag an App on an outdated SDK. `CHANGELOG.md` says what changed, and each package carries its part. Integrity: reproducible tarballs, npm provenance, a bill of materials, and a record in `releases/`. The packages and the API may be upgraded in either order: the gate's check `sdk-upgrade` runs every released Shield and Guard against today's API, and today's packages against the API of the newest release. Yanking a version is `npm deprecate`, by hand, by the owner.
+
 ## 7. Observability
 
 - **Signals:** traces, metrics and structured logs through one open standard. Logs carry tenant and request identifiers and no personal data.

@@ -16,6 +16,7 @@ import {
 import { dirname, join, relative, sep } from "node:path";
 import { REPO_ROOT } from "../../gate/src/paths.ts";
 import { bareImports, vendorDirOf } from "./build.ts";
+import { CHANGES_FILE, changesFor } from "./changes.ts";
 import { RELEASED_PACKAGES, SDK_NAMES, SDK_PACKAGES, type SdkPackage, sdkPackage } from "./packages.ts";
 import type { ReleaseInfo } from "./release.ts";
 import { BUILD_MARKER, type Layout, prepareBuildDir } from "./safe.ts";
@@ -123,7 +124,7 @@ export function stagedManifest(
     ...(pkg.bin
       ? { bin: Object.fromEntries(Object.entries(pkg.bin).map(([name, entry]) => [name, `./dist/${entry}.js`])) }
       : {}),
-    files: ["dist", "NOTICE"],
+    files: ["dist", "NOTICE", ...(pkg.released ? [CHANGES_FILE] : [])],
   };
   // The ordinary pack keeps "private": true, so `npm publish` refuses its tarballs. Only a release build leaves it
   // out, and adds the public metadata of the project.
@@ -257,10 +258,10 @@ function releaseStatus(version: string, release: ReleaseInfo): string {
   return [
     `> **Early release (${version}).** This is one part of [Airverse](${release.repository}), published early so that it can be installed by name. Read this before you rely on it:`,
     ">",
-    `> - **There is no hosted Airverse service.** This package talks to the Airverse API and Console, and you run them yourself, from the repository. Today they are a local, single-process system without user accounts: fine for a pilot on your own machines, not a production service.`,
+    `> - **There is no hosted Airverse service.** This package talks to the Airverse API and Console, and you run them yourself, from the repository. They are one process with accounts and roles, on its own database files or a PostgreSQL server: fine for a pilot, not proven in production.`,
     `> - **Airverse's own release gate is still blocked**: several of its criteria need real engines and a staging environment that do not exist yet.`,
     `> - **Scores are from a scripted stand-in.** The Reverse Resistance Score that Airverse reports measures the pipeline, not real resistance, until a real adversary model is configured.`,
-    `> - **What you can check:** this package was built from commit ${release.commit} of the repository and is listed, with its SHA-256, in a manifest signed by the publisher's own key. That is a local signature: there is no provenance attestation from a build service, and nobody else approved the release.`,
+    `> - **What you can check:** this package was built from commit ${release.commit} of the repository. In your project \`npm audit signatures\` checks npm's signature and, where the version has one, the provenance attestation that names the commit and the build workflow. The repository keeps a record of each release (\`releases/\`) signed with the key of its build: that signature is not provenance. One person approves a release.`,
     `> - The limits of this part are at the end, under "Honest limits".`,
   ].join("\n");
 }
@@ -284,6 +285,8 @@ function releaseReadme(pkg: SdkPackage, version: string, release: ReleaseInfo): 
     "```bash",
     ...install,
     "```",
+    "",
+    `[What changed](${release.repository}/blob/main/${CHANGES_FILE}) in each version is also in the package, in \`${CHANGES_FILE}\`.`,
     "",
     packedGuide(pkg, readFileSync(join(REPO_ROOT, pkg.guide), "utf8"), release),
   ].join("\n");
@@ -377,6 +380,8 @@ export function stagePackage(
   for (const name of ["LICENSE", "NOTICE"])
     put(join(dir, name), () => copyFileSync(join(REPO_ROOT, name), join(dir, name)), 0o644);
   put(join(dir, "README.md"), () => writeFileSync(join(dir, "README.md"), stagedReadme(pkg, version, release)), 0o644);
+  if (pkg.released)
+    put(join(dir, CHANGES_FILE), () => writeFileSync(join(dir, CHANGES_FILE), changesFor(pkg, version)), 0o644);
   put(
     join(dir, "package.json"),
     () => writeFileSync(join(dir, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`),

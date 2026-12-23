@@ -100,7 +100,7 @@ Without a router Shield cannot name routes: the live feed shows `(unmatched)` as
 | `logger` | `console` | Receives at most one line per distinct condition. |
 | `counterStore` | in memory, per instance | Where limit Rules count. |
 
-`shield.stats()` reports what Shield is doing: Events sent and dropped, the applied Policy version, why the last Policy fetch changed nothing, whether actor hashing is on, and the inventory state. It never contains a key. From 0.2.0 (in the repository; npm has 0.1.0), `safeMode` says whether the applied Policy was served in safe mode: `{ scope, since }` with `scope` `app` (this App Environment's switch), `global` (the operator's) or `both`, or `null`. It only reports: the bundle already carries every Rule and patch in Monitor, and Shield 0.1.0 applies the same modes without saying why.
+`shield.stats()` reports what Shield is doing: Events sent and dropped, the applied Policy version, why the last Policy fetch changed nothing, whether actor hashing is on, and the inventory state. It never contains a key. From 0.2.0, `safeMode` says whether the applied Policy was served in safe mode: `{ scope, since }` with `scope` `app` (this App Environment's switch), `global` (the operator's) or `both`, or `null`. It only reports: the bundle already carries every Rule and patch in Monitor, and Shield 0.1.0 applies the same modes without saying why.
 
 ## Monitor and enforce
 
@@ -155,7 +155,7 @@ Without it Shield sends no hash: Incidents show no Actors and only network block
 - Counters of limit Rules are per Shield instance; several instances multiply the limit.
 - Replay protection of signed requests is per Shield instance, and so is the count of copies behind a **Replayed request** Incident.
 - Shield records the route template, never the concrete URL. A regular-expression mount is recorded as `(unmatched)`.
-- A Rule holds against every spelling of its path that the server may read: percent-encoded, with `..` or empty segments, with a backslash, in capitals. On Windows also against the other names that NTFS gives a file, seen with `express.static`: `private::$INDEX_ALLOCATION`, `secret.txt::$DATA`, and short names such as `CONFID~1` (from the version after 0.2.0). On a Windows server a Rule on `/v1/things/a` therefore also matches `/v1/things/a:run`; elsewhere those are two paths. A virtual patch that names a path compares the path as it is written and once decoded.
+- A Rule holds against every spelling of its path that the server may read: percent-encoded, with `..` or empty segments, with a backslash, in capitals. On Windows also against the other names that NTFS gives a file, seen with `express.static`: `private::$INDEX_ALLOCATION`, `secret.txt::$DATA`, and short names such as `CONFID~1` (from 0.3.0). On a Windows server a Rule on `/v1/things/a` therefore also matches `/v1/things/a:run`; elsewhere those are two paths. A virtual patch that names a path compares the path as it is written and once decoded.
 - Policies and blocks arrive by polling; there is no push channel yet.
 
 See also: [Getting started](getting-started.md), [Guard](guard.md).

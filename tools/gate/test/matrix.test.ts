@@ -110,6 +110,7 @@ describe("selectMatrixFiles", () => {
     expect(selected("sdk-signed-manifest")).toEqual([
       "sdk:tools/sdk/test/manifest.test.ts",
       "sdk:tools/sdk/test/release.test.ts",
+      "sdk:tools/sdk/test/changes.test.ts",
     ]);
     for (const id of [
       "sdk-reproducible",

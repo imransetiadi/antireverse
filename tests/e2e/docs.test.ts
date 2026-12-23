@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { en } from "../../apps/console/src/lib/messages/en.ts";
 import { main } from "../../packages/harden/src/cli.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -19,6 +20,9 @@ const docFiles = readdirSync(docsDir)
   .sort()
   .map((name) => join(docsDir, name));
 const readme = join(root, "README.md");
+
+/** `text` as a part of a regular expression that means only itself. */
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const EXPECTED_DOCS = ["getting-started.md", "guard.md", "harden.md", "reverse-assessment.md", "shield.md"];
 
@@ -148,6 +152,25 @@ describe("docs/", () => {
       expect(broken).toEqual([]);
     },
   );
+
+  it("Getting started names, in bold, only what the Console shows", () => {
+    // The guide told people to sign in with an admin key for weeks after the Console had stopped offering it.
+    const shown = Object.values(en).map(
+      (text) =>
+        new RegExp(
+          `^${text
+            .split(/\{[^}]*\}/)
+            .map(literal)
+            .join(".+")}$`,
+        ),
+    );
+    const guide = readFileSync(join(docsDir, "getting-started.md"), "utf8")
+      .replace(/^```[\s\S]*?^```$/gm, "")
+      .replace(/`[^`\n]*`/g, "");
+    const names = [...guide.matchAll(/\*\*([^*\n]+)\*\*/g)].map((match) => match[1] as string);
+    expect(names.length).toBeGreaterThan(30);
+    expect(names.filter((name) => !shown.some((text) => text.test(name)))).toEqual([]);
+  });
 
   it("links from the README to every page", () => {
     const targets = new Set(relativeLinks(readme).map((link) => link.target));

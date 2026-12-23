@@ -33,6 +33,7 @@
 - Names on NTFS: `windows_only_readings` 0.69 (0.65), over investigating more (0.11) and the colon alone (0.09).
 - A script that is not UTF-8: `copy_bytes` 0.93 (0.92).
 - An entry of the map that names nothing: `warn` 0.72 (0.67), over failing when none matches (0.20).
+- On the diff: gate *escalate* for low confidence (composite 0.68 for Shield, 0.72 for Harden), the five claims verified (0.61 to 0.94), none contradicted; review *review* (0.76).
 
 **The review** (an agent of its own, on Linux) found no serious defect, and nine smaller ones, each reproduced here and corrected with a test: a script in windows-1252 with a NUL in it was no longer scanned for leaks, a mistake of this slice; the map's stale entry was told only when the run succeeded; single-byte text that begins with the letters of a byte order mark was read as UTF-16; short names matched more than NTFS makes; two test projects were missing in the workflow, and nothing made sure that the Express 4 job had Express 4. It compared 400,000 paths with the version before: on Linux and macOS a Rule matches what it matched.
 

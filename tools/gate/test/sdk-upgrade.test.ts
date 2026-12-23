@@ -9,6 +9,8 @@ import { MATRICES, releasedSdkGroups, selectMatrixFiles } from "../src/matrix.ts
 import { REPO_ROOT } from "../src/paths.ts";
 
 const FILE = "tests/e2e/sdk-upgrade.http.test.ts";
+const AHEAD_FILE = "tests/e2e/sdk-ahead.http.test.ts";
+const AHEAD_GROUP = "the packages of this checkout against the API of the newest release";
 const TITLES = [
   "runs the code of that release",
   "Shield applies the signed Policy: a request without a token is refused",
@@ -24,8 +26,15 @@ const LISTED: Assertion = {
   status: "passed",
 };
 
-/** The check against this repository, with a child that reports `assertions` for the file. */
-async function check(assertions: Assertion[] | null, exitCode = 0) {
+const spec = MATRICES.find((m) => m.id === "sdk-upgrade") as (typeof MATRICES)[number];
+/** The packages of this checkout against the API of the newest release (slice 45): every test of that file. */
+const ahead: Assertion[] = (selectMatrixFiles(spec, REPO_ROOT).find((f) => f.file === AHEAD_FILE)?.names ?? [])
+  .filter((title) => title !== AHEAD_GROUP)
+  .map((title) => ({ title, ancestorTitles: [AHEAD_GROUP], status: "passed" }));
+
+/** The check against this repository, with a child that reports `released` and `newest` for its two files. */
+async function check(released: Assertion[] | null, exitCode = 0, newest = ahead) {
+  const assertions = released && [...released, ...newest];
   const passed = (assertions ?? []).filter((a) => a.status === "passed").length;
   const skipped = (assertions ?? []).filter((a) => a.status === "skipped").length;
   const ctx: CheckContext = {
@@ -35,7 +44,12 @@ async function check(assertions: Assertion[] | null, exitCode = 0) {
       if (arg && assertions)
         writeFileSync(
           arg.slice("--outputFile.json=".length),
-          JSON.stringify({ testResults: [{ name: join(REPO_ROOT, FILE), assertionResults: assertions }] }),
+          JSON.stringify({
+            testResults: [
+              { name: join(REPO_ROOT, FILE), assertionResults: released },
+              { name: join(REPO_ROOT, AHEAD_FILE), assertionResults: newest },
+            ],
+          }),
         );
       const tests = [skipped ? `${skipped} skipped` : "", `${passed} passed`].filter(Boolean).join(" | ");
       return {
@@ -43,7 +57,7 @@ async function check(assertions: Assertion[] | null, exitCode = 0) {
         signal: null,
         timedOut: false,
         durationMs: 5,
-        output: ` Test Files  1 passed (1)\n      Tests  ${tests} (${passed + skipped})\n`,
+        output: ` Test Files  2 passed (2)\n      Tests  ${tests} (${passed + skipped})\n`,
       };
     },
   };
@@ -51,12 +65,22 @@ async function check(assertions: Assertion[] | null, exitCode = 0) {
 }
 
 describe("the check sdk-upgrade", () => {
-  it("selects its one file, with every name in it", () => {
-    const spec = MATRICES.find((m) => m.id === "sdk-upgrade") as (typeof MATRICES)[number];
-    const [selected, ...rest] = selectMatrixFiles(spec, REPO_ROOT);
+  it("selects its two files, with every name in them", () => {
+    const [second, selected, ...rest] = selectMatrixFiles(spec, REPO_ROOT);
     expect(rest).toEqual([]);
     expect(selected?.file).toBe(FILE);
     expect(selected?.names).toEqual(expect.arrayContaining(TITLES));
+    expect(second?.file).toBe(AHEAD_FILE);
+    expect(second?.names).toContain(AHEAD_GROUP);
+    expect(ahead.length).toBeGreaterThan(3);
+  });
+
+  it("fails when the packages of this checkout did not meet the API of the newest release", async () => {
+    const released = [LISTED, ...versionRun("0.1.0"), ...versionRun("0.2.0")];
+    expect((await check(released, 0, [])).state).toBe("fail");
+    const part = await check(released, 0, ahead.slice(1));
+    expect(part.state).toBe("fail");
+    expect(part.summary).toContain(`"${ahead[0]?.title}" did not run`);
   });
 
   it("passes when both released versions ran, and fails when nothing ran, a version was skipped or no report exists", async () => {
