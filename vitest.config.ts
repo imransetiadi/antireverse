@@ -23,6 +23,8 @@ interface PackageProject {
   env?: Record<string, string>;
   /** Files run before each test file (absolute paths). */
   setupFiles?: string[];
+  /** Command line options of the test processes. */
+  execArgv?: string[];
   /** Its test files. Default: what is under `test/`. */
   include?: string[];
 }
@@ -32,7 +34,7 @@ interface PackageProject {
  * files, one at a time (`fileParallelism: false`), in a group of its own after the ordinary projects (group 0).
  */
 function packageProjects(project: PackageProject) {
-  const { name, root, environment, testTimeout, env, setupFiles } = project;
+  const { name, root, environment, testTimeout, env, setupFiles, execArgv } = project;
   const own = project.include ?? include;
   const shared = {
     root,
@@ -40,6 +42,7 @@ function packageProjects(project: PackageProject) {
     ...(testTimeout === undefined ? {} : { testTimeout }),
     ...(env === undefined ? {} : { env }),
     ...(setupFiles === undefined ? {} : { setupFiles }),
+    ...(execArgv === undefined ? {} : { execArgv }),
   };
   const late = timingFilesOf(name);
   if (late.length === 0) return [{ extends: true as const, test: { name, ...shared, include: own } }];
@@ -98,7 +101,14 @@ export const allProjects = [
   ...packageProjects({ name: "shield-node", root: "./packages/shield-node", environment: "node" }),
   // Guard is browser code: happy-dom gives it browser globals; every browser API it uses is also injectable.
   ...packageProjects({ name: "guard", root: "./packages/guard", environment: "happy-dom" }),
-  ...packageProjects({ name: "harden", root: "./packages/harden", environment: "node" }),
+  // Harden starts a thread on its own module file (slice 48c), which is TypeScript here. The thread takes over the
+  // options of its process, and Node 22.12, the oldest line, strips types only when told to.
+  ...packageProjects({
+    name: "harden",
+    root: "./packages/harden",
+    environment: "node",
+    execArgv: ["--experimental-strip-types"],
+  }),
   // The Reverse Assessment core: its code runner starts worker_threads workers, each call up to 5 s.
   ...packageProjects({ name: "prove", root: "./packages/prove", environment: "node", testTimeout: 20_000 }),
   ...packageProjects({

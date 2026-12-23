@@ -938,6 +938,7 @@ Next step for whoever continues:
 - **Lesson:** a line that says "this is safe" is a claim like any other. It was written from the design and was untrue in two built cases. Build the case before printing the sentence.
 - **Lesson:** measure limits with the real command in a fresh process. A warm process reads twice as deep, and the numbers of a document were two to three times too high.
 - **Lesson:** a test's fixture must stand well away from both edges: 20,000 levels passed, and the thread stops before 28,000.
+- **Lesson:** a thread that starts on a source module needs type stripping. Node 22.12.0 has it only behind `--experimental-strip-types`; the harden test project passes the flag. To try that line here: `npm install --prefix <scratch folder> node-linux-x64@22.12.0` and run Vitest with that binary.
 - Next: the one review of what is unread (slice 47, the corrections of 48a, 48b and 48c), then 0.3.1 is proposed to the owner, then slice 49.
 
 **2026-12-23, slice 47, a page that a bundler made still works after Harden**
