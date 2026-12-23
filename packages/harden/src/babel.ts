@@ -23,15 +23,31 @@ export function parseSource(code: string, path: string): File {
   return parse(code, { sourceType: "module", plugins: pluginsFor(path) });
 }
 
+/** What was read as a classic script because a page loads it so. */
+const LOADED_BY_A_PAGE = new WeakSet<File>();
+
 /** A file whose name says that Node loads it as CommonJS: in a function of its own. */
 const isCommonJs = (path: string) => path.toLowerCase().endsWith(".cjs");
 
 /**
  * Parses `code` as it is loaded: as a module when it has module syntax or is known to be one, else as a classic
  * script, which may be written in ways that a module may not (`with`, `010`). `program.sourceType` says which.
- * TypeScript and JSX are never loaded as they are, and stay modules.
+ * TypeScript and JSX are not loaded as they are, and stay modules, unless a page of the bundle says otherwise
+ * (`isClassic`).
  */
-export function parseAsLoaded(code: string, path: string, isModule: boolean): File {
+export function parseAsLoaded(code: string, path: string, isModule: boolean, isClassic = false): File {
+  if (isClassic) {
+    // A page of the bundle loads the file as a classic script. That wins, whatever the file is called (the second
+    // review of slice 47; Jev classic_sign_wins_for_every_name, 0.98): its names at the top are the page's. A file
+    // that cannot be read as a script (a `return` at the top of a `.cjs`, an `import`) is none, and is read as before.
+    try {
+      const ast = parse(code, { sourceType: "script", plugins: pluginsFor(path) });
+      LOADED_BY_A_PAGE.add(ast);
+      return ast;
+    } catch {
+      // Not a script.
+    }
+  }
   if (isCommonJs(path)) return parse(code, { sourceType: "commonjs" });
   const plugins = pluginsFor(path);
   if (isModule || plugins.length > 0) return parseSource(code, path);
@@ -50,7 +66,7 @@ export function parseAsLoaded(code: string, path: string, isModule: boolean): Fi
 
 /** True when the names at the top of this file may be shared with the other scripts of a page. */
 export function sharesItsNames(ast: File, path: string): boolean {
-  return ast.program.sourceType !== "module" && !isCommonJs(path);
+  return LOADED_BY_A_PAGE.has(ast) || (ast.program.sourceType !== "module" && !isCommonJs(path));
 }
 
 /** Generates code from an AST. Comments are dropped so the output carries no original identifiers or notes. */

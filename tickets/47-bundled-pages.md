@@ -1,6 +1,6 @@
 # 47. A page that a bundler made still works after Harden
 
-**Status:** built 2026-12-23, D-309 to D-313; corrected after its independent review the same day, D-315 to D-319.
+**Status:** built 2026-12-23, D-309 to D-313; corrected after its independent review the same day, D-315 to D-319; corrected again after a second review of those corrections, D-320 to D-325.
 
 **Goal:** what Harden writes runs in the browser as what it read. Slice 44 tried the packages on the systems and Node lines of customers and left the bundlers out. Tried now, with one small shop built by Vite, Webpack, Rspack, Rollup, esbuild and Parcel and opened in Chromium: with the Harden of 0.3.0 **none of the nine pages was right afterwards**. Every test of Harden until now imported one module into Node.
 
@@ -48,6 +48,10 @@ No requirement contradicted.
 - A module that exports and imports a file of the site that is not in the bundle keeps its strings plain, although most such files never import it back. A bare name that no import map of the bundle resolves counts as a package, which does not import back: a map that the server writes (Rails) can make that wrong, and then a circle through it is not seen.
 - Which importer a scope of an import map is for is not weighed: every table counts, so a file may be taken for part of a circle that a browser would not close. That costs string encryption for the file, not the page.
 - Two scripts of a page that give one name to different things are not compared across files. A script that declares `function atob` at its top changes it for the whole page; only its own strings stay plain.
+- The reader was compared with Chromium only. Where the standard and Chromium differ, the side that keeps names or stops loudly was taken: a type `" module "` is no sign of a module, a hash `SHA384-…` stops the run.
+- HTML inside a picture (`<foreignObject>`) is read by the rules of the picture, so a module tag there is not seen; a classic tag is, by the second reading.
+- A hash that a script puts together while it runs is not seen, and one in a `<textarea>` stops the run although no browser reads it.
+- A sign of a classic script in a comment keeps the names of a file that is a module everywhere else. That costs the names at its top, nothing more.
 - A hash that the server computes, or a `Content-Security-Policy` in its settings, is not in the bundle.
 - The previous major version of each bundler, Guard through a bundler, and browsers other than Chromium are not tried.
 - Which file gets the Canaries, the Clone Beacon and the marker is still the first by name, which may be a lazy chunk that few visitors load (slice 49).
@@ -74,7 +78,33 @@ Also found by the review, in this ticket itself: the line about `export { x as "
 
 **Decisions after the review (Jev).** `root_or_confirmed` 0.91 (0.89); `file_and_warn` 0.68 (**0.63**, the weakest: over keeping the whole bundle plain, 0.08, and the importers too, 0.06); `plain_when_exporting` 0.80 (0.76), over stopping the run (0.16); `globalthis_when_shadowed` 0.76 (0.71), over `globalThis` always (0.15); `bare_cannot_lead_back` 0.81 (0.77); `plain_with_reason` 0.95 (0.94) for a function of that name in a classic script; `own_file_in_timing` 0.94 (0.93) for the one test with a clock. No requirement contradicted.
 
+**The second independent review (2026-12-23), of the corrections above**
+
+The corrections had rewritten `scripts.ts` and added `html.ts`, and nobody but their author had read them. A second reviewer, again in a checkout of its own, compared the reader with Chromium 158 on about 20,000 made-up pages and ran what it reports. Nine findings, none of them high; each is held by a test that failed first, and each of the reviewer's own scripts was run again afterwards, in Node and in Chromium.
+
+| # | Finding | Weight | Correction |
+|---|---|---|---|
+| 1 | An address that a script gives to `new Worker` or `addModule` was read from the folder of every page, and each hit counted by itself: a classic worker beside one page became a module because another page starts a module worker of the same name. | medium | An address in a script of a page is read from that page. An address in a script file may be read from any page: it is a sign of a module only when all those places are one file. A file that calls `importScripts` is a classic worker |
+| 2 | An entry of an import map that is meant for other importers (a scope), or that stands in another page, replaced the import that a browser follows: the circle was not seen and the page stopped. | medium | A map adds ways and takes none away |
+| 3 | `<base href>` was applied to the tags before it. | low | It counts from where it stands; only the first one counts |
+| 4 | Inside `<svg>` and `<math>` the reader took `title`, `style` and `script` as in HTML: `<svg><title/></svg>` hid the rest of the page, with the classic tags that keep a file's names. | low | The reader knows pictures, formulas and templates (a tag may close itself there, `<![CDATA[ ]]>` is text, a tag of HTML ends the picture). And the signs of a classic script are read a second time without any state, wherever a `<script` stands (Jev `liberal_classic_scan_plus_foreign_tracking`), so that no mistake about where a text ends can lose one |
+| 5 | `--integrity` wrapped a module with an `await` at its top or with `import.meta`: exit 0, and the page stopped. `this` at the top of a module became the page. (The first is older than this slice.) | medium | Refused like `import`, exit 1. The payload of a module runs in a strict function of its own (Jev `function_wrapper`) |
+| 6 | A hash written `sha-384-…`, with zeros before the number of a character, or escaped twice (JSON in a string of a script) was not found. `SHA384-…`, which Chromium ignores, stopped the run. | low | All of them stop. For capitals Jev had no clear answer (0.16); the standard says that such a name counts, so a browser that follows it refuses the script, and a loud stop is the cheaper mistake. Two more ways that the reviewer's script listed are read as well: a character by its number in the old way (`\53`) and a string that goes on in the next line. A hash that a script puts together (`"sha384-" + rest`, a template) stays unseen: a limit, written in the guide |
+| 7 | `var atob; function atob() {}` at the top of a classic script: the decoder got the file's own function. | low | The statements are asked, not the kind of the name |
+| 8 | Many files that import one file cost the square of their number. | low | A list is added to instead of copied; equal import maps of many pages are one |
+| 9 | A `.cjs` file that a page loads with `<script src>` had all its names changed. | low | A sign of a classic script wins whatever the file is called (Jev `classic_sign_wins_for_every_name`) |
+
+Smaller differences from Chromium, without a broken page by themselves, corrected along the way: a script in a `<template>` or in a picture, a module tag with an empty `src`, a script that is never closed, a classic script with an `import`, a type with white space around it (`" module "`), names for characters such as `&num;` and `&Tab;`, an import map whose address is none or whose folder is left by the name, and what a browser takes for a comment (`<! >`, `<? >`, `</ >`).
+
+Read but not built: the check of nine bundlers accepted a file that Harden reports as skipped. It now refuses one.
+
+**Decisions after the second review (Jev).** `liberal_classic_scan_plus_foreign_tracking` 0.92 (0.91); Jev marked one requirement as contradicted by it (its number 2: reading stays linear, or a mistake of the reader cannot by itself make a module of a classic script that a page loads): both are held by tests, the first with a clock (`loading-slow.test.ts`). `classic_sign_wins_for_every_name` 0.98 (0.98). `function_wrapper` 0.86 (0.83). `list_with_reason` 0.99 (0.99) for the three test files that the guard of the compiled run took for tests that start a worker. `accept_with_reason` 1.0 (1.0) for CodeQL's `js/bad-tag-filter` on the expression that finds the end of a script: it follows the standard's states, where `--!>` ends nothing. The spelling of a hash: `warn_on_uppercase` 0.30 at confidence **0.16**, with "look further" at 0.22; looked further, and **not followed**: the standard counts a name by its ASCII lowercase, so a warning would let through a page that a conforming browser refuses. A third review before the merge: `third_review_now` 0.64 (0.57), over merging first (0.23).
+
 **Jev on the diff.** Gate *escalate* (composite 0.70; 0.74 for the files of the corrections) and review *escalate* (0.72), for low confidence only: no defect named, ten claims verified (0.43 to 0.98), none contradicted. Lowest confidence for `bundled.mjs` and `mangle.ts`. Merged under the owner's standing word that a pull request may be merged when every check is green; the owner is told.
 
-**Checks.** Harden with its timing project: 620 tests in 30 files. `bundled.mjs` with the packed tarball: nine of nine pages say the same, and it is red with a package that writes nothing. `installed.mjs`: every step held. The journeys `clone-beacon` and `tamper-guard`: passed. sdk 176, gate 46, e2e 28 (the files to run before a push), types and Biome clean.
+**Jev on the corrections of the second review.** Gate *escalate* twice (composite 0.70 for `scripts.ts` and `html.ts`, 0.77 for the other files), for low confidence only; no defect named, ten claims verified. One claim, about the spellings of a hash, was called contradicted (0.60) in a call that lacked the file where characters written as numbers are read; with it, verified (0.67). `jev_review` on the two halves of the diff: *review* twice (composite 0.80 and 0.79, safe to apply 0.80); the only reason given is confidence below the bar for accepting without a person.
+
+**Checks after the second review.** Harden with its timing project: 668 tests in 30 files, 46 of them new and seen failing first. `bundled.mjs`: nine of nine pages say the same, with the same numbers of names and strings changed as before the corrections. `installed.mjs`, the two journeys, sdk 176, gate 79, e2e 28, types and Biome: clean. Every script of the second reviewer was run again: all pages the same in Chromium, the two refusals refused.
+
+**Checks (before the second review).** Harden with its timing project: 620 tests in 30 files. `bundled.mjs` with the packed tarball: nine of nine pages say the same, and it is red with a package that writes nothing. `installed.mjs`: every step held. The journeys `clone-beacon` and `tamper-guard`: passed. sdk 176, gate 46, e2e 28 (the files to run before a push), types and Biome clean.
 

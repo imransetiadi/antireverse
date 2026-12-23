@@ -137,9 +137,50 @@ describe("a bundle that holds the hash of a script (slice 47)", () => {
     }
   });
 
+  // The second review. `sha-384` is enforced by Chromium, capitals by a browser that follows the standard ("a valid
+  // token if its ASCII lowercase is" one): both stop (Jev gave no clear answer, 0.16; the standard decides).
+  it("in the other spellings of the algorithm, with zeros before a number, and escaped twice", async () => {
+    let rich = MODULE;
+    const both = (text: string) => /\+.*\/|\/.*\+/.test(hash("sha384", text));
+    while (!both(rich)) rich += "\n";
+    const long = hash("sha384", rich);
+    for (const written of [
+      long.replace("sha384-", "sha-384-"),
+      long.replace("sha384-", "SHA384-"),
+      long.replace("sha384-", "Sha-384-"),
+      long.replaceAll("+", "&#00000043;").replaceAll("/", "&#x000002F;"),
+      long.replace("sha384-", "&#115;ha&#51;84&#45;"),
+    ]) {
+      const r = await refused({ "main.js": rich, "index.html": html(written) });
+      expect(r.err, written).toContain("index.html holds the hash of main.js");
+    }
+    // A string of a script that goes on in the next line, and the old way to write a character by its number.
+    for (const written of [
+      `${long.slice(0, 30)}\\\n${long.slice(30)}`,
+      long.replaceAll("+", "\\53").replaceAll("/", "\\057"),
+    ]) {
+      const loader = `var hashes = { main: "${written}" };\n`;
+      const r = await refused({ "main.js": rich, "loader.js": loader });
+      expect(r.err, written).toContain("loader.js holds the hash of main.js");
+    }
+    // JSON in a string of a script, from a writer that escapes `/` (PHP) or `+` (.NET): two layers of escapes.
+    for (const inner of [long.replaceAll("/", "\\/"), long.replaceAll("+", "\\u002B")]) {
+      const loader = `export const hashes = JSON.parse(${JSON.stringify(`{"main.js":"${inner}"}`)});\n`;
+      expect(loader).toContain("\\\\");
+      const r = await refused({ "main.js": rich, "loader.js": loader });
+      expect(r.err, loader).toContain("loader.js holds the hash of main.js");
+    }
+  });
+
   it("is no problem in a comment of the page: a browser does not read it there", async () => {
     const commented = `<!-- <script src="/main.js" integrity="${hash("sha384", MODULE)}"></script> --><script type="module" src="/main.js"></script>`;
     expect((await refused({ "main.js": MODULE, "index.html": commented })).code).toBe(0);
+    // Nor in what a browser takes for a comment, also after a picture whose title closes itself.
+    const bogus = `<svg><title/></svg><! ${hash("sha384", MODULE)} ><!-- ${hash("sha384", MODULE)} --><script type="module" src="/main.js"></script>`;
+    expect((await refused({ "main.js": MODULE, "index.html": bogus })).code).toBe(0);
+    // Marked text of a picture is text: a `<!--` in it starts no comment that would hide a real hash.
+    const marked = `<svg><text><![CDATA[ a > b <!-- ]]></text></svg>${html(hash("sha384", MODULE))}`;
+    expect((await refused({ "main.js": MODULE, "index.html": marked })).code).toBe(1);
     // In a script of the page it is no comment, whatever it looks like.
     const inScript = `<script>var hashes = "<!-- ${hash("sha384", MODULE)} -->";</script><script type="module" src="/main.js"></script>`;
     expect((await refused({ "main.js": MODULE, "index.html": inScript })).code).toBe(1);
@@ -415,4 +456,17 @@ describe("a source that is not UTF-8", () => {
     expect(r.err).toContain("no source file that is UTF-8");
     expect(existsSync(join(d, "out"))).toBe(false);
   });
+});
+
+// The second independent review: what only a module can run cannot be wrapped, and the run says so instead of
+// writing a page that loads nothing.
+it("--integrity refuses a module of the page that awaits at its top (slice 47)", async () => {
+  const main = `const config = await Promise.resolve({ name: "the shop of the page" });\n${MODULE.replaceAll("export ", "")}`;
+  const d = folder({ "index.html": `<script type="module" src="main.js"></script>`, "main.js": main });
+  const out = join(folder({}), "out");
+  const r = await run(["harden", d, "--seed", "1", "--integrity", "--out", out], d);
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("main.js: harden: --integrity needs already-bundled, non-ESM code");
+  expect(r.err).toContain("no top-level await");
+  expect(existsSync(out)).toBe(false);
 });

@@ -146,7 +146,7 @@ describe("a file without module syntax", () => {
       `<link rel="modulepreload" href="./assets/a.js">`,
       `<script type="module">import "./assets/a.js"</script>`,
       `<SCRIPT title="a > b" TYPE='Module' SRC="assets/a.js"></SCRIPT>`,
-      `<!-- <script src="assets/a.js"></script> --><script type="module">\n  const { x } = await import(\n "./assets/a.js");\n</script>`,
+      `<!-- a comment --><script type="module">\n  const { x } = await import(\n "./assets/a.js");\n</script>`,
     ]) {
       expect(topLevel(hardened({ "assets/a.js": WORKER }, { "index.html": html })["assets/a.js"]), html).toBe(false);
     }
@@ -168,6 +168,8 @@ describe("a file without module syntax", () => {
       `<script title=" type=module " src="a.js"></script>`,
       `<script src="a.js" type="text/javascript" type="module"></script>`,
       `<!-- <script type="module" src="a.js"></script> -->`,
+      // A classic tag is a sign wherever it stands, also in a comment (the second review): that only keeps names.
+      `<!-- <script src="a.js"></script> --><script type="module">\n  const { x } = await import(\n "./a.js");\n</script>`,
       `<script type="importmap">{ "imports": { "a": "./a.js" } }</script>`,
       `<link rel="preload" as="script" href="a.js">`,
     ]) {
@@ -268,6 +270,9 @@ describe("a file that declares what the decoder needs", () => {
       // As a function of a classic script: that is the page's own from the first statement on.
       `function atob() { return "not the word"; }`,
       `function TextDecoder() { this.decode = function () { return "not the word"; }; }`,
+      // The second review: declared twice, where the first is a `var`.
+      `var atob;\nfunction atob(text) { return "only for " + text; }`,
+      `var Uint8Array = Uint8Array; function Uint8Array() {}`,
     ]) {
       const code = `${own}\nsay("a word of the page");`;
       const { files } = harden({ "a.js": code }, { profile: "balanced", seed: 7, budget: ROOMY });
@@ -381,4 +386,29 @@ it("a component of JSX keeps its capital letter: without it, it is an element of
   const out = hardened({ "a.jsx": code })["a.jsx"] as string;
   const [, name] = /return <(\w+)|=> <(?!h1)(\w+)/.exec(out)?.filter(Boolean) ?? [];
   expect(name).toMatch(/^[A-Z]/);
+});
+
+// The second independent review: any sign that a page loads a file as a classic script wins, whatever the file is
+// called (Jev classic_sign_wins_for_every_name, 0.98).
+describe("a file that a page loads as a classic script, whatever its name", () => {
+  const CART = `var cartItems = [];\nfunction addToCart(item) { cartItems.push(item); return "added " + item + ", now " + cartItems.length; }\n`;
+  const USES = `say(addToCart("pear"));`;
+
+  it.each(["cart.cjs", "cart.ts", "cart.jsx"])("%s keeps the names that the next script calls", (name) => {
+    const html = { "index.html": `<script src="${name}"></script><script src="page.js"></script>` };
+    const out = hardened({ [name]: CART, "page.js": USES }, html);
+    expect(page([out[name] as string, out["page.js"] as string]).said).toEqual(["added pear, now 1"]);
+    expect(out[name]).not.toContain("added ");
+  });
+
+  it("without such a page a .cjs file has its names to itself, as before", () => {
+    const out = hardened({ "cart.cjs": `${CART}module.exports = addToCart;` });
+    expect(out["cart.cjs"]).not.toMatch(/addToCart|cartItems/);
+  });
+
+  it("a .cjs file that returns at its top cannot be a script: it stays what Node loads", () => {
+    const code = `${CART}if (typeof module === "undefined") return;\nmodule.exports = addToCart;`;
+    const out = hardened({ "cart.cjs": code }, { "index.html": `<script src="cart.cjs"></script>` });
+    expect(out["cart.cjs"]).not.toMatch(/addToCart|cartItems/);
+  });
 });

@@ -32,8 +32,15 @@ interface Transformed {
 }
 
 /** Parses `code` fresh and runs the given passes in order. A fresh parse keeps each attempt independent. */
-function transform(code: string, path: string, passes: Pass[], seed: number, isModule: boolean): Transformed {
-  const ast = parseAsLoaded(code, path, isModule);
+function transform(
+  code: string,
+  path: string,
+  passes: Pass[],
+  seed: number,
+  isModule: boolean,
+  isClassic: boolean,
+): Transformed {
+  const ast = parseAsLoaded(code, path, isModule, isClassic);
   const rng = mulberry32(seed);
   const shared = sharesItsNames(ast, path)
     ? { shared: createHash("sha256").update(`${path}\0${code}`).digest("hex").slice(0, 8) }
@@ -106,11 +113,12 @@ function hardenOne(path: string, code: string, options: HardenOptions, loading: 
   const plain = encrypts ? plainStrings(path, code, loading) : undefined;
   const wantsStrings = encrypts && plain === undefined;
   const isModule = loading.modules.has(path);
+  const isClassic = loading.classic.has(path);
 
   try {
     const manglePass = createManglePass();
     const passes: Pass[] = wantsStrings ? [manglePass, createStringsPass()] : [manglePass];
-    const primary = transform(code, path, passes, options.seed, isModule);
+    const primary = transform(code, path, passes, options.seed, isModule, isClassic);
 
     // The candidate we intend to ship, and why it is not fully protected (if so).
     let candidate = {
@@ -126,7 +134,7 @@ function hardenOne(path: string, code: string, options: HardenOptions, loading: 
     if (wantsStrings && candidate.stringsEncrypted > 0) {
       const overhead = sizeOverheadPct(code, primary.code);
       if (overhead > sizePct) {
-        const mangleOnly = transform(code, path, [createManglePass()], options.seed, isModule);
+        const mangleOnly = transform(code, path, [createManglePass()], options.seed, isModule, isClassic);
         candidate = {
           code: mangleOnly.code,
           renamed: mangleOnly.renamed,

@@ -173,7 +173,8 @@ Options:
   --seed <n>           Integer seed for reproducible output (default: derived from the Build id).
   --map <file.json>    JSON map of "relative/path": "skip" to emit a file unchanged. An entry that names no file of
                        the bundle is told, and stops nothing.
-  --integrity          Wrap already-bundled (non-ESM) output in a tamper self-check. Refused on ESM input.
+  --integrity          Wrap already-bundled (non-ESM) output in a tamper self-check. Refused for a file that only a
+                       module can run (import, export, an await at its top, import.meta).
   --out <dir>          Write the protected files to <dir> (default: report only, nothing written).
   --test <command>     Run this command against the protected copy as the equivalence gate; a failure fails the run.
   --json               Print a machine-readable JSON report instead of the human one.

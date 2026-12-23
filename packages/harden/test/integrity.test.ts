@@ -64,3 +64,30 @@ it("a module's payload keeps its names to itself; a classic script's are the pag
   new vm.Script(applyIntegrity(first)).runInContext(context);
   expect(typeof (context as Record<string, unknown>).a).toBe("function");
 });
+
+// The second independent review: what only a module can run cannot run in the wrapper, and is refused like `import`.
+it("refuses a module that awaits at its top or asks for import.meta: eval cannot run those", () => {
+  for (const code of [
+    `const config = await Promise.resolve({ name: "shop" }); console.log(config.name);`,
+    `const logo = new URL("./logo.png", import.meta.url); console.log(logo.pathname);`,
+    `for await (const part of parts()) console.log(part);`,
+  ]) {
+    expect(() => applyIntegrity(code, { module: true }), code).toThrow(/top-level await|import\.meta/);
+    expect(() => applyIntegrity(code), code).toThrow(/non-ESM/);
+  }
+  // What a script may hold stays allowed: `import()` and an `await` inside a function.
+  const fine = `async function load() { const lazy = await import("./lazy.js"); return lazy; } var loaded = typeof load;`;
+  expect(() => applyIntegrity(fine)).not.toThrow();
+  expect(() => applyIntegrity(`with (Math) { var top = max(1, 010); }`)).not.toThrow();
+});
+
+it("`this` at the top of a module's payload is undefined, as it is in a module", () => {
+  const context = vm.createContext({ said: [] as string[] });
+  const code = `said.push("this is " + typeof this); function own() { return typeof this; } said.push(own());`;
+  new vm.Script(applyIntegrity(code, { module: true })).runInContext(context);
+  expect(context.said).toEqual(["this is undefined", "undefined"]);
+  expect(Object.keys(context)).not.toContain("own");
+  // A classic script keeps the page for `this`.
+  new vm.Script(applyIntegrity(`said.push("this is " + typeof this);`)).runInContext(context);
+  expect(context.said.at(-1)).toBe("this is object");
+});

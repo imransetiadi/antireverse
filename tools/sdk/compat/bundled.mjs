@@ -297,7 +297,10 @@ try {
       for (const file of files) {
         const [before, after] = ["out", "protected"].map((folder) => join(project, folder, name, file.path));
         assert.ok(existsSync(after), `${file.path} was not written`);
-        if (!file.skipped) assert.notEqual(readFileSync(after, "utf8"), readFileSync(before, "utf8"), file.path);
+        // No build here is minified, so no file may go out as it came: a Harden that left the lazy chunk alone would
+        // pass otherwise (the second review).
+        assert.ok(!file.skipped, `${file.path} went out as it came`);
+        assert.notEqual(readFileSync(after, "utf8"), readFileSync(before, "utf8"), file.path);
       }
       assert.deepEqual(await look(browser, `protected/${name}`), built);
       const whole = files.filter((file) => !file.skipped && !file.mangle_only).length;

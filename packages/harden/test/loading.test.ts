@@ -57,7 +57,7 @@ describe("a file is not taken for a module on a guess", () => {
   it("but it is one when the page says so in the ways a browser reads", () => {
     for (const html of [
       `<script type="module" src="utils.js"></script>`,
-      `<script type=" MODULE " src="./utils.js?v=2#top"></script>`,
+      `<script type="MODULE" src="./utils.js?v=2#top"></script>`,
       `<script type="module" src="/utils.js"></script>`,
       `<script type="module" src="utils&#46;js"></script>`,
       `<link rel="preload modulepreload" href="utils.js">`,
@@ -65,7 +65,7 @@ describe("a file is not taken for a module on a guess", () => {
       `<script type="module">const text = "a string"; const load = () => import('./utils.js');</script>`,
       `<script>var s = "<!--";</script><script type="module" src="utils.js"></script><!-- a comment -->`,
       `<script>var s = "<!-- <script>";</script> --></script><script type="module" src="utils.js"></script>`,
-      `<title><script src="utils.js"></script></title><script type="module" src="utils.js"></script>`,
+      `<title>a title</title><script type="module" src="utils.js"></script>`,
     ]) {
       expect(modules({ "utils.js": PLAIN }, page(html)), html).toEqual(["utils.js"]);
     }
@@ -252,5 +252,195 @@ describe("reading a script that is hard to read", () => {
   it("of many calls in a row: it is read, or left unread, without an error", () => {
     const deep = `export const x = f${"()".repeat(3000)};`;
     expect(() => loadingOf({ "a.js": deep, "b.js": `import "./a.js";` })).not.toThrow();
+  });
+});
+
+// ---- The second independent review (2026-12-23) -------------------------------------------------------------------
+
+describe("an address is read from the page that it stands in", () => {
+  const WORKER = `const prefix = "says: "; self.onmessage = (event) => self.postMessage(prefix + event.data);`;
+
+  it("a worker that one page starts as a module does not make a module of the file of that name beside another page", () => {
+    const sources = {
+      "worker.js": WORKER,
+      "legacy/app.js": `var file = document.title === "Old" ? "worker.js" : "other.js"; var worker = new Worker(file);`,
+      "legacy/worker.js": `var CONFIG = { prefix: "legacy says: " };\nonmessage = function (event) { postMessage(CONFIG.prefix + event.data); };`,
+    };
+    const old = page(`<title>Old</title><script src="app.js"></script>`, "legacy/index.html");
+    expect(modules(sources, page(`<script>new Worker("worker.js", { type: "module" });</script>`), old)).toEqual([
+      "worker.js",
+    ]);
+    expect(modules(sources, page(`<script>CSS.paintWorklet.addModule("worker.js");</script>`), old)).toEqual([
+      "worker.js",
+    ]);
+    // In a file of its own the script may run in either page: the address names two files, and neither is known.
+    const started = { ...sources, "start.js": `new Worker("worker.js", { type: "module" });` };
+    expect(modules(started, page(`<script src="start.js"></script>`), old)).toEqual([]);
+    // With one page there is one file that it can mean.
+    expect(modules(started, page(`<script src="start.js"></script>`))).toEqual(["worker.js"]);
+  });
+
+  it("a file that calls importScripts is a classic worker, whatever starts it", () => {
+    const sources = { "w.js": `importScripts("h.js"); onmessage = function () {};`, "h.js": `function help() {}` };
+    expect(modules(sources, page(`<script>new Worker("w.js", { type: "module" });</script>`))).toEqual([]);
+    const own = { "w.js": `self.importScripts("h.js");`, "h.js": `function help() {}` };
+    expect(modules(own, page(`<script type="module" src="w.js"></script>`))).toEqual([]);
+  });
+
+  it("<base> counts for what stands after it, not for what stands before", () => {
+    const sources = { "cart.js": PLAIN, "legacy/cart.js": PLAIN };
+    expect(modules(sources, page(`<script type="module" src="cart.js"></script><base href="/legacy/">`))).toEqual([
+      "cart.js",
+    ]);
+    expect(modules(sources, page(`<base href="/legacy/"><script type="module" src="cart.js"></script>`))).toEqual([
+      "legacy/cart.js",
+    ]);
+    // Only the first <base href> counts.
+    expect(
+      modules(
+        sources,
+        page(`<base target="_top"><base href="/legacy/"><base href="/"><script type="module" src="cart.js"></script>`),
+      ),
+    ).toEqual(["legacy/cart.js"]);
+    // A classic script before the <base> is a sign for the file that it loads there.
+    const asModule = page(`<script type="module">import "./cart.js";</script>`, "admin.html");
+    expect(modules(sources, asModule)).toEqual(["cart.js"]);
+    expect(modules(sources, asModule, page(`<script src="cart.js"></script><base href="/legacy/">`))).toEqual([]);
+    // What a script in the page starts while it runs may be read from either place.
+    const worker = `<script>setTimeout(function () { new Worker("cart.js", { type: "module" }); });</script>`;
+    expect(modules(sources, page(`${worker}<base href="/legacy/">`))).toEqual([]);
+  });
+});
+
+describe("a picture or a formula in the page hides nothing", () => {
+  const AS_MODULE = page(`<script type="module">import "./cart.js";</script>`, "admin.html");
+  const sources = { "cart.js": PLAIN };
+
+  it.each([
+    ["a title that closes itself", `<svg><title/><circle r="8"/></svg><script src="cart.js"></script>`],
+    ["a style sheet that closes itself", `<svg><defs><style/></defs></svg><script src="cart.js"></script>`],
+    ["a text field in a formula", `<math><textarea/></math><script src="cart.js"></script>`],
+    ["a script of the picture with an address", `<svg><script href="cart.js"></script></svg>`],
+    ["the same with the older attribute", `<svg><script xlink:href="cart.js"></script></svg>`],
+    ["a script of the picture that closes itself", `<svg><script href="x.js"/></svg><script src="cart.js"></script>`],
+    [
+      "a text of the picture between marks",
+      `<svg><text><![CDATA[ a > b <!-- ]]></text></svg><script src="cart.js"></script>`,
+    ],
+    ["a picture that is never closed", `<svg><path d="M0 0"><script src="cart.js"></script>`],
+  ])("%s: the classic script after it is seen", (_name, html) => {
+    expect(modules(sources, AS_MODULE)).toEqual(["cart.js"]);
+    expect(modules(sources, AS_MODULE, page(html)), html).toEqual([]);
+  });
+
+  it("a module after it is seen too", () => {
+    for (const html of [
+      `<svg width="16"><title/><circle r="8"/></svg><script type="module" src="cart.js"></script>`,
+      `<svg><style/><title>a</title></svg><link rel="modulepreload" href="cart.js">`,
+      `<svg><text><![CDATA[ <!-- ]]></text></svg><script type="module" src="cart.js"></script>`,
+      `<svg/><title>a <svg> in a title</title><script type="module" src="cart.js"></script>`,
+      // A <base> of a picture is none.
+      `<svg><base href="/other/"></svg><script type="module" src="cart.js"></script>`,
+      // A <div> ends the picture, as it does in a browser.
+      `<svg><path><div><title>a</title><script type="module" src="cart.js"></script></div>`,
+    ]) {
+      expect(modules(sources, page(html)), html).toEqual(["cart.js"]);
+    }
+  });
+
+  it("what stands inside a picture, a formula or a template is no sign of a module", () => {
+    for (const html of [
+      `<svg><script type="module" href="cart.js"></script></svg>`,
+      `<math><script type="module" src="cart.js"></script></math>`,
+      `<template><script type="module" src="cart.js"></script></template>`,
+      `<template><div><link rel="modulepreload" href="cart.js"></div></template>`,
+    ]) {
+      expect(modules(sources, page(html)), html).toEqual([]);
+    }
+  });
+});
+
+describe("a sign of a classic script is taken wherever it stands", () => {
+  const AS_MODULE = page(`<script type="module">import "./cart.js";</script>`, "admin.html");
+  const sources = { "cart.js": PLAIN };
+
+  it.each([
+    ["in a comment", `<!-- <script src="cart.js"></script> -->`],
+    ["in a title", `<title><script src="cart.js"></script></title>`],
+    ["in a text field", `<textarea><script src="cart.js"></script></textarea>`],
+    ["in the text of a script", `<script>document.write('<script src="cart.js"><\\/script>');</script>`],
+    ["after a quote that is never closed", `<a title="open><script src="cart.js"></script>`],
+    ["with a name for a character that is seldom written", `<script src="cart.js&num;top"></script>`],
+    ["with another such name", `<script src="cart&period;js&quest;v=2"></script>`],
+    ["with a number for a character, written long", `<script src="cart&#00000046;js"></script>`],
+    ["with a tab in its address, which a browser drops", `<script src="cart&Tab;.js"></script>`],
+  ])("%s: that only keeps names", (_name, html) => {
+    expect(modules(sources, AS_MODULE, page(html)), html).toEqual([]);
+  });
+
+  it("but a module does not become a classic script by a tag that says module", () => {
+    for (const html of [
+      `<!-- <script type="module" src="cart.js"></script> -->`,
+      `<title><script type=module src=cart.js></script></title>`,
+    ]) {
+      expect(modules(sources, AS_MODULE, page(html)), html).toEqual(["cart.js"]);
+    }
+  });
+});
+
+describe("a module in the page is one only as a browser runs it", () => {
+  it.each([
+    [
+      "a type with white space around it, which Chromium does not run",
+      `<script type=" module " src="utils.js"></script>`,
+    ],
+    ["a type with a space that is no ASCII", `<script type="\u00a0module" src="utils.js"></script>`],
+    [
+      "an address that is empty: the text is not run then",
+      `<script type="module" src="">import "./utils.js";</script>`,
+    ],
+    ["a script that is never closed: it is not run", `<script type="module">import "./utils.js";`],
+    ["a classic script with an import, which is a syntax error", `<script>import "./utils.js";</script>`],
+    [
+      "an import map whose type has white space around it, which Chromium does not take",
+      `<script type=" importmap ">{"imports":{"lib":"./utils.js"}}</script><script type="module">import "lib";</script>`,
+    ],
+    [
+      "an import map whose address is no address",
+      `<script type="importmap">{"imports":{"lib":"utils.js"}}</script><script type="module">import "lib";</script>`,
+    ],
+    [
+      "an import map whose folder is left by the name",
+      `<script type="importmap">{"imports":{"lib/":"./sub/"}}</script><script type="module">import "lib/../utils.js";</script>`,
+    ],
+  ])("%s", (_name, html) => {
+    expect(modules({ "utils.js": PLAIN, "sub/x.js": PLAIN }, page(html)), html).toEqual([]);
+  });
+
+  it("and what such a script would start still counts as a sign of a classic script", () => {
+    const asModule = page(`<script type="module" src="utils.js"></script>`, "new.html");
+    expect(modules({ "utils.js": PLAIN }, asModule, page(`<script>new Worker("utils.js");`))).toEqual([]);
+  });
+});
+
+describe("an import map adds ways, it takes none away", () => {
+  const A = `import { greeting } from "./b.js";\nexport function label() { return "label of a"; }\nexport const shown = greeting;\n`;
+  const B = `import { label } from "./a.js";\nexport const greeting = "b says: " + label();\n`;
+  const sources = {
+    "a.js": A,
+    "b.js": B,
+    "vendor/b.js": `export const greeting = "the vendor's own";`,
+    "b-next.js": B,
+  };
+  const circles = (...texts: Array<{ path: string; text: string }>) =>
+    [...loadingOf(sources, texts).circles].filter((file) => file === "a.js" || file === "b.js").sort();
+
+  it("an entry for other importers, or of another page, does not hide the import that a browser follows", () => {
+    const module = `<script type="module" src="a.js"></script>`;
+    expect(circles(page(module))).toEqual(["a.js", "b.js"]);
+    const scoped = `<script type="importmap">{"scopes":{"./vendor/":{"./b.js":"./vendor/b.js"}}}</script>`;
+    expect(circles(page(`${scoped}${module}`))).toEqual(["a.js", "b.js"]);
+    const beta = page(`<script type="importmap">{"imports":{"./b.js":"./b-next.js"}}</script>${module}`, "beta.html");
+    expect(circles(page(module), beta)).toEqual(["a.js", "b.js"]);
   });
 });

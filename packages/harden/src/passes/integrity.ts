@@ -22,42 +22,42 @@ function tinyHash(s: string): string {
   return (h >>> 0).toString(16);
 }
 
-/** True when `code` uses static `import`/`export`, i.e. it is an ES module and cannot be run via `eval`. */
+/**
+ * True when only a module can run `code`: it has `import` or `export`, awaits at its top, or asks for `import.meta`.
+ * `eval` runs none of these (the second review of slice 47: such a file was wrapped, and its page stopped).
+ */
 export function containsEsm(code: string): boolean {
-  let ast: ReturnType<typeof parse>;
   try {
-    ast = parse(code, { sourceType: "unambiguous", plugins: [] });
+    // What a script may hold, a wrapper can run: `with`, `010`, `import()`.
+    parse(code, { sourceType: "script" });
+    return false;
   } catch {
-    // If it will not parse as a script or module, fall back to a conservative textual check.
-    return /(^|[\s;}])(import|export)\b/.test(code);
+    try {
+      parse(code, { sourceType: "module" });
+      return true;
+    } catch {
+      // It will not parse either way: fall back to a conservative textual check.
+      return /(^|[\s;}])(import|export)\b/.test(code);
+    }
   }
-  if (ast.program.sourceType === "module") {
-    return ast.program.body.some(
-      (node) =>
-        node.type === "ImportDeclaration" ||
-        node.type === "ExportNamedDeclaration" ||
-        node.type === "ExportDefaultDeclaration" ||
-        node.type === "ExportAllDeclaration",
-    );
-  }
-  return false;
 }
 
 /**
  * Wraps bundled, non-ESM `code` in the integrity self-check. Throws on ESM input (the CLI turns this into a
  * message). The output is deterministic for a given input.
  *
- * `module` (slice 47): the page loads the file as a module, so its names are its own. The payload is then strict,
- * which keeps what it declares inside the `eval`; without it they would be names of the whole page, and two such
- * files, with the short names that Harden gives, would call each other's functions. (A module is strict anyway.)
+ * `module` (slice 47): the page loads the file as a module, so its names are its own, and `this` at its top is
+ * undefined. The payload then runs in a strict function of its own (Jev function_wrapper, 0.86); without it what it
+ * declares would be names of the whole page, and two such files, with the short names that Harden gives, would call
+ * each other's functions. (A module is strict anyway.)
  */
 export function applyIntegrity(code: string, options: { module?: boolean } = {}): string {
   if (containsEsm(code)) {
     throw new Error(
-      "harden: --integrity needs already-bundled, non-ESM code (no import/export). Bundle the output first, then apply integrity.",
+      "harden: --integrity needs already-bundled, non-ESM code (no import/export, no top-level await, no import.meta). Bundle the output first, then apply integrity.",
     );
   }
-  const run = options.module === true ? `"use strict";\n${code}` : code;
+  const run = options.module === true ? `(function(){"use strict";\n${code}\n}).call(void 0);` : code;
   const expected = tinyHash(run);
   const payload = JSON.stringify(run);
   return `(function(){
