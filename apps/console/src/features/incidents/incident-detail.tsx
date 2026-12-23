@@ -558,7 +558,7 @@ export function IncidentDetail({
                     {t(countText(detection), {
                       count: detection.count,
                       networks: detection.networks ?? 0,
-                      network: detection.ip_prefix ?? t("incident.detection.network.unknown"),
+                      network: detection.ip_prefix ?? t("incident.detection.network.others"),
                       route: detection.route ?? "",
                       start: formatTime(detection.window_start).text,
                       end: formatTime(detection.window_end).text,

@@ -200,11 +200,15 @@ const madeAccount = (event: StoredEvent) =>
   SIGN_UP_PATTERN.test(asciiLower(event.request.route).replace(/[-_]/g, ""));
 
 /**
- * A copy of a signed request that no browser and no proxy sends by itself (slice 41): another one with its signature was
- * answered, or it is the tenth. An older Shield says neither.
+ * A copy of a signed request that a browser or a proxy hardly sends by itself (slice 41): another one with its signature
+ * was answered, or it is the tenth. An older Shield says neither. Not what a Containment refused, as for `blocked-burst`:
+ * a block that works opens no Incident. Nor what a Virtual patch decided: that is an exploit attempt.
  */
-const countedCopy = ({ signature }: StoredEvent): boolean =>
-  signature?.status === "replayed" && ((signature.others_answered ?? 0) >= 1 || (signature.copy ?? 0) >= REPLAY_COPIES);
+const countedCopy = (event: StoredEvent): boolean =>
+  event.signature?.status === "replayed" &&
+  ((event.signature.others_answered ?? 0) >= 1 || (event.signature.copy ?? 0) >= REPLAY_COPIES) &&
+  !containmentBlock(event) &&
+  !patchDecision(event);
 
 /** One such copy is enough to tell of. */
 export const tellsAlone = ({ signature }: StoredEvent): boolean =>
@@ -215,8 +219,8 @@ export const walkedRoute = (event: StoredEvent): string => `${event.request.meth
 
 /** `legacy`: what the coverage guess says of an Event of an older Shield; only two rules ask. */
 const COUNTS: Record<DetectionRuleKey, (event: StoredEvent, legacy: LegacyCoverage) => boolean> = {
-  "blocked-burst": (event) =>
-    enforcedBlock(event) && !containmentBlock(event) && !patchDecision(event) && !countedCopy(event),
+  // A copy that `replayed-request` tells of is left out by the Detector.
+  "blocked-burst": (event) => enforcedBlock(event) && !containmentBlock(event) && !patchDecision(event),
   // A 401 or 403 from the app. Shield's own enforced block also ends in 403; counting it here would open a
   // second Incident for one blocked attack. Nor does a failure on a request a login protection matched (D-064): it
   // counts toward `credential-stuffing`, so that one wave of failed logins opens one Incident. Only a client that tries
@@ -269,7 +273,8 @@ const PATCH_DECISION_SQL =
  */
 export const REPLAY_SQL = `(payload->'signature'->>'status' = 'replayed'
     AND (COALESCE((payload->'signature'->>'others_answered')::int, 0) >= 1
-      OR COALESCE((payload->'signature'->>'copy')::int, 0) >= ${REPLAY_COPIES}))`;
+      OR COALESCE((payload->'signature'->>'copy')::int, 0) >= ${REPLAY_COPIES})
+    AND NOT ${CONTAINMENT_BLOCK_SQL} AND NOT ${PATCH_DECISION_SQL})`;
 
 /** SQL over the payload column `c` (`payload`, or a qualified one). `->>` is SQL NULL for JSON null and for absence. */
 const sql = {
@@ -407,8 +412,7 @@ const COUNTS_SQL: Record<
   >,
   string
 > = {
-  "blocked-burst": `(${ENFORCED_BLOCK_SQL} AND NOT ${CONTAINMENT_BLOCK_SQL} AND NOT ${PATCH_DECISION_SQL}
-    AND ${REPLAY_SQL} IS NOT TRUE)`,
+  "blocked-burst": `(${ENFORCED_BLOCK_SQL} AND NOT ${CONTAINMENT_BLOCK_SQL} AND NOT ${PATCH_DECISION_SQL})`,
   "exploit-attempt": PATCH_DECISION_SQL,
 };
 

@@ -1,7 +1,9 @@
 // The copies of one signed request (slice 41). A browser sends a request again by itself when the connection breaks before
 // the first byte of the answer, once for each connection it has open: Chromium made seven of one signed POST. A proxy
-// does it after a broken connection or a timeout, and after a 5xx where so set. None of them does it once there was an
-// answer. So the Event of a replayed request says how many others with its signature had one: the API tells of those.
+// does it after a broken connection or a timeout, and after a 5xx where so set. And some answers ask for it
+// (`wasAnswered`). After any other answer none of them does it, unless the answer got lost on the way. So the Event of a
+// replayed request says how many others with its signature had one: the API tells of those.
+import type { ServerResponse } from "node:http";
 import type { SignatureStatus } from "./signature.ts";
 
 /** Equal to `SIGNATURE_LIMITS.copiesMax` of the protocol. */
@@ -11,7 +13,7 @@ export const COPIES_MAX = 1_000_000;
 export interface Copies {
   /** How many came, the first one included. */
   sent: number;
-  /** How many of them were answered below 500, or are still being answered. */
+  /** How many of them were answered (`wasAnswered`), or are still being answered. */
   standing: number;
 }
 
@@ -21,10 +23,36 @@ export interface Copy {
   readonly number: number;
 }
 
+/** Answers after which a browser sends the very request again: who are you, too late, another connection. */
+const ASKS_AGAIN: ReadonlySet<number> = new Set([401, 407, 408, 421]);
+
+/** Whether a redirect leads to the target of its own request: with a cookie set, the browser is to ask once more. */
+function leadsBack(target: unknown, response: ServerResponse): boolean {
+  try {
+    const here = new URL(String(target), "http://shield");
+    // One that the App wrote past the response's own headers cannot be read: then it may.
+    const there = new URL(String(response.getHeader("location") ?? target), here);
+    return there.pathname === here.pathname && there.search === here.search;
+  } catch {
+    return true;
+  }
+}
+
 /**
- * Notes how the response of a request ended: `answered` when all of it was handed over, with a status below 500. For a
- * replayed request it returns the numbers that its Event records, else null. Called once, when the response closed: by
- * then the end of an older connection has been noticed too, even where the copy that followed it was read first.
+ * Whether the response of a request for `target` is an answer after which neither a browser nor a proxy sends the request
+ * again by itself: the App handed over its end, and it neither failed (5xx) nor asked for the same request once more. Asked
+ * when the response closed.
+ */
+export function wasAnswered(target: unknown, response: ServerResponse): boolean {
+  const { statusCode } = response;
+  if (!response.writableFinished || statusCode >= 500 || ASKS_AGAIN.has(statusCode)) return false;
+  return statusCode < 300 || statusCode === 304 || statusCode >= 400 || !leadsBack(target, response);
+}
+
+/**
+ * Notes how the response of a request ended: `answered` as `wasAnswered` says. For a replayed request it returns the
+ * numbers that its Event records, else null. Called once, when the response closed: by then the end of an older
+ * connection has been noticed too, even where the copy that followed it was read first.
  */
 export function closeCopy(
   { status, copy }: { status: SignatureStatus; copy: Copy | null },

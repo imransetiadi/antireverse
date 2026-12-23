@@ -51,6 +51,8 @@ export function createShop(shield: Shield): Express {
   app.post(["/api/orders", "/api/cart"], (req, res) => {
     const fate = req.get("x-fate");
     if (fate === "dropped") req.socket.destroy();
+    else if (fate === "who") res.set("www-authenticate", "NTLM").sendStatus(401);
+    else if (fate === "back") res.redirect(307, req.originalUrl);
     else res.status(fate === "unavailable" ? 503 : 201).json({});
   });
   app.post("/api/accounts", (req, res) => void res.status(req.body?.user === "taken" ? 409 : 201).json({}));

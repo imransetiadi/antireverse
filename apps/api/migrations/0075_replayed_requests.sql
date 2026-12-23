@@ -42,4 +42,7 @@ ALTER TABLE detections ADD CONSTRAINT detections_wave_check
 CREATE INDEX events_copies ON events (organization_id, app_id, environment, received_at)
   WHERE payload->'signature'->>'status' = 'replayed'
     AND (COALESCE((payload->'signature'->>'others_answered')::int, 0) >= 1
-      OR COALESCE((payload->'signature'->>'copy')::int, 0) >= 10);
+      OR COALESCE((payload->'signature'->>'copy')::int, 0) >= 10)
+    AND NOT (payload->'decision'->>'containment_id' IS NOT NULL)
+    AND NOT (payload->'decision'->>'patch_id' IS NOT NULL
+      AND COALESCE(payload->'decision'->>'patch_body', 'checked') NOT IN ('unchecked', 'undecodable'));

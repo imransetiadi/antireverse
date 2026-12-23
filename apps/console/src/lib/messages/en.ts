@@ -350,7 +350,7 @@ export const en = {
   "signature.help.replayed.answered.one":
     "This Shield saw the same signed request before. It is number {copy} with this signature, and one other was answered.",
   "signature.help.replayed.broken":
-    "This Shield saw the same signed request before. It is number {copy} with this signature, and no other was answered: a browser sends a request again when the connection breaks.",
+    "This Shield saw the same signed request before. It is number {copy} with this signature, and no other was answered for good: a browser sends a request again when the connection breaks or the app asks for it.",
   "signature.help.unreported": "This Shield version does not report request signatures.",
 
   // Policy (/apps/[appId]/policy)
@@ -622,7 +622,7 @@ export const en = {
   "incident.accounts.containment":
     "Blocking networks one by one does little: each made an account or two. Check the accounts made during this time before they are used, and ask for a confirmed email address or a challenge before an account is made. A Rule on {route} that requires a signed request refuses scripts without Guard.",
   "incident.replays.note":
-    "The same signed request came again after it was answered, or at least ten times. No browser does that by itself. Where a Rule on {route} requires a signed request in Enforce mode, Shield refuses every copy; otherwise the app carried them out: check what it did twice. If the copies come from many of your visitors, your own code may keep the headers of Guard and send them again: sign each request anew.",
+    "The same signed request came again after it was answered, or at least ten times. A browser does that by itself only if the answers got lost on the way. Where a Rule on {route} requires a signed request in Enforce mode, Shield refuses every copy; otherwise the app carried them out: check what it did twice. If the copies come from many of your visitors, your own code may keep the headers of Guard and send them again: sign each request anew.",
   "incident.time.utc": "{time} UTC",
   "incident.actions": "Status",
   "incident.acknowledge": "Acknowledge",
@@ -657,7 +657,7 @@ export const en = {
     "{count} accounts from {networks} networks that asked for nothing else, between {start} and {end} UTC",
   "incident.detection.replays": "{count} copies from {network} between {start} and {end} UTC",
   "incident.detection.replays.one": "{count} copy from {network} between {start} and {end} UTC",
-  "incident.detection.network.unknown": "an unknown network",
+  "incident.detection.network.others": "other or unknown networks",
   "incident.detection.none": "No Detection is recorded for this Incident.",
   "incident.detection.reporter": "Reporter network",
   "incident.detection.reporter.unknown": "Unknown network",

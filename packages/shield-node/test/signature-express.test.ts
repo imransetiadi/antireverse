@@ -303,19 +303,66 @@ describe("the signature on every Event", () => {
       expect(await signatures(s, 4)).toEqual([VALID, replayed(2, 0), replayed(3, 0), replayed(4, 1)]);
     });
 
+    // Seen in Chromium (slice 41): each of these makes the browser send the very request again by itself.
+    it.each<[string, (res: express.Response) => void]>([
+      ["a question who it is", (res) => void res.set("www-authenticate", 'Digest realm="shop"').sendStatus(401)],
+      ["a timeout", (res) => void res.sendStatus(408)],
+      ["a wrong connection", (res) => void res.sendStatus(421)],
+      ["a redirect to itself", (res) => void res.cookie("seen", "1").redirect(307, "/held?page=2")],
+      ["the same in full", (res) => void res.redirect(302, "https://shop.example/x/../held?page=2")],
+      ["a redirect that Express does not know", (res) => void res.writeHead(307, ["location", "/held?page=2"]).end()],
+    ])("%s is no answer: the browser sends the request again", async (_name, ask) => {
+      const asked = 2;
+      let count = 0;
+      const s = await withRoute(
+        (app) => void app.get("/held", (_req, res) => (count++ < asked ? ask(res) : void res.json({ ok: true }))),
+      );
+      const headers = signedHeaders({ method: "GET", target: "/held?page=2" });
+      // Node's own `fetch` does it too, after a 421.
+      while (count < 4) await exchange(`${s.base}/held?page=2`, { headers, redirect: "manual" });
+      expect(await signatures(s, 4)).toEqual([VALID, replayed(2, 0), replayed(3, 0), replayed(4, 1)]);
+    });
+
+    it.each<[string, (res: express.Response) => void]>([
+      ["a redirect to another page", (res) => void res.redirect(303, "/thanks")],
+      ["a redirect to another query", (res) => void res.redirect("/held?page=3")],
+      ["what has not changed", (res) => void res.status(304).end()],
+      ["a refusal", (res) => void res.sendStatus(403)],
+    ])("%s is an answer", async (_name, answer) => {
+      const s = await withRoute((app) => void app.get("/held", (_req, res) => answer(res)));
+      const headers = signedHeaders({ method: "GET", target: "/held?page=2" });
+      for (let i = 0; i < 3; i++) await exchange(`${s.base}/held?page=2`, { headers, redirect: "manual" });
+      expect(await signatures(s, 3)).toEqual([VALID, replayed(2, 1), replayed(3, 2)]);
+    });
+
+    it("an answer that the App breaks off is none", async () => {
+      let count = 0;
+      const s = await withRoute(
+        (app) =>
+          void app.get("/held", (_req, res) => {
+            if (count++ > 0) return void res.json({ ok: true });
+            res.write("the first half", () => res.destroy());
+          }),
+      );
+      const headers = signedHeaders({ method: "GET", target: "/held" });
+      await exchange(`${s.base}/held`, { headers }).catch(() => null);
+      for (let i = 0; i < 2; i++) await exchange(`${s.base}/held`, { headers });
+      expect(await signatures(s, 3)).toEqual([VALID, replayed(2, 0), replayed(3, 1)]);
+    });
+
     it("sent at once: each sees the others, which are still being answered", async () => {
       const { waiting, arrived, route } = held();
       const s = await withRoute(route);
       const headers = signedHeaders({ method: "GET", target: "/held" });
-      const sent = Array.from({ length: 5 }, () => exchange(`${s.base}/held`, { headers }));
-      await arrived(5);
+      const sent = Array.from({ length: 10 }, () => exchange(`${s.base}/held`, { headers }));
+      await arrived(10);
       for (const response of waiting) response.json({ ok: true });
       await Promise.all(sent);
-      const all = await signatures(s, 5);
+      const all = await signatures(s, 10);
       expect(all.filter((signature) => signature?.status === "valid")).toEqual([VALID]);
       expect(
         all.filter((signature) => signature?.status === "replayed").sort((a, b) => (a?.copy ?? 0) - (b?.copy ?? 0)),
-      ).toEqual([2, 3, 4, 5].map((copy) => replayed(copy, 4)));
+      ).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10].map((copy) => replayed(copy, 9)));
     });
 
     it("the end of the old connection is noticed though the new request came first", async () => {

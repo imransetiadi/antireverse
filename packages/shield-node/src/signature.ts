@@ -349,7 +349,8 @@ export function contentTypeOf(request: IncomingMessage): string | null {
   return typeof value === "string" ? value : null;
 }
 
-function targetOf(request: IncomingMessage): unknown {
+/** The request target as it came, path and query: what a signature binds. */
+export function targetOf(request: IncomingMessage): unknown {
   const original = (request as IncomingMessage & { originalUrl?: unknown }).originalUrl;
   return typeof original === "string" ? original : request.url;
 }

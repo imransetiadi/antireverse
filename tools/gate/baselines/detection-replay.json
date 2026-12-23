@@ -100,8 +100,10 @@
         "three captured orders, once each": "6/6",
         "one captured cart, 30 times, each connection dropped before the answer": "6/6"
       },
-      "benign": 1800,
-      "flagged": {}
+      "benign": 1921,
+      "flagged": {
+        "cart, three answers were lost": 1
+      }
     },
     "canary-use": {
       "variants": {

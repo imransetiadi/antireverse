@@ -82,7 +82,7 @@ const res = await guard.fetch("/api/orders", {
 
 On the server, Shield checks the signature; for bodies, add `shield.verifyBody` to your parser (see [Shield](shield.md#signed-request-bodies)). In the Console, tick **Require a signed request** on a Rule, run it in monitor first, then promote it. On an enforced route a request that is unsigned, older than 60 s, replayed, or whose body or content type changed after signing gets the standard 403.
 
-A signature is good for one request. `guard.fetch` signs each call; if your own code tries again, call it again, and do not send the headers of an earlier `sign()` a second time: Shield refuses such a copy where a signature is required, and the copies open a **Replayed request** Incident.
+A signature is good for one request. `guard.fetch` signs each call; if your own code tries again, call it again, and do not send the headers of an earlier `sign()` a second time: Shield refuses such a copy where a signature is required, and the copies open a **Replayed request** Incident. Do not answer a signed request with a 401 challenge (`WWW-Authenticate`) or a redirect to the same address either: the browser then sends the same signature again.
 
 ## Tamper detection
 

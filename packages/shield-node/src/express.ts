@@ -3,13 +3,13 @@ import type { ShieldEvent } from "@antireverse/protocol";
 import { type AttestationResult, INVALID_RESULT } from "./attestation.ts";
 import type { Signal } from "./canary.ts";
 import { type Client, type ContainmentHit, subjectOf, UNKNOWN_CLIENT } from "./containment.ts";
-import { closeCopy } from "./copies.ts";
+import { closeCopy, wasAnswered } from "./copies.ts";
 import { truncateIp } from "./ip.ts";
 import { type LimitInput, type LimitOutcome, RATE_LIMITED_BODY, type ThrottleDecision } from "./limits.ts";
 import { hasParameter, type ObjectUse } from "./objects.ts";
 import { type PatchBody, type PatchState, recordedPatch } from "./patches.ts";
 import { trackRoute } from "./route.ts";
-import type { SignatureState } from "./signature.ts";
+import { type SignatureState, targetOf } from "./signature.ts";
 import type { DecideInput, Decision, ShieldErrorHandler, ShieldMiddleware } from "./types.ts";
 import { uuidv7 } from "./uuidv7.ts";
 
@@ -155,7 +155,7 @@ function signatureOf(
     status: state.status,
     body: state.body,
     ...(hasBody ? { body_listed: types?.has(mediaTypeOf(request)) === true } : {}),
-    ...closeCopy(state, response.writableFinished && response.statusCode < 500),
+    ...(state.copy === null ? {} : closeCopy(state, wasAnswered(targetOf(request), response))),
   };
 }
 

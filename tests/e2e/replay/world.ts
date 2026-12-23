@@ -48,6 +48,8 @@ const SHOP_ORIGIN = "https://shop.example";
 const DAY = 86_400_000;
 /** Shield's Events reach the API at most this much later on the replay's clock. */
 const FLUSH_EVERY_MS = 10_000;
+/** After the last request the API still tells what it held for a minute, or could only judge then. */
+const SETTLED_MS = 120_000;
 /**
  * Before a day and before an attack session: more than a rule looks back (`distributed-stuffing`: a week), so that no
  * attack is what was usual before the next.
@@ -346,6 +348,13 @@ export async function createWorld(): Promise<World> {
       await api.judged();
     }
 
+    /** The end of a day or of an attack: nobody comes any more, and the clock goes on. */
+    async function settle(): Promise<void> {
+      await flush();
+      clock += SETTLED_MS;
+      await flush();
+    }
+
     /** Moves the clock, never back. Events that would have been sent by then are sent first. */
     async function moveTo(time: number): Promise<void> {
       if (waitingSince !== null && time - waitingSince >= FLUSH_EVERY_MS) await flush();
@@ -423,7 +432,7 @@ export async function createWorld(): Promise<World> {
           await moveTo(at);
           await send(target, step, captured[n] ?? new Map());
         }
-        await flush();
+        await settle();
 
         // A rule that counts accuses a network: whoever came from it between the Incident's first Detection and its last
         // is under it. One about a login route accuses everybody who used the route in that time. A rule that one request
@@ -477,7 +486,7 @@ export async function createWorld(): Promise<World> {
           await moveTo(start + step.at);
           await send(target, step, captured);
         }
-        await flush();
+        await settle();
         return { pack, variant, target, rules: await takeIncidents() };
       },
 

@@ -21,9 +21,9 @@ import {
   uuidv7,
 } from "./helpers.ts";
 
-// Slice 41, D-295: copies of a signed request. A browser or a proxy sends a request again when the connection breaks,
-// never once it has an answer. Shield says of each copy which one it is, and how many others were answered. Events go
-// through ingest, as Shield sends them.
+// Slice 41, D-295: copies of a signed request. A browser or a proxy sends a request again when the connection breaks, and
+// hardly ever once it has an answer. Shield says of each copy which one it is, and how many others were answered. Events
+// go through ingest, as Shield sends them. When they are told, and how many at a time: `detect-copies.test.ts`.
 
 const T0 = Date.parse("2026-11-12T12:00:00.000Z");
 const SECOND = 1_000;
@@ -32,6 +32,8 @@ const HOUR = 60 * MINUTE;
 const ORDERS = "/api/orders";
 const RULE_ID = "rul_aaaaaaaaaaaaaaaaaaaaaaaa";
 const REFUSED = { action: "block", mode: "enforce", rule_id: RULE_ID } as const;
+const CONTAINED = { ...REFUSED, rule_id: null, containment_id: "cnt_aaaaaaaaaaaaaaaaaaaaaaaa" } as const;
+const PATCHED = { ...REFUSED, rule_id: null, patch_id: "vp_fixture_range_query" } as const;
 
 interface App {
   appId: string;
@@ -85,6 +87,10 @@ const COUNTED: readonly [Copy, boolean][] = [
   [{ network: 1, copy: 7, others: 0 }, false],
   [{ network: 1, copy: 9, others: 0 }, false],
   [{ network: 1, copy: 10, others: 0 }, true],
+  // A block that works, and an exploit attempt; not a patch that could not look into the body.
+  [{ network: 1, copy: 3, others: 2, decision: CONTAINED }, false],
+  [{ network: 1, copy: 3, others: 2, decision: PATCHED }, false],
+  [{ network: 1, copy: 3, others: 2, decision: { ...PATCHED, action: "allow", patch_body: "unchecked" } }, true],
   // A Shield of before this slice.
   [{ network: 1 }, false],
   [{ network: 1, decision: REFUSED }, false],
@@ -109,8 +115,11 @@ describe("which requests count as copies", () => {
       expect(rulesOf(sent).includes("replayed-request"), JSON.stringify(sent)).toBe(counts);
   });
 
-  it("leaves a refused copy out of the burst of blocked requests, and no other refused request", () => {
-    expect(rulesOf({ network: 1, copy: 3, others: 2, decision: REFUSED })).toEqual(["replayed-request"]);
+  it("a refused one is a blocked request as well: the Detector counts it there unless it is told of here", () => {
+    expect(rulesOf({ network: 1, copy: 3, others: 2, decision: REFUSED })).toEqual([
+      "blocked-burst",
+      "replayed-request",
+    ]);
     expect(rulesOf({ network: 1, copy: 3, others: 0, decision: REFUSED })).toEqual(["blocked-burst"]);
     expect(rulesOf({ network: 1, decision: REFUSED })).toEqual(["blocked-burst"]);
     expect(rulesOf({ network: 1, status: "stale", decision: REFUSED })).toEqual(["blocked-burst"]);
@@ -245,29 +254,110 @@ describe("Replayed request", () => {
     expect((await detail(incident?.id)).evidence.map(({ signature }) => signature?.copy)).toEqual([10]);
   });
 
-  it("gathers all networks of a route in one Incident, and each client has a Detection a minute at most", async () => {
+  /** What the Incidents say, newest first: the rule, what it is about, and the counts of its Detections. */
+  async function told(a: App) {
+    const list = await incidentsOf(a);
+    return Promise.all(
+      list.map(async ({ id, rule, route, ip_prefix }) => {
+        const { detections, evidence, actors } = await detail(id);
+        const counts = detections.map(({ count }) => count);
+        return {
+          rule,
+          about: route ?? ip_prefix,
+          sum: counts.reduce((sum, count) => sum + count, 0),
+          counts,
+          evidence: evidence.length,
+          actors: actors.reduce((sum, { events }) => sum + events, 0),
+        };
+      }),
+    );
+  }
+  const rested = async () => {
+    clock.ms += MINUTE;
+    await detector.flush();
+  };
+
+  it("tells all of an attack, though no copy comes any more when the first minute is over", async () => {
+    for (const decision of [{}, REFUSED]) {
+      const a = await app();
+      await send(a, after(1, 501, { decision }), 110);
+      expect(await told(a)).toMatchObject([{ counts: [2], actors: 2 }]);
+      await rested();
+      expect(await told(a)).toEqual([
+        { rule: "replayed-request", about: `POST ${ORDERS}`, sum: 500, counts: [498, 2], evidence: 20, actors: 500 },
+      ]);
+    }
+  }, 60_000);
+
+  it("gathers all networks of a route in one Incident, and names the ten that sent the most", async () => {
     const a = await app();
-    await send(a, after(1, 31));
-    await send(a, after(2, 4));
+    for (let network = 1; network <= 14; network++) await send(a, after(network, network + 2), 100);
+    await rested();
     const [incident, ...others] = await incidentsOf(a);
     expect(others).toEqual([]);
     const { detections } = await detail(incident?.id);
-    expect(detections.map(({ ip_prefix, count }) => [ip_prefix, count])).toEqual([
-      [prefixOf(2), 2],
-      [prefixOf(1), 2],
-    ]);
-    // What came while it rested is told with the next one.
-    await send(a, [{ network: 1, copy: 32, others: 31 }], MINUTE);
-    expect((await detail(incident?.id)).detections[0]).toMatchObject({ ip_prefix: prefixOf(1), count: 29 });
+    const counts = new Map(detections.map(({ ip_prefix, count }) => [ip_prefix, count]));
+    expect(detections).toHaveLength(12);
+    // The first Detection had two of network 1; without a network: 2, 3, 4 and the smallest left.
+    expect(counts.get(prefixOf(14))).toBe(15);
+    expect(counts.get(null)).toBe(3 + 4 + 5);
     // Another route has its own.
     await send(a, after(1, 3, { route: "/api/refunds" }));
     expect((await incidentsOf(a)).map(({ route }) => route).sort()).toEqual([`POST ${ORDERS}`, "POST /api/refunds"]);
   });
 
-  it("opens one Incident for copies that Shield refused, and none for a burst", async () => {
+  it("shows the copies of its own route alone", async () => {
+    const a = await app();
+    await send(a, [...after(1, 4), ...after(2, 5, { route: "/api/refunds" }), ...after(1, 2, { method: "PUT" })], 10);
+    await rested();
+    expect(await told(a)).toEqual([
+      { rule: "replayed-request", about: "POST /api/refunds", sum: 4, counts: [2, 2], evidence: 4, actors: 4 },
+      { rule: "replayed-request", about: `POST ${ORDERS}`, sum: 3, counts: [1, 2], evidence: 3, actors: 3 },
+    ]);
+  });
+
+  it("begins anew after an Incident was resolved: one copy opens nothing", async () => {
+    const a = await app();
+    await send(a, after(1, 200), 250);
+    await rested();
+    const [incident] = await incidentsOf(a);
+    const resolve = await api.app.request(`/v1/incidents/${incident?.id}`, {
+      ...json({ status: "resolved" }, bearer(admin)),
+      method: "PATCH",
+    });
+    expect(resolve.status).toBe(200);
+    await send(a, after(1, 2), 40 * MINUTE);
+    await rested();
+    expect(await incidentsOf(a)).toMatchObject([{ status: "resolved" }]);
+  });
+
+  it("opens one Incident for many captured requests that Shield refused, and none for a burst", async () => {
     const a = await app();
     await send(a, after(1, 60, { decision: REFUSED }));
-    expect((await incidentsOf(a)).map(({ rule }) => rule)).toEqual(["replayed-request"]);
+    const b = await app();
+    for (let i = 0; i < 60; i++) await send(b, after(1, 2, { decision: REFUSED }));
+    for (const one of [a, b]) expect(await told(one)).toMatchObject([{ rule: "replayed-request" }]);
+  });
+
+  it("counts refused copies toward the burst of a network where they are too few for a client or a route", async () => {
+    const a = await app();
+    for (let n = 0; n < 24; n++) await send(a, after(1, 2, { route: `/api/r${n}`, decision: REFUSED }));
+    const b = await app();
+    for (let n = 0; n < 40; n++) await send(b, after(1, 2, { host: 1 + (n % 20), decision: REFUSED }));
+    expect([await told(a), await told(b)]).toMatchObject([
+      [{ rule: "blocked-burst", about: prefixOf(1), counts: [20], evidence: 20 }],
+      [{ rule: "blocked-burst", about: prefixOf(1), counts: [20, 20], evidence: 20 }],
+    ]);
+  });
+
+  it("says nothing of the copies of a client that is blocked", async () => {
+    const a = await app();
+    await send(a, after(1, 3));
+    const before = alerts.length;
+    await send(a, after(1, 31, { decision: CONTAINED, route: "(unmatched)" }));
+    await rested();
+    expect(alerts.length).toBe(before);
+    expect(await told(a)).toMatchObject([{ about: `POST ${ORDERS}`, sum: 2 }]);
   });
 
   it("counts a copy of a client whose address Shield does not know", async () => {

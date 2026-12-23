@@ -69,8 +69,11 @@ export type CanaryUse = (typeof CANARY_USES)[number] | "quoted-report" | "quoted
 /** What a request does with a captured signed order. */
 export type Signing = "fresh" | "captured";
 
-/** What becomes of the answer: the connection breaks before it, or the app says 503. */
-export type Fate = "dropped" | "unavailable";
+/**
+ * What becomes of the answer: the connection breaks before it, or the App says 503, or it asks for the same request once
+ * more, with a 401 (`who`) or a redirect to the same address (`back`).
+ */
+export type Fate = "dropped" | "unavailable" | "who" | "back";
 
 export interface HttpStep {
   kind: "http";
@@ -1037,22 +1040,34 @@ const again = (make: (at: number, client: string) => HttpStep, copies: number, f
     ...(n < sent - 1 ? { fate } : {}),
   }));
 };
+/** Sent again though the server answered. */
+const lost = (sent: number): Step[] =>
+  Array.from({ length: sent }, (_, n) => ({ ...cart(n * SECOND, ""), signing: "captured" as const }));
 const RESENT: readonly [name: string, persona: Persona, people: number][] = [
   ["order, connection broke", resent((random) => again(order, random.int(2, 7), "dropped")), 100],
   ["cart, connections broke", resent((random) => again(cart, random.int(2, 7), "dropped")), 100],
   ["cart, seven times over", resent(() => again(cart, 7, "dropped")), 20],
   ["cart, a proxy tried again", resent((random) => again(cart, random.int(2, 4), "unavailable")), 60],
+  // The App asked for the same request once more: a proxy of a company that signs its people in (NTLM asks twice), and a
+  // page that sets a cookie first.
+  ["cart, asked who it is", resent((random) => again(cart, random.int(2, 3), "who")), 60],
+  ["cart, sent back with a cookie", resent(() => again(cart, 2, "back")), 60],
   // The answer had left the server, and got lost on the way.
-  ["cart, the answer was lost", resent(() => [0, SECOND].map((at) => ({ ...cart(at, ""), signing: "captured" }))), 20],
+  ["cart, the answer was lost", resent(() => lost(2)), 20],
+  // A filter in the way that breaks the connection at the answer, each of three: own choice of how often, one visit.
+  ["cart, three answers were lost", resent(() => lost(3)), 1],
 ];
-/** Puts what is sent again into a visit: a page before it, and one after it. */
+/**
+ * Puts what is sent again into a visit: a page before it, and one after it. No product: hundreds who look at one each move
+ * what `scraping` takes for usual.
+ */
 function resent(steps: (random: Random) => readonly HttpStep[] | Step[]): Persona {
   return (random, client, user) => {
     const start = random.int(20, 200) * SECOND;
     return [
       get(0, client, "/"),
       ...steps(random).map((step) => ({ ...(step as HttpStep), at: start + step.at, client, user })),
-      get(start + 30 * SECOND, client, `/api/products/${random.int(1, 800)}`),
+      get(start + 30 * SECOND, client, "/"),
     ];
   };
 }
