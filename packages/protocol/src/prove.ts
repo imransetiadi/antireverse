@@ -63,7 +63,10 @@ export const ROE_LIMITS = deepFreeze({
 export const TARGET_STATUSES = ["pending", "verified", "lapsed"] as const;
 export type TargetStatus = (typeof TARGET_STATUSES)[number];
 
-/** How ownership was proven: the DNS TXT record (tried first) or the well-known file. */
+/**
+ * How ownership was proven: the DNS TXT record (tried first, and enough on its own for everything, the start of a
+ * Campaign included: slice 50) or the well-known file, for whoever cannot edit DNS.
+ */
 export const VERIFICATION_METHODS = ["dns", "file"] as const;
 export type VerificationMethod = (typeof VERIFICATION_METHODS)[number];
 
@@ -537,6 +540,18 @@ export const AuthorizeRequestSchema = z.object({
 });
 export type AuthorizeRequest = z.infer<typeof AuthorizeRequestSchema>;
 
+/**
+ * What `authorizeStart` is asked (slice 50, D-371): the start of a Campaign against `host` with `intensity` at `at`.
+ * It has no path: the start is not a request. The host is normalised.
+ */
+export const AuthorizeStartRequestSchema = z.object({
+  host: HostSchema,
+  intensity: z.enum(INTENSITIES),
+  /** When the Campaign would start. */
+  at: isoDateTime(),
+});
+export type AuthorizeStartRequest = z.infer<typeof AuthorizeStartRequestSchema>;
+
 /** 200 of `POST /v1/prove/authorize`, and what the API's `authorize` returns. */
 export const AuthorizeResultSchema = z.discriminatedUnion("allowed", [
   z.object({ allowed: z.literal(true), roe_id: z.string().regex(ID_PATTERNS.roe) }),
@@ -721,6 +736,31 @@ export interface AuthorizeTestOptions {
   readonly freshAt?: string;
 }
 
+// The rules, in the order of `AUTHORIZE_REASONS`, shared by `authorizeTest` and `authorizeStart` so that the two cannot
+// drift. `excluded` is the rule of the excluded paths: `authorizeTest` gives it for the path of its request,
+// `authorizeStart`, which asks about no request, gives one that never refuses.
+function judge(
+  state: AuthorizeState,
+  request: AuthorizeStartRequest,
+  options: AuthorizeTestOptions,
+  excluded: (exclusions: readonly string[]) => boolean,
+): AuthorizeResult {
+  const host = normaliseHost(request.host);
+  const target = host === null ? undefined : state.targets.find((candidate) => candidate.host === host);
+  if (target === undefined) return refuse("target_unknown");
+  if (target.status !== "verified" || !recentlyVerified(target.verified_at, options.freshAt ?? request.at)) {
+    return refuse("target_not_verified");
+  }
+  const current = state.current;
+  if (current === null) return refuse("no_rules_of_engagement");
+  if (!current.scope.includes(target.id)) return refuse("out_of_scope");
+  if (excluded(current.exclusions)) return refuse("path_excluded");
+  const requested = INTENSITIES.indexOf(request.intensity);
+  if (requested === -1 || requested > INTENSITIES.indexOf(current.intensity)) return refuse("intensity_exceeds");
+  if (!isInsideWindow(current.window, request.at)) return refuse("outside_window");
+  return { allowed: true, roe_id: current.id };
+}
+
 /**
  * The reference authorization check, pure: allowed only when the host (normalised) is a target of the
  * Organization, verified with a successful ownership check at most 26 hours before `freshAt` (default `at`; 5
@@ -732,20 +772,22 @@ export function authorizeTest(
   request: AuthorizeRequest,
   options: AuthorizeTestOptions = {},
 ): AuthorizeResult {
-  const host = normaliseHost(request.host);
-  const target = host === null ? undefined : state.targets.find((candidate) => candidate.host === host);
-  if (target === undefined) return refuse("target_unknown");
-  if (target.status !== "verified" || !recentlyVerified(target.verified_at, options.freshAt ?? request.at)) {
-    return refuse("target_not_verified");
-  }
-  const current = state.current;
-  if (current === null) return refuse("no_rules_of_engagement");
-  if (!current.scope.includes(target.id)) return refuse("out_of_scope");
-  if (isPathExcluded(request.path, current.exclusions)) return refuse("path_excluded");
-  const requested = INTENSITIES.indexOf(request.intensity);
-  if (requested === -1 || requested > INTENSITIES.indexOf(current.intensity)) return refuse("intensity_exceeds");
-  if (!isInsideWindow(current.window, request.at)) return refuse("outside_window");
-  return { allowed: true, roe_id: current.id };
+  return judge(state, request, options, (exclusions) => isPathExcluded(request.path, exclusions));
+}
+
+/**
+ * Whether a Campaign may start (slice 50, D-371), pure: every rule of `authorizeTest` except the excluded paths —
+ * the host a target of the Organization, verified at most 26 hours before `freshAt`, in the scope of the current
+ * signed version, the intensity at most the signed one and `at` inside the window. It never answers `path_excluded`:
+ * a start is not a request. It allows no request either — each one a Campaign sends, the well-known file's included,
+ * is judged with its own path by `authorizeTest`.
+ */
+export function authorizeStart(
+  state: AuthorizeState,
+  request: AuthorizeStartRequest,
+  options: AuthorizeTestOptions = {},
+): AuthorizeResult {
+  return judge(state, request, options, () => false);
 }
 
 // Documented examples, reused by the tests of every workspace. They are synthetic and deeply frozen.

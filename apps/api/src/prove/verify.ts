@@ -113,16 +113,37 @@ function within<T>(promise: Promise<T>, ms: number, onTimeout: T): Promise<T> {
 
 const TIMED_OUT = Symbol("timed out");
 
-async function checkDns(
+/**
+ * Whether the TXT record at `_airverse-challenge.<host>` holds `airverse-verification=<token>` now: null when it
+ * does, else why not. The DNS method of an ownership check, and all a Campaign's start asks when the record is there
+ * (slice 50, D-370). The lookup is given `timeoutMs` (default 5 s) and ends early when `signal` aborts; a lookup that
+ * failed, timed out or was aborted is `lookup_failed` and proves nothing. Never rejects, except with a TypeError for
+ * a host that is not normalised (nothing is asked then).
+ */
+export async function checkDnsChallenge(
   host: string,
   token: string,
   resolver: Resolver,
-  timeoutMs: number,
+  options: { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<DnsVerifyFailure | null> {
+  const name = challengeRecordName(normalised(host));
+  const { signal } = options;
+  if (signal?.aborted === true) return "lookup_failed";
+  let onAbort: (() => void) | undefined;
   try {
+    const lookup = Promise.resolve(resolver.txt(name));
+    const aborted =
+      signal === undefined
+        ? null
+        : new Promise<typeof TIMED_OUT>((resolve) => {
+            onAbort = () => resolve(TIMED_OUT);
+            signal.addEventListener("abort", onAbort, { once: true });
+          });
+    // The lookup may settle after the race is over: its rejection is handled here, once, and is never unhandled.
+    lookup.catch(() => {});
     const records = await within<string[][] | typeof TIMED_OUT>(
-      resolver.txt(challengeRecordName(host)),
-      timeoutMs,
+      aborted === null ? lookup : Promise.race([lookup, aborted]),
+      options.timeoutMs ?? TARGET_LIMITS.fetchTimeoutMs,
       TIMED_OUT,
     );
     if (records === TIMED_OUT) return "lookup_failed";
@@ -130,6 +151,8 @@ async function checkDns(
     return matchesDnsChallenge(records, token) ? null : "mismatch";
   } catch (error) {
     return NO_RECORD.has(String((error as { code?: unknown })?.code)) ? "no_record" : "lookup_failed";
+  } finally {
+    if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
   }
 }
 
@@ -144,7 +167,9 @@ export async function checkOwnership(
   deps: { resolver: Resolver; fetcher: Fetcher; dnsTimeoutMs?: number },
 ): Promise<OwnershipResult> {
   normalised(host);
-  const dns = await checkDns(host, token, deps.resolver, deps.dnsTimeoutMs ?? TARGET_LIMITS.fetchTimeoutMs);
+  const dns = await checkDnsChallenge(host, token, deps.resolver, {
+    timeoutMs: deps.dnsTimeoutMs ?? TARGET_LIMITS.fetchTimeoutMs,
+  });
   if (dns === null) return { verified: true, method: "dns" };
   let file: FileCheckFailure;
   try {

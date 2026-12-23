@@ -259,6 +259,20 @@ describe("one target", () => {
     ]);
   });
 
+  it("says that the DNS record alone is enough, also for a Campaign, and offers the file only as the alternative", () => {
+    show(staging);
+    // The record comes first on the page, and says that it is enough by itself.
+    const dns = screen.getByTestId("prove-dns");
+    const file = screen.getByTestId("prove-file");
+    expect(dns.compareDocumentPosition(file) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(dns).getByText(/This record alone proves ownership\.$/)).toBeDefined();
+    expect(
+      screen.getByText(/It is all that is needed, also to run a Campaign: the host itself serves nothing\./),
+    ).toBeDefined();
+    expect(within(file).getByRole("heading").textContent).toBe("File, if you cannot edit DNS");
+    expect(within(file).getByText(/^Not needed beside the DNS record\./)).toBeDefined();
+  });
+
   it("verifies and says which method passed", async () => {
     vi.mocked(actions.verifyTargetAction).mockResolvedValueOnce({
       ok: true,

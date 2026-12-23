@@ -58,7 +58,10 @@ interface TargetDetailProps {
   confirmRemove: boolean;
 }
 
-/** One host: its status and checks, the two ways to prove it with copy buttons, Verify, and Remove. */
+/**
+ * One host: its status and checks, how to prove it with copy buttons (the DNS record, which is enough by itself, and
+ * the file for a host whose DNS cannot be edited: slice 50), Verify, and Remove.
+ */
 export function TargetDetail({ target, verification, inScope, confirmRemove }: TargetDetailProps) {
   return (
     <>

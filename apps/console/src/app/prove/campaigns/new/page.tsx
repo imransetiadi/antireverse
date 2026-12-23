@@ -29,7 +29,8 @@ const FIX: Readonly<Record<NotEligible, "targets" | "rules">> = {
   "no-rules": "rules",
   "rules-too-old": "rules",
   "none-in-scope": "rules",
-  "verification-path-excluded": "rules",
+  // The record is the way (slice 50): published and verified, the target needs no file.
+  "verification-path-excluded": "targets",
 };
 
 // `/prove/campaigns/new` (slice 15a) — launches a Campaign. Only verified targets in the scope of the current Rules of

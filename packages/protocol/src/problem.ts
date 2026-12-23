@@ -48,7 +48,8 @@ export const CONFLICT_REASONS = deepFreeze([
   "campaign-target-out-of-scope",
   "campaign-rules-too-old",
   "campaign-intensity-exceeds",
-  // The Rules of Engagement exclude the ownership file's path, which every Campaign must fetch at its start.
+  // The Rules of Engagement exclude the ownership file's path, which a Campaign for a target verified through the
+  // file fetches at its start (slice 50: a target verified through DNS is not refused for it).
   "campaign-verification-path-excluded",
   "campaign-ended",
   // Slice 18i (D-210): an admin key's lift of App safe mode the operator holds; only the operator lifts it.

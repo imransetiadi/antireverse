@@ -242,19 +242,27 @@ describe("stub Campaigns: creation", () => {
       "campaign-intensity-exceeds",
     );
 
-    // Rules that exclude the ownership file's path can never be met: refused before the active check, as in the API.
+    // Rules that exclude the ownership file's path cannot be met by a target verified through the file (slice 50):
+    // refused before the active check, as in the API. A target its DNS record proves needs no file.
     const excluded = setup();
     excluded.create();
     excluded.prove.handle("POST", "/v1/rules-of-engagement", {
-      scope: [excluded.target("shop.acme-shop.io").id],
+      scope: [excluded.target("shop.acme-shop.io").id, excluded.target("api.acme-shop.io").id],
       exclusions: ["/.well-known"],
       intensity: "safe-active",
       window: { days: ["wed"], from: "00:00", to: "24:00" },
       contacts: ["security@acme-shop.io"],
       confirm: "I authorise safe-active testing",
     });
+    expect(excluded.target("api.acme-shop.io").method).toBe("file");
+    expect(
+      problemOf(excluded.call("POST", "/v1/campaigns", excluded.request("api.acme-shop.io"), REASON), 409, "conflict")
+        .reason,
+    ).toBe("campaign-verification-path-excluded");
+    // The target verified through DNS passes that rule; only the Campaign already queued stands in its way.
+    expect(excluded.target("shop.acme-shop.io").method).toBe("dns");
     expect(problemOf(excluded.call("POST", "/v1/campaigns", excluded.request(), REASON), 409, "conflict").reason).toBe(
-      "campaign-verification-path-excluded",
+      "campaign-active",
     );
 
     const old = setup();

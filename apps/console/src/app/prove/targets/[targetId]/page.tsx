@@ -20,7 +20,7 @@ interface TargetPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
-// `/prove/targets/[targetId]?confirm=remove` — one host: its status, the two ways to prove it, Verify and Remove.
+// `/prove/targets/[targetId]?confirm=remove` — one host: its status, how to prove it (the DNS record, or the file), Verify and Remove.
 // The removal step is opened by the address and holds the only form that can remove; a host in the current scope
 // of the Rules of Engagement offers no removal.
 export default async function TargetPage({ params, searchParams }: TargetPageProps) {
