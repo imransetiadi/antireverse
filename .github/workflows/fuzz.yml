@@ -1,0 +1,50 @@
+# Fuzzing (slice 43, QASUITE.md §7): the properties of tests/e2e/fuzz with new input every night. A pull request runs
+# them too, in "Tests (Linux)", with a fixed seed and a fixed number of inputs, so that it never fails by chance; here
+# the seed is new and each property goes on for minutes. A red night is a finding, not a flaky test: the log holds the
+# seed, the path and the smallest input that fails, and tests/e2e/fuzz/run.ts says how to try it again.
+name: Fuzzing
+
+on:
+  schedule:
+    - cron: "41 18 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: How long each property goes on, in seconds (20 to 300)
+        default: "180"
+      seed:
+        description: The seed (empty for a new one)
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzzing
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: Fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      ASKED_SECONDS: ${{ inputs.seconds }}
+      ASKED_SEED: ${{ inputs.seed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # The seed comes from the number of the run: a job that is run again tries the same input again.
+      - name: Vitest (the properties, each for minutes)
+        run: |
+          export FUZZ_SECONDS="${ASKED_SECONDS:-180}" FUZZ_SEED="${ASKED_SEED:-$((GITHUB_RUN_ID % 2147483647))}"
+          echo "FUZZ_SEED=$FUZZ_SEED FUZZ_SECONDS=$FUZZ_SECONDS"
+          # More does not fit in the time of the job.
+          if [ "$FUZZ_SECONDS" -gt 300 ]; then echo "At most 300 seconds."; exit 1; fi
+          node node_modules/vitest/vitest.mjs run --project fuzz --project fuzz-timing

@@ -1,11 +1,12 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { toProblemErrors, VITALS_LIMITS, VitalsReportSchema, vitalsGood } from "@antireverse/protocol";
+import { readWith, VITALS_LIMITS, VitalsReportSchema, vitalsGood } from "@antireverse/protocol";
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import type { AppEnv } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
 import { problem } from "../problem.ts";
 import type { SloSink } from "../slo/recorder.ts";
+import { doesNotFit } from "../validate.ts";
 
 // Slice 28e (D-266): `POST /v1/ops/vitals` takes what the Console saw of one real page load (SLO-08, PB-19): up to
 // three numbers, no page, no person, no tenant. It has a token of its own, `AR_VITALS_TOKEN`, held by the Console's
@@ -46,8 +47,8 @@ export function vitalsRoutes(deps: {
     } catch {
       return problem(c, "validation", [{ path: "", message: "The body must be JSON." }]);
     }
-    const parsed = VitalsReportSchema.safeParse(body);
-    if (!parsed.success) return problem(c, "validation", toProblemErrors(parsed.error));
+    const parsed = readWith(VitalsReportSchema, body);
+    if (!parsed.success) return doesNotFit(c, parsed.error);
     const current = Math.floor(now().getTime() / 60_000);
     if (current !== minute) {
       minute = current;

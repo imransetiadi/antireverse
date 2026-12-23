@@ -4,7 +4,7 @@
 import { z } from "zod";
 import { ADMIN_KEY_PATTERN, ENVIRONMENTS, ID_PATTERNS, LIMITS, SESSION_TOKEN_PATTERN } from "./constants.ts";
 import { EmailAddressSchema } from "./incidents.ts";
-import { isoDateTime } from "./shared.ts";
+import { isoDateTime, nameText } from "./shared.ts";
 
 /** The limits of sign-in and sessions. */
 export const AUTH_LIMITS = Object.freeze({
@@ -130,7 +130,7 @@ export const MyInvitationSchema = z.object({
 export type MyInvitation = z.infer<typeof MyInvitationSchema>;
 
 /** Body of `POST /v1/me/organizations`. 201: `CreateOrganizationResponse` (its first admin key, once). */
-export const CreateMyOrganizationRequestSchema = z.object({ name: z.string().trim().min(1).max(LIMITS.nameMax) });
+export const CreateMyOrganizationRequestSchema = z.object({ name: nameText(LIMITS.nameMax) });
 export type CreateMyOrganizationRequest = z.infer<typeof CreateMyOrganizationRequestSchema>;
 
 /** Body of `POST /v1/me/organizations/claim`: an admin key of an Organization made before user accounts. */
@@ -225,12 +225,7 @@ export type AcceptInvitationResponse = z.infer<typeof AcceptInvitationResponseSc
 
 // --- Slice 24c2: the API keys page --------------------------------------------------------------------------------
 
-const KeyNameSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(AUTH_LIMITS.keyNameMax)
-  .refine((name) => !name.includes("\u0000"), "A name cannot hold a NUL character.");
+const KeyNameSchema = nameText(AUTH_LIMITS.keyNameMax);
 
 /** A key as the API keys page lists it: never the key itself, only what stays visible of it. */
 export const ApiKeySchema = z.object({

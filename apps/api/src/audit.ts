@@ -8,6 +8,7 @@ import {
   AuditReasonSchema,
   type AuditTargetKind,
   holdsSecretShape,
+  readWith,
   scrubSecretShapes,
 } from "@antireverse/protocol";
 import { auditHash, newId } from "@antireverse/protocol/server";
@@ -165,7 +166,7 @@ export function checkReason(raw: string): { reason: string } | { code: AuditReas
   const trimmed = decoded.trim();
   if (trimmed === "") return { code: "reason-empty" };
   if (trimmed.length > AUDIT_LIMITS.reasonMax) return { code: "reason-too-long" };
-  const parsed = AuditReasonSchema.safeParse(decoded);
+  const parsed = readWith(AuditReasonSchema, decoded);
   if (!parsed.success) return { code: "reason-unsafe-characters" };
   if (holdsSecretShape(parsed.data)) return { code: "reason-holds-secret" };
   return { reason: parsed.data };

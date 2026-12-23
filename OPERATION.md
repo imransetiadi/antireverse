@@ -139,6 +139,16 @@ A High or Critical vulnerability without a published fix does not fail the check
 
 The scanners are pinned: the two that are not GitHub's own run as container images named by digest. To update one, take the new version's digest from its publisher's registry, change it in the workflow together with the version in the comment, and read the findings of the pull request as new ones. No scan job has a secret or a token that can write.
 
+### 5.2 Fuzzing (slice 43)
+
+`.github/workflows/fuzz.yml` tries new hostile input against Shield and the API every night at 18:41 UTC, three minutes for each property. It can also be started by hand (Actions → Fuzzing → Run workflow), with a seed and a time. GitHub mails whoever last changed the schedule when a night fails.
+
+A red night is a finding, not a flaky test. The log says which property failed, with the seed, the path and the smallest input:
+
+1. Try it again: `FUZZ_SEED=<seed> FUZZ_PATH=<path> npx vitest run --project fuzz -t "<name>"`. For the property about the API give `FUZZ_SECONDS=180` in place of the path.
+2. Decide what is wrong: the product, or what the property expects. A way past Shield is reported as a vulnerability (.github/SECURITY.md), not in a public issue.
+3. Write a test with that input in the package at fault, see it fail, and correct the code. Then run the property again with the same seed.
+
 ## 6. SDK release management
 
 | Topic | Rule |

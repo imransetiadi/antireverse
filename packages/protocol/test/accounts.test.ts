@@ -5,6 +5,7 @@ import {
   AuditEntrySchema,
   ClaimOrganizationRequestSchema,
   CONFLICT_REASONS,
+  CreateApiKeyRequestSchema,
   CreateMyOrganizationRequestSchema,
   EMAIL_CODE_PATTERN,
   EmailStartRequestSchema,
@@ -15,6 +16,7 @@ import {
   MembersResponseSchema,
   MeResponseSchema,
   ORGANIZATION_HEADER,
+  RegisterPasskeyRequestSchema,
   SAFE_MODE_HOLDERS,
   SESSION_TOKEN_PATTERN,
   SessionResponseSchema,
@@ -22,9 +24,25 @@ import {
   SwitchActorSchema,
 } from "../src/index.ts";
 import { auditHash, generateEmailCode, generateSessionToken, hashKey, newId } from "../src/server.ts";
+import { SAFE_NAMES, UNSAFE_NAMES } from "./names.ts";
 
 // Slice 24a: user accounts. The isomorphic schemas of sign-in, sessions and `/v1/me`, the session token and the
 // one-time code, and the actor `user` of the audit log and the switches.
+
+describe("the names that a person gives (slice 43)", () => {
+  it("follow one rule, for an Organization, a key and a passkey: the database holds no NUL and no half of a pair", () => {
+    const passkey = { id: "aa", client_data_json: "aa", attestation_object: "aa" };
+    for (const read of [
+      (name: string) => CreateMyOrganizationRequestSchema.safeParse({ name }),
+      (name: string) => CreateApiKeyRequestSchema.safeParse({ name }),
+      (name: string) => RegisterPasskeyRequestSchema.safeParse({ ...passkey, name }),
+    ]) {
+      for (const name of UNSAFE_NAMES)
+        expect(read(name).error?.issues[0]?.path, JSON.stringify(name)).toEqual(["name"]);
+      for (const name of SAFE_NAMES) expect(read(name).success, name).toBe(true);
+    }
+  });
+});
 
 describe("identifiers and secrets of user accounts", () => {
   it("has the user and session id prefixes", () => {

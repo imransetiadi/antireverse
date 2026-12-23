@@ -10,6 +10,7 @@ import {
   canonicalCampaignPath,
   matchesFileChallenge,
   modelDroppedSentence,
+  readWith,
   roeQueries,
   STAND_IN_ENGINE,
   statusOfEndReason,
@@ -869,7 +870,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
             }),
         request: (probe) => gate.request(probe),
         onCheck(value) {
-          const parsed = EngineCheckSchema.safeParse(value);
+          const parsed = readWith(EngineCheckSchema, value);
           if (parsed.success && known.has(parsed.data.id) && !checks.has(parsed.data.id)) {
             checks.set(parsed.data.id, parsed.data.result);
           }
@@ -879,7 +880,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
           // evidence that is the gate's own record of a request it really sent to that path, with a window that is
           // a piece of what the gate holds. A report that does not pass is never swallowed either: whatever the
           // reason, it is counted (`findings_dropped`), and the Campaign does not end as completed.
-          const parsed = EngineFindingSchema.safeParse(value);
+          const parsed = readWith(EngineFindingSchema, value);
           const described = parsed.success ? catalog[parsed.data.check_id] : undefined;
           if (!parsed.success || described === undefined || !known.has(parsed.data.check_id)) return void dropped++;
           const finding = parsed.data;

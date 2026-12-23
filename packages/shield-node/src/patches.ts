@@ -8,7 +8,8 @@
 //
 // Matching, in short (the protocol documents each point): ASCII letters only are folded; every string is compared
 // raw and once percent-decoded (`+` as a space in the query only), a form identical to the raw one not twice; query
-// pairs split as qs splits them (`]=` first), the key before the first `=` a candidate too; the body decoded as
+// pairs split as qs splits them (`]=` or `%5D=` first), as other parsers do too, `a[]`, `a[b]` and `[a]` in the field
+// `a` (slice 43); the body decoded as
 // UTF-8, UTF-16 or UTF-32 (charset or byte order mark; any other charset counts as a match, D-062) and also compared
 // with JSON `\uXXXX` escapes decoded; path, query and each header value are scanned over their first 16,384
 // characters. Each form is ASCII-lower-cased once per request and searched with the native `indexOf`, `startsWith`
@@ -636,9 +637,9 @@ interface ParsedText {
 function parseText(text: string, kind: BodyKind): ParsedText {
   try {
     const value: unknown = JSON.parse(text);
-    return { text, json: true, value, fields: kind === "json" ? [] : fieldsOf(parsePairs(text)) };
+    return { text, json: true, value, fields: kind === "json" ? [] : fieldsOf(text) };
   } catch {
-    return { text, json: false, value: undefined, fields: fieldsOf(parsePairs(text)) };
+    return { text, json: false, value: undefined, fields: fieldsOf(text) };
   }
 }
 
@@ -715,49 +716,113 @@ function partHeaders(text: string): string[] {
   return headers;
 }
 
+/** A field of a query or a form body: what stands before and behind an `=`, as written and decoded once. */
 interface QueryPair {
   readonly rawKey: string;
   readonly key: string;
   readonly rawValue: string;
   readonly value: string;
-  /** The pair split at its first `=` when that is another one (older qs versions, `querystring`), else null. */
-  readonly first: QueryPair | null;
 }
 
-/** `segment` as a pair, split at its `=` at `equals` (-1: it has none). */
-function pairAt(segment: string, equals: number, first: QueryPair | null): QueryPair {
-  const rawKey = equals === -1 ? segment : segment.slice(0, equals);
-  const rawValue = equals === -1 ? "" : segment.slice(equals + 1);
-  return { rawKey, key: decodeOnce(rawKey, true), rawValue, value: decodeOnce(rawValue, true), first };
-}
-
-/** The pairs of a query or a form body. */
-function parsePairs(text: string): QueryPair[] {
-  const pairs: QueryPair[] = [];
+/** The fields of a query or a form body: each segment in every way that a parser splits it (`splitsOf`). */
+function fieldsOf(text: string): QueryPair[] {
+  const fields: QueryPair[] = [];
+  // Without a bracket before an `=` there is one way, and nothing to look for in each of thousands of segments.
+  const bracketed = text.includes("]=") || text.includes("%5D=") || text.includes("%5d=");
   let start = 0;
   while (start <= text.length) {
     let end = text.indexOf("&", start);
     if (end === -1) end = text.length;
     if (end > start) {
       const segment = text.slice(start, end);
-      // As qs splits: at `]=` when present (the `=` after the `]`), else at the first `=`.
-      const bracket = segment.indexOf("]=");
-      const equals = bracket === -1 ? segment.indexOf("=") : bracket + 1;
-      const first = bracket === -1 ? -1 : segment.indexOf("=");
-      pairs.push(pairAt(segment, equals, first === -1 || first === equals ? null : pairAt(segment, first, null)));
+      if (!bracketed) fields.push(pairAt(segment, segment.indexOf("=")));
+      else for (const equals of splitsOf(segment)) fields.push(pairAt(segment, equals));
     }
     start = end + 1;
   }
-  return pairs;
+  return fields;
 }
 
-/** The pairs, those split at their first `=` among them. */
-const fieldsOf = (pairs: readonly QueryPair[]): readonly QueryPair[] =>
-  pairs.some((pair) => pair.first !== null)
-    ? pairs.flatMap((pair) => (pair.first === null ? [pair] : [pair, pair.first]))
-    : pairs;
+/**
+ * Where parsers split `segment`: at the `=` behind the first `]`, written so or as `%5D` (qs); behind the first `]`
+ * written so (qs before 6.12.2); at the first `=` (`querystring`, qs without such a bracket). Each place once; -1 when
+ * it has no `=`.
+ */
+function splitsOf(segment: string): number[] {
+  const behind = (bracket: string): number => {
+    const at = segment.indexOf(`${bracket}=`);
+    return at === -1 ? Number.POSITIVE_INFINITY : at + bracket.length;
+  };
+  const written = behind("]");
+  const places = [Math.min(written, behind("%5D"), behind("%5d")), written, segment.indexOf("=")];
+  return [...new Set(places)].filter(Number.isFinite);
+}
 
-/** Every form of the keys of `fields` (`fieldsOf`), folded. */
+/** `segment` as a field, split at its `=` at `equals` (-1: it has none). */
+function pairAt(segment: string, equals: number): QueryPair {
+  const rawKey = equals === -1 ? segment : segment.slice(0, equals);
+  const rawValue = equals === -1 ? "" : segment.slice(equals + 1);
+  return { rawKey, key: decodeOnce(rawKey, true), rawValue, value: decodeOnce(rawValue, true) };
+}
+
+/**
+ * The path that qs reads in a key: `a[b]c[d]` is `a[b][d]`, for what stands between a `]` and the next `[` is dropped,
+ * `[a][b]` is `a[b]`, and the rest behind a `[` that nothing closes is one name.
+ */
+function pathOf(key: string): string {
+  let open = key.indexOf("[");
+  if (open === -1) return key;
+  let path = key.slice(0, open);
+  let bare = open === 0;
+  while (open !== -1) {
+    const close = closingOf(key, open);
+    const name = close === -1 ? key.slice(open) : key.slice(open + 1, close);
+    path = bare ? name : `${path}[${name}]`;
+    bare = false;
+    open = close === -1 ? -1 : key.indexOf("[", close + 1);
+  }
+  return path;
+}
+
+/** Where the bracket that opens at `open` is closed, those within it counted; -1 when it is not. */
+function closingOf(key: string, open: number): number {
+  let depth = 0;
+  for (let at = open; at < key.length; at++) {
+    const char = key.charAt(at);
+    if (char === "[") depth += 1;
+    else if (char === "]") depth -= 1;
+    if (depth === 0) return at;
+  }
+  return -1;
+}
+
+/** The names under which an application may find a field, folded: its key itself, and as qs reads it (slice 43). */
+function namesOf({ rawKey, key }: QueryPair): Set<string> {
+  const names = new Set([fold(rawKey), fold(pathOf(rawKey))]);
+  return key === rawKey ? names : names.add(fold(key)).add(fold(pathOf(key)));
+}
+
+/** A name up to its first bracket behind the first character: a field in `name` has the root of `name`. */
+function rootOf(name: string): string {
+  const open = name.indexOf("[", 1);
+  return open === -1 ? name : name.slice(0, open);
+}
+
+/** The fields by the root of each of their names, for conditions with a name: many of them read the query once. */
+function byRoot(fields: readonly QueryPair[]): Map<string, { name: string; field: QueryPair }[]> {
+  const roots = new Map<string, { name: string; field: QueryPair }[]>();
+  for (const field of fields) {
+    for (const name of namesOf(field)) {
+      const root = rootOf(name);
+      const known = roots.get(root);
+      if (known === undefined) roots.set(root, [{ name, field }]);
+      else known.push({ name, field });
+    }
+  }
+  return roots;
+}
+
+/** Every form of the keys of `fields`, folded. */
 function keysOf(fields: readonly QueryPair[]): string[] {
   const texts: string[] = [];
   for (const field of fields) pushDistinct(texts, field.rawKey, field.key);
@@ -796,6 +861,7 @@ export interface PatchRequest {
 export class RequestView {
   readonly request: PatchRequest;
   #pairs: QueryPair[] | undefined;
+  #roots: ReturnType<typeof byRoot> | undefined;
   #path: Candidates | undefined;
   #queryKeys: Candidates | undefined;
   #fields: Candidates | undefined;
@@ -810,8 +876,21 @@ export class RequestView {
   }
 
   #query(): QueryPair[] {
-    this.#pairs ??= parsePairs(cap(this.request.query, PATCH_LIMITS.queryMax));
+    this.#pairs ??= fieldsOf(cap(this.request.query, PATCH_LIMITS.queryMax));
     return this.#pairs;
+  }
+
+  /**
+   * The fields that an application finds under `name` (in lower case), each once (slice 43): those named so, and those
+   * whose name goes on behind it in brackets, as `a[]` and `a[b]` do.
+   */
+  #named(name: string): Set<QueryPair> {
+    this.#roots ??= byRoot(this.#query());
+    const found = new Set<QueryPair>();
+    for (const known of this.#roots.get(rootOf(name)) ?? []) {
+      if (known.name === name || known.name.startsWith(`${name}[`)) found.add(known.field);
+    }
+    return found;
   }
 
   /** The body is in a character set that cannot be read: its conditions count as holding (D-062). */
@@ -839,7 +918,7 @@ export class RequestView {
       }
       case "query_key": {
         if (this.#queryKeys === undefined) {
-          const texts = keysOf(fieldsOf(this.#query()));
+          const texts = keysOf(this.#query());
           this.#queryKeys = { texts, lengths: texts.map((text) => text.length) };
         }
         return this.#queryKeys;
@@ -850,9 +929,8 @@ export class RequestView {
         let found = this.#values.get(name);
         if (found === undefined) {
           const texts: string[] = [];
-          for (const pair of this.#query()) {
-            if (name !== null && !equalsFolded(pair.rawKey, name) && !equalsFolded(pair.key, name)) continue;
-            pushDistinct(texts, pair.rawValue, pair.value);
+          for (const field of name === null ? this.#query() : this.#named(name)) {
+            pushDistinct(texts, field.rawValue, field.value);
           }
           found = { texts, lengths: texts.map((text) => text.length) };
           this.#values.set(name, found);
@@ -897,7 +975,7 @@ export class RequestView {
         return this.#body;
       }
       case "query":
-        this.#fields ??= { texts: [], lengths: [], fields: fieldsOf(this.#query()) };
+        this.#fields ??= { texts: [], lengths: [], fields: this.#query() };
         return this.#fields;
     }
   }

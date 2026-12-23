@@ -1,6 +1,6 @@
 import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { type Advisory, AdvisorySchema } from "@antireverse/protocol";
+import { type Advisory, AdvisorySchema, readWith } from "@antireverse/protocol";
 import { readZip, ZIP_LIMITS, ZipError, type ZipLimits } from "./zip.ts";
 
 /**
@@ -30,7 +30,7 @@ export function fixtureSource(records: readonly unknown[]): VulnerabilitySource 
     async *advisories() {
       for (const record of records) {
         stats.entries++;
-        const parsed = AdvisorySchema.safeParse(record);
+        const parsed = readWith(AdvisorySchema, record);
         if (!parsed.success) {
           stats.invalid++;
           continue;
@@ -87,7 +87,7 @@ export function osvZipSource(
           stats.invalid++;
           continue;
         }
-        const parsed = AdvisorySchema.safeParse(record);
+        const parsed = readWith(AdvisorySchema, record);
         if (!parsed.success) {
           stats.invalid++;
           continue;

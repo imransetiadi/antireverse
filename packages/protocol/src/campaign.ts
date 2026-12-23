@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { CHANGED_BY_PATTERN, ID_PATTERNS } from "./constants.ts";
 import { AUTHORIZE_REASONS, exclusionMatchPath, type INTENSITIES, normaliseHost, normaliseTestPath } from "./prove.ts";
+import { readWith } from "./read-with.ts";
 import { deepFreeze, isoDateTime, text } from "./shared.ts";
 
 const AppIdSchema = z.string().regex(ID_PATTERNS.app);
@@ -411,7 +412,7 @@ export function campaignCatalog(probes: unknown): readonly CampaignCatalogProbe[
         return fail("holds a query name that is a property of every object");
       }
     }
-    const parsed = CampaignCatalogProbeSchema.safeParse(value);
+    const parsed = readWith(CampaignCatalogProbeSchema, value);
     if (!parsed.success) return fail("holds a probe that is not { method, path, query? } with a shape per value");
     const probe = parsed.data;
     if (canonicalCampaignPath(probe.path) !== probe.path) return fail("holds a path that is not canonical");

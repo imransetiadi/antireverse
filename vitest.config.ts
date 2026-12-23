@@ -5,11 +5,11 @@ import { forHost, hostSplit } from "./vitest.macos.ts";
 import { TIMED_PROJECTS, timingFilesOf, timingProjectOf } from "./vitest.timing.ts";
 
 // Vitest 5 has no workspace file: every workspace is an inline project here.
-// Six projects have a twin named <project>-timing (guard-timing, shield-node-timing, harden-timing, prove-timing,
-// api-timing, e2e-timing): the files listed in vitest.timing.ts, which hold a time bound that the load of the full
+// Seven projects have a twin named <project>-timing (guard-timing, shield-node-timing, harden-timing, prove-timing,
+// api-timing, e2e-timing, fuzz-timing): the files listed in vitest.timing.ts, which hold a time bound that the load of the full
 // run distorts, run there — whole, one file at a time, after every other file. To run all of a package's tests, name
 // both: `npx vitest run --project guard --project guard-timing` (and `--project e2e --project e2e-timing`).
-// Run one project with `npx vitest run --project <name>` (names: protocol, shield-node, guard, harden, prove, api, range, console, e2e, gate, sdk).
+// Run one project with `npx vitest run --project <name>` (names: protocol, shield-node, guard, harden, prove, api, range, console, e2e, fuzz, gate, sdk).
 // Vitest 5 no longer excludes build output by default, so every project has an explicit include.
 const include = ["test/**/*.test.{ts,tsx}"];
 const abs = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
@@ -23,6 +23,8 @@ interface PackageProject {
   env?: Record<string, string>;
   /** Files run before each test file (absolute paths). */
   setupFiles?: string[];
+  /** Its test files. Default: what is under `test/`. */
+  include?: string[];
 }
 
 /**
@@ -31,6 +33,7 @@ interface PackageProject {
  */
 function packageProjects(project: PackageProject) {
   const { name, root, environment, testTimeout, env, setupFiles } = project;
+  const own = project.include ?? include;
   const shared = {
     root,
     environment,
@@ -39,9 +42,9 @@ function packageProjects(project: PackageProject) {
     ...(setupFiles === undefined ? {} : { setupFiles }),
   };
   const late = timingFilesOf(name);
-  if (late.length === 0) return [{ extends: true as const, test: { name, ...shared, include } }];
+  if (late.length === 0) return [{ extends: true as const, test: { name, ...shared, include: own } }];
   return [
-    { extends: true as const, test: { name, ...shared, include, exclude: late } },
+    { extends: true as const, test: { name, ...shared, include: own, exclude: late } },
     {
       extends: true as const,
       test: {
@@ -107,6 +110,8 @@ export const allProjects = [
     // Slice 28e: with AR_TEST_ALL_ON_SERVER the tests' own databases are on a PostgreSQL server.
     setupFiles: [abs("./apps/api/test/server-mode.ts")],
   }),
+  // Slice 43: hostile input made up by the thousand. A fixed seed here; new ones at night (tests/e2e/fuzz/run.ts).
+  ...packageProjects({ name: "fuzz", root: "./tests/e2e/fuzz", environment: "node", include: ["*.test.ts"] }),
   ...packageProjects({ name: "range", root: "./apps/range", environment: "node" }),
   {
     extends: true,

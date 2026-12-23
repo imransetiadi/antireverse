@@ -10,6 +10,7 @@ import {
   type CampaignRefusalReason,
   canonicalCampaignPath,
 } from "./campaign.ts";
+import { readWith } from "./read-with.ts";
 import { deepFreeze } from "./shared.ts";
 
 // The contract of a model-driven Pentest Campaign (slice 15b, step A; D-154 to D-160). An AI model chooses what to
@@ -660,11 +661,11 @@ export function modelToolCall(call: unknown): ModelToolCall {
   if (!plain(call) || typeof call.name !== "string") return { ok: false, unknown: true };
   if (call.name === "request") return { ok: true, name: "request", input: call.input };
   if (call.name === "report_finding") {
-    const parsed = FindingInputSchema.safeParse(call.input);
+    const parsed = readWith(FindingInputSchema, call.input);
     return parsed.success ? { ok: true, name: "report_finding", finding: parsed.data } : { ok: false, unknown: false };
   }
   if (call.name === "done") {
-    return DoneInputSchema.safeParse(call.input).success ? { ok: true, name: "done" } : { ok: false, unknown: false };
+    return readWith(DoneInputSchema, call.input).success ? { ok: true, name: "done" } : { ok: false, unknown: false };
   }
   return { ok: false, unknown: true };
 }

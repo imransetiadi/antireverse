@@ -3,7 +3,13 @@
 // days prices nothing either: the model engine then stays off, and says why.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { type ModelPrice, type ModelPriceTable, ModelPriceTableSchema, SPEND_LIMITS } from "@antireverse/protocol";
+import {
+  type ModelPrice,
+  type ModelPriceTable,
+  ModelPriceTableSchema,
+  readWith,
+  SPEND_LIMITS,
+} from "@antireverse/protocol";
 
 export const PRICE_TABLE_PATH = fileURLToPath(new URL("../../config/model-prices.json", import.meta.url));
 
@@ -19,7 +25,7 @@ export function loadPriceTable(path: string = PRICE_TABLE_PATH): ModelPriceTable
   }
   // JSON.parse keeps the last of two members with one name, silently: a model or a rate written twice is refused.
   if (repeatedMember(text)) throw new TypeError("The model price table holds a member twice.");
-  const table = ModelPriceTableSchema.safeParse(parsed);
+  const table = readWith(ModelPriceTableSchema, parsed);
   if (!table.success) throw new TypeError("The model price table is not valid.");
   return table.data;
 }
