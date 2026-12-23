@@ -169,6 +169,34 @@ test("a link followed in the middle of a scan is no defect of the page it leaves
   expect(routes).toEqual(["/incidents"]);
 });
 
+test("a page that changes by itself in the middle of a scan is looked at again, and its defects are told", async ({
+  page: tab,
+}) => {
+  // As the page of a Build does while an Assessment runs: it asks for itself again, and a control goes away. Here at the
+  // second press of Tab, before that control has its turn.
+  const leave = (times: number) => `<script>let presses = 0; addEventListener("keydown", () => {
+    presses += 1;
+    if (presses === 2 && sessionStorage.length < ${times}) {
+      sessionStorage.setItem(String(sessionStorage.length), "gone");
+      document.querySelector("[name=leaving]")?.remove();
+      setTimeout(() => { presses = 0; }, 300);
+    }
+  })</script>`;
+  const controls = ["one", "two", "leaving", "three"].map((name) => `<button name="${name}">${name}</button>`).join("");
+  let html = page(`${leave(1)}<p>Shown</p>${controls}`);
+  await tab.route("**/apps", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: html }));
+  await tab.goto("/apps");
+  expect((await scanned(() => tab.getByText("Shown").click())).defects).toEqual([]);
+  expect(await tab.locator("[name=leaving]").count()).toBe(0);
+  // A page that changes all the time does not hide a defect of its own.
+  html = page(`<script>setInterval(() => { document.querySelector("output").textContent += "."; }, 5)</script>
+    <p>Shown</p><output></output><button name="nameless"></button>`);
+  await tab.goto("/apps");
+  expect((await scanned(() => tab.getByText("Shown").click())).defects.join("\n")).toContain("button-name");
+  // It is never the page that was seen before: left here, so that it is not looked at once more at the end.
+  await scanned(() => tab.goto("about:blank").then(() => undefined));
+});
+
 test("a page seen before is looked at again when what a person meets has changed", async ({ page: tab }) => {
   let html = "";
   await tab.route("**/apps", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: html }));

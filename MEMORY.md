@@ -841,6 +841,7 @@ Next step for whoever continues:
 - Done: `apps/console/src/features/security/kept-change.tsx` in the root layout; the page of the step-up and the way back say that nothing has been changed yet. Ticket 46, D-306 to D-308.
 - **Rules for a new form:** its hidden fields are its identity, so a form about one thing of many has the id of that thing in a hidden field; a button in a row has an `aria-label` that says which; a field that confirms the change itself or holds a secret has `data-ask-again`; a confirmation without an address of its own calls `useKeptStep`. What an address says about a change that was made is called `notice` or `done` (`ONE_TIME` in the component).
 - **Lesson:** every journey confirmed first (`stepUpHere`), because that made the tests simpler; so none met what a person meets on the first day. A helper that takes a hurdle away needs one journey that takes the hurdle.
+- Browser journeys were red once on main (reverse-assessment): the page of a Build asks for itself again while an Assessment runs, and a table went away in the middle of the scan's walk with the Tab key. The scan now looks again when it found a defect and the page had changed meanwhile; seen failing with a test first.
 - Next: the Console tells of an App on an outdated Shield; bundlers.
 
 **2026-12-23, slice 45, version 0.3.0 of the packages is ready to be published**
