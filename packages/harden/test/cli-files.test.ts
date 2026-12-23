@@ -69,6 +69,270 @@ async function run(argv: string[], cwd: string, env: Record<string, string> = {}
   return { code, out, err };
 }
 
+describe("a bundle that holds the hash of a script (slice 47)", () => {
+  const hash = (kind: string, text: string) => `${kind}-${createHash(kind).update(text).digest("base64")}`;
+  const html = (integrity: string) => `<script type="module" src="/main.js" integrity="${integrity}"></script>`;
+  const refused = async (files: Record<string, string>, ...more: string[]) => {
+    const d = folder(files);
+    const work = folder({ "map.json": JSON.stringify({ "main.js": "skip" }) });
+    const out = join(work, "out");
+    const r = await run(["harden", d, "--seed", "1", "--out", out, ...more.map((m) => m.replace("$W", work))], work);
+    return { ...r, written: existsSync(out) };
+  };
+
+  it.each(["sha256", "sha384", "sha512"])("is refused, for the browser would not run it (%s)", async (kind) => {
+    const r = await refused({ "main.js": MODULE, "index.html": html(hash(kind, MODULE)) });
+    expect(r.code).toBe(1);
+    expect(r.written).toBe(false);
+    expect(r.err).toBe(
+      "harden: index.html holds the hash of main.js as it is now, and Harden changes that script: a browser would refuse to run it. " +
+        "Write the hashes after Harden has run, or leave the script as it is with --map. Nothing was written or registered.\n",
+    );
+  });
+
+  it("wherever it is: in a script, with an escaped slash, one of several, or in the list of Angular's service worker", async () => {
+    // A script whose hash holds a slash.
+    let slashed = MODULE;
+    while (!hash("sha384", slashed).includes("/")) slashed += "\n";
+    const escaped = hash("sha384", slashed).replaceAll("/", "\\/");
+    const loader = `export const hashes = { main: "${escaped}" };\n`;
+    expect((await refused({ "main.js": slashed, "loader.js": loader })).err).toContain(
+      "loader.js holds the hash of main.js",
+    );
+    const two = html(`${hash("sha256", "another")} ${hash("sha512", MODULE)}`);
+    expect((await refused({ "main.js": MODULE, "index.html": two })).code).toBe(1);
+    const ngsw = JSON.stringify({ hashTable: { "/main.js": createHash("sha1").update(MODULE).digest("hex") } });
+    expect((await refused({ "main.js": MODULE, "ngsw.json": ngsw })).err).toContain(
+      "ngsw.json holds the hash of main.js",
+    );
+  });
+
+  it("however it is written: with character references, with the escapes of a script, in the alphabet for addresses", async () => {
+    // A script whose hashes hold both `+` and `/`.
+    let rich = MODULE;
+    const both = (text: string) => ["sha256", "sha384"].every((kind) => /\+.*\/|\/.*\+/.test(hash(kind, text)));
+    while (!both(rich)) rich += "\n";
+    const [short, long] = [hash("sha256", rich), hash("sha384", rich)];
+    for (const written of [
+      long.replaceAll("+", "&#43;").replaceAll("/", "&#x2F;"),
+      long.replaceAll("+", "&#x2b;").replaceAll("/", "&#47;"),
+      long.replaceAll("+", "&plus;").replaceAll("/", "&sol;"),
+      short.replaceAll("=", "&#61;"),
+      short.replaceAll("=", "&equals;"),
+    ]) {
+      const r = await refused({ "main.js": rich, "index.html": html(written) });
+      expect(r.err, written).toContain("index.html holds the hash of main.js");
+    }
+    for (const written of [
+      long.replaceAll("+", "\\u002B").replaceAll("/", "\\u002f"),
+      long.replaceAll("+", "\\x2b").replaceAll("/", "\\x2F"),
+      long.replaceAll("+", "\\u{2b}").replaceAll("/", "\\/"),
+      long.replaceAll("+", "-").replaceAll("/", "_"),
+      short.replaceAll("+", "-").replaceAll("/", "_").replace("=", ""),
+      short.replace("=", "\\u003d"),
+    ]) {
+      const loader = `export const hashes = { main: "${written}" };\n`;
+      const r = await refused({ "main.js": rich, "loader.js": loader });
+      expect(r.err, written).toContain("loader.js holds the hash of main.js");
+    }
+  });
+
+  // The second review. `sha-384` is enforced by Chromium, capitals by a browser that follows the standard ("a valid
+  // token if its ASCII lowercase is" one): both stop (Jev gave no clear answer, 0.16; the standard decides).
+  it("in the other spellings of the algorithm, with zeros before a number, and escaped twice", async () => {
+    let rich = MODULE;
+    const both = (text: string) => /\+.*\/|\/.*\+/.test(hash("sha384", text));
+    while (!both(rich)) rich += "\n";
+    const long = hash("sha384", rich);
+    for (const written of [
+      long.replace("sha384-", "sha-384-"),
+      long.replace("sha384-", "SHA384-"),
+      long.replace("sha384-", "Sha-384-"),
+      long.replaceAll("+", "&#00000043;").replaceAll("/", "&#x000002F;"),
+      long.replace("sha384-", "&#115;ha&#51;84&#45;"),
+    ]) {
+      const r = await refused({ "main.js": rich, "index.html": html(written) });
+      expect(r.err, written).toContain("index.html holds the hash of main.js");
+    }
+    // A string of a script that goes on in the next line, and the old way to write a character by its number.
+    for (const written of [
+      `${long.slice(0, 30)}\\\n${long.slice(30)}`,
+      long.replaceAll("+", "\\53").replaceAll("/", "\\057"),
+    ]) {
+      const loader = `var hashes = { main: "${written}" };\n`;
+      const r = await refused({ "main.js": rich, "loader.js": loader });
+      expect(r.err, written).toContain("loader.js holds the hash of main.js");
+    }
+    // JSON in a string of a script, from a writer that escapes `/` (PHP) or `+` (.NET): two layers of escapes.
+    for (const inner of [long.replaceAll("/", "\\/"), long.replaceAll("+", "\\u002B")]) {
+      const loader = `export const hashes = JSON.parse(${JSON.stringify(`{"main.js":"${inner}"}`)});\n`;
+      expect(loader).toContain("\\\\");
+      const r = await refused({ "main.js": rich, "loader.js": loader });
+      expect(r.err, loader).toContain("loader.js holds the hash of main.js");
+    }
+  });
+
+  // The third review: after a quotation mark that is written by its number (`\\u0022`, as .NET, PHP and Go write
+  // it in JSON), after `\\n`, an underscore or `%22`, the hash follows a letter or a digit (Jev
+  // no_boundary_exact_length, 0.98).
+  it("directly after a letter, a digit or an underscore, and in an address", async () => {
+    let rich = MODULE;
+    const both = (text: string) => /\+.*\/|\/.*\+/.test(hash("sha384", text));
+    while (!both(rich)) rich += "\n";
+    const long = hash("sha384", rich);
+    const inJson = long.replaceAll("+", "\\u002B");
+    for (const [file, text] of [
+      ["page.json", `{"html":"\\u003Cscript src=\\u0022main.js\\u0022 integrity=\\u0022${inJson}\\u0022\\u003E"}`],
+      ["page.json", `{"integrity":"sha256-AAAA\\n${long}"}`],
+      ["page.json", `{"integrity":"\\t${long}"}`],
+      ["page.json", `{"csp":"script-src \\u0027${inJson}\\u0027"}`],
+      ["loader.js", `var held = '\\x22${long}\\x22';\n`],
+      ["loader.js", `var held = "integrity_${long}";\n`],
+      ["loader.js", `var held = "x?i=${encodeURIComponent(long)}";\n`],
+      // Two in a row, and one with more behind it: each algorithm's hash has its own length.
+      ["loader.js", `var held = "${hash("sha256", "another")}${long}${hash("sha512", "one more")}";\n`],
+    ] as const) {
+      const r = await refused({ "main.js": rich, [file]: text });
+      expect(r.err, text).toContain(`${file} holds the hash of main.js`);
+    }
+  });
+
+  // The third review: where a picture stands, Harden and a browser may not agree on what is a comment. A hash is
+  // hidden only where it is one read both ways (Jev hidden_only_when_both_readings_hide, 0.55 at confidence 0.48).
+  it("after a picture whose text a browser reads as HTML", async () => {
+    const tag = html(hash("sha384", MODULE));
+    for (const before of [
+      `<svg width="0" height="0"></p><title><!--</title>`,
+      `<svg width="0" height="0"><title>icon<style><!--</style></title></svg>`,
+      `<svg width="0" height="0"><foreignObject><textarea><!--</textarea></foreignObject></svg>`,
+    ]) {
+      const r = await refused({ "main.js": MODULE, "index.html": `${before}${tag}<!-- -->` });
+      expect(r.err, before).toContain("index.html holds the hash of main.js");
+    }
+  });
+
+  // The fourth review: three rounds each found a page where Harden took live markup for a comment and so missed a
+  // live hash. What a browser takes for a comment cannot be told without building its tree, so a comment hides no
+  // hash (Jev comments_hide_nothing, 0.88): a stop for a hash that a browser would not read is loud and names the file.
+  it("in a comment of the page too, and wherever Harden could take live markup for one", async () => {
+    const tag = html(hash("sha384", MODULE));
+    for (const [page, file] of [
+      [`<!-- ${tag} --><script type="module" src="/main.js"></script>`, "index.html"],
+      [`<! ${hash("sha384", MODULE)} ><script type="module" src="/main.js"></script>`, "index.html"],
+      // Marked text of a picture that also holds HTML, with a `<!--` that is never closed.
+      [
+        `<svg><foreignObject><div>a label</div></foreignObject><text><![CDATA[a > b <!-- c]]></text></svg>${tag}`,
+        "index.html",
+      ],
+      [`<svg><title><b>bold</b></title><text><![CDATA[a > b <!-- c]]></text></svg>${tag}`, "index.html"],
+      [`<math><mi><b>x</b></mi><![CDATA[a > b <!-- c]]></math>${tag}`, "index.html"],
+      // `<!-->` inside the part of a script that `<!--` opened.
+      [`<script>var a = 1; <!-- <!--> <script> </script><textarea></script><!--</textarea>${tag}`, "index.html"],
+      // A page of XML, where marked text may stand anywhere.
+      [`<p><![CDATA[a > b <!-- c]]></p>${tag}`, "index.xhtml"],
+      [`<svg><title/></svg><!-- ${hash("sha384", MODULE)} -->`, "index.html"],
+    ] as const) {
+      const r = await refused({ "main.js": MODULE, [file]: page });
+      expect(r.err, page).toContain(`${file} holds the hash of main.js`);
+    }
+  });
+
+  // The fourth review: the dash of the name is a sign that escapers write by its number too (`\\u002D` is what
+  // Django's escapejs writes). Every escape is read, not a list of characters (Jev decode_every_escape, 0.91).
+  it("with any of its signs written as an escape, the dash of the name too", async () => {
+    let rich = MODULE;
+    const both = (text: string) => /\+.*\/|\/.*\+/.test(hash("sha384", text));
+    while (!both(rich)) rich += "\n";
+    const long = hash("sha384", rich);
+    const short = hash("sha256", rich);
+    const forAddress = long.replaceAll("+", "-").replaceAll("/", "_");
+    for (const written of [
+      long.replace("-", "\\u002D"),
+      long.replace("-", "\\u002d").replaceAll("+", "\\u002b"),
+      short.replace("-", "\\x2D").replaceAll("+", "\\x2B").replaceAll("/", "\\x2F").replaceAll("=", "\\x3D"),
+      long.replace("-", "\\-"),
+      long.replace("-", "\\55"),
+      long.replace("-", "\\u{2d}"),
+      `?i=${long.replace("-", "%2D").replaceAll("+", "%2B").replaceAll("/", "%2F")}`,
+      forAddress.replaceAll("-", "\\u002D").replaceAll("_", "\\x5F"),
+      long.replaceAll("+", "\\\\\\\\u002b"),
+    ]) {
+      const r = await refused({ "main.js": rich, "loader.js": `var held = "${written}";\n` });
+      expect(r.err, written).toContain("loader.js holds the hash of main.js");
+    }
+    // A page inside an attribute of a page: its references are written twice.
+    const inner = html(long).replaceAll("+", "&#43;");
+    const outer = `<iframe srcdoc="${inner.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")}"></iframe>`;
+    expect(outer).toContain("&amp;#43;");
+    const r = await refused({ "main.js": rich, "index.html": outer });
+    expect(r.err).toContain("index.html holds the hash of main.js");
+  });
+
+  it("is no problem when the hash is of something else, or of a script that stays as it is", async () => {
+    const files = { "main.js": MODULE, "other.js": MODULE.replace("free", "none") };
+    expect((await refused({ ...files, "index.html": html(hash("sha384", "another")) })).code).toBe(0);
+    expect((await refused({ ...files, "index.html": html(hash("sha384", MODULE)) }, "--map", "$W/map.json")).code).toBe(
+      0,
+    );
+  });
+});
+
+it("says which folders it leaves out because of their name, and how many scripts they hold (slice 47)", async () => {
+  const d = folder({
+    "main.js": MODULE,
+    "static/build/a.js": SMALL,
+    "static/build/b/c.mjs": SMALL,
+    "static/build/logo.svg": "<svg/>",
+    "coverage/index.html": "<p>none</p>",
+    "node_modules/x/index.js": SMALL,
+  });
+  const human = await run(["harden", d, "--seed", "1"], d);
+  expect(human.code).toBe(0);
+  expect(human.err).toBe(
+    "harden: static/build: 2 scripts left out, not protected: a folder of this name is not part of a bundle. Run Harden on that folder itself to protect them.\n",
+  );
+  const json = await run(["harden", d, "--seed", "1", "--json"], d);
+  expect(JSON.parse(json.out).left_out).toEqual([{ folder: "static/build", scripts: 2 }]);
+  const alone = await run(["harden", join(d, "static/build"), "--json"], d);
+  expect(alone.err).not.toContain("left out");
+});
+
+it("counts in a folder that is left out only what is the bundle's, and says it when the leak scan stops the run too (slice 47)", async () => {
+  const d = folder({
+    "main.js": MODULE,
+    "static/build/a.js": SMALL,
+    "static/build/node_modules/x/index.js": SMALL,
+    "static/build/.git/hooks/x.js": SMALL,
+  });
+  const json = await run(["harden", d, "--seed", "1", "--json"], d);
+  expect(JSON.parse(json.out).left_out).toEqual([{ folder: "static/build", scripts: 1 }]);
+  const leaking = folder({
+    "main.js": `${MODULE}\nexport const key = "${AWS_EXAMPLE}";\n`,
+    "static/build/a.js": SMALL,
+  });
+  const stopped = await run(["harden", leaking, "--seed", "1", "--json"], leaking);
+  expect(stopped.code).toBe(3);
+  expect(JSON.parse(stopped.out).leak_scan.status).toBe("failed");
+  expect(JSON.parse(stopped.out).left_out).toEqual([{ folder: "static/build", scripts: 1 }]);
+});
+
+it("names a file that makes a worker out of text: what that worker takes from another file is not looked after (slice 47)", async () => {
+  const worker = `
+const work = function () { onmessage = function () { postMessage("done with the work of the worker"); }; };
+export const start = () => new Worker(URL.createObjectURL(new Blob(["(" + work.toString() + ")()"])));
+`;
+  const d = folder({ "main.js": MODULE, "lib/start.js": worker });
+  const human = await run(["harden", d, "--seed", "1"], d);
+  expect(human.code).toBe(0);
+  expect(human.err).toBe(
+    "harden: lib/start.js makes a worker out of text. Its own strings stay plain; a function that it takes from another file for that worker is protected there and will not run in the worker. Leave such a file as it is with --map.\n",
+  );
+  const json = await run(["harden", d, "--seed", "1", "--json"], d);
+  expect(JSON.parse(json.out).text_workers).toEqual(["lib/start.js"]);
+  const none = await run(["harden", folder({ "main.js": MODULE }), "--seed", "1", "--json"], d);
+  expect(JSON.parse(none.out)).not.toHaveProperty("text_workers");
+});
+
 describe("--map", () => {
   it.each(["assets\\app.js", "./assets/app.js", ".\\assets\\app.js", "assets/app.js"])(
     "%j names assets/app.js: it is emitted unchanged",
@@ -274,4 +538,17 @@ describe("a source that is not UTF-8", () => {
     expect(r.err).toContain("no source file that is UTF-8");
     expect(existsSync(join(d, "out"))).toBe(false);
   });
+});
+
+// The second independent review: what only a module can run cannot be wrapped, and the run says so instead of
+// writing a page that loads nothing.
+it("--integrity refuses a module of the page that awaits at its top (slice 47)", async () => {
+  const main = `const config = await Promise.resolve({ name: "the shop of the page" });\n${MODULE.replaceAll("export ", "")}`;
+  const d = folder({ "index.html": `<script type="module" src="main.js"></script>`, "main.js": main });
+  const out = join(folder({}), "out");
+  const r = await run(["harden", d, "--seed", "1", "--integrity", "--out", out], d);
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("main.js: harden: --integrity needs already-bundled, non-ESM code");
+  expect(r.err).toContain("no top-level await");
+  expect(existsSync(out)).toBe(false);
 });

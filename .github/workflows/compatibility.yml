@@ -3,6 +3,8 @@
 #
 # - "Installed": the tarballs, installed with npm in an empty project and used as the guides say, through the system's
 #   own shell (tools/sdk/compat/installed.mjs), on Linux and Windows with each Node line.
+# - "Bundled": what Vite, Webpack, Rspack, Rollup, esbuild and Parcel make, protected with the packed Harden and opened in
+#   Chromium (slice 47, tools/sdk/compat/bundled.mjs).
 # - "Tests": the packages' own tests on the other Node lines, on Windows, and with Express 4.
 #
 # Every night, by hand, and on a pull request that touches the packages or what they are built from (Jev
@@ -90,6 +92,28 @@ jobs:
           name: tarballs
           path: tarballs
       - run: node tools/sdk/compat/installed.mjs tarballs --express ${{ matrix.express }}
+
+  bundled:
+    name: Bundled
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps --only-shell chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: tarballs
+          path: tarballs
+      - run: node tools/sdk/compat/bundled.mjs tarballs
 
   tests:
     name: Tests (${{ matrix.os }}, Node ${{ matrix.node }}, Express ${{ matrix.express }})

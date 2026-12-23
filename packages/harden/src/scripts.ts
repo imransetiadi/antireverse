@@ -1,0 +1,630 @@
+// How a browser loads each script of a bundle (slice 47). A classic script shares its top-level names with every other
+// script of the page; a module does not, and runs in strict mode. A file with module syntax is a module. One without can
+// be either: the entry of a single-file build, a worker, a script of Webpack. The HTML of the bundle and the imports of
+// its other files may say it; where nothing does, the file is treated so that it works both ways (Jev safe_unless_known,
+// 0.85).
+//
+// The two answers are not weighed alike. Taking a classic script for a module renames the names that other scripts
+// call it by, and the page breaks; taking a module for a classic script only keeps its top-level names. So a file is
+// a module only on evidence that a browser would act on (an address that resolves to it and to nothing else), and a
+// classic script on any sign of it.
+import * as t from "@babel/types";
+import { parseAsLoaded } from "./babel.ts";
+import { anywhere, type Tag, tagsOf } from "./html.ts";
+
+export interface Loading {
+  /** The files without module syntax that are known to be loaded as modules. */
+  modules: ReadonlySet<string>;
+  /** The files with a sign that a page loads them as classic scripts: their names are the page's, whatever they are called. */
+  classic: ReadonlySet<string>;
+  /** The files that import each other in a circle: a function of one can run before its own top level has. */
+  circles: ReadonlySet<string>;
+  /**
+   * The modules that export something and import, themselves or through others, a file of the site that is not in the
+   * bundle or cannot be read: that file may import them back, which makes a circle that nobody here can see.
+   */
+  unseen: ReadonlySet<string>;
+  /** The files that run in a worklet, and what they import: a worklet has nothing to decode strings with. */
+  worklets: ReadonlySet<string>;
+}
+
+interface Text {
+  path: string;
+  text: string;
+}
+
+/** An address as a script writes it. `beside`: it is read from the script's own place, else from the page's. */
+interface Address {
+  url: string;
+  beside: boolean;
+}
+
+interface Script {
+  /** False when the text could not be read as a script: what it imports is then not known. */
+  read: boolean;
+  /** What runs before the script does. */
+  first: string[];
+  /** What it asks for while it runs. */
+  later: string[];
+  classic: Address[];
+  modules: Address[];
+  worklets: Address[];
+  registers: boolean;
+  exports: boolean;
+  /** It was read as a module: it has `import` or `export`, or was said to be one. */
+  module: boolean;
+  /** It calls `importScripts`, which only a classic worker can. */
+  importsScripts: boolean;
+}
+
+const SCRIPT_FILE = /\.(?:[cm]?js|jsx|[cm]?ts|tsx)$/i;
+const HTML_FILE = /\.x?html?$/i;
+const JS_TYPE = /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script)?$/i;
+/** What a worklet's script calls to say what it is. */
+const REGISTERS = new Set(["registerProcessor", "registerPaint", "registerLayout", "registerAnimator"]);
+
+const literal = (node: t.Node | null | undefined): string | undefined => {
+  if (t.isStringLiteral(node)) return node.value;
+  if (!t.isTemplateLiteral(node) || node.expressions.length > 0) return undefined;
+  return node.quasis[0]?.value.cooked ?? undefined;
+};
+
+const isImportMetaUrl = (node: t.Node | null | undefined): boolean =>
+  t.isMemberExpression(node) &&
+  t.isMetaProperty(node.object) &&
+  node.object.meta.name === "import" &&
+  t.isIdentifier(node.property, { name: "url" });
+
+/** `"worker.js"` or `new URL("worker.js", import.meta.url)`. */
+function addressOf(node: t.Node | null | undefined): Address | undefined {
+  const plain = literal(node);
+  if (plain !== undefined) return { url: plain, beside: false };
+  if (!t.isNewExpression(node) || !t.isIdentifier(node.callee, { name: "URL" })) return undefined;
+  const url = literal(node.arguments[0]);
+  return url === undefined ? undefined : { url, beside: isImportMetaUrl(node.arguments[1]) };
+}
+
+/**
+ * `{ type: "module" }`, written out, and nothing beside it that could say otherwise: a second `type` (the last one
+ * counts), something spread into the options, a key that is computed (the third review of slice 47).
+ */
+const saysModule = (node: t.Node | null | undefined): boolean => {
+  if (!t.isObjectExpression(node)) return false;
+  let says = 0;
+  for (const property of node.properties) {
+    if (t.isSpreadElement(property) || property.computed) return false;
+    if (!t.isIdentifier(property.key, { name: "type" }) && !t.isStringLiteral(property.key, { value: "type" }))
+      continue;
+    if (!t.isObjectProperty(property) || literal(property.value) !== "module") return false;
+    says += 1;
+  }
+  return says === 1;
+};
+
+const endsIn = (node: t.Node, name: string): boolean =>
+  t.isIdentifier(node, { name }) ||
+  (t.isMemberExpression(node) && !node.computed && t.isIdentifier(node.property, { name }));
+
+/** `name`, `self.name` or `globalThis.name`, also as `self["name"]`. */
+function isCallOf(node: t.Node, name: string): boolean {
+  if (t.isIdentifier(node)) return node.name === name;
+  if (!t.isMemberExpression(node) || !t.isIdentifier(node.object)) return false;
+  const of = node.object.name;
+  if (of !== "self" && of !== "globalThis") return false;
+  return node.computed ? literal(node.property) === name : t.isIdentifier(node.property, { name });
+}
+
+/** What a script says about itself and about other files. `asModule`: it is known to be one (a module in a page). */
+function readScript(path: string, code: string, asModule = false): Script {
+  const script: Script = {
+    read: false,
+    first: [],
+    later: [],
+    classic: [],
+    modules: [],
+    worklets: [],
+    registers: false,
+    exports: false,
+    module: false,
+    importsScripts: false,
+  };
+  try {
+    const ast = parseAsLoaded(code, path, asModule);
+    script.module = ast.program.sourceType === "module";
+    for (const node of ast.program.body) {
+      if (t.isImportDeclaration(node) || t.isExportAllDeclaration(node) || t.isExportNamedDeclaration(node)) {
+        const source = literal(node.source);
+        if (source !== undefined) script.first.push(source);
+      }
+      if (t.isExportDeclaration(node)) script.exports = true;
+    }
+    const loads = (address: Address | undefined, options: t.Node | null | undefined) => {
+      if (address !== undefined) (saysModule(options) ? script.modules : script.classic).push(address);
+    };
+    t.traverseFast(ast, (node) => {
+      if (t.isImportExpression(node)) {
+        const source = literal(node.source);
+        if (source !== undefined) script.later.push(source);
+      } else if (t.isNewExpression(node)) {
+        if (t.isIdentifier(node.callee) && /^(?:Shared)?Worker$/.test(node.callee.name))
+          loads(addressOf(node.arguments[0]), node.arguments[1]);
+      } else if (t.isCallExpression(node)) {
+        const { callee } = node;
+        if (t.isImport(callee)) {
+          const source = literal(node.arguments[0]);
+          if (source !== undefined) script.later.push(source);
+        } else if (isCallOf(callee, "importScripts")) {
+          script.importsScripts = true;
+          // Beside the worker that calls it.
+          for (const argument of node.arguments) {
+            const url = literal(argument);
+            if (url !== undefined) script.classic.push({ url, beside: true });
+          }
+        } else if (t.isIdentifier(callee)) {
+          if (REGISTERS.has(callee.name)) script.registers = true;
+        } else if (t.isMemberExpression(callee) && !callee.computed && t.isIdentifier(callee.property)) {
+          const name = callee.property.name;
+          if (name === "addModule") {
+            const address = addressOf(node.arguments[0]);
+            if (address !== undefined) script.worklets.push(address);
+          } else if (name === "register" && endsIn(callee.object, "serviceWorker"))
+            loads(addressOf(node.arguments[0]), node.arguments[1]);
+        }
+      }
+    });
+    script.read = true;
+  } catch {
+    // A syntax error, which the engine reports for a file that it protects; or a text too deep to walk.
+  }
+  return script;
+}
+
+// ---- Addresses --------------------------------------------------------------------------------------------------
+// Where the bundle is served is not known: neither the site nor the folder. Every file gets an address in a folder
+// that no site has, so that the browser's own rules (URL) resolve `./`, `../`, `?v=2`, `%20` and `\`.
+
+const SITE = "https://bundle.invalid";
+const FOLDER = "/.airverse-bundle/";
+// (`toWellFormed`: a name with half a character in it cannot be written in an address.)
+const addressOfFile = (file: string) =>
+  `${SITE}${FOLDER}${file
+    .split("/")
+    .map((part) => encodeURIComponent(part.toWellFormed()))
+    .join("/")}`;
+
+/** A file of the bundle's folder (which may not exist), or a path on a site (`""`: the bundle's own). */
+type Place = { file: string } | { site: string; path: string };
+
+const resolved = (address: string, base: string): string | undefined => {
+  try {
+    return new URL(address, base).href;
+  } catch {
+    return undefined;
+  }
+};
+
+/** A name that is an address: `./a.js`, `../a.js`, `/a.js`, `https://…`. Anything else is a bare name. */
+const isAddress = (name: string) => /^\.{0,2}\//.test(name) || URL.canParse(name);
+const isRooted = (address: string) => /^\s*(?:[/\\]|[a-z][a-z\d+.-]*:)/i.test(address);
+
+function placeOf(address: string, base: string): Place | undefined {
+  const href = resolved(address, base);
+  if (href === undefined) return undefined;
+  const url = new URL(href);
+  if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+  let path = url.pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // Not percent-encoded: a name that holds a `%`.
+  }
+  if (url.origin !== SITE) return { site: url.origin, path };
+  if (path.startsWith(FOLDER)) return { file: path.slice(FOLDER.length) };
+  // `../a.js` from the top of the bundle: a file of the site that is not in the bundle.
+  if (base.startsWith(`${SITE}${FOLDER}`) && !isRooted(address)) return { file: `../${path.slice(1)}` };
+  return { site: "", path };
+}
+
+// ---- Import maps ------------------------------------------------------------------------------------------------
+
+type Table = Map<string, string>;
+
+/** The tables of an import map: `imports`, and each of `scopes` (which importer a scope is for is not weighed). */
+function tablesOf(json: string, base: string): Table[] {
+  let map: unknown;
+  try {
+    map = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  const tables: Table[] = [];
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === "object" && value !== null && !Array.isArray(value);
+  const add = (entries: unknown) => {
+    if (!isRecord(entries)) return;
+    const table: Table = new Map();
+    for (const [name, to] of Object.entries(entries)) {
+      // An address of a map starts with `/`, `./` or `../`, or is whole: a browser ignores any other.
+      const address = typeof to === "string" && isAddress(to) ? resolved(to, base) : undefined;
+      if (name === "" || address === undefined) continue;
+      table.set(isAddress(name) ? (resolved(name, base) ?? name) : name, address);
+    }
+    if (table.size > 0) tables.push(table);
+  };
+  if (!isRecord(map)) return tables;
+  add(map.imports);
+  if (isRecord(map.scopes)) for (const scope of Object.values(map.scopes)) add(scope);
+  return tables;
+}
+
+function mapped(table: Table, name: string): string | undefined {
+  const exact = table.get(name);
+  if (exact !== undefined) return exact;
+  let folder: string | undefined;
+  for (const key of table.keys()) {
+    if (key.endsWith("/") && name.startsWith(key) && (folder === undefined || key.length > folder.length)) folder = key;
+  }
+  if (folder === undefined) return undefined;
+  const to = table.get(folder) as string;
+  if (!to.endsWith("/")) return undefined;
+  // A name that leaves the folder (`lib/../a.js`) is refused by a browser.
+  const address = resolved(name.slice(folder.length), to);
+  return address?.startsWith(to) ? address : undefined;
+}
+
+// ---- Circles ----------------------------------------------------------------------------------------------------
+
+/** The files that can reach themselves through `edges`. */
+function circlesOf(edges: ReadonlyMap<string, readonly string[]>): Set<string> {
+  const circles = new Set<string>();
+  // Tarjan's strongly connected components, without recursion: a bundle may have thousands of files in a row.
+  const order = new Map<string, number>();
+  const low = new Map<string, number>();
+  const open: string[] = [];
+  const isOpen = new Set<string>();
+  for (const root of edges.keys()) {
+    if (order.has(root)) continue;
+    const work: Array<{ file: string; next: number }> = [{ file: root, next: 0 }];
+    while (work.length > 0) {
+      const at = work.at(-1) as { file: string; next: number };
+      const { file } = at;
+      if (at.next === 0) {
+        order.set(file, order.size);
+        low.set(file, order.get(file) as number);
+        open.push(file);
+        isOpen.add(file);
+      }
+      const to = edges.get(file)?.[at.next];
+      at.next += 1;
+      if (to !== undefined) {
+        if (!order.has(to)) work.push({ file: to, next: 0 });
+        else if (isOpen.has(to)) low.set(file, Math.min(low.get(file) as number, order.get(to) as number));
+        continue;
+      }
+      work.pop();
+      const parent = work.at(-1)?.file;
+      if (parent !== undefined) low.set(parent, Math.min(low.get(parent) as number, low.get(file) as number));
+      if (low.get(file) !== order.get(file)) continue;
+      const together = open.splice(open.lastIndexOf(file));
+      for (const each of together) isOpen.delete(each);
+      if (together.length > 1 || edges.get(file)?.includes(file)) for (const each of together) circles.add(each);
+    }
+  }
+  return circles;
+}
+
+/** Every file from which one of `from` is reached through `edges`, those of `from` included. */
+function reaching(from: Iterable<string>, edges: ReadonlyMap<string, readonly string[]>): Set<string> {
+  const back = new Map<string, string[]>();
+  for (const [file, tos] of edges) {
+    for (const to of tos) {
+      const importers = back.get(to);
+      if (importers === undefined) back.set(to, [file]);
+      else importers.push(file);
+    }
+  }
+  const seen = new Set(from);
+  const work = [...seen];
+  for (let file = work.pop(); file !== undefined; file = work.pop()) {
+    for (const importer of back.get(file) ?? []) {
+      if (!seen.has(importer)) {
+        seen.add(importer);
+        work.push(importer);
+      }
+    }
+  }
+  return seen;
+}
+
+/** Every file that is reached from one of `from` through `edges`, those of `from` included. */
+function reached(from: Iterable<string>, edges: ReadonlyMap<string, readonly string[]>): Set<string> {
+  const seen = new Set(from);
+  const work = [...seen];
+  for (let file = work.pop(); file !== undefined; file = work.pop()) {
+    for (const to of edges.get(file) ?? []) {
+      if (!seen.has(to)) {
+        seen.add(to);
+        work.push(to);
+      }
+    }
+  }
+  return seen;
+}
+
+// ---- The bundle -------------------------------------------------------------------------------------------------
+
+type Use = "module" | "classic" | "worklet" | "first" | "later" | "there";
+
+interface Found {
+  /**
+   * Where the address may lead. One place where a browser has one answer; several where Harden cannot know which
+   * holds: a script of a file may run in any page, a page may have changed where its addresses start, an import map
+   * of one page or for one importer may not count for this one.
+   */
+  places: Array<Place | undefined>;
+  use: Use;
+  /** The script that wrote the address, for `first` and `later`. */
+  from?: string;
+}
+
+const ASCII_SPACE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
+/**
+ * Every address that a script tag may name: `src` in HTML, `href` or `xlink:href` in a picture. Which one a browser
+ * takes depends on where the tag stands (in a picture `href` wins over `src`: the third review), so for a sign of a
+ * classic script each of them counts.
+ */
+const addressesOfTag = (tag: Tag): string[] =>
+  ["src", "href", "xlink:href"]
+    .map((name) => tag.attributes.get(name))
+    .filter((address): address is string => address !== undefined && address !== "");
+/** At most so many places from which the addresses of one page may start are tried for each address. */
+const MOST_STARTS = 8;
+/** The name of the file that an address ends in. */
+const fileNameOf = (address: string): string => {
+  const name = (address.split(/[?#]/)[0] as string).split(/[/\\]/).at(-1) as string;
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+};
+
+/**
+ * How the scripts `sources` are loaded, as far as the bundle itself says it. `texts` are its other files: its pages,
+ * and scripts that Harden does not protect (a folder that is left out, a file that is not UTF-8), which import and are
+ * imported all the same.
+ */
+export function loadingOf(sources: Readonly<Record<string, string>>, texts: readonly Text[] = []): Loading {
+  const scripts = new Map<string, Script>();
+  for (const [path, code] of Object.entries(sources)) scripts.set(path, readScript(path, code));
+  for (const { path, text } of texts) {
+    if (SCRIPT_FILE.test(path) && !scripts.has(path)) scripts.set(path, readScript(path, text));
+  }
+  const known = new Set([...scripts.keys(), ...texts.map(({ path }) => path)]);
+
+  // The pages. A page's addresses start at the page, and from its first `<base href>` on at what that says: for the
+  // tags after it (the second review of slice 47). `starts` are both, for what runs at a time that nobody knows.
+  const pages = texts
+    .filter(({ path }) => HTML_FILE.test(path))
+    .map(({ path, text }) => {
+      const own = addressOfFile(path);
+      let base = own;
+      let said = false;
+      const tags = tagsOf(text).map((tag) => {
+        const href = tag.attributes.get("href");
+        if (tag.name === "base" && !tag.apart && !said && href !== undefined) {
+          said = true;
+          const to = resolved(href, own);
+          if (to !== undefined && /^https?:/.test(to)) base = to;
+        }
+        return { tag, base };
+      });
+      // Read without the rules of a page as well, for the signs of a classic script (see `anywhere`).
+      const loose = anywhere(text);
+      const starts = new Set([own, base]);
+      // A page has one `<base>`. One with many (the third review: 8,000 of them, and as many scripts, took 162 s) is
+      // read from the first few, and its scripts count for every file of their name (Jev cap_with_filename_fallback,
+      // 0.84): never fewer signs, and no square.
+      let many = false;
+      for (const tag of loose) {
+        const to = tag.name === "base" ? resolved(tag.attributes.get("href") ?? "", own) : undefined;
+        if (to === undefined || !/^https?:/.test(to) || starts.has(to)) continue;
+        if (starts.size < MOST_STARTS) starts.add(to);
+        else many = true;
+      }
+      return { tags, own, base, loose, starts: [...starts], many };
+    });
+  const tables: Table[] = [];
+  const sameTable = new Set<string>();
+  for (const { tags } of pages) {
+    for (const { tag, base } of tags) {
+      // As it is written, like `module` below: Chromium takes no map whose type has white space around it. A map in
+      // a picture or in a template counts: Chromium reads it in a picture and in a shadow root that a template
+      // declares (the third review), and a map only adds ways.
+      const type = (tag.attributes.get("type") ?? "").toLowerCase();
+      if (tag.name !== "script" || type !== "importmap" || tag.open || tag.attributes.has("src")) continue;
+      for (const table of tablesOf(tag.body ?? "", base)) {
+        // A thousand pages with one map are one map.
+        const key = JSON.stringify([...table]);
+        if (!sameTable.has(key)) tables.push(table);
+        sameTable.add(key);
+      }
+    }
+  }
+  const everywhere = pages.length > 0 ? [...new Set(pages.flatMap(({ starts }) => starts))] : [`${SITE}${FOLDER}`];
+
+  const found: Found[] = [];
+  /**
+   * Where an import leads: as the address that it is, and through every import map that names it. A map adds ways and
+   * takes none away: it may be the map of another page, or a scope for other importers.
+   */
+  const imported = (name: string, importer: string, use: Use, from?: string) => {
+    const direct = isAddress(name) ? resolved(name, importer) : undefined;
+    const places: Array<Place | undefined> = [];
+    for (const table of tables) {
+      const to = mapped(table, direct ?? name);
+      if (to !== undefined) places.push(placeOf(to, to));
+    }
+    // A bare name that no map of the bundle names is a package, or nothing: it does not lead back here (Jev
+    // bare_cannot_lead_back, 0.81).
+    if (direct !== undefined) places.push(placeOf(name, importer));
+    if (places.length > 0) found.push({ places, use, ...(from === undefined ? {} : { from }) });
+  };
+  /**
+   * An address that a script gives to a worker or the like: beside the script, or from where the page's start. A
+   * script of a file may itself be a worker, and a worker reads an address from its own place (the third review: a
+   * worker in a folder started a module worker `b.js`, and the `b.js` beside the page was taken for it).
+   */
+  const written = (addresses: readonly Address[], own: string | undefined, starts: readonly string[], use: Use) => {
+    for (const { url, beside } of addresses) {
+      const from = own === undefined ? starts : beside ? [own] : [...starts, own];
+      found.push({ places: from.map((base) => placeOf(url, base)), use });
+    }
+  };
+  const said = (
+    script: Script,
+    own: string | undefined,
+    importer: string,
+    starts: readonly string[],
+    from?: string,
+  ) => {
+    for (const name of script.first) imported(name, importer, from === undefined ? "module" : "first", from);
+    for (const name of script.later) imported(name, importer, from === undefined ? "module" : "later", from);
+    written(script.classic, own, starts, "classic");
+    written(script.modules, own, starts, "module");
+    written(script.worklets, own, starts, "worklet");
+  };
+  // A script of a file may run in any page of the bundle.
+  for (const [path, script] of scripts) said(script, addressOfFile(path), addressOfFile(path), everywhere, path);
+  /** The names of the scripts of a page with more `<base>` than are tried: each file of such a name is a classic script. */
+  const byName = new Set<string>();
+  for (const { tags, base: last, loose, starts, many } of pages) {
+    for (const { tag, base } of tags) {
+      const href = tag.attributes.get("href");
+      if (tag.name === "link" && href !== undefined) {
+        const rel = (tag.attributes.get("rel") ?? "").toLowerCase().split(/[\t\n\f\r ]+/);
+        const use = rel.includes("modulepreload") && !tag.apart ? "module" : "there";
+        found.push({ places: [placeOf(href, base)], use });
+      }
+      if (tag.name !== "script") continue;
+      // A browser takes `module` only as it is written; around the types of a classic script it allows white space.
+      const exact = (tag.attributes.get("type") ?? "").toLowerCase();
+      const type = exact.replace(ASCII_SPACE, "");
+      const address = tag.attributes.get("src");
+      if (tag.apart) {
+        // In a picture the address is `href`, and with `src` alone the text runs: every address is a sign of a
+        // classic script, and so is what the text would start (below).
+        if (type !== "module") {
+          for (const each of addressesOfTag(tag)) found.push({ places: [placeOf(each, base)], use: "classic" });
+        }
+      } else if (address !== undefined) {
+        // Any script with an address that is not a module: a type that only an old browser knows is a classic
+        // script to that browser. An address that is empty runs nothing, and neither does the text beside it.
+        if (address === "") continue;
+        if (exact === "module") found.push({ places: [placeOf(address, base)], use: "module" });
+        else if (type !== "module") found.push({ places: [placeOf(address, base)], use: "classic" });
+        continue;
+      }
+      const isModule = exact === "module";
+      if (!isModule && !JS_TYPE.test(type)) continue;
+      const script = readScript("page.js", tag.body ?? "", isModule);
+      // What it starts while it runs is read from where the page's addresses start then: before or after a <base>.
+      const then = [...new Set([base, last])];
+      // What a browser does not run says nothing of a module: a script that is never closed, one in a picture or a
+      // template, a classic script with an `import` (a syntax error) or with `nomodule` (a browser that knows
+      // modules leaves it out). What it would start is a sign all the same.
+      const left = !isModule && (script.module || tag.attributes.has("nomodule"));
+      if (tag.open || tag.apart || left) written(script.classic, undefined, then, "classic");
+      else said(script, undefined, base, then);
+    }
+    // Wherever a tag stands, and wherever the page's addresses may start. Each address once.
+    const tried = new Set<string>();
+    for (const tag of loose) {
+      const type = (tag.attributes.get("type") ?? "").replace(ASCII_SPACE, "").toLowerCase();
+      if (tag.name !== "script" || type === "module") continue;
+      for (const address of addressesOfTag(tag)) {
+        if (tried.has(address)) continue;
+        tried.add(address);
+        found.push({ places: starts.map((base) => placeOf(address, base)), use: "classic" });
+        if (many) byName.add(fileNameOf(address));
+      }
+    }
+  }
+
+  // The folder of the site that the bundle is served from: `/` is taken for granted; any other folder, or another
+  // site, when two different files are addressed through it (Jev root_or_confirmed, 0.91). One address that happens
+  // to end like a file of the bundle (`https://cdn.example/lib/utils.js`) says nothing.
+  const guesses = (place: { site: string; path: string }): Array<{ mount: string; file: string }> => {
+    const all: Array<{ mount: string; file: string }> = [];
+    for (let slash = place.path.indexOf("/"); slash !== -1; slash = place.path.indexOf("/", slash + 1)) {
+      const file = place.path.slice(slash + 1);
+      if (known.has(file)) all.push({ mount: `${place.site}\n${place.path.slice(0, slash + 1)}`, file });
+    }
+    return all;
+  };
+  const support = new Map<string, Set<string>>();
+  for (const { places } of found) {
+    for (const place of places) {
+      if (place === undefined || "file" in place) continue;
+      for (const { mount, file } of guesses(place)) support.set(mount, (support.get(mount) ?? new Set()).add(file));
+    }
+  }
+  /**
+   * `atTop`: an address that climbs above the top of the bundle (`../a.js` in a page at the top) also names the file
+   * at the top, which is where a browser stays when the bundle is the top of its site (the third review). That may
+   * add a sign of a classic script or an import to follow; it is no evidence of a module.
+   */
+  const filesAt = (place: Place | undefined, atTop = false): string[] => {
+    if (place === undefined) return [];
+    if ("file" in place) {
+      if (known.has(place.file)) return [place.file];
+      const inside = atTop && place.file.startsWith("../") ? place.file.slice(3) : undefined;
+      return inside !== undefined && known.has(inside) ? [inside] : [];
+    }
+    return [
+      ...new Set(
+        guesses(place)
+          .filter(({ mount }) => mount === "\n/" || (support.get(mount)?.size ?? 0) > 1)
+          .map(({ file }) => file),
+      ),
+    ];
+  };
+
+  const modules = new Set([...scripts.keys()].filter((file) => /\.mjs$/i.test(file)));
+  // A file that calls `importScripts` says of itself that it is a classic worker.
+  const classic = new Set([...scripts].filter(([, script]) => script.importsScripts).map(([file]) => file));
+  const inWorklet = new Set([...scripts].filter(([, script]) => script.registers).map(([file]) => file));
+  const edges = new Map<string, string[]>([...scripts.keys()].map((file) => [file, []]));
+  const blind = new Set<string>();
+  if (byName.size > 0)
+    for (const file of scripts.keys()) if (byName.has(file.split("/").at(-1) as string)) classic.add(file);
+  for (const { places, use, from } of found) {
+    const each = places.map((place) => filesAt(place).filter((file) => scripts.has(file)));
+    const files = [...new Set(each.flat())];
+    // What may be taken liberally: also the file at the top for an address that climbs above it.
+    const reach = () =>
+      [...new Set(places.flatMap((place) => filesAt(place, true)))].filter((file) => scripts.has(file));
+    if (use === "classic") for (const file of reach()) classic.add(file);
+    // A module only when every place that the address may lead to is the same one file.
+    else if (use !== "there" && files.length === 1) modules.add(files[0] as string);
+    if (use === "worklet") for (const file of reach()) inWorklet.add(file);
+    if (use !== "first" || from === undefined) continue;
+    edges.get(from)?.push(...reach());
+    places.forEach((place, index) => {
+      // What cannot be seen and can lead back: a file of this site that is not here, or one that cannot be read.
+      // Another site's file does not import from this one.
+      if (place === undefined) return;
+      const here = each[index] as string[];
+      const ours = "file" in place || place.site === "" || here.length > 0;
+      // Only a script imports: `./data.json` and `./site.css` lead nowhere.
+      const name = ("file" in place ? place.file : place.path).split("/").at(-1) as string;
+      const script = SCRIPT_FILE.test(name) || !name.includes(".");
+      if (ours && script && (here.length === 0 || here.some((file) => scripts.get(file)?.read === false)))
+        blind.add(from);
+    });
+  }
+  // A page that loads it as a classic script is enough: there its names are shared.
+  for (const file of classic) modules.delete(file);
+  const unseen = new Set([...reaching(blind, edges)].filter((file) => scripts.get(file)?.exports === true));
+  return { modules, classic, circles: circlesOf(edges), unseen, worklets: reached(inWorklet, edges) };
+}

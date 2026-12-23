@@ -2,11 +2,12 @@
 // parsed is reported, not thrown. Profiles: light = mangle; balanced = mangle + strings; maximum = balanced
 // (heavier passes land in a later slice). Passes run mangle-first so the string decoder's 6+ character names
 // can never collide with a mangled identifier (the mangler emits at most 5 characters).
+import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import type { Canary, LeakAllowlist, ManifestBeacon } from "@antireverse/protocol";
 import { type CanaryScope, deriveCanaries } from "@antireverse/protocol/server";
 import type * as t from "@babel/types";
-import { generateCode, parseSource } from "./babel.ts";
+import { generateCode, parseAsLoaded, sharesItsNames } from "./babel.ts";
 import { type BeaconConfig, beaconStatement } from "./beacon.ts";
 import { isDeclarationFile, type PlantedMarker, plantCanaries } from "./canaries.ts";
 import { EMPTY_ALLOWLIST, type LeakFinding, scanLeaks } from "./leaks/scan.ts";
@@ -14,6 +15,7 @@ import { assertMarkerBuildId } from "./marker.ts";
 import { createManglePass } from "./passes/mangle.ts";
 import { createStringsPass } from "./passes/strings.ts";
 import { mulberry32 } from "./rng.ts";
+import { type Loading, loadingOf } from "./scripts.ts";
 import type { FileResult, HardenOptions, HardenResult, Pass, TransformSummary } from "./types.ts";
 
 /** Default overhead ceilings (percent). Balanced holds size ≤ 35% and run ≤ 15% per PERFORMANCE.md. */
@@ -23,28 +25,42 @@ interface Transformed {
   code: string;
   renamed: number;
   stringsEncrypted: number;
-  /** True when the mangle pass skipped the whole file because it calls eval (review finding F4). */
-  evalSkipped: boolean;
+  /** Why the mangle pass skipped the whole file: it calls eval (review finding F4) or uses `with`. */
+  notMangled: "eval" | "with" | undefined;
+  /** Why the strings pass skipped the whole file. */
+  notEncrypted: "globalThis" | undefined;
 }
 
 /** Parses `code` fresh and runs the given passes in order. A fresh parse keeps each attempt independent. */
-function transform(code: string, path: string, passes: Pass[], seed: number): Transformed {
-  const ast = parseSource(code, path);
+function transform(
+  code: string,
+  path: string,
+  passes: Pass[],
+  seed: number,
+  isModule: boolean,
+  isClassic: boolean,
+): Transformed {
+  const ast = parseAsLoaded(code, path, isModule, isClassic);
   const rng = mulberry32(seed);
-  const ctx = { rng, seed, types: undefined as unknown as typeof t };
+  const shared = sharesItsNames(ast, path)
+    ? { shared: createHash("sha256").update(`${path}\0${code}`).digest("hex").slice(0, 8) }
+    : {};
+  const ctx = { rng, seed, types: undefined as unknown as typeof t, ...shared };
   let renamed = 0;
   let stringsEncrypted = 0;
-  let evalSkipped = false;
+  let notMangled: Transformed["notMangled"];
+  let notEncrypted: Transformed["notEncrypted"];
   for (const pass of passes) {
     const { count, note } = pass.run(ast, ctx);
     if (pass.name === "mangle") {
       renamed = count;
-      if (note === "eval") evalSkipped = true;
+      if (note !== "globalThis") notMangled = note;
     } else {
       stringsEncrypted = count;
+      if (note === "globalThis") notEncrypted = note;
     }
   }
-  return { code: generateCode(ast), renamed, stringsEncrypted, evalSkipped };
+  return { code: generateCode(ast), renamed, stringsEncrypted, notMangled, notEncrypted };
 }
 
 /** gzip-size overhead of `out` over `original`, as a percentage. 0 when the original is empty. */
@@ -55,35 +71,70 @@ function sizeOverheadPct(original: string, out: string): number {
   return ((after - before) / before) * 100;
 }
 
-function hardenOne(path: string, code: string, options: HardenOptions): FileResult {
+const MANGLING_SKIPPED = {
+  eval: "mangling skipped: the file calls eval, which can reference a local by name",
+  with: "mangling skipped: the file uses `with`, in which a name can be a local or a property",
+} as const;
+
+const NOT_ENCRYPTED = {
+  globalThis:
+    "string encryption skipped: the file declares at its top what the decoder needs (atob, Uint8Array or TextDecoder) in a way that leaves the browser's own out of reach: as a function of a classic script, or together with globalThis",
+} as const;
+
+/** True when the file seems to make a worker out of the text of functions, where the decoded strings do not exist. */
+const makesTextWorker = (code: string): boolean =>
+  /\bcreateObjectURL\b/.test(code) && /\b(?:Shared)?Worker\b/.test(code);
+
+/** Why the strings of this file stay plain (Jev leave_plain_and_say, 0.91), or undefined when they need not. */
+function plainStrings(path: string, code: string, loading: Loading): string | undefined {
+  if (loading.circles.has(path)) {
+    return "string encryption skipped: the file is part of a circle of imports, so a function of it can run before the strings are decoded";
+  }
+  if (loading.unseen.has(path)) {
+    return "string encryption skipped: the file exports, and it imports a file of the site that is not in the bundle or cannot be read; that file may import this one back and run a function of it before the strings are decoded";
+  }
+  if (loading.worklets.has(path)) {
+    return "string encryption skipped: the file runs in a worklet, where there is nothing to decode strings with";
+  }
+  if (makesTextWorker(code)) {
+    return "string encryption skipped: the file seems to make a worker out of the text of its own functions, where the decoded strings do not exist";
+  }
+  return undefined;
+}
+
+function hardenOne(path: string, code: string, options: HardenOptions, loading: Loading): FileResult {
   // A declaration file carries only types: it is emitted unchanged (and is never planted into).
   if (options.protectionMap?.[path] === "skip" || isDeclarationFile(path)) {
     return { path, code, skipped: true, renamed: 0, stringsEncrypted: 0 };
   }
 
   const sizePct = options.budget?.sizePct ?? DEFAULT_BUDGET.sizePct;
-  const wantsStrings = options.profile === "balanced" || options.profile === "maximum";
+  const encrypts = options.profile === "balanced" || options.profile === "maximum";
+  const plain = encrypts ? plainStrings(path, code, loading) : undefined;
+  const wantsStrings = encrypts && plain === undefined;
+  const isModule = loading.modules.has(path);
+  const isClassic = loading.classic.has(path);
 
   try {
     const manglePass = createManglePass();
     const passes: Pass[] = wantsStrings ? [manglePass, createStringsPass()] : [manglePass];
-    const primary = transform(code, path, passes, options.seed);
+    const primary = transform(code, path, passes, options.seed, isModule, isClassic);
 
     // The candidate we intend to ship, and why it is not fully protected (if so).
     let candidate = {
       code: primary.code,
       renamed: primary.renamed,
       stringsEncrypted: primary.stringsEncrypted,
-      reason: primary.evalSkipped
-        ? "mangling skipped: the file calls eval, which can reference a local by name"
-        : (undefined as string | undefined),
+      reason: primary.notMangled
+        ? (MANGLING_SKIPPED[primary.notMangled] as string)
+        : (plain ?? (primary.notEncrypted ? NOT_ENCRYPTED[primary.notEncrypted] : undefined)),
     };
 
     // Budget guard 1: if string encryption pushed gzip size over budget, fall back to mangle-only.
     if (wantsStrings && candidate.stringsEncrypted > 0) {
       const overhead = sizeOverheadPct(code, primary.code);
       if (overhead > sizePct) {
-        const mangleOnly = transform(code, path, [createManglePass()], options.seed);
+        const mangleOnly = transform(code, path, [createManglePass()], options.seed, isModule, isClassic);
         candidate = {
           code: mangleOnly.code,
           renamed: mangleOnly.renamed,
@@ -108,6 +159,8 @@ function hardenOne(path: string, code: string, options: HardenOptions): FileResu
       ...(candidate.reason ? { mangleOnly: candidate.reason } : {}),
       renamed: candidate.renamed,
       stringsEncrypted: candidate.stringsEncrypted,
+      ...(isModule ? { module: true as const } : {}),
+      ...(makesTextWorker(code) ? { textWorker: true as const } : {}),
     };
   } catch (error) {
     // A file that will not parse is reported and passed through unchanged; the engine never throws.
@@ -122,8 +175,9 @@ function hardenOne(path: string, code: string, options: HardenOptions): FileResu
  */
 export function harden(files: Record<string, string>, options: HardenOptions): HardenResult {
   const results: FileResult[] = [];
+  const loading = options.loading ?? loadingOf(files);
   for (const [path, code] of Object.entries(files)) {
-    results.push(hardenOne(path, code, options));
+    results.push(hardenOne(path, code, options, loading));
   }
 
   const transform: TransformSummary = {
@@ -236,6 +290,7 @@ export function hardenBundle(input: BundleInput, options: BundleOptions): Bundle
   const result = harden(input.sources, {
     profile: options.profile,
     seed,
+    loading: loadingOf(input.sources, input.extraFiles),
     ...(protectionMap ? { protectionMap } : {}),
     ...(budget ? { budget } : {}),
   });

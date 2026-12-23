@@ -10,6 +10,10 @@
 // embedded hash is not a signature. It roughly doubles the file's size. It belongs after bundling, as the
 // last step, guarded behind `--integrity`.
 import { parse } from "@babel/parser";
+import _traverse from "@babel/traverse";
+import type { File } from "@babel/types";
+
+const traverse = _traverse as unknown as typeof import("@babel/traverse").default;
 
 /** FNV-1a (32-bit) over UTF-16 code units, as hex. Pure, dependency-free — the same function runs at runtime. */
 function tinyHash(s: string): string {
@@ -22,39 +26,86 @@ function tinyHash(s: string): string {
   return (h >>> 0).toString(16);
 }
 
-/** True when `code` uses static `import`/`export`, i.e. it is an ES module and cannot be run via `eval`. */
+/**
+ * True when the script uses the name `await` and declares it nowhere. `await (x)`, `await [x]` and `await +x` read as
+ * a script too, as a call, an index or a sum of that name: such a file is a module that awaits at its top (the third
+ * review of slice 47: it was wrapped, and its page stopped with "await is not defined"). A module cannot declare the
+ * name at all, so a file that does, anywhere, is a script (the fourth review: asked scope by scope, a function in a
+ * block was not seen). A classic script that means a name of another script by it is refused as well, which is loud
+ * and costs a rename (Jev undeclared_await_refused, 0.55 at confidence 0.48, over letting a script that a page is
+ * seen to load as a classic one through, 0.41).
+ */
+function awaitsAsAName(ast: File): boolean {
+  let used = false;
+  let declared = false;
+  traverse(ast, {
+    noScope: true,
+    Identifier(path) {
+      if (path.node.name !== "await") return;
+      const { parent } = path;
+      const isLabel =
+        (parent.type === "LabeledStatement" ||
+          parent.type === "BreakStatement" ||
+          parent.type === "ContinueStatement") &&
+        parent.label === path.node;
+      const declares: boolean = isLabel || path.isBindingIdentifier();
+      if (declares) {
+        declared = true;
+        path.stop();
+      } else if (path.isReferencedIdentifier()) used = true;
+    },
+  });
+  return used && !declared;
+}
+
+/**
+ * True when only a module can run `code`: it has `import` or `export`, awaits at its top, or asks for `import.meta`.
+ * `eval` runs none of these (the second review of slice 47: such a file was wrapped, and its page stopped).
+ */
 export function containsEsm(code: string): boolean {
-  let ast: ReturnType<typeof parse>;
+  const words = /(^|[\s;}])(import|export)\b/;
   try {
-    ast = parse(code, { sourceType: "unambiguous", plugins: [] });
+    let script: File;
+    try {
+      // What a script may hold, a wrapper can run: `with`, `010`, `import()`.
+      script = parse(code, { sourceType: "script" });
+    } catch (error) {
+      if (error instanceof RangeError) throw error;
+      try {
+        parse(code, { sourceType: "module" });
+        return true;
+      } catch (again) {
+        if (again instanceof RangeError) throw again;
+        // It will not parse either way: fall back to a conservative textual check.
+        return words.test(code);
+      }
+    }
+    return awaitsAsAName(script);
   } catch {
-    // If it will not parse as a script or module, fall back to a conservative textual check.
-    return /(^|[\s;}])(import|export)\b/.test(code);
+    // A text too deep to read or to walk (thousands of `+` in a row; the fourth review: it was taken for a module):
+    // what its words say.
+    return words.test(code) || /\bawait\b/.test(code);
   }
-  if (ast.program.sourceType === "module") {
-    return ast.program.body.some(
-      (node) =>
-        node.type === "ImportDeclaration" ||
-        node.type === "ExportNamedDeclaration" ||
-        node.type === "ExportDefaultDeclaration" ||
-        node.type === "ExportAllDeclaration",
-    );
-  }
-  return false;
 }
 
 /**
  * Wraps bundled, non-ESM `code` in the integrity self-check. Throws on ESM input (the CLI turns this into a
  * message). The output is deterministic for a given input.
+ *
+ * `module` (slice 47): the page loads the file as a module, so its names are its own, and `this` at its top is
+ * undefined. The payload then runs in a strict function of its own (Jev function_wrapper, 0.86); without it what it
+ * declares would be names of the whole page, and two such files, with the short names that Harden gives, would call
+ * each other's functions. (A module is strict anyway.)
  */
-export function applyIntegrity(code: string): string {
+export function applyIntegrity(code: string, options: { module?: boolean } = {}): string {
   if (containsEsm(code)) {
     throw new Error(
-      "harden: --integrity needs already-bundled, non-ESM code (no import/export). Bundle the output first, then apply integrity.",
+      "harden: --integrity needs already-bundled, non-ESM code (no import/export, no top-level await, no import.meta). Bundle the output first, then apply integrity.",
     );
   }
-  const expected = tinyHash(code);
-  const payload = JSON.stringify(code);
+  const run = options.module === true ? `(function(){"use strict";\n${code}\n}).call(void 0);` : code;
+  const expected = tinyHash(run);
+  const payload = JSON.stringify(run);
   return `(function(){
 function __h(s){let h=0x811c9dc5;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,0x01000193);h>>>=0;}return (h>>>0).toString(16);}
 var __payload=${payload};

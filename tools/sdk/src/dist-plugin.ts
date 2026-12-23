@@ -56,6 +56,26 @@ export const DIST_OUTSIDE_THE_GUARD: ReadonlyArray<{
     runs: "excluded",
     how: "starts src/cli.ts by path in child processes: left out (DIST_EXCLUDED); the packed command is started by install-smoke",
   },
+  {
+    file: "packages/harden/test/cli-files.test.ts",
+    runs: "compiled",
+    how: "the words `new Worker` stand in scripts that the tests hand to Harden as text (slice 47): no test starts a worker or a process, and each imports through the plugin, so it runs on the compiled files",
+  },
+  {
+    file: "packages/harden/test/loading-slow.test.ts",
+    runs: "compiled",
+    how: "the words `new Worker` stand in scripts that the tests hand to Harden as text (slice 47): no test starts a worker or a process, and each imports through the plugin, so it runs on the compiled files",
+  },
+  {
+    file: "packages/harden/test/loading.test.ts",
+    runs: "compiled",
+    how: "the words `new Worker` stand in scripts that the tests hand to Harden as text (slice 47): no test starts a worker or a process, and each imports through the plugin, so it runs on the compiled files",
+  },
+  {
+    file: "packages/harden/test/scripts.test.ts",
+    runs: "compiled",
+    how: "the words `new Worker` stand in scripts that the tests hand to Harden as text (slice 47): no test starts a worker or a process, and each imports through the plugin, so it runs on the compiled files",
+  },
 ];
 
 interface PluginContext {
