@@ -1,7 +1,7 @@
 // Slice 23b: the release build. Three packages — Shield, Guard, Harden — packed so that the owner can publish them:
 // no `private`, public metadata, a README for the npm page, a signed manifest of exactly those files. Nothing here
 // publishes; the checks that talk to a registry talk to a loopback one. The ordinary pack stays private.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { REPO_ROOT } from "../../gate/src/paths.ts";
 import { type GateKey, loadOrCreateKey } from "../../gate/src/sign.ts";
 import { CHANGES_FILE, changesFor } from "../src/changes.ts";
+import { checkCommand } from "../src/check-command.ts";
 import { exec } from "../src/exec.ts";
 import { artifactFile, MANIFEST_FILE, type SdkManifest, verifyArtifacts, writeManifest } from "../src/manifest.ts";
 import { npmPack } from "../src/pack.ts";
@@ -19,7 +20,7 @@ import { publishedCheck, releaseCheck, shellQuote } from "../src/publish.ts";
 import { INTEGRITY_FILE, recordCheck, writeRecord } from "../src/record.ts";
 import { startRegistry } from "../src/registry.ts";
 import { normaliseRemote, type ReleaseInfo, releaseState } from "../src/release.ts";
-import { BUILD_MARKER } from "../src/safe.ts";
+import { BUILD_MARKER, TEMP_PREFIX } from "../src/safe.ts";
 import { sdkVersion } from "../src/stage.ts";
 import { tarFile, tarNames } from "../src/tar.ts";
 import { filesOf, layoutIn, tempBase } from "./helpers.ts";
@@ -804,6 +805,315 @@ describe("the owner's checks, against a loopback registry", () => {
       await registry.close();
     }
   });
+
+  // Seen on 2026-12-23: npm lists a version minutes after `npm publish` has answered, and the release run asked two
+  // seconds later. It was red although every package was published with the right bytes.
+  describe("published-check with a wait", () => {
+    type Told = { names: string[]; answered: boolean };
+    /** A clock that only the waiting moves, and what was waited for. */
+    const clock = (seconds: number, during: (nth: number) => void | Promise<void> = () => {}) => {
+      const waits: number[] = [];
+      let at = 0;
+      const told: Told[] = [];
+      const wait = {
+        seconds,
+        now: () => at,
+        sleep: async (ms: number) => {
+          // A wait that does not end fails the test instead of holding it.
+          if (waits.length === 50) throw new Error("the wait does not end");
+          waits.push(ms);
+          at += ms;
+          await during(waits.length);
+        },
+        onWait: (waiting: Told) => void told.push(waiting),
+      };
+      return { wait, waits, told };
+    };
+    type Item = ReturnType<typeof served>[number];
+    /** The name is known to the registry by an older version only. */
+    const older = (name: string): Item =>
+      ({
+        manifest: { name, version: "0.0.1" },
+        tarball: { ...released.tarballs[0], name, version: "0.0.1", file: `older-${name.replace(/\W/g, "-")}.tgz` },
+      }) as Item;
+    const [SHIELD, GUARD, HARDEN] = ["@antireverse/shield-node", "@antireverse/guard", "@antireverse/harden"] as const;
+    /** A Harden of the same version with other bytes. */
+    const otherHarden = async (folder: string): Promise<Item> => {
+      const other = join(base, folder);
+      mkdirSync(other, { recursive: true });
+      writeFileSync(join(other, "package.json"), JSON.stringify({ name: HARDEN, version }));
+      const [different] = await npmPack([other], join(base, `${folder}-out`), work);
+      return { manifest: { name: HARDEN, version }, tarball: different } as Item;
+    };
+
+    it("asks again while a version is not listed yet, and passes once it is", async () => {
+      const [shield, guard, harden] = served() as [Item, Item, Item];
+      // Shield is listed; Guard is known by an older version; Harden is not known yet.
+      const registry = await startRegistry([shield, older(GUARD)]);
+      const { wait, waits, told } = clock(600, (nth) => {
+        if (nth === 1) registry.add(guard);
+        if (nth === 2) registry.add(harden);
+      });
+      try {
+        const result = await publishedCheck(layout.release, { ...options(registry.url), wait });
+        expect(result.problems).toEqual([]);
+        expect(result.ok).toBe(true);
+        expect(result.tarballs.map((t) => t.registry)).toEqual(["same", "same", "same"]);
+        expect(waits).toEqual([15_000, 15_000]);
+        expect(told).toEqual([
+          { names: [GUARD, HARDEN], answered: true },
+          { names: [HARDEN], answered: true },
+        ]);
+      } finally {
+        await registry.close();
+      }
+    });
+
+    it("does not wait when the registry lists other bytes: time does not change those", async () => {
+      const [shield] = served() as [Item];
+      const registry = await startRegistry([shield, await otherHarden("other-harden-wait")]);
+      const { wait, waits } = clock(600);
+      try {
+        const result = await publishedCheck(layout.release, { ...options(registry.url), wait });
+        expect(result.ok).toBe(false);
+        expect(result.tarballs.map((t) => t.registry)).toEqual(["same", "absent", "different"]);
+        expect(waits).toEqual([]);
+      } finally {
+        await registry.close();
+      }
+    });
+
+    it("other bytes that are listed during the wait end it at the next question", async () => {
+      const [shield, guard] = served() as [Item, Item];
+      const different = await otherHarden("other-harden-later");
+      const registry = await startRegistry([shield, guard]);
+      const { wait, waits } = clock(600, (nth) => {
+        if (nth === 1) registry.add(different);
+      });
+      try {
+        const result = await publishedCheck(layout.release, { ...options(registry.url), wait });
+        expect(result.ok).toBe(false);
+        expect(result.tarballs.map((t) => t.registry)).toEqual(["same", "same", "different"]);
+        expect(waits).toEqual([15_000]);
+      } finally {
+        await registry.close();
+      }
+    });
+
+    it("the last question is asked when the time is over, and the end says what one question says", async () => {
+      const registry = await startRegistry(served().slice(0, 1));
+      try {
+        const once = await publishedCheck(layout.release, options(registry.url));
+        expect(once.ok).toBe(false);
+        for (const [seconds, pauses] of [
+          [40, [15_000, 15_000, 10_000]],
+          [30, [15_000, 15_000]],
+          [29, [15_000, 14_000]],
+          [14, [14_000]],
+          [1, [1000]],
+        ] as const) {
+          const { wait, waits } = clock(seconds);
+          const result = await publishedCheck(layout.release, { ...options(registry.url), wait });
+          expect(result, String(seconds)).toEqual(once);
+          expect(waits, String(seconds)).toEqual(pauses);
+        }
+      } finally {
+        await registry.close();
+      }
+    });
+
+    it("what is reported at the end is the last answer, not the first", async () => {
+      const [shield, guard] = served() as [Item, Item];
+      const registry = await startRegistry([shield, older(GUARD)]);
+      const { wait, waits } = clock(20, (nth) => {
+        if (nth === 1) registry.add(guard);
+      });
+      try {
+        const result = await publishedCheck(layout.release, { ...options(registry.url), wait });
+        expect(result.ok).toBe(false);
+        expect(result.tarballs.map((t) => t.registry)).toEqual(["same", "same", "absent"]);
+        expect(result.problems).toEqual([`${HARDEN}@${version} is not on the registry`]);
+        expect(waits).toEqual([15_000, 5000]);
+      } finally {
+        await registry.close();
+      }
+    });
+
+    it("a registry that does not answer is asked again too, and the waiting says that it did not answer", async () => {
+      const gone = await startRegistry([]);
+      await gone.close();
+      const { wait, waits, told } = clock(40);
+      const result = await publishedCheck(layout.release, { ...options(gone.url), wait });
+      expect(result.ok).toBe(false);
+      expect(result.asked).toBe(true);
+      expect(result.problems.join("\n")).toMatch(/the registry could not be reached/);
+      expect(waits).toEqual([15_000, 15_000, 10_000]);
+      expect(told[0]).toEqual({ names: [SHIELD, GUARD, HARDEN], answered: false });
+    });
+
+    it("a registry that goes away during the wait is not answered for from npm's cache", async () => {
+      const registry = await startRegistry([older(SHIELD), older(GUARD), older(HARDEN)]);
+      const { wait, waits, told } = clock(20, async (nth) => {
+        if (nth === 1) await registry.close();
+      });
+      const result = await publishedCheck(layout.release, { ...options(registry.url), wait });
+      // One question, as the command asks it: in a folder that has no cache of an earlier one.
+      const once = await publishedCheck(layout.release, { ...options(registry.url), work: join(base, "npm-gone") });
+      expect(once.problems.join("\n")).toMatch(/the registry could not be reached/);
+      expect(result).toEqual(once);
+      expect(waits).toEqual([15_000, 5000]);
+      expect(told.map((t) => t.answered)).toEqual([true, false]);
+    });
+
+    it("a time that is no number of seconds is no wait", async () => {
+      const registry = await startRegistry(served().slice(0, 1));
+      try {
+        for (const seconds of [Number.NaN, Number.POSITIVE_INFINITY, -5, 0]) {
+          const { wait, waits } = clock(seconds);
+          const result = await publishedCheck(layout.release, { ...options(registry.url), wait });
+          expect(result.ok, String(seconds)).toBe(false);
+          expect(waits, String(seconds)).toEqual([]);
+        }
+      } finally {
+        await registry.close();
+      }
+    });
+
+    it("a folder that is refused is refused at once", async () => {
+      const { wait, waits } = clock(600);
+      const result = await publishedCheck(ordinary.out, { ...options("http://127.0.0.1:9/"), wait });
+      expect(result.ok).toBe(false);
+      expect(result.asked).toBe(false);
+      expect(waits).toEqual([]);
+    });
+
+    // The command itself, in this process and with the real clock: only the registry and the pause between two
+    // questions are the test's. The command line always asks npm's registry, every 15 seconds.
+    describe("as a command", () => {
+      const command = async (registryUrl: string, args: string[], onErr: (text: string) => void = () => {}) => {
+        let stdout = "";
+        let stderr = "";
+        const started = performance.now();
+        const code = await checkCommand("published-check", [layout.release, ...args], {
+          out: (text) => {
+            stdout += text;
+          },
+          err: (text) => {
+            stderr += text;
+            onErr(text);
+          },
+          usage: "usage\n",
+          cwd: REPO_ROOT,
+          registry: registryUrl,
+          env: { AR_GATE_KEY_FILE: join(base, "keys/gate-key.json") },
+          every: 1500,
+        });
+        return { code, stdout, stderr, ms: performance.now() - started };
+      };
+
+      it("--wait finds a version that is listed during the wait; the waiting is told on the error stream only", async () => {
+        const [shield, guard, harden] = served() as [Item, Item, Item];
+        const registry = await startRegistry([shield, guard]);
+        let toldAt = 0;
+        try {
+          const waited = await command(registry.url, ["--wait", "60"], (text) => {
+            if (toldAt !== 0 || !text.includes("asking again")) return;
+            toldAt = performance.now();
+            registry.add(harden);
+          });
+          const ended = performance.now();
+          expect(waited.stdout).toMatch(/published: the registry has 3 packages/);
+          expect(waited.code).toBe(0);
+          expect(waited.stderr).toBe(`published-check: not listed yet: ${HARDEN}; asking again\n`);
+          // The pause is a real one.
+          expect(ended - toldAt).toBeGreaterThanOrEqual(1400);
+          // Six questions: three, a pause, three.
+          expect(registry.requests).toHaveLength(6);
+          const plain = await command(registry.url, []);
+          expect(plain.code).toBe(0);
+          expect(plain.stderr).toBe("");
+          expect(waited.stdout).toBe(plain.stdout);
+        } finally {
+          await registry.close();
+        }
+      }, 60_000);
+
+      it("--wait gives up when its seconds are over, and prints what it prints without a wait", async () => {
+        const registry = await startRegistry(served().slice(0, 1));
+        try {
+          const waited = await command(registry.url, ["--wait", "2"]);
+          expect(waited.code).toBe(1);
+          expect(waited.ms).toBeGreaterThanOrEqual(2000);
+          expect(waited.stderr).toContain(`published-check: not listed yet: ${GUARD}, ${HARDEN}; asking again\n`);
+          const plain = await command(registry.url, []);
+          expect(plain.code).toBe(1);
+          expect(plain.stderr).toBe("");
+          expect(waited.stdout).toBe(plain.stdout);
+        } finally {
+          await registry.close();
+        }
+      }, 60_000);
+
+      it("a registry that does not answer is named as that while the command waits", async () => {
+        const gone = await startRegistry([]);
+        await gone.close();
+        const waited = await command(gone.url, ["--wait", "1"]);
+        expect(waited.code).toBe(1);
+        expect(waited.stderr).toBe("published-check: the registry did not answer; asking again\n");
+        expect(waited.stdout).toMatch(/the registry could not be reached/);
+      }, 60_000);
+
+      it("stopped during the wait, the command takes its temporary folder with it", async () => {
+        const [shield] = served() as [Item];
+        const registry = await startRegistry([shield]);
+        const tmp = join(base, "stopped-tmp");
+        mkdirSync(tmp, { recursive: true });
+        const script = join(base, "stopped.mts");
+        writeFileSync(
+          script,
+          `import { checkCommand, cleanWhenStopped } from ${JSON.stringify(join(REPO_ROOT, "tools/sdk/src/check-command.ts"))};
+const [dir, registry] = process.argv.slice(2);
+process.exitCode = await checkCommand("published-check", [dir, "--wait", "600"], {
+  out: () => {},
+  err: (text) => void process.stderr.write(text),
+  usage: "",
+  cwd: process.cwd(),
+  registry,
+  env: process.env,
+  whileRunning: cleanWhenStopped,
+});
+`,
+        );
+        const child = spawn(process.execPath, ["--import", "tsx", script, layout.release, registry.url], {
+          cwd: REPO_ROOT,
+          env: { ...process.env, TMPDIR: tmp, AR_GATE_KEY_FILE: join(base, "keys/gate-key.json") },
+          stdio: ["ignore", "ignore", "pipe"],
+        });
+        try {
+          const ended = new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
+          await new Promise<void>((waiting, failed) => {
+            let stderr = "";
+            child.stderr.on("data", (chunk: Buffer) => {
+              stderr += chunk.toString("utf8");
+              if (stderr.includes("asking again")) waiting();
+            });
+            child.once("exit", () => failed(new Error(`ended before it waited: ${stderr}`)));
+            // A child that never says that it waits is stopped below, not left for its ten minutes.
+            setTimeout(() => failed(new Error(`did not say that it waits: ${stderr}`)), 30_000).unref();
+          });
+          // (tsx keeps a cache of its own in the temporary directory.)
+          const folders = () => readdirSync(tmp).filter((name) => name.startsWith(TEMP_PREFIX));
+          expect(folders()).toHaveLength(1);
+          child.kill("SIGTERM");
+          expect(await ended).toBe(143);
+          expect(folders()).toEqual([]);
+        } finally {
+          child.kill("SIGKILL");
+          await registry.close();
+        }
+      }, 60_000);
+    });
+  });
 });
 
 describe("the commands", () => {
@@ -829,6 +1139,26 @@ describe("the commands", () => {
       expect(refused.stdout, command).not.toMatch(/npm publish/);
       expect((await run([command])).code, command).toBe(2);
     }
+  });
+
+  it("--wait is a number of seconds for published-check, and nothing for release-check", async () => {
+    for (const wait of ["", "soon", "0", "-5", "1.5", "3601", "03", " 5", "5s", "+5", "1e2", "0x10"]) {
+      const refused = await run(["published-check", ordinary.out, "--wait", wait]);
+      expect(refused.code, wait).toBe(2);
+      expect(refused.stderr, wait).toMatch(/--wait needs a number of seconds from 1 to 3600/);
+    }
+    expect((await run(["published-check", ordinary.out, "--wait"])).code).toBe(2);
+    expect((await run(["release-check", ordinary.out, "--wait", "60"])).code).toBe(2);
+    expect((await run(["published-check", ordinary.out, "--wait=60"])).code).toBe(2);
+    // With a good number the folder is looked at as ever, and refused at once.
+    const refused = await run(["published-check", ordinary.out, "--wait", "600"]);
+    expect(refused.code).toBe(1);
+    expect(refused.stdout).toMatch(/not a release folder/);
+  });
+
+  it("the release workflow lets the registry have ten minutes", () => {
+    const workflow = readFileSync(join(REPO_ROOT, ".github/workflows/release.yml"), "utf8");
+    expect(workflow).toMatch(/sdk:published-check -- dist\/sdk-release --expect "\$fingerprint" --wait 600\n/);
   });
 
   it("the usage names the release commands and says who publishes", async () => {

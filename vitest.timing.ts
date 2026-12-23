@@ -270,6 +270,10 @@ export const CLOCK_CLEARED: readonly ClockClearance[] = [
     file: "packages/shield-node/test/transport.test.ts",
     why: "A request times out after 150 ms (between 140 ms and 1 s) and a capped body ends the call within 2 s, not at the 5 s timeout: deliberate waits with slack.",
   },
+  {
+    file: "tools/sdk/test/release.test.ts",
+    why: "A pause between two questions to a registry lasted at least 1.4 s, and a wait of 2 s at least 2 s: lower bounds, which a busy machine only widens.",
+  },
 ];
 
 /** Where each project's files live, relative to the repository root. */

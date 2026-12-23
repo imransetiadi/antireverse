@@ -88,8 +88,11 @@ jobs:
             npm publish "$tarball" --access public --provenance
           done
       - name: The registry holds the same bytes
+        # npm lists a version some minutes after `npm publish` has answered: the check asks again for ten minutes while
+        # a version is not listed, and fails at once on other bytes. (The run of 0.3.0 asked once, two seconds after
+        # the publish, and ended red although all three packages were published right.)
         # The manifest of a CI release is signed with a key made for the build job's run: the signer is the one the
         # manifest names, the bytes are compared with the registry's.
         run: |
           fingerprint="$(node -p "JSON.parse(require('fs').readFileSync('dist/sdk-release/sdk-manifest.json','utf8')).signature.fingerprint")"
-          npm run sdk:published-check -- dist/sdk-release --expect "$fingerprint"
+          npm run sdk:published-check -- dist/sdk-release --expect "$fingerprint" --wait 600

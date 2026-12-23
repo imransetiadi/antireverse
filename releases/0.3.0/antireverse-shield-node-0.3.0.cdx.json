@@ -1,0 +1,45 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40antireverse/shield-node@0.3.0",
+      "group": "@antireverse",
+      "name": "shield-node",
+      "version": "0.3.0",
+      "purl": "pkg:npm/%40antireverse/shield-node@0.3.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "753a2c6e06fa0b9265f3819e6e52f90002404819cf076640d4d4b49d69504e92"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "airverse:scope",
+        "value": "runtime dependency closure of the packed package, as package-lock.json pins it"
+      },
+      {
+        "name": "airverse:release",
+        "value": "none: local build, not a release"
+      }
+    ]
+  },
+  "components": [],
+  "dependencies": [
+    {
+      "ref": "pkg:npm/%40antireverse/shield-node@0.3.0",
+      "dependsOn": []
+    }
+  ]
+}
