@@ -69,7 +69,11 @@ export function sharesItsNames(ast: File, path: string): boolean {
   return LOADED_BY_A_PAGE.has(ast) || (ast.program.sourceType !== "module" && !isCommonJs(path));
 }
 
-/** Generates code from an AST. Comments are dropped so the output carries no original identifiers or notes. */
+/**
+ * Generates code from an AST. Comments are dropped so the output carries no original identifiers or notes, and so is
+ * all white space that the script does not need (slice 48a, Jev compact_always, 0.72): indentation and new lines made
+ * a minified file 17 % larger before anything was protected.
+ */
 export function generateCode(ast: File): string {
-  return generate(ast, { comments: false }).code;
+  return generate(ast, { comments: false, compact: true }).code;
 }

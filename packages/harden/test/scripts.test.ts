@@ -232,10 +232,10 @@ describe("strings", () => {
       "a.mjs": code,
       "b.mjs": `import data from "./data.json" with { type: "json" }; export const word = "a word" + data;`,
     });
-    expect(out["a.mjs"]).toMatch(/as "the price"/);
-    expect(out["a.mjs"]).toMatch(/as "path join"/);
-    expect(out["a.mjs"]).toMatch(/import \{\s*"path join" as/);
-    expect(out["b.mjs"]).toMatch(/with \{\s*type: "json"\s*\}/);
+    expect(out["a.mjs"]).toMatch(/as"the price"/);
+    expect(out["a.mjs"]).toMatch(/as"path join"/);
+    expect(out["a.mjs"]).toMatch(/import\{"path join"as/);
+    expect(out["b.mjs"]).toMatch(/with\{type:"json"\}/);
   });
 });
 
@@ -409,7 +409,7 @@ describe("strings stay plain, and the report says why, in a file", () => {
 it("a component of JSX keeps its capital letter: without it, it is an element of HTML", () => {
   const code = `const Heading = (props) => <h1>{props.title}</h1>; export const Page = () => <Heading title="of the page" />;`;
   const out = hardened({ "a.jsx": code })["a.jsx"] as string;
-  const [, name] = /return <(\w+)|=> <(?!h1)(\w+)/.exec(out)?.filter(Boolean) ?? [];
+  const [, name] = /=><(?!h1)([\w$]+)/.exec(out) ?? [];
   expect(name).toMatch(/^[A-Z]/);
 });
 

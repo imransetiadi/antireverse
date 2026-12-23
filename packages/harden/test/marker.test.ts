@@ -192,9 +192,9 @@ describe("planting the marker (hardenBundle)", () => {
   });
 
   it("plants no marker at all when even one file does not fit: the build still succeeds and says so", () => {
-    // A host that holds the Canaries with almost nothing to spare.
+    // A host that holds the Canaries with almost nothing to spare: they take 4.0 % of it, with the marker 8.4 %.
     const sources = { "a.mjs": MODULE };
-    const budget = { sizePct: 9, runPct: 15 };
+    const budget = { sizePct: 5, runPct: 15 };
     const plain = hardenBundle({ sources }, { ...options, budget });
     expect(plain.plantError).toBeUndefined();
     const result = hardenBundle({ sources }, { ...options, budget, integrityMarker: { buildId: BUILD } });

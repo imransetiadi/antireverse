@@ -3,8 +3,8 @@
 #
 # - "Installed": the tarballs, installed with npm in an empty project and used as the guides say, through the system's
 #   own shell (tools/sdk/compat/installed.mjs), on Linux and Windows with each Node line.
-# - "Bundled": what Vite, Webpack, Rspack, Rollup, esbuild and Parcel make, protected with the packed Harden and opened in
-#   Chromium (slice 47, tools/sdk/compat/bundled.mjs).
+# - "Bundled": what Vite, Webpack, Rspack, Rollup, esbuild and Parcel make, minified and not, protected with the packed
+#   Harden and opened in Chromium (slices 47 and 48a, tools/sdk/compat/bundled.mjs).
 # - "Tests": the packages' own tests on the other Node lines, on Windows, and with Express 4.
 #
 # Every night, by hand, and on a pull request that touches the packages or what they are built from (Jev

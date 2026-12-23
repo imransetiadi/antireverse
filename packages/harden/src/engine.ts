@@ -102,7 +102,17 @@ function plainStrings(path: string, code: string, loading: Loading): string | un
   return undefined;
 }
 
-function hardenOne(path: string, code: string, options: HardenOptions, loading: Loading): FileResult {
+/** Why the strings of the file that carries the Canaries stay plain, where they left no room for them. */
+const ROOM_FOR_CANARIES = "string encryption skipped: the file needed the room for the Canaries";
+
+function hardenOne(
+  path: string,
+  code: string,
+  options: HardenOptions,
+  loading: Loading,
+  /** A reason for which the strings of this file stay plain whatever the profile says. */
+  plainBecause?: string,
+): FileResult {
   // A declaration file carries only types: it is emitted unchanged (and is never planted into).
   if (options.protectionMap?.[path] === "skip" || isDeclarationFile(path)) {
     return { path, code, skipped: true, renamed: 0, stringsEncrypted: 0 };
@@ -110,7 +120,7 @@ function hardenOne(path: string, code: string, options: HardenOptions, loading: 
 
   const sizePct = options.budget?.sizePct ?? DEFAULT_BUDGET.sizePct;
   const encrypts = options.profile === "balanced" || options.profile === "maximum";
-  const plain = encrypts ? plainStrings(path, code, loading) : undefined;
+  const plain = encrypts ? (plainBecause ?? plainStrings(path, code, loading)) : undefined;
   const wantsStrings = encrypts && plain === undefined;
   const isModule = loading.modules.has(path);
   const isClassic = loading.classic.has(path);
@@ -180,14 +190,16 @@ export function harden(files: Record<string, string>, options: HardenOptions): H
     results.push(hardenOne(path, code, options, loading));
   }
 
-  const transform: TransformSummary = {
+  return { files: results, transform: summaryOf(results) };
+}
+
+function summaryOf(results: readonly FileResult[]): TransformSummary {
+  return {
     mangled: results.reduce((n, r) => n + r.renamed, 0),
     strings_encrypted: results.reduce((n, r) => n + r.stringsEncrypted, 0),
     files_mangle_only: results.filter((r) => r.mangleOnly !== undefined).length,
     integrity: false,
   };
-
-  return { files: results, transform };
 }
 
 /** The input of a whole-bundle harden: the JS sources, plus the bundle's other text files and all file names. */
@@ -287,27 +299,55 @@ export function hardenBundle(input: BundleInput, options: BundleOptions): Bundle
   };
 
   const { protectionMap, budget } = options;
-  const result = harden(input.sources, {
+  const loading = loadingOf(input.sources, input.extraFiles);
+  const hardenOptions: HardenOptions = {
     profile: options.profile,
     seed,
-    loading: loadingOf(input.sources, input.extraFiles),
+    loading,
     ...(protectionMap ? { protectionMap } : {}),
     ...(budget ? { budget } : {}),
-  });
+  };
+  const result = harden(input.sources, hardenOptions);
   const canaries = options.canaryScope ? deriveCanaries(seed, options.canaryScope) : deriveCanaries(seed);
   const wanted = options.beacon;
   try {
     // A bad beacon configuration throws here and becomes a plant error: the engine never throws.
     const beacon = wanted ? beaconStatement(wanted.appId, wanted.token, wanted.origins, wanted.endpoint) : undefined;
-    const planted = plantCanaries(
-      result.files,
-      canaries,
-      { originals: input.sources, sizePct: budget?.sizePct ?? DEFAULT_BUDGET.sizePct },
-      beacon,
-      options.integrityMarker,
-    );
+    const plant = (files: readonly FileResult[]) =>
+      plantCanaries(
+        files,
+        canaries,
+        { originals: input.sources, sizePct: budget?.sizePct ?? DEFAULT_BUDGET.sizePct },
+        beacon,
+        options.integrityMarker,
+      );
+    let planted: ReturnType<typeof plant>;
+    try {
+      planted = plant(result.files);
+    } catch (noRoom) {
+      // Strings give way to the Canaries (slice 48a, Jev strings_give_way_in_one_file, 0.86): where encrypted strings
+      // fit the budget narrowly, nothing more does. The first file, by path, that holds the statement with names only
+      // is taken again without them, and says so. The other files keep their strings.
+      const encrypted = result.files
+        .filter((file) => file.stringsEncrypted > 0)
+        .map((file) => file.path)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      let lighter: ReturnType<typeof plant> | undefined;
+      for (const path of encrypted) {
+        const again = hardenOne(path, input.sources[path] as string, hardenOptions, loading, ROOM_FOR_CANARIES);
+        try {
+          lighter = plant(result.files.map((file) => (file.path === path ? again : file)));
+          break;
+        } catch {
+          // This file has no room either way.
+        }
+      }
+      if (lighter === undefined) throw noRoom;
+      planted = lighter;
+    }
     return {
       ...result,
+      transform: summaryOf(planted.files),
       files: planted.files,
       leakScan,
       seed,

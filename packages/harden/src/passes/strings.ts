@@ -9,9 +9,12 @@
 // and each `"foo"` becomes the bare identifier `__ar_s0`. The decoder names are 6+ characters, which the
 // mangler (max 5) can never produce, so running mangle first keeps them collision-free.
 //
-// NOT transformed: template literals, import/export source strings, and non-computed object/class property
-// keys. Computed keys and string *values* ARE encrypted (a decoded string is byte-identical, so access and
-// comparison behave the same). A string with half of a surrogate pair stays too: UTF-8 has no bytes for it.
+// NOT transformed: import/export source strings, and non-computed object/class property keys. Computed keys and
+// string *values* ARE encrypted (a decoded string is byte-identical, so access and comparison behave the same). A
+// string with half of a surrogate pair stays too: UTF-8 has no bytes for it.
+//
+// A string in backticks is a string like any other when no expression stands in it and no tag reads it (slice 48a:
+// the minifier of Vite writes every string so, and none of them was encrypted). With an expression or a tag it stays.
 //
 // A string inside the body of `with` stays: there every name is asked of the object first, the decoder's too. The
 // decoder needs `atob`, `Uint8Array` and `TextDecoder`. A file that declares one of them at its top (a polyfill, a
@@ -26,7 +29,7 @@
 
 import type { NodePath } from "@babel/traverse";
 import _traverse from "@babel/traverse";
-import type { File, StringLiteral } from "@babel/types";
+import type { File, StringLiteral, TemplateLiteral } from "@babel/types";
 import * as t from "@babel/types";
 import { parseSource } from "../babel.ts";
 import type { Pass, PassContext } from "../types.ts";
@@ -50,8 +53,8 @@ function xorBase64(value: string, key: Buffer): string {
   return out.toString("base64");
 }
 
-/** True when this string literal must keep its plaintext form (keys, import/export sources, type positions). */
-function mustKeep(path: NodePath<StringLiteral>): boolean {
+/** True when this string must keep its plaintext form (keys, import/export sources, type positions). */
+function mustKeep(path: NodePath<StringLiteral | TemplateLiteral>, value: string): boolean {
   const parent = path.parent;
   if (t.isImportDeclaration(parent) || t.isExportNamedDeclaration(parent) || t.isExportAllDeclaration(parent)) {
     return true; // module source specifiers
@@ -59,7 +62,7 @@ function mustKeep(path: NodePath<StringLiteral>): boolean {
   if ((t.isObjectProperty(parent) || t.isObjectMethod(parent)) && parent.key === path.node && !parent.computed) {
     return true; // plain object key
   }
-  if (!path.node.value.isWellFormed()) return true; // half of a surrogate pair
+  if (!value.isWellFormed()) return true; // half of a surrogate pair
   if ((t.isClassProperty(parent) || t.isClassMethod(parent)) && parent.key === path.node && !parent.computed) {
     return true; // plain class member key
   }
@@ -145,12 +148,21 @@ export function createStringsPass(): Pass {
         return i;
       };
 
+      const encrypt = (path: NodePath<StringLiteral | TemplateLiteral>, value: string): void => {
+        if (mustKeep(path, value)) return;
+        path.replaceWith(t.identifier(`${PREFIX}${intern(value)}${ending}`));
+        path.skip();
+      };
       traverse(ast, {
         StringLiteral(path) {
-          if (mustKeep(path)) return;
-          const idx = intern(path.node.value);
-          path.replaceWith(t.identifier(`${PREFIX}${idx}${ending}`));
-          path.skip();
+          encrypt(path, path.node.value);
+        },
+        TemplateLiteral(path) {
+          const { expressions, quasis } = path.node;
+          if (expressions.length > 0 || path.parentPath.isTaggedTemplateExpression()) return;
+          // What the script gets: `\n` is a new line here. Only a tag may hold an escape that gives no string.
+          const value = quasis[0]?.value.cooked;
+          if (typeof value === "string") encrypt(path, value);
         },
       });
 

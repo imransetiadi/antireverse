@@ -5,7 +5,7 @@ import { gzipSync } from "node:zlib";
 import { EXAMPLE_BUILD } from "@antireverse/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli.ts";
-import { hardenBundle } from "../src/engine.ts";
+import { harden, hardenBundle } from "../src/engine.ts";
 
 let dir = "";
 afterEach(() => {
@@ -227,6 +227,31 @@ describe("antireverse CLI", () => {
         expect(overhead, `${profile} seed ${seed}`).toBeLessThanOrEqual(30);
       }
     }
+  });
+
+  it("strings give way to the Canaries: a file whose encrypted strings leave no room is taken again with names only, and says so", () => {
+    // Slice 48a (Jev strings_give_way_in_one_file, 0.86). Printed without white space, the strings of this module fit
+    // the budget for some seeds, narrowly, and the Canaries then did not: one build in fifty ended with exit 1.
+    let gaveWay = 0;
+    for (let i = 0; i < 200; i++) {
+      const seed = (Math.imul(i + 1, 0x9e3779b1) ^ i) >>> 0;
+      const alone = harden({ "index.mjs": DEFAULT_MODULE }, { profile: "balanced", seed }).files[0];
+      if (!alone || alone.stringsEncrypted === 0) continue;
+      const result = hardenBundle(
+        { sources: { "index.mjs": DEFAULT_MODULE, "tiny.mjs": "export const q = (n) => n;\n" } },
+        { profile: "balanced", seed },
+      );
+      expect(result.plantError, `seed ${seed}`).toBeUndefined();
+      expect(result.plantedIn).toBe("index.mjs");
+      const file = result.files.find((f) => f.path === "index.mjs");
+      if (file?.stringsEncrypted !== 0) continue;
+      gaveWay++;
+      expect(file.mangleOnly).toBe("string encryption skipped: the file needed the room for the Canaries");
+      expect(file.code).toContain("unknown tier: ");
+      expect(result.transform.strings_encrypted).toBe(0);
+      expect(result.transform.files_mangle_only).toBe(1);
+    }
+    expect(gaveWay).toBeGreaterThan(0);
   });
 
   it("validates --register arguments before any scan or transform (a missing key wins over an unplantable bundle)", async () => {
