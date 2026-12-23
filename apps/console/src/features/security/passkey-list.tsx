@@ -47,7 +47,7 @@ export function PasskeyList({ passkeys }: { passkeys: PasskeysResponse["passkeys
             const used = passkey.last_used_at === null ? null : formatDateTime(passkey.last_used_at);
             return (
               <tr key={passkey.id} data-testid="passkey-row" className="border-border border-b">
-                <th scope="row" className={`${CELL} break-all text-start title-5 text-fg`}>
+                <th scope="row" className={`${CELL} text-start title-5 text-fg`}>
                   {passkey.name}
                 </th>
                 <td className={`${CELL} code-3 whitespace-nowrap`}>

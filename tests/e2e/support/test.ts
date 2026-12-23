@@ -7,7 +7,7 @@
 // once for each worker. A journey calls them as ever.
 import { type BrowserContext, test as base, type Locator, type Page } from "@playwright/test";
 import { CONSOLE_URL } from "../playwright.config.ts";
-import { controlsOf, defectsOf } from "./accessibility.ts";
+import { controlsOf, defectsOf, shownInstead } from "./accessibility.ts";
 import { consoleRoutes, routeOf, SCANNED } from "./routes.ts";
 
 export { expect } from "@playwright/test";
@@ -46,24 +46,33 @@ export function withoutScan(context: BrowserContext): BrowserContext {
   return context;
 }
 
-/** The defects that `steps` meet, taken out of the journey: for the test of this very scan. */
-export async function scanned(steps: () => Promise<void>): Promise<string[]> {
+/** The defects that `steps` meet and the routes they open, taken out of the journey: for the test of this very scan. */
+export async function scanned(steps: () => Promise<void>): Promise<{ defects: string[]; routes: string[] }> {
   const kept = journey;
   journey = { defects: new Map(), scanned: new Set() };
   await steps();
-  const found = [...journey.defects.values()];
+  const found = { defects: [...journey.defects.values()], routes: [...journey.scanned] };
   journey = kept;
   return found;
+}
+
+/**
+ * Ids and times differ in every run; what is on the page and how it is built does not. A number in a class or a style is
+ * a size, and a long one is a name.
+ */
+function withoutNumbers(html: string): string {
+  return html.replace(/ (?:class|style)="[^"]*"|[0-9a-f]{12,}|\d+/g, (found) =>
+    found.startsWith(" ") || /^\d{9,}$/.test(found) ? found : "",
+  );
 }
 
 async function scan(page: Page): Promise<void> {
   if (journey === null || page.isClosed() || unscanned.has(page.context())) return;
   const url = new URL(page.url());
   if (!ORIGINS.includes(url.origin)) return;
-  const route = routeOf(url.pathname, routes) ?? "not found";
-  // Ids and times differ in every run; what is on the page and how it is built does not. A long number is a name.
-  const html = await page.evaluate(() => document.body.outerHTML);
-  const state = `${route} ${html.replace(/[0-9a-f]{12,}/g, "").replace(/\d+/g, (digits) => (digits.length > 8 ? digits : ""))}`;
+  // The address of an Incident that shows "Page not found" is not the page of an Incident.
+  const route = (await shownInstead(page)) ?? routeOf(url.pathname, routes) ?? "not found";
+  const state = `${route} ${await page.title()} ${withoutNumbers(await page.evaluate(() => document.body.outerHTML))}`;
   if (states.has(state)) return;
   // The walk with the Tab key takes longer: once for each set of controls that a route shows.
   const controls = `${route} ${await controlsOf(page)}`;

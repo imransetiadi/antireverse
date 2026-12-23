@@ -8,13 +8,16 @@ import { describe, expect, it } from "vitest";
 import { type MessageKey, t } from "@/lib/t.ts";
 
 const APP = fileURLToPath(new URL("../src/app", import.meta.url));
-const TITLE =
-  /(?:export const metadata: Metadata = \{ title: (?:\{ absolute: `\$\{)?|const TITLE = `\$\{)t\("([^"]+)"\)/;
+const TITLE = /export const metadata: Metadata = \{ title: (?:\{ absolute: `\$\{)?t\("([^"]+)"\)/;
+/** The page "not found" says it a second time to the browser (components/tab-title.tsx). */
+const TITLE_BY_NAME =
+  /const TITLE = `\$\{t\("([^"]+)"\)\} · [^`]+`;\nexport const metadata: Metadata = \{ title: \{ absolute: TITLE \} \}/;
 
 const pages = readdirSync(APP, { recursive: true, encoding: "utf8" })
   .filter((file) => file.endsWith("page.tsx") || file === "not-found.tsx")
   .map((file) => {
-    const key = TITLE.exec(readFileSync(join(APP, file), "utf8"))?.[1];
+    const source = readFileSync(join(APP, file), "utf8");
+    const key = (TITLE.exec(source) ?? TITLE_BY_NAME.exec(source))?.[1];
     return { file: relative(".", file), title: key === undefined ? undefined : t(key as MessageKey) };
   });
 

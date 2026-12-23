@@ -53,6 +53,20 @@ describe("FocusInView", () => {
     expect(region.scrollLeft).toBe(scrolled);
   });
 
+  it.each([
+    ["beyond the edge", -68, 16, 12],
+    ["under the first column", 220, 280, 180],
+    ["in view", 50, 150, 100],
+    ["wider than the room: its beginning", -400, 100, 0],
+  ])("written from right to left, a button %s", (_, left, right, scrolled) => {
+    const { region, button } = table(left, right);
+    region.style.direction = "rtl";
+    (document.querySelector(".sticky") as HTMLElement).getBoundingClientRect = box(204, 304);
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    button.focus();
+    expect(region.scrollLeft).toBe(scrolled);
+  });
+
   it("leaves the table alone under a pointer: it would take the click away", () => {
     const { region, button } = table(304, 388);
     fireEvent.keyDown(document.body, { key: "Tab" });

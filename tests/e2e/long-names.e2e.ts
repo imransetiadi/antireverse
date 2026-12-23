@@ -66,7 +66,18 @@ test("every page holds the longest names", async ({ page }) => {
   await page.getByRole("button", { name: "Add Rule" }).click();
   await expect(page.getByTestId("rule-row")).toContainText(CHANNEL);
   await page.getByTestId("rule-promote").click();
-  await expect(page.getByTestId("policy-confirm")).toBeVisible();
+  // The question that a row opens is as wide as the region on a phone, and not as the table; it stays in view.
+  const confirm = page.getByTestId("policy-confirm");
+  await expect(confirm).toBeVisible();
+  const size = page.viewportSize() ?? { width: 1280, height: 720 };
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const scrolled of [0, 500]) {
+    await confirm.evaluate((panel, left) => panel.closest(".overflow-x-auto")?.scrollTo(left, 0), scrolled);
+    const box = await confirm.boundingBox();
+    expect(box?.x, `scrolled by ${scrolled}`).toBeGreaterThanOrEqual(0);
+    expect((box?.x ?? 0) + (box?.width ?? 0), `scrolled by ${scrolled}`).toBeLessThanOrEqual(320);
+  }
+  await page.setViewportSize(size);
 
   for (const path of [
     "/apps",

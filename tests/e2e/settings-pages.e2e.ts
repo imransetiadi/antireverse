@@ -36,6 +36,17 @@ test("an Owner makes and revokes an admin key, and reads the plan", async ({ pag
   await page.goto("/incidents/inc_000000000000000000000000");
   await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
   await expect(page).toHaveTitle("Page not found · Airverse Console");
+  // And after a link, when the title of the page that was asked for arrives last.
+  await page.goto("/apps");
+  await page.getByTestId("nav-billing").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Billing" })).toBeVisible();
+  await page.evaluate(() => {
+    const { next } = window as unknown as { next: { router: { push: (path: string) => void } } };
+    next.router.push("/incidents/inc_000000000000000000000001");
+  });
+  await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(page).toHaveTitle("Page not found · Airverse Console");
   await page.goto("/settings/billing");
   await page.getByTestId("switch-organization").click();
   await page.getByRole("button", { name: `Open ${LONGEST_NAME}` }).click();

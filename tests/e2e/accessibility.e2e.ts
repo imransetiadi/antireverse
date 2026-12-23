@@ -114,16 +114,25 @@ test("the accessibility scan names each kind of defect, and none on a page witho
 test("the scan leaves the page as it was: its size, its focus, its text size", async ({ page: tab }) => {
   const table =
     "<section aria-label='Table' tabindex='0' style='overflow-x:auto'><p style='width:2000px'>Wide</p></section>";
-  await tab.setContent(page(`<button>One</button><button>Two</button>${table}<p style='height:3000px'>Long</p>`));
-  await tab.evaluate(() => document.querySelector("section")?.scrollTo(300, 0));
-  await tab.getByRole("button", { name: "Two" }).focus();
+  const list = `<section aria-label='List' tabindex='0' style='height:80px;overflow-y:auto'>${"<p><button>Three</button></p>".repeat(9)}</section>`;
+  const field = "<label>Name <input value='Acme Inc'></label>";
+  await tab.setContent(page(`<button>One</button>${field}${table}${list}<p style='height:3000px'>Long</p>`));
+  await tab.evaluate(() => {
+    document.querySelector("section")?.scrollTo(300, 0);
+    document.querySelector("section + section")?.scrollTo(0, 40);
+    const field = document.querySelector("input") as HTMLInputElement;
+    field.focus();
+    field.setSelectionRange(1, 3);
+  });
   await tab.evaluate(() => scrollTo(0, 500));
   const state = () =>
     tab.evaluate(() => ({
-      focused: document.activeElement?.textContent,
+      focused: document.activeElement?.tagName,
+      selected: [document.querySelector("input")?.selectionStart, document.querySelector("input")?.selectionEnd],
       scrolled: scrollY,
       size: [innerWidth, innerHeight],
       table: document.querySelector("section")?.scrollLeft,
+      list: document.querySelector("section + section")?.scrollTop,
       text: document.documentElement.style.fontSize,
     }));
   const before = await state();
@@ -135,9 +144,36 @@ test("a page that moves on in the middle of a scan is scanned where it arrives",
   // It loads itself again, once, while it is looked at; the second time it is the very same page.
   const again = "if (!sessionStorage.again) { sessionStorage.again = 1; setTimeout(() => location.reload(), 60); }";
   const html = page(`<script>${again}</script><p>One</p><button></button>`);
-  await tab.route("**/apps", (route) => route.fulfill({ contentType: "text/html", body: html }));
+  await tab.route("**/apps", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: html }));
   await tab.goto("/apps");
-  const found = await scanned(() => tab.getByText("One").click());
-  expect(found.join("\n")).toContain("button-name");
+  const { defects } = await scanned(() => tab.getByText("One").click());
+  expect(defects.join("\n")).toContain("button-name");
   expect(await tab.evaluate(() => innerWidth)).toBe(1280);
+});
+
+test("a page seen before is looked at again when what a person meets has changed", async ({ page: tab }) => {
+  let html = "";
+  await tab.route("**/apps", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: html }));
+  const seen = async (body: string): Promise<string> => {
+    html = body;
+    await tab.goto("/apps");
+    return (await scanned(() => tab.getByText("Shown").click())).defects.join("\n");
+  };
+  const good = "<p style='width:100px'>Shown</p><button>Add</button>";
+  expect(await seen(page(good))).toBe("");
+  expect(await seen(page(good, { title: "Airverse Console" }))).toContain("the title says");
+  expect(await seen(page(good.replace("100px", "900px")))).toContain("scrolls sideways");
+  // Below the text and over the button.
+  const covered = "<div style='position:fixed;inset:106px 0 0;background:#000'></div>";
+  expect(await seen(page(good + covered))).toContain("cannot be seen");
+});
+
+test("a page that shows another in its place is not counted as opened", async ({ page: tab }) => {
+  const title = "Page not found · Airverse Console";
+  const html = page("<p>Nothing here</p>", { title }).replace("<h1>Apps", "<h1>Page not found");
+  await tab.route("**/apps", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: html }));
+  await tab.goto("/apps");
+  const { defects, routes } = await scanned(() => tab.getByText("Nothing here").click());
+  expect(defects).toEqual([]);
+  expect(routes).toEqual(["Page not found"]);
 });

@@ -227,7 +227,7 @@ function StepItem({ step, number, doneAt, open, onToggle, panelRef, trouble, chi
           >
             {doneAt === null ? number : <Icon name="check" className="size-4" />}
           </span>
-          <span className="min-w-0 flex-1">{t(STEP_TITLE[step])}</span>
+          <span className="min-w-0 flex-1 basis-40">{t(STEP_TITLE[step])}</span>
           {/* A space, so that the button's name reads "Add Shield Done …", not "Add ShieldDone …". */}{" "}
           <span className="body-5 text-fg-muted">
             {time === null ? (

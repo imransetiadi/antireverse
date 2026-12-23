@@ -9,12 +9,17 @@ const RING_PX = 4;
 function bringIntoView(region: Element, control: Element): void {
   const { left, right } = region.getBoundingClientRect();
   const box = control.getBoundingClientRect();
-  const held = [...(control.closest("tr")?.querySelectorAll(".sticky") ?? [])].find((cell) => !cell.contains(control));
-  const start = (held ? Math.max(left, held.getBoundingClientRect().right) : left) + RING_PX;
-  const end = right - RING_PX;
-  if (box.left < start) region.scrollLeft -= start - box.left;
+  const held = [...(control.closest("tr")?.querySelectorAll(".sticky") ?? [])]
+    .find((cell) => !cell.contains(control))
+    ?.getBoundingClientRect();
+  // Written from right to left, the first column stands on the right and a scroll to the end counts down from 0.
+  const mirrored = getComputedStyle(region).direction === "rtl";
+  const from = (held && !mirrored ? Math.max(left, held.right) : left) + RING_PX;
+  const to = (held && mirrored ? Math.min(right, held.left) : right) - RING_PX;
+  const [before, after] = [from - box.left, box.right - to];
   // A control wider than the room shows its beginning.
-  else if (box.right > end) region.scrollLeft += Math.min(box.right - end, box.left - start);
+  if (mirrored ? after > 0 : before <= 0 && after > 0) region.scrollLeft += mirrored ? after : Math.min(after, -before);
+  else if (before > 0) region.scrollLeft -= mirrored ? Math.min(before, -after) : before;
 }
 
 /**

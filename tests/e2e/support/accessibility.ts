@@ -24,17 +24,21 @@ const RULES = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"
 /**
  * One sentence for each defect of the page as it is now; empty when it has none. With `keyboard` the page is walked
  * through with the Tab key as well, before anything else: a control that had the focus changes where Tab goes next.
- * The page is left as it was: its size, its scroll position and its focus.
+ * The page is left as it was: its size, where it and its regions are scrolled to, its focus and what is selected there.
  */
 export async function defectsOf(page: Page, { keyboard = false } = {}): Promise<string[]> {
   await settle(page);
-  const before = await page.evaluateHandle(() => ({
-    focus: document.activeElement,
-    at: [scrollX, scrollY] as const,
-    scrolled: [...document.querySelectorAll("body *")]
-      .filter((region) => region.scrollLeft !== 0)
-      .map((region) => ({ region, left: region.scrollLeft })),
-  }));
+  const before = await page.evaluateHandle(() => {
+    const { selectionStart: from = null, selectionEnd: to = null } = document.activeElement as HTMLInputElement;
+    return {
+      focus: document.activeElement,
+      selected: from === null || to === null ? null : ([from, to] as const),
+      at: [scrollX, scrollY] as const,
+      scrolled: [...document.querySelectorAll("body *")]
+        .filter((region) => region.scrollLeft !== 0 || region.scrollTop !== 0)
+        .map((region) => ({ region, left: region.scrollLeft, top: region.scrollTop })),
+    };
+  });
   const defects = keyboard ? await byKeyboard(page) : [];
   const size = page.viewportSize();
   if (size !== null) {
@@ -48,16 +52,26 @@ export async function defectsOf(page: Page, { keyboard = false } = {}): Promise<
   }
   defects.push(...(await readByAxe(page)), ...(await withoutTitle(page)), ...(await withoutRing(page)));
   defects.push(...(await sideways(page, "200%")).map((defect) => `with text at 200 % ${defect}`));
-  await before.evaluate(({ focus, at, scrolled }) => {
+  await before.evaluate(({ focus, selected, at, scrolled }) => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (focus instanceof HTMLElement && focus !== document.body) focus.focus({ preventScroll: true });
-    for (const { region, left } of scrolled) region.scrollLeft = left;
+    if (selected !== null) (focus as HTMLInputElement).setSelectionRange(...selected);
+    for (const { region, left, top } of scrolled) region.scrollTo(left, top);
     scrollTo(...at);
   });
   return defects;
 }
 
-/** The controls of the page, each kind once: what a walk with the Tab key depends on, whatever the names and numbers. */
+/** What the page shows in place of the one that was asked for, or undefined. */
+export async function shownInstead(page: Page): Promise<string | undefined> {
+  const headings = await page.locator("h1").allTextContents();
+  return SHOWN_INSTEAD.find((each) => headings.includes(each));
+}
+
+/**
+ * What a walk with the Tab key depends on, whatever the names and numbers: the controls of the page, each kind once, and
+ * what stays in place when the page moves and may cover them.
+ */
 export async function controlsOf(page: Page): Promise<string> {
   const kinds = await page.evaluate((selector) => {
     const names = [...document.querySelectorAll<HTMLElement>(selector)].map((control) => {
@@ -65,7 +79,10 @@ export async function controlsOf(page: Page): Promise<string> {
       const region = control.parentElement?.closest(".overflow-x-auto") ? "in a table" : "";
       return [control.tagName, type, name, control.dataset.testid ?? "", control.className, region].join(" ");
     });
-    return [...new Set(names)].join("\n");
+    const inPlace = [...document.querySelectorAll<HTMLElement>("body *")]
+      .filter((each) => ["fixed", "sticky"].includes(getComputedStyle(each).position))
+      .map((each) => `${each.tagName} in place ${each.className} ${each.style.cssText}`);
+    return [...new Set([...names, ...inPlace])].join("\n");
   }, CONTROLS);
   return kinds.replace(/[0-9a-f]{12,}/g, "");
 }
@@ -193,7 +210,9 @@ async function byKeyboard(page: Page): Promise<string[]> {
     // On a page with no other control the link "Skip to content" would still stand over what it covers.
     (document.activeElement as HTMLElement | null)?.blur();
     // The focus moved the tables along.
-    for (const region of document.querySelectorAll("body *")) if (region.scrollLeft !== 0) region.scrollLeft = 0;
+    for (const region of document.querySelectorAll("body *")) {
+      if (region.scrollLeft !== 0 || region.scrollTop !== 0) region.scrollTo(0, 0);
+    }
   });
   return defects;
 }

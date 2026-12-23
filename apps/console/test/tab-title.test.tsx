@@ -1,6 +1,6 @@
 // Slice 42: what is shown in place of a page names the tab, and gives the name back.
 import { render } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import ErrorScreen from "@/app/error.tsx";
 import NotFound from "@/app/not-found.tsx";
 import { TabTitle } from "@/components/tab-title.tsx";
@@ -33,5 +33,13 @@ describe("the title of what stands in for a page", () => {
     document.title = "Apps · Airverse Console";
     unmount();
     expect(document.title).toBe("Apps · Airverse Console");
+  });
+
+  it("stands against a title that arrives later, as after a link, and gives that one to the next page", async () => {
+    const { unmount } = render(<TabTitle title="Page not found · Airverse Console" />);
+    document.title = "Finding · Airverse Console";
+    await vi.waitFor(() => expect(document.title).toBe("Page not found · Airverse Console"));
+    unmount();
+    expect(document.title).toBe("Finding · Airverse Console");
   });
 });

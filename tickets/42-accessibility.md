@@ -34,7 +34,7 @@ The component tests, the focus rings and the order of the Tab key showed nothing
 
 - After the review, the focus in a table that scrolls: `listener` 0.88 (0.86), over `scroll-margin`, which changed nothing in Chromium.
 - Long names: `base_rule` 0.97 (0.96), one rule in `globals.css` in place of 52 classes.
-- The title of "Page not found" on an address of a real page: `generate_metadata` 0.30 (**0.16**, one requirement contradicted), `client_title` 0.26. Built is `client_title`, against Jev's weak pick: it was tried on load, by a link and back, it also corrects the page "This page could not be loaded", and the pick does not.
+- The title of "Page not found" on an address of a real page: `generate_metadata` 0.30 (**0.16**, one requirement contradicted), `client_title` 0.26. Built is `client_title`, against Jev's weak pick: it also corrects the page "This page could not be loaded", and the pick does not.
 
 **The independent review (2026-12-23)** reproduced these in the first version. All are corrected, each with a test.
 
@@ -50,6 +50,18 @@ The component tests, the focus rings and the order of the Tab key showed nothing
 | Low: other windows of a journey not scanned at its end, a transparent focus ring counted as one, states that differ only in a number scanned again, the error page without title and landmark | Corrected |
 
 The corrected scan then found two more. The confirmation that a table opens below a row was as wide as the table, so at 320 px its question and buttons stood outside the view: it is now as wide as the region and stays in place. And the red button had a contrast of 4.07 while the pointer was on it (opacity 85 %, 90 % now); the design-system test computes it.
+
+**The second independent review (2026-12-23)**, of the corrections, found nothing High. Corrected, each with a test that failed before unless it says otherwise:
+
+| Finding | Correction |
+|---|---|
+| Medium: after a link inside the Console the title of the page asked for arrived later than "Page not found" and took its place | `TabTitle` holds the name as long as it stands |
+| Medium: an address that showed "Page not found" counted as its route having been opened | It counts as "Page not found" |
+| Medium: a page seen before was not looked at again when only its title, a size or a bar that stays in place had changed | All three are part of what a state is |
+| Low: from right to left, `FocusInView` moved a table the wrong way | It asks for the direction |
+| Low: the scan did not put back a selection and how far a region was scrolled down | It does |
+| Low: on a phone the steps of Set up and the names of keys and passkeys broke inside words | The step wraps, the names break between words; looked at, no test |
+| Low: no test held the title of "Page not found" on the server, nor the place of what a row opens | `titles.test.ts` and `long-names` do |
 
 **Honest limits**
 
