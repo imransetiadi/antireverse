@@ -95,7 +95,7 @@ export function AppShell({ organization, deletion, switches, width = "wide", cur
         </span>
         {signedIn ? (
           <>
-            <span className="min-w-0 flex-1 basis-24 break-words text-fg-muted">
+            <span className="min-w-0 flex-1 basis-24 text-fg-muted">
               {organization ? (
                 <>
                   <span className="sr-only">{t("session.organization")} </span>

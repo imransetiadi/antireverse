@@ -1,8 +1,8 @@
 // Slice 24d in a real browser: a member signed in on two browsers sees both sessions on Settings → Security, signs out
 // of all the others from one of them, and the other browser is signed out at its next page. A step-up then replaces the
 // token of the session in use (rotation) and the page keeps working.
-import { expect, test } from "@playwright/test";
 import { codeAfter, codeMailedTo, signIn, stepUp } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 test("a member lists their sessions, ends the others, and keeps working after a rotation", async ({
   page,
@@ -30,7 +30,7 @@ test("a member lists their sessions, ends the others, and keeps working after a 
   const rows = page.getByTestId("session-row");
   await expect(rows).toHaveCount(2);
   await expect(page.locator('[data-testid="session-row"][data-current="true"]')).toHaveCount(1);
-  await expect(page.getByRole("button", { name: /^End the session started/ })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /^End session started/ })).toHaveCount(1);
 
   // 2. Signing out of the others leaves this one; the other browser is sent to sign in.
   await page.getByTestId("sessions-end-others").click();

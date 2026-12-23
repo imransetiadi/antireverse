@@ -187,6 +187,40 @@ describe("colour tokens", () => {
     expect(contrast(token("bg"), token("fg"))).toBeGreaterThanOrEqual(4.5);
   });
 
+  it("keeps text on fills at 4.5 : 1 or more while the pointer is on the button, when both let the surface through", () => {
+    const button = SOURCES.find(({ path }) => path === "components/button.tsx")?.text ?? "";
+    for (const fill of ["primary", "destructive"]) {
+      const opacity = Number(new RegExp(`bg-${fill} text-on-${fill} hover:opacity-(\\d+)`).exec(button)?.[1]) / 100;
+      for (const surface of SURFACES) {
+        const seen = (name: string) => over(token(name), token(surface), opacity);
+        expect(contrast(seen(`on-${fill}`), seen(fill)), `${fill} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("uses only colours that exist: a class of any other name draws nothing and says nothing", () => {
+    const COLOUR =
+      /(?<![\w-])(?:[a-z-]+:)*(text|bg|border|accent|decoration)-([a-z][a-z-]*[a-z])(?:\/\d+)?(?=[\s"`'])/g;
+    const known = new Set([...CSS.matchAll(/--color-([a-z-]+):/g)].map(([, name]) => name));
+    const other = new Set([
+      "current",
+      "transparent",
+      "solid",
+      "dashed",
+      "dotted",
+      "collapse",
+      "start",
+      "center",
+      "end",
+    ]);
+    const unknown = SOURCES.filter(({ path }) => !path.startsWith("lib/messages/")).flatMap(({ path, text }) =>
+      [...text.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "").matchAll(COLOUR)]
+        .filter(([, , name]) => !known.has(name as string) && !other.has(name as string))
+        .map(([match]) => `${path}: ${match}`),
+    );
+    expect(unknown).toEqual([]);
+  });
+
   it("has flat surfaces: no gradient anywhere", () => {
     expect(CSS).not.toMatch(/gradient/);
     for (const { path, text } of SOURCES) expect([path, /gradient/.test(text)]).toEqual([path, false]);

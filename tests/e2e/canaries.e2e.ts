@@ -7,9 +7,9 @@ import { fileURLToPath } from "node:url";
 import { buildManifest, hardenBundle } from "@antireverse/harden";
 import { newId } from "@antireverse/protocol/server";
 import { SDK_NAME, SDK_VERSION } from "@antireverse/shield-node";
-import { expect, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
 import { signIn } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 /** PB-17 is 60 s; the detector answers in about a second here. */
 const INCIDENT_BUDGET_MS = 15_000;

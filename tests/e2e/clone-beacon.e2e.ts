@@ -17,9 +17,10 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ListIncidentsResponseSchema } from "@antireverse/protocol";
 import { deriveBeaconToken } from "@antireverse/protocol/server";
-import { expect, type Request, test } from "@playwright/test";
+import type { Request } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
 import { signIn } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 /** The ticket's budget is 60 s; the recorder answers in about a second here. */
 const INCIDENT_BUDGET_MS = 15_000;

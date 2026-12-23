@@ -2,55 +2,16 @@
 // opens (the session guard once sent a Member back to the Organization chooser from every page), they verify a host
 // and launch a Campaign on it under Rules of Engagement that name neither the other App's host nor the contacts, a
 // refused form keeps the App they chose, and once removed they are asked to choose an Organization again.
-import { readFileSync, writeFileSync } from "node:fs";
-import {
-  AUDIT_REASON_HEADER,
-  CreateAppResponseSchema,
-  TargetResponseSchema,
-  VerifyTargetResponseSchema,
-} from "@antireverse/protocol";
-import { expect, type Page, test } from "@playwright/test";
-import { API_URL, FAKE_DNS_FILE } from "./playwright.config.ts";
+import { CreateAppResponseSchema } from "@antireverse/protocol";
+import type { Page } from "@playwright/test";
+import { post, publishTxt, verifiedTarget } from "./support/api.ts";
 import { newAddress, signIn, stepUp, stepUpHere } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 const ALPHA_HOST = "alpha.member-e2e.io";
 const NEW_HOST = "new.member-e2e.io";
 const BETA_HOST = "beta.member-e2e.io";
 const CONTACT = "security@member-e2e.io";
-
-/** Publishes one TXT record in the stand-in DNS, keeping the records other journeys may have published. */
-function publishTxt(name: string, value: string): void {
-  let records: Record<string, string[][]> = {};
-  try {
-    records = JSON.parse(readFileSync(FAKE_DNS_FILE as string, "utf8")) as Record<string, string[][]>;
-  } catch {
-    records = {};
-  }
-  records[name] = [[value]];
-  writeFileSync(FAKE_DNS_FILE as string, JSON.stringify(records));
-}
-
-async function post(key: string, path: string, body: unknown): Promise<unknown> {
-  const response = await fetch(`${API_URL}${path}`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${key}`,
-      "content-type": "application/json",
-      [AUDIT_REASON_HEADER]: encodeURIComponent("Member journey"),
-    },
-    body: JSON.stringify(body),
-  });
-  expect(response.ok, `${path}: ${response.status}`).toBe(true);
-  return response.json();
-}
-
-async function verifiedTarget(key: string, host: string, appId: string): Promise<string> {
-  const { target, verification } = TargetResponseSchema.parse(await post(key, "/v1/targets", { host, app_id: appId }));
-  publishTxt(verification.dns_name, verification.dns_value);
-  const { result } = VerifyTargetResponseSchema.parse(await post(key, `/v1/targets/${target.id}/verify`, {}));
-  expect(result.verified).toBe(true);
-  return target.id;
-}
 
 /** The page is a signed-in page of the Organization, not the chooser and not the error screen. */
 async function expectOpen(page: Page, path: RegExp): Promise<void> {

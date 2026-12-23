@@ -10,7 +10,7 @@ interface AlertConfirmDonePageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
-export const metadata: Metadata = { title: t("confirm.title"), referrer: "no-referrer" };
+export const metadata: Metadata = { title: t("title.confirmed"), referrer: "no-referrer" };
 
 // `/alerts/confirm/done?result=…` — where "Confirm email" lands (slice 06b): the outcome in one sentence, never the
 // token. Public and without a session, like the link page. An unknown result reads as invalid.

@@ -1,4 +1,5 @@
 import { CAMPAIGN_LIMITS, type ListCampaignsResponse, STAND_IN_ENGINE } from "@antireverse/protocol";
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
 import { ButtonLink } from "@/components/button.tsx";
@@ -10,6 +11,8 @@ import { DeletionPendingError, listCampaigns, UnauthorizedError } from "@/lib/ap
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("campaigns.title") };
 
 // `/prove/campaigns` (slice 15a) — the Organization's Pentest Campaigns, newest first, read from the API on every
 // request. The notice says what the results of the scripted engine are and are not. "New Campaign" is offered only

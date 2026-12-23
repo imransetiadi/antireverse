@@ -12,10 +12,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRangeServer } from "@antireverse/range";
 import { createShield, type Shield } from "@antireverse/shield-node";
-import { expect, test } from "@playwright/test";
 import express from "express";
 import { API_URL } from "./playwright.config.ts";
 import { signIn } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 /** TC-CON-001: signup to the first protected request on screen. */
 const ONBOARDING_BUDGET_MS = 15 * 60_000;

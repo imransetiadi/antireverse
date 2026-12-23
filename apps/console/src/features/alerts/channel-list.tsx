@@ -14,7 +14,7 @@ import { EmptyState } from "@/components/empty-state.tsx";
 import { ErrorSummary, type SummaryError } from "@/components/error-summary.tsx";
 import { SubmitButton } from "@/components/submit-button.tsx";
 import { type AppChoice, appScopeText } from "@/features/apps/app-scope.tsx";
-import { CELL, DATA, HEAD, STICKY } from "@/features/policy/table.ts";
+import { CELL, DATA, HEAD, STICKY, STICKY_NAME } from "@/features/policy/table.ts";
 import { formatDateTime } from "@/lib/format.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { type MessageKey, t } from "@/lib/t.ts";
@@ -211,7 +211,7 @@ export function ChannelList({ channels, apps = [], confirmRemoveId }: ChannelLis
                   data-kind={channel.kind}
                   className={confirming ? "" : "border-border border-b"}
                 >
-                  <th scope="row" id={nameId} className={`${CELL} ${STICKY} min-w-32 break-words text-start body-4`}>
+                  <th scope="row" id={nameId} className={`${CELL} ${STICKY_NAME} text-start body-4`}>
                     {channel.name}
                   </th>
                   <td data-testid="channel-kind" className={`${CELL} whitespace-nowrap`}>

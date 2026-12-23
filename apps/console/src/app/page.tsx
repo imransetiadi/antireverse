@@ -1,4 +1,5 @@
 import type { MeResponse } from "@antireverse/protocol";
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { answerInvitationAction, chooseOrganizationAction, signOutAction } from "@/app/actions.ts";
 import { AppShell } from "@/components/app-shell.tsx";
@@ -11,6 +12,9 @@ import { isActionRequest } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { readChosenOrganization, readSessionToken } from "@/lib/session.ts";
 import { t } from "@/lib/t.ts";
+
+// In full: the template of the root layout is not for what stands beside it.
+export const metadata: Metadata = { title: { absolute: `${t("onboarding.title")} · ${t("meta.title")}` } };
 
 // `/` — the Organizations of the signed-in person (slice 24a): open one, create one, or claim one made before user
 // accounts. Without a session it goes to sign-in. With an Organization already open it goes to the Apps, unless the
@@ -50,7 +54,7 @@ export default async function OnboardingPage({ searchParams }: HomeProps) {
           {t("onboarding.closed.deletion")}
         </p>
       ) : null}
-      <p data-testid="signed-in-as" className="break-words text-fg-muted">
+      <p data-testid="signed-in-as" className="text-fg-muted">
         {t("onboarding.signed_in", { email: me.user.email })}
       </p>
       {me.invitations.length > 0 ? (
@@ -62,7 +66,7 @@ export default async function OnboardingPage({ searchParams }: HomeProps) {
           <ul className="flex flex-col gap-2" data-testid="invitation-list">
             {me.invitations.map((invitation) => (
               <li key={invitation.id} className="flex flex-wrap items-center justify-between gap-3">
-                <span className="min-w-0 break-words">
+                <span className="min-w-0">
                   {invitation.organization.name}{" "}
                   <span className="body-5 text-fg-muted">{t(`members.role.${invitation.role}` as const)}</span>
                 </span>
@@ -70,7 +74,7 @@ export default async function OnboardingPage({ searchParams }: HomeProps) {
                   <form action={answerInvitationAction}>
                     <input type="hidden" name="invitation" value={invitation.id} />
                     <input type="hidden" name="answer" value="accept" />
-                    <Button type="submit">
+                    <Button type="submit" wraps>
                       {t("invitations.accept", { organization: invitation.organization.name })}
                     </Button>
                   </form>
@@ -99,13 +103,13 @@ export default async function OnboardingPage({ searchParams }: HomeProps) {
           <ul className="flex flex-col gap-2" data-testid="organization-list">
             {me.organizations.map((organization) => (
               <li key={organization.id} className="flex flex-wrap items-center justify-between gap-3">
-                <span className="min-w-0 break-words">
+                <span className="min-w-0">
                   {organization.name}{" "}
                   <span className="body-5 text-fg-muted">{t(`members.role.${organization.role}` as const)}</span>
                 </span>
                 <form action={chooseOrganizationAction}>
                   <input type="hidden" name="organization" value={organization.id} />
-                  <Button type="submit" variant="secondary">
+                  <Button type="submit" variant="secondary" wraps>
                     {t("onboarding.open", { organization: organization.name })}
                   </Button>
                 </form>

@@ -96,11 +96,11 @@ export function AllowlistTable({ entries, apps = [], confirmRemoveId }: Allowlis
                       </th>
                       <td
                         data-testid="allowlist-note"
-                        className={`${CELL} min-w-32 break-words ${entry.note === "" ? "text-fg-subtle" : ""}`}
+                        className={`${CELL} min-w-32 ${entry.note === "" ? "text-fg-subtle" : ""}`}
                       >
                         {entry.note === "" ? t("allowlist.note.none") : entry.note}
                       </td>
-                      <td data-testid="allowlist-app" className={`${CELL} min-w-24 break-words text-fg-muted`}>
+                      <td data-testid="allowlist-app" className={`${CELL} min-w-24 text-fg-muted`}>
                         {appScopeText(apps, entry.app_id)}
                       </td>
                       <td className={`${DATA} whitespace-nowrap text-fg-muted`}>

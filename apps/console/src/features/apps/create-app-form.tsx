@@ -33,9 +33,7 @@ export function CreateAppForm({ apiUrl, policyPublicKey }: { apiUrl: string; pol
     return (
       <div className="flex flex-col gap-6">
         <p className="flex flex-wrap items-center gap-2">
-          <span data-testid="app-created" className="break-words">
-            {t("app.created", { app: state.app.name })}
-          </span>
+          <span data-testid="app-created">{t("app.created", { app: state.app.name })}</span>
           <EnvironmentTag environment={state.environment} />
         </p>
         <KeyReveal

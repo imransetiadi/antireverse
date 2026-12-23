@@ -2,8 +2,9 @@
 // names the App and the Environment and states what will only observe; with the Environment typed and a reason, safe
 // mode holds: the banner says what is suspended, who threw it and why, the top bar shows the state, and the enforced
 // Rule keeps its stored mode, marked "served as Monitor". Lifted with a reason, everything is back as stored.
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { signIn, stepUpHere } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 /** The signed-in address: sensitive acts ask for a step-up by a code mailed to it (slice 24b2). */
 let address = "";

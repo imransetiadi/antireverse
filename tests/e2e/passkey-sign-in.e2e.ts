@@ -1,9 +1,9 @@
 // Slice 24g in a real browser: a member adds a passkey, signs out, and signs in again with the passkey alone (no email,
 // no code). A virtual authenticator with a resident key and user verification stands in for the device. The journey
 // opens the Console as `localhost` (a relying-party id must be a domain).
-import { expect, test } from "@playwright/test";
 import { CONSOLE_PORT } from "./playwright.config.ts";
 import { signIn, stepUp } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 test.use({ baseURL: `http://localhost:${CONSOLE_PORT}` });
 

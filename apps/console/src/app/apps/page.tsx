@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell.tsx";
 import { ButtonLink } from "@/components/button.tsx";
@@ -11,6 +12,8 @@ import { listApps } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("apps.title") };
 
 // `/apps` — the Organization's Apps, newest first, each with its set-up progress until all three steps are done.
 export default async function AppsPage() {
@@ -62,7 +65,7 @@ export default async function AppsPage() {
             <tbody>
               {apps.map((app, index) => (
                 <tr key={app.id} data-testid="app-row" className="border-border border-b">
-                  <th scope="row" className="h-10 break-words px-3 py-2 text-start body-4">
+                  <th scope="row" className="h-10 px-3 py-2 text-start body-4">
                     {app.name}
                   </th>
                   <td className="px-3 py-2 code-3 text-fg-muted">{app.id}</td>

@@ -119,7 +119,7 @@ export function ConfirmPanel({
       data-testid={testId}
       className="flex flex-col gap-3 rounded-card border border-destructive bg-surface-raised p-3"
     >
-      <p id={questionId} data-testid="confirm-question" className="break-words heading-6 text-fg">
+      <p id={questionId} data-testid="confirm-question" className="heading-6 text-fg">
         {question}
       </p>
       {typed ? (

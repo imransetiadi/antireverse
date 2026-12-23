@@ -1,4 +1,5 @@
 import { ID_PATTERNS } from "@antireverse/protocol";
+import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { AppNav } from "@/components/app-nav.tsx";
 import { AppShell } from "@/components/app-shell.tsx";
@@ -10,6 +11,8 @@ import { getApp, listBuilds, NotFoundError, UnauthorizedError } from "@/lib/api.
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("builds.title") };
 
 async function load(key: string, appId: string) {
   try {

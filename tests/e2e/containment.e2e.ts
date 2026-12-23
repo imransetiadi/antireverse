@@ -14,9 +14,10 @@ import { BLOCK_RESPONSE_BODY } from "@antireverse/protocol";
 import { actorHash } from "@antireverse/protocol/server";
 import { createRangeServer } from "@antireverse/range";
 import { createShield, type Shield } from "@antireverse/shield-node";
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
 import { signIn, stepUpHere } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 /** PB-14: a Detection is recorded within 10 s of the Event that completes it. */
 const DETECTION_BUDGET_MS = 10_000;

@@ -15,7 +15,7 @@ import { t } from "@/lib/t.ts";
 import { limitText } from "./limit.ts";
 import { estimateText, promotionEstimate } from "./simulation.ts";
 import { useSimulation } from "./simulation-context.tsx";
-import { CELL, DATA, HEAD, STICKY } from "./table.ts";
+import { CELL, DATA, HEAD, STICKY, STICKY_NAME } from "./table.ts";
 
 const COLUMNS = [
   "policy.rule.name",
@@ -118,7 +118,7 @@ export function RuleList({
                     data-action={rule.action}
                     className={confirming ? "" : "border-border border-b"}
                   >
-                    <th scope="row" id={nameId} className={`${CELL} ${STICKY} min-w-32 break-words text-start body-4`}>
+                    <th scope="row" id={nameId} className={`${CELL} ${STICKY_NAME} text-start body-4`}>
                       {rule.name}
                     </th>
                     {/* A pattern is never cut off: a long one wraps. */}

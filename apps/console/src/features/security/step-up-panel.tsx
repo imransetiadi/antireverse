@@ -88,7 +88,7 @@ export function StepUpPanel({ next, hasPasskeys }: { next: string; hasPasskeys: 
   return (
     <div className="flex flex-col gap-6" data-testid="step-up">
       {message === null ? null : (
-        <p data-testid="step-up-message" role="alert" className="text-danger">
+        <p data-testid="step-up-message" role="alert" className="text-sev-critical-text">
           {message}
         </p>
       )}

@@ -5,9 +5,9 @@
 import { randomBytes } from "node:crypto";
 import { CreateAppResponseSchema, usageMonthOf } from "@antireverse/protocol";
 import { SDK_NAME, SDK_VERSION } from "@antireverse/shield-node";
-import { expect, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
 import { signIn } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 const MONTHS = [
   "January",

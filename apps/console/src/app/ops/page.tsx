@@ -33,7 +33,7 @@ import { readOpsSession } from "@/lib/ops-session.ts";
 import { type OpsProveDone, type OpsSwitchDone, ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
 
-export const metadata: Metadata = { robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: t("ops.title"), robots: { index: false, follow: false } };
 
 type Loaded =
   | { kind: "report"; report: SloReport }

@@ -1,4 +1,5 @@
 import type { ApiKeysResponse } from "@antireverse/protocol";
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
@@ -9,6 +10,8 @@ import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { readSessionToken } from "@/lib/session.ts";
 import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("keys.title") };
 
 /** The keys, or null when the API could not list them. A session no longer accepted and a deletion leave. */
 async function load(key: string): Promise<ApiKeysResponse["keys"] | null> {

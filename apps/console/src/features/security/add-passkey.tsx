@@ -79,7 +79,7 @@ export function AddPasskey() {
           <p
             data-testid="add-passkey-message"
             role={message.ok ? "status" : "alert"}
-            className={message.ok ? "" : "text-danger"}
+            className={message.ok ? "" : "text-sev-critical-text"}
           >
             {message.text}
           </p>

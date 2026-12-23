@@ -73,7 +73,7 @@ export function TargetDetail({ target, verification, inScope, confirmRemove }: T
           </span>
         </div>
         {target.status === "lapsed" && target.lapsed_reason !== null ? (
-          <p data-testid="target-lapsed-reason" className="body-4 break-words text-fg">
+          <p data-testid="target-lapsed-reason" className="body-4 text-fg">
             {t("targets.lapsed", { reason: target.lapsed_reason })}
           </p>
         ) : null}

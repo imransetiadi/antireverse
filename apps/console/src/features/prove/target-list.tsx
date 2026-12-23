@@ -86,7 +86,7 @@ export function TargetList({ targets, apps = [] }: { targets: readonly Target[];
                     <div className="flex flex-col items-start gap-1">
                       <TargetStatusChip status={target.status} />
                       {target.status === "lapsed" && target.lapsed_reason !== null ? (
-                        <p data-testid="target-lapsed-reason" className="body-5 break-words text-fg-muted">
+                        <p data-testid="target-lapsed-reason" className="body-5 text-fg-muted">
                           {t("targets.lapsed", { reason: target.lapsed_reason })}
                         </p>
                       ) : null}

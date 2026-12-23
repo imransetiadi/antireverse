@@ -39,9 +39,10 @@ const SECTION = "flex flex-col gap-3";
 const SECTION_TITLE = "heading-4";
 const MONO = "code-3 break-all";
 
-function Fact({ term, children }: { term: string; children: ReactNode }) {
+/** A term and its description. A list may group them in one `div` only, so what the group spans goes on it (`span`). */
+function Fact({ term, span = "", children }: { term: string; span?: string; children: ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1">
+    <div className={`flex min-w-0 flex-col gap-1 ${span}`.trim()}>
       <dt className="caption-1 text-fg-muted">{term}</dt>
       <dd className="min-w-0">{children}</dd>
     </div>
@@ -79,13 +80,11 @@ function Facts({ campaign }: { campaign: Campaign }) {
         <Fact term={t("campaign.fact.status")}>
           <CampaignStatusChip status={campaign.status} />
         </Fact>
-        <div className="md:col-span-1 lg:col-span-2">
-          <Fact term={t("campaign.fact.why")}>
-            <span data-testid="campaign-why" className="body-4 text-fg">
-              {whyText(campaign)}
-            </span>
-          </Fact>
-        </div>
+        <Fact term={t("campaign.fact.why")} span="md:col-span-1 lg:col-span-2">
+          <span data-testid="campaign-why" className="body-4 text-fg">
+            {whyText(campaign)}
+          </span>
+        </Fact>
         <Fact term={t("campaign.fact.target")}>
           <Link href={ROUTES.target(campaign.target_id)} className={MONO}>
             {campaign.host}
@@ -123,27 +122,23 @@ function Facts({ campaign }: { campaign: Campaign }) {
         <Fact term={`${t("campaign.fact.finished")} ${t("campaigns.zone")}`}>
           <When iso={campaign.finished_at} none={t("campaign.fact.notYet")} testId="campaign-finished" />
         </Fact>
-        <div className="md:col-span-2 lg:col-span-3">
-          <Fact term={t("campaign.fact.staging")}>
-            <span data-testid="campaign-staging" className="body-5 break-words text-fg">
-              {t(campaign.staging_declared ? "campaign.fact.staging.value" : "campaign.fact.production.value", {
-                key: campaign.created_by,
+        <Fact term={t("campaign.fact.staging")} span="md:col-span-2 lg:col-span-3">
+          <span data-testid="campaign-staging" className="body-5 text-fg">
+            {t(campaign.staging_declared ? "campaign.fact.staging.value" : "campaign.fact.production.value", {
+              key: campaign.created_by,
+            })}
+          </span>
+        </Fact>
+        {stop === null ? null : (
+          <Fact term={t("campaign.fact.stop")} span="md:col-span-2 lg:col-span-3">
+            <span data-testid="campaign-stop-request" className="body-5 text-fg">
+              {t("campaign.fact.stop.value", {
+                key: stop.requested_by,
+                time: formatDateTime(stop.requested_at).text,
+                reason: stop.reason,
               })}
             </span>
           </Fact>
-        </div>
-        {stop === null ? null : (
-          <div className="md:col-span-2 lg:col-span-3">
-            <Fact term={t("campaign.fact.stop")}>
-              <span data-testid="campaign-stop-request" className="body-5 break-words text-fg">
-                {t("campaign.fact.stop.value", {
-                  key: stop.requested_by,
-                  time: formatDateTime(stop.requested_at).text,
-                  reason: stop.reason,
-                })}
-              </span>
-            </Fact>
-          </div>
         )}
       </dl>
     </Card>
@@ -217,21 +212,19 @@ function Evidence({ finding }: { finding: CampaignFinding }) {
             </span>
           </Fact>
         )}
-        <div className="md:col-span-2">
-          <Fact term={t("campaign.evidence.headers")}>
-            {headers.length === 0 ? (
-              <span data-testid="finding-headers" className="body-5 text-fg-muted">
-                {t("campaign.evidence.headers.none")}
-              </span>
-            ) : (
-              <ul data-testid="finding-headers" className={`flex list-none flex-col gap-1 ${MONO}`}>
-                {headers.map(([name, value]) => (
-                  <li key={name}>{`${name}: ${value}`}</li>
-                ))}
-              </ul>
-            )}
-          </Fact>
-        </div>
+        <Fact term={t("campaign.evidence.headers")} span="md:col-span-2">
+          {headers.length === 0 ? (
+            <span data-testid="finding-headers" className="body-5 text-fg-muted">
+              {t("campaign.evidence.headers.none")}
+            </span>
+          ) : (
+            <ul data-testid="finding-headers" className={`flex list-none flex-col gap-1 ${MONO}`}>
+              {headers.map(([name, value]) => (
+                <li key={name}>{`${name}: ${value}`}</li>
+              ))}
+            </ul>
+          )}
+        </Fact>
       </dl>
       <div className="flex flex-col gap-1">
         {judged ? null : <p className="caption-1 text-fg-muted">{t("campaign.evidence.excerpt")}</p>}
@@ -304,7 +297,7 @@ function Findings({ findings, active }: { findings: readonly CampaignFinding[]; 
                     })}
                   </span>
                 </div>
-                <h3 className="break-words heading-6">{finding.title}</h3>
+                <h3 className="heading-6">{finding.title}</h3>
                 {finding.description === undefined ? null : (
                   <p data-testid="finding-description" className="max-w-3xl body-4 text-fg">
                     {finding.description}

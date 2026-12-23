@@ -1,4 +1,5 @@
 import { ID_PATTERNS } from "@antireverse/protocol";
+import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
 import { FindingDetail } from "@/features/findings/finding-detail.tsx";
@@ -8,6 +9,9 @@ import { confirmEnforceFrom, patchForFinding } from "@/features/patches/query.ts
 import { getApp, getBuild, getFinding, NotFoundError, UnauthorizedError } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
+import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("title.finding") };
 
 /** A fallback for a lookup whose resource is gone (404); any other failure is passed on. */
 function orIfGone<T>(fallback: T): (error: unknown) => T {
