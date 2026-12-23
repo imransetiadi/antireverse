@@ -9,7 +9,7 @@
 // dropped: the file is chosen exactly as without it, and the marker is then planted with as many files as the
 // budget still holds — all, fewer, or none. It never fails a build and never moves the Canaries.
 import { gzipSync } from "node:zlib";
-import type { Canary } from "@antireverse/protocol";
+import { type Canary, INTEGRITY_LIMITS } from "@antireverse/protocol";
 import { assertMarkerBuildId, markerFiles, markerStatement } from "./marker.ts";
 
 /** The planted statement for a Build's Canaries (one key, two routes, per `CANARY_PLAN`). */
@@ -48,7 +48,7 @@ function gzipLen(code: string): number {
 }
 
 /** Appends the statement on its own line; a leading newline keeps it out of any trailing line comment. */
-function withStatement(code: string, statement: string): string {
+export function withStatement(code: string, statement: string): string {
   return `${code}${code.endsWith("\n") ? "" : "\n"}${statement}\n`;
 }
 
@@ -56,6 +56,48 @@ function withStatement(code: string, statement: string): string {
 export interface PlantedMarker {
   files: string[];
   eligible: number;
+}
+
+/** The files that can hold what is planted, by path: the protected ones that may contain a statement. */
+function candidatesOf(files: readonly PlantableFile[]): string[] {
+  return files
+    .filter((f) => !f.skipped && !isDeclarationFile(f.path))
+    .map((f) => f.path)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** The files that a marker planted in `path` lists when it has all the room it wants. */
+function listedIn(files: readonly PlantableFile[], candidates: readonly string[], path: string): string[] {
+  return markerFiles(
+    path,
+    candidates.map((candidate) => ({
+      path: candidate,
+      bytes: Buffer.byteLength((files.find((f) => f.path === candidate) as PlantableFile).code, "utf8"),
+    })),
+  );
+}
+
+/**
+ * Everything that is planted in `path` when all of it fits: the Canary statement, the beacon, and the marker with
+ * every file that it can list. The engine counts this text beside the strings of a file that it takes again, so that
+ * what is planted has its room (slice 48b).
+ */
+export function plantedWhole(
+  files: readonly PlantableFile[],
+  path: string,
+  canaries: readonly Canary[],
+  beacon?: string,
+  marker?: { buildId: string },
+): string {
+  const lines = [canaryStatement(canaries)];
+  if (beacon !== undefined) lines.push(beacon);
+  if (marker !== undefined) lines.push(markerStatement(marker.buildId, listedIn(files, candidatesOf(files), path)));
+  return lines.join("\n");
+}
+
+/** True when the marker lists every file that it can list (or none was asked for). */
+export function markerIsWhole(integrity: PlantedMarker | undefined): boolean {
+  return integrity === undefined || integrity.files.length >= Math.min(integrity.eligible, INTEGRITY_LIMITS.filesMax);
 }
 
 /**
@@ -79,10 +121,7 @@ export function plantCanaries<F extends PlantableFile>(
   if (marker !== undefined) assertMarkerBuildId(marker.buildId);
   const statement = beacon === undefined ? canaryStatement(canaries) : `${canaryStatement(canaries)}\n${beacon}`;
   const what = beacon === undefined ? "Canaries" : "Canaries and the Clone Beacon";
-  const candidates = files
-    .filter((f) => !f.skipped && !isDeclarationFile(f.path))
-    .map((f) => f.path)
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const candidates = candidatesOf(files);
   if (candidates.length === 0) {
     throw new Error(`harden: cannot plant ${what}: no protected file (every file was skipped)`);
   }
@@ -100,13 +139,7 @@ export function plantCanaries<F extends PlantableFile>(
     if (marker !== undefined) {
       // The file is chosen; the marker takes what room is left: every listed file, else the longest prefix of the
       // list that fits, else nothing.
-      const listed = markerFiles(
-        path,
-        candidates.map((candidate) => ({
-          path: candidate,
-          bytes: Buffer.byteLength((files.find((f) => f.path === candidate) as F).code, "utf8"),
-        })),
-      );
+      const listed = listedIn(files, candidates, path);
       integrity = { files: [], eligible: candidates.length };
       for (let count = listed.length; count >= 1; count--) {
         const kept = listed.slice(0, count);

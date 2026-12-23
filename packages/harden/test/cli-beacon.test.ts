@@ -345,6 +345,9 @@ describe("--origin with --register: planting, report, --json and Manifest", () =
     const browser = (origin: string) => {
       const calls: unknown[][] = [];
       const context: Record<string, unknown> = {
+        // What every browser has and a bare context has not: the decoder of encrypted strings asks for them.
+        atob,
+        TextDecoder,
         URLSearchParams,
         location: { origin },
         navigator: { sendBeacon: (...args: unknown[]) => calls.push(args) },

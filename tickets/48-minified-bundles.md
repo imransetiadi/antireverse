@@ -1,6 +1,6 @@
 # 48. A minified bundle is accepted, and fast
 
-**Status:** 48a built 2026-12-23, D-334 to D-350 (and D-313, decided with slice 47), reviewed and corrected. 48b (strings) follows.
+**Status:** 48a built 2026-12-23, D-334 to D-350 (and D-313, decided with slice 47), reviewed and corrected. 48b (strings) built 2026-12-24, D-352 to D-358, below. 48c (files nested too deep) follows.
 
 **Goal:** what customers ship is minified, and Harden refused it. Ticket 47 left this as its first limit. Measured on a minified chunk of Webpack (217 KB, gzip 67.9 KB) and one of Next.js (113 KB) before this slice:
 
@@ -143,7 +143,7 @@ Requirements contradicted: only the one named under D-339.
 
 - **In a minified build Harden renames next to nothing**: the names are the minifier's and stay. With the `light` profile such a build gets only what is planted. The report shows `0 names`; it does not warn.
 - A string in backticks with an expression or a tag stays plain (48b). So does every string of a file whose encrypted strings do not fit the budget: all or none, until 48b.
-- A file nested some thousand deep still ends the run with `parse error: Maximum call stack size exceeded` (48b, D-337).
+- A file nested some thousand deep still ends the run with `parse error: Maximum call stack size exceeded` (48c, D-337 and D-355).
 - Babel's crawl is taken as the truth of which identifier stands for which binding. Where it is wrong the renaming is wrong; two such places were found and their names stay (a catch pattern, a rest parameter that is a pattern). The generated scripts are 55 shapes that I thought of, not all of JavaScript.
 - TypeScript: the rules for types hold for type annotations and for the names that stay. A type written elsewhere (a type parameter's constraint, `as`, a type argument) is read by Babel in the scope it stands in; in the signature of a function that can differ from what the compiler sees (`<T extends typeof config>` with a `var config` in the body). `.tsx`, decorators and `accessor` fields were not tried; an `accessor` field does not parse. The table of D-350 was measured with the compiler 7.0.2 and is not taken from its specification.
 - **The correction has not been read by an independent reviewer** (D-351). It is in the scope of the review before 0.3.1.
@@ -151,3 +151,86 @@ Requirements contradicted: only the one named under D-339.
 - TypeScript: the 89 shapes are what I thought of. A `.tsx` file is not among them (the compiler would need the types of a JSX library), nor are decorators. With strings encrypted a TypeScript file does not pass a strict type check, as before.
 - Next.js is tried by hand, not in the job.
 - The names that Harden gives are as before, two to five letters: a file that is not minified comes out with longer names than a minifier would give it.
+
+---
+
+## 48b. More of the text is encrypted, and a full budget leaves the rest
+
+**Status:** built 2026-12-24, D-352 to D-358. Not yet read by an independent reviewer (see the end).
+
+**Why**
+
+Three things were left of the strings pass when 48a was cut (D-334, D-342, D-346).
+
+| What | Measured before |
+|---|---|
+| A template with an expression, `` `Hello ${name}` ``, stays plain | 5 % of the text of a Next.js build (69 templates, 101 pieces, 2,396 bytes), 0.1 % of a Vite and of a Webpack build |
+| A file whose encrypted strings pass the size budget keeps **all** of them plain | A catalogue of 400 messages (28 KB, gzip 6.2 KB) grows by 107 % with its strings encrypted; with the default budget of 35 % not one of the 400 was encrypted |
+| Three defects of the strings pass on TypeScript given as source (D-346) | `declare module "name"` loses its string and becomes a namespace; `import x = require("name")` and `typeof import("name")` stop the file with a parse error; a string key of a type signature becomes the decoder's variable |
+
+**What is built**
+
+1. **A template with expressions** (D-352). Each piece of text of three characters or more becomes one more expression of the same template: `` `Hello ${name}, you have ${count} items` `` is written `` `${__ar_s0}${name}${__ar_s1}${count}${__ar_s2}` ``. A shorter piece (`": "`, `"/"`) stays where it is, with its escapes as they were written. The template stays a template because `+` is not the same: a template asks `toString` of what stands in it, `+` asks `valueOf` first (`{ valueOf: () => 5, toString: () => "five" }` gives `Price: five` in a template and `Price: 5` with `+`). A piece stays where a string stays: half of a surrogate pair, the body of `with`. A template that is a type (`` type Route = `/api/${string}` ``) is another kind of node and is not touched.
+2. **A tagged template stays plain** (D-353), as before: `` html`…` ``, `` gql`…` ``. It gets a slice of its own, together with a page in the job "Bundled" that uses a real tag library.
+3. **TypeScript.** A string stays where the language wants a string and no expression: the name of a declared module, of `import x = require("name")` and of `import("name")` in a type, and a key that is not computed, of whatever has one (a signature of an interface or of a type, a declared or abstract method, an accessor). With that, Harden stops at no shape of the bank when strings are encrypted (two before).
+4. **The budget** (D-354). Where all strings of a file do not fit the size budget, the longest are encrypted first, as many as fit, and the rest stay plain; of two strings of one length the one that stands first in the file goes first, so that the same file gives the same choice. The file says so (`string encryption in part: the 37 longest of 400 strings; all of them would be gzip size +107.4%, over the 35% budget`), the result has `stringsPlain`, and `--json` has `strings_plain`. Where not one fits, it is as before: names only, or unchanged.
+5. **What a bundle plants comes first** (D-357, D-358), found by the tests of the marker: a file that has filled its budget with strings has no room left, the Canaries found none or the marker listed no file where it listed all before. Now every file fills its own budget; then, if the Canaries fit in no file or a marker would list fewer files than it could, **one** file is taken again with the planted text counted beside its strings: the file that holds what is planted or, where none does, the first by path that then does. It keeps the longest strings that fit beside what is planted, or none (`the file needed the room for what is planted`). This replaces the rule of 48a, under which that file gave up every string, and only for the Canaries.
+   The room is measured with a marker that names no Build, whether a marker is planted or not. So the strings of a build depend neither on the Build id, which is new at every run, nor on `--no-integrity-marker`: two runs are the same bytes apart from the marker's line, as `docs/harden.md` promises, and the output with a marker is the output without it and that line.
+
+**How many strings fit** is found by trying, at most four times for a file. The size does not grow in a line with what is encrypted: the decoder is paid once, and text in base64 packs better the more of it there is. The first try takes the size to grow with the weight to the power of 0.6 (weight: the length of a string and 12 for its line in the decoder), from the file with every string down; each later try reads the power off the two nearest files that are known. A try that fits and uses 85 % of the room ends the search.
+
+| File | Budget | Strings encrypted | Budget used |
+|---|---|---|---|
+| Catalogue, 400 messages, gzip 6.2 KB (all: +107 %) | 10 % | 2 | 77 % |
+| | 20 % | 11 | 89 % |
+| | 35 % | 37 | 95 % |
+| | 50 % | 70 | 90 % |
+| | 80 % | 168 | 90 % |
+| Vite build, 221 KB, 805 strings (all: +13.2 %) | 5 % | 28 | 93 % |
+| | 10 % | 308 | 92 % |
+| Webpack chunk, 217 KB, 779 strings (all: +12.4 %) | 5 % | 38 | 93 % |
+| | 10 % | 358 | 90 % |
+
+A file over its budget costs two to six passes over that file (1.9 s for the 217 KB chunk at a budget of 10 %); a file within its budget costs what it cost.
+
+**Why only 37 of 400.** Encrypted text does not pack. The messages packed to a quarter of their length; encrypted, a message is as long as it is. One string in ten is what 35 % of that file holds, and the decoder alone is 6 % of it.
+
+**Decisions**
+
+| | Decision | Jev |
+|---|---|---|
+| D-352 | The pieces of a template with expressions become expressions of the same template when they have three characters or more | `pieces_of_three_or_more` 0.74 (0.70); every piece 0.17, `+` 0, leave plain 0.03 |
+| D-353 | A tagged template stays plain until a page with a real tag library tries it in a browser | `tags_in_their_own_slice_with_a_real_library` 0.97 (0.96) |
+| D-354 | A full budget: the longest strings first | `longest_first` 0.98 (0.98) |
+| D-355 | A file nested too deep: the tool runs the whole run again in a thread with a larger stack (48c) | `again_in_a_thread_when_too_deep` 0.84 (0.81) |
+| D-356 | Two pull requests: strings (48b), then deep files (48c) | `two_pull_requests_strings_then_deep` 0.51, **confidence 0.41, low**; three pull requests 0.44. Followed; the owner is told |
+| D-357 | What is planted comes first: the one file that holds it is taken again with the planted text counted | `holder_taken_again_with_planted_counted` 0.95 (0.96); room in every partly filled file 0.03 |
+| D-358 | The marker's room is counted whether a marker is planted or not | `marker_room_counted_always` 0.96 (0.97) |
+
+**Tested**
+
+- `strings.test.ts`: 15 templates with expressions, run before and after (`toString`, escapes, nested templates, a computed key, a piece that is there twice); what stays (short pieces, tags with and without expressions, a type, half a surrogate pair, `with`); so many strings and no more, the longest first, ties by place.
+- `typescript.test.ts`: five more shapes through the compiler (267 in all) and the text of the six places where a string must stay; no shape stops with strings encrypted.
+- `budget.test.ts`: the catalogue alone (how many, which, within the budget, the budget used, the same at every run, says the same); with `eval`; in a bundle (the marker lists its files, the strings do not depend on the marker or on the Build id, a file with room is not taken again, another file keeps its strings).
+- `cli.test.ts`: the three tests of 48a's rule now say the new rule; one more for a file where no string fits beside what is planted; the report.
+- Each new rule broken on purpose: 17 changes, each turned a test red.
+- 700 generated modules with 6,900 templates (pieces with escapes, new lines, other alphabets; expressions with `toString`, `valueOf`, `Symbol.toPrimitive`, nested and tagged templates), half of them with a budget that holds only some strings: every module exports the same before and after.
+- The scripts of the review of 48a again: 116 TypeScript shapes (none fails), 594 JavaScript runs (only the 16 that are errors of syntax in both), strings (76 cases), two scripts on a page.
+
+**What changed for the tests that were there**
+
+- Two tests ran protected code in a bare `node:vm` context. Their file had no encrypted string before, because all of them were over the budget; now it has some, and the decoder asks for `atob` and `TextDecoder`, which every browser has. The contexts have them now.
+- One test compared the globals of a planted script with those of the script hardened alone. Alone, the file has no need to leave room and keeps more strings, and each string of a classic script is a variable of the page. It compares with the same file without the beacon's line now.
+- "The default test bundle holds the Canaries for every seed" passes unchanged.
+
+**Honest limits**
+
+- A piece of fewer than three characters in a template with expressions stays plain; a string literal of that length is still encrypted.
+- A tagged template stays plain.
+- The longest strings go first, not the ones that matter most: Harden cannot know which they are. The command line has no way to set the budget.
+- How many fit is found by at most four tries. The search ends at 85 % of the room: some strings that would still fit stay plain.
+- A small file that holds what is planted gives up all its strings: in the tool's own test module (gzip 0.8 KB) the Canaries and a marker are more than the whole budget. That is as before this slice.
+- In a run without a marker the file that holds the Canaries keeps up to about 250 bytes (gzip) fewer strings than it could (D-358).
+- The real marker may be a few bytes larger than the one the room was measured with. The estimate asks for a tenth less than the room; where that is not enough the marker lists one file fewer, and the report says so, as before.
+- A TypeScript file with encrypted strings still does not pass a strict type check (`"light" as const` is a variable then).
+- **No independent reviewer has read 48b yet.** It is in the scope of the review that D-333 and D-351 require before 0.3.1 is proposed.

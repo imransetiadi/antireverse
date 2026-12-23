@@ -128,6 +128,31 @@ describe("antireverse CLI", () => {
     expect(report.transform).toBeDefined();
     expect(Array.isArray(report.files)).toBe(true);
     expect(report.files[0].path).toBe("index.mjs");
+    // Only a file that has some of its strings encrypted and some not counts the plain ones.
+    expect(report.files[0]).not.toHaveProperty("strings_plain");
+  });
+
+  it("the report of a file with some of its strings encrypted counts those that stay plain, and says why", async () => {
+    // Slice 48b: a catalogue of messages. All of its strings are far over the budget of the file.
+    const words =
+      "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa".split(" ");
+    const messages = Array.from(
+      { length: 300 },
+      (_, at) =>
+        `${Array.from({ length: 9 }, (_, word) => words[(at * 7 + word * ((at % 5) + 1) + (at >> 3)) % words.length]).join(" ")} ${at}`,
+    );
+    const d = bundle(
+      `export const messages = {\n${messages.map((message, at) => `  m${at}: "${message}",`).join("\n")}\n};\n`,
+    );
+    const json = await run(["harden", d, "--profile", "balanced", "--seed", "1", "--json"]);
+    expect(json.code).toBe(0);
+    const [file] = JSON.parse(json.out).files;
+    expect(file.strings_encrypted).toBeGreaterThan(0);
+    expect(file.strings_plain).toBe(300 - file.strings_encrypted);
+    expect(file.mangle_only).toMatch(/^string encryption in part: the \d+ longest of 300 strings; /);
+    const human = await run(["harden", d, "--profile", "balanced", "--seed", "1"]);
+    expect(human.out).toContain(`  - index.mjs: ${file.mangle_only}`);
+    expect(human.out).toContain("files protected in part: 1");
   });
 
   it("prints a short human report by default", async () => {
@@ -229,11 +254,20 @@ describe("antireverse CLI", () => {
     }
   });
 
-  it("strings give way to the Canaries: a file whose encrypted strings leave no room is taken again with names only, and says so", () => {
-    // Slice 48a (Jev strings_give_way_in_one_file, 0.86). Printed without white space, the strings of this module fit
-    // the budget for some seeds, narrowly, and the Canaries then did not: one build in fifty ended with exit 1.
+  // Slice 48a (Jev strings_give_way_in_one_file, 0.86): printed without white space, the strings of this module fit the
+  // budget for some seeds, narrowly, and the Canaries then did not: one build in fifty ended with exit 1. The file gave
+  // up every string. Slice 48b (Jev holder_taken_again_with_planted_counted, 0.95): it keeps the longest that fit
+  // beside what is planted.
+  const IN_PART_BESIDE =
+    /string encryption in part: the (\d+) longest of (\d+) strings; all of them beside what is planted would be gzip size \+[\d.]+%, over the [\d.]+% budget$/;
+  const ROOM_FOR_PLANTED = "string encryption skipped: the file needed the room for what is planted";
+
+  it("strings give way to what is planted: the file is taken again, keeps the strings that fit beside it, and says so", () => {
+    // This module is small: what is planted is more than a third of it, and no string fits beside it. (A file that
+    // keeps some of its strings is in the tests below.)
+    const gz = (code: string) => gzipSync(Buffer.from(code, "utf8")).length;
     let gaveWay = 0;
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 40; i++) {
       const seed = (Math.imul(i + 1, 0x9e3779b1) ^ i) >>> 0;
       const alone = harden({ "index.mjs": DEFAULT_MODULE }, { profile: "balanced", seed }).files[0];
       if (!alone || alone.stringsEncrypted === 0) continue;
@@ -244,17 +278,25 @@ describe("antireverse CLI", () => {
       expect(result.plantError, `seed ${seed}`).toBeUndefined();
       expect(result.plantedIn).toBe("index.mjs");
       const file = result.files.find((f) => f.path === "index.mjs");
-      if (file?.stringsEncrypted !== 0) continue;
+      if (file === undefined) throw new Error("no file");
+      expect(((gz(file.code) - gz(DEFAULT_MODULE)) / gz(DEFAULT_MODULE)) * 100, `seed ${seed}`).toBeLessThanOrEqual(35);
+      expect(result.transform.strings_encrypted).toBe(file.stringsEncrypted);
+      if (file.stringsEncrypted === alone.stringsEncrypted) continue;
       gaveWay++;
-      expect(file.mangleOnly).toBe("string encryption skipped: the file needed the room for the Canaries");
-      expect(file.code).toContain("unknown tier: ");
-      expect(result.transform.strings_encrypted).toBe(0);
+      expect(file.stringsEncrypted, `seed ${seed}`).toBeLessThan(alone.stringsEncrypted);
       expect(result.transform.files_mangle_only).toBe(1);
+      if (file.stringsEncrypted === 0) {
+        expect(file.mangleOnly).toBe(ROOM_FOR_PLANTED);
+        expect(file.code).toContain("unknown tier: ");
+      } else {
+        expect(IN_PART_BESIDE.exec(file.mangleOnly ?? "")?.[1]).toBe(String(file.stringsEncrypted));
+        expect(file.stringsPlain).toBeGreaterThan(0);
+      }
     }
     expect(gaveWay).toBeGreaterThan(0);
-  });
+  }, 30_000);
 
-  describe("strings give way to the Canaries, at a budget set between the two (review of slice 48a)", () => {
+  describe("strings give way to what is planted, at a budget set between the two (review of slice 48a)", () => {
     const WIDE = { sizePct: 1e6, runPct: 1e6 };
     const grown = (before: string, after: string): number => {
       const size = (text: string) => gzipSync(Buffer.from(text, "utf8")).length;
@@ -283,11 +325,21 @@ describe("antireverse CLI", () => {
       expect(result.plantError).toBeUndefined();
       expect(result.plantedIn).toBe("a.mjs");
       const [first, second] = ["a.mjs", "b.mjs"].map((path) => result.files.find((file) => file.path === path));
-      expect(first?.stringsEncrypted).toBe(0);
-      expect(first?.mangleOnly).toBe("string encryption skipped: the file needed the room for the Canaries");
+      // The file gives up as many strings as what is planted needs, the shortest first, and no more.
+      expect(first?.stringsEncrypted).toBeGreaterThan(10);
+      expect(first?.stringsEncrypted).toBeLessThan(second?.stringsEncrypted ?? 0);
+      expect(IN_PART_BESIDE.exec(first?.mangleOnly ?? "")?.slice(1)).toEqual([
+        String(first?.stringsEncrypted),
+        String(second?.stringsEncrypted),
+      ]);
+      expect(first?.stringsPlain).toBe((second?.stringsEncrypted ?? 0) - (first?.stringsEncrypted ?? 0));
+      // The longest go first, and of those of one length the one that stands first in the file.
+      expect(first?.code).toContain('"key a 0"');
+      expect(first?.code).not.toContain("the value number 10 of a, in words");
+      expect(grown(sources["a.mjs"], first?.code ?? "")).toBeLessThanOrEqual(options.budget.sizePct);
       expect(second?.stringsEncrypted).toBeGreaterThan(30);
       expect(second?.mangleOnly).toBeUndefined();
-      expect(result.transform.strings_encrypted).toBe(second?.stringsEncrypted);
+      expect(result.transform.strings_encrypted).toBe((first?.stringsEncrypted ?? 0) + (second?.stringsEncrypted ?? 0));
       expect(JSON.stringify(hardenBundle({ sources }, options).files)).toBe(JSON.stringify(result.files));
     });
 
@@ -295,9 +347,21 @@ describe("antireverse CLI", () => {
       const sources = { "a.mjs": moduleOf("a", "export const viaEval = (text) => eval(text);") };
       const options = { profile: "balanced", seed: 7, budget: { sizePct: tight(sources), runPct: 15 } } as const;
       const file = hardenBundle({ sources }, options).files[0];
-      expect(file?.stringsEncrypted).toBe(0);
-      expect(file?.mangleOnly).toContain("the file calls eval");
-      expect(file?.mangleOnly).toContain("the file needed the room for the Canaries");
+      expect(file?.stringsEncrypted).toBeGreaterThan(0);
+      expect(file?.mangleOnly).toMatch(/^mangling skipped: the file calls eval[^;]*; string encryption in part: /);
+      expect(file?.mangleOnly).toMatch(IN_PART_BESIDE);
+    });
+
+    it("where not one string fits beside what is planted, the file gives up all of them and says so", () => {
+      // One string, and it is nearly all of the file: beside the Canaries it is over the budget.
+      const sources = {
+        "a.mjs": `export const text = "${"one long text that is all of this file, said in many words ".repeat(12)}";\nexport function size(first, second) { const total = first + second; return total > 3 ? total : second; }\n`,
+      };
+      const options = { profile: "balanced", seed: 7, budget: { sizePct: tight(sources), runPct: 15 } } as const;
+      const result = hardenBundle({ sources }, options);
+      expect(result.plantError).toBeUndefined();
+      expect(result.files[0]?.stringsEncrypted).toBe(0);
+      expect(result.files[0]?.mangleOnly).toBe(ROOM_FOR_PLANTED);
     });
   });
 

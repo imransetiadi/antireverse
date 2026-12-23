@@ -1000,6 +1000,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     bytes: Buffer.byteLength(protectedFiles[f.path] ?? f.code, "utf8"),
     renamed: f.renamed,
     strings_encrypted: f.stringsEncrypted,
+    ...(f.stringsPlain ? { strings_plain: f.stringsPlain } : {}),
     skipped: f.skipped,
     ...(f.mangleOnly ? { mangle_only: f.mangleOnly } : {}),
   }));
@@ -1379,6 +1380,8 @@ interface FileReport {
   bytes: number;
   renamed: number;
   strings_encrypted: number;
+  /** Slice 48b: so many strings of the file stay plain for its budget; `mangle_only` says so in words. */
+  strings_plain?: number;
   skipped: boolean;
   mangle_only?: string;
   /** The file is not UTF-8: it was emitted byte for byte. */

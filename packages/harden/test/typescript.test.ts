@@ -418,6 +418,29 @@ const SHAPES: Record<string, Shape> = {
     gone: ["Measure", "held"],
     stays: ["Shop", "Size"],
   },
+  // Slice 48b: where TypeScript wants a string and no expression, the string stays when strings are encrypted. A key
+  // of a signature became the decoder's variable, and the name of a module was lost (D-346).
+  stringKeySignature: {
+    code: `interface Labels { "first-key": string; "method-key"(): number } const labels: Labels = { "first-key": "value one", "method-key": () => 2 }; export const out = [labels["first-key"], labels["method-key"]()];`,
+    gone: ["labels"],
+  },
+  stringKeyTypeLiteral: {
+    code: `type Sizes = { "small-size": number; readonly "large-size"?: number }; const sizes: Sizes = { "small-size": 1 }; export const out = [sizes["small-size"], "plain text"];`,
+    gone: ["sizes"],
+  },
+  stringKeyAbstract: {
+    code: `abstract class Figure { abstract "area-of"(): number; "side-len" = 2; } class Square extends Figure { "area-of"(): number { return this["side-len"] ** 2; } } export const out = new Square()["area-of"]();`,
+    gone: ["Figure", "Square"],
+  },
+  stringKeyDeclared: {
+    code: `declare class Remote { "far-key": string; "far-method"(): void; get "far-getter"(): number; } let remote: Remote | undefined; remote = undefined; export const out = [remote, "plain text"];`,
+    gone: ["remote"],
+    stays: ["Remote"],
+  },
+  moduleAugmented: {
+    code: `declare module "./helper.js" { interface Shape { "added-key"?: string } } const shape: import("./helper.js").Shape = { area: 2, "added-key": "added text" }; export const out = [shape.area, shape["added-key"]];`,
+    gone: ["shape"],
+  },
 };
 
 for (const [name, code] of Object.entries({ ...REVIEW_SHAPES, ...AFTER_REVIEW_SHAPES })) {
@@ -445,8 +468,8 @@ const CONFIG = {
 // The files with encrypted strings are compiled apart: they do not pass the compiler (the decoder is plain
 // JavaScript), and while one file has an error of syntax the compiler says nothing about the types of any other.
 const CONFIG_OF_STRINGS = { ...CONFIG, include: ["strings"] };
-/** With strings, Harden stops at these and says so: `typeof import("name")` and the like are for slice 48b (D-346). */
-const STOPS_WITH_STRINGS = ["importTypeQualifier", "importTypeDeepQualifier"];
+/** With strings, Harden stops at none: until slice 48b it stopped at `import("name")` in a type (D-346). */
+const STOPS_WITH_STRINGS: string[] = [];
 // Imports every compiled file and prints what each one exports as `out`.
 const RUN = `import { readdirSync } from "node:fs";
 Object.assign(globalThis, { buildVersion: "1.2.3", outsideCount: 4, outsideFlag: true, sharedSetting: "shared" });
@@ -561,6 +584,32 @@ describe("TypeScript", () => {
     const differs = NAMES.filter((name) => said[`strings/${name}.js`] !== said[`input/${name}.js`]);
     expect(differs.filter((name) => !stops.includes(name))).toEqual([]);
     expect(NAMES.filter((name) => hardened.get(`strings/${name}`)?.includes("__ar_d(")).length).toBeGreaterThan(20);
+  });
+
+  it("a string that TypeScript wants as a string stays one, and the string beside it is encrypted", () => {
+    const code = [
+      'import fs = require("node:fs");',
+      'declare module "some-module" { export const inner: number; }',
+      'interface Labels { "first-key": string; "method-key"(): number }',
+      'type Loaded = typeof import("node:path");',
+      'declare class Remote { "remote-key": string; "remote-method"(): void }',
+      'abstract class Figure { abstract "area-of"(): number }',
+      'export const out = [fs, "an ordinary text"];',
+    ].join("\n");
+    const file = harden({ "a.ts": code }, { profile: "balanced", seed: 7, budget: { sizePct: 1e6, runPct: 1e6 } })
+      .files[0];
+    expect(file?.stringsEncrypted).toBe(1);
+    expect(file?.code).not.toContain("an ordinary text");
+    for (const kept of [
+      'import fs=require("node:fs")',
+      'declare module"some-module"{',
+      'interface Labels{"first-key":string;"method-key"():number;}',
+      'typeof import("node:path")',
+      'declare class Remote{"remote-key":string;"remote-method"():void;}',
+      'abstract"area-of"():number;',
+    ]) {
+      expect(file?.code, kept).toContain(kept);
+    }
   });
 
   it("what stands in a declared module keeps its name", () => {
