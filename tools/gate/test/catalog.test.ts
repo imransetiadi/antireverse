@@ -501,7 +501,10 @@ describe("slice 23: SDK artifacts", () => {
       "tools/sdk/test/build.test.ts",
       "tools/sdk/test/reproducible.test.ts",
     ]);
-    expect(filesOf("sdk-install-smoke")).toEqual(["tools/sdk/test/install-smoke.test.ts"]);
+    expect(filesOf("sdk-install-smoke")).toEqual([
+      "tools/sdk/test/install-smoke.test.ts",
+      "tools/sdk/test/node-lines.test.ts", // the list of Node lines that compatibility.yml installs them on
+    ]);
     expect(filesOf("sdk-equivalence")).toEqual(["tools/sdk/test/equivalence.test.ts"]);
     expect(filesOf("sdk-sbom-allowlist")).toEqual(["tools/sdk/test/sbom-allowlist.test.ts"]);
     // Slice 23b: the release shape is part of the same check — the publishable tarballs, their manifest and the

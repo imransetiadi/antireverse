@@ -1,0 +1,2 @@
+# Text has the same bytes on every system: the packages are built from these files, and their hashes are compared.
+* text=auto eol=lf

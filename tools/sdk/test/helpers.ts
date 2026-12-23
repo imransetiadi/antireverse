@@ -1,6 +1,6 @@
 import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { afterAll } from "vitest";
 import { type Layout, TEMP_PREFIX, tempLayout } from "../src/safe.ts";
 
@@ -15,14 +15,14 @@ export function layoutIn(base: string, name: string): Layout {
   return tempLayout(join(base, name));
 }
 
-/** Every file below `dir`, relative, sorted. */
+/** Every file below `dir`, relative with `/` on every system, sorted. */
 export function filesOf(dir: string): string[] {
   const out: string[] = [];
   const walk = (at: string): void => {
     for (const entry of readdirSync(at).sort()) {
       const path = join(at, entry);
       if (statSync(path).isDirectory()) walk(path);
-      else out.push(relative(dir, path));
+      else out.push(relative(dir, path).split(sep).join("/"));
     }
   };
   walk(dir);

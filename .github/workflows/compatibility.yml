@@ -1,0 +1,164 @@
+# Compatibility (slice 44, QASUITE.md §12): the SDK packages where customers run them, which the ordinary checks do not
+# show, since those run on Linux with one Node and one Express.
+#
+# - "Installed": the tarballs, installed with npm in an empty project and used as the guides say, through the system's
+#   own shell (tools/sdk/compat/installed.mjs), on Linux and Windows with each Node line.
+# - "Tests": the packages' own tests on the other Node lines, on Windows, and with Express 4.
+#
+# Every night, by hand, and on a pull request that touches the packages or what they are built from (Jev
+# night_and_sdk_changes, 0.91). The Node lines are in tools/sdk/compat/node-lines.json; the night run says when that
+# list is out of date. What to do when a job is red: OPERATION.md §5.3.
+name: Compatibility
+
+on:
+  schedule:
+    - cron: "23 19 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/compatibility.yml"
+      - "packages/guard/**"
+      - "packages/harden/**"
+      - "packages/protocol/**"
+      - "packages/shield-node/**"
+      - "tools/sdk/**"
+      - "docs/guard.md"
+      - "docs/harden.md"
+      - "docs/shield.md"
+      - "package.json"
+      - "package-lock.json"
+      - "vitest.config.ts"
+      - "vitest.timing.ts"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compatibility-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pack:
+    name: Pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      node: ${{ steps.node.outputs.lines }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run sdk:pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tarballs
+          path: dist/sdk/*.tgz
+          if-no-files-found: error
+          retention-days: 3
+      - id: node
+        run: echo "lines=$(tr -d '\n' < tools/sdk/compat/node-lines.json)" >> "$GITHUB_OUTPUT"
+
+  installed:
+    name: Installed (${{ matrix.os }}, Node ${{ matrix.node }}, Express ${{ matrix.express }})
+    needs: pack
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: ${{ fromJSON(needs.pack.outputs.node) }}
+        express: ["5"]
+        include:
+          - { os: ubuntu-latest, node: "24", express: "4" }
+          - { os: windows-latest, node: "24", express: "4" }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          check-latest: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: tarballs
+          path: tarballs
+      - run: node tools/sdk/compat/installed.mjs tarballs --express ${{ matrix.express }}
+
+  tests:
+    name: Tests (${{ matrix.os }}, Node ${{ matrix.node }}, Express ${{ matrix.express }})
+    needs: pack
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Node 22 with Express 5 on Linux is what "Tests (Linux)" runs.
+        os: [ubuntu-latest]
+        node: ${{ fromJSON(needs.pack.outputs.node) }}
+        express: ["5"]
+        exclude:
+          - { os: ubuntu-latest, node: "22", express: "5" }
+        include:
+          - { os: ubuntu-latest, node: "22", express: "4" }
+          - { os: windows-latest, node: "22", express: "5" }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          check-latest: true
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # Beside the package, so that only its tests find it; the reference shop keeps the repository's.
+      - if: matrix.express == '4'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/express4" --ignore-scripts --no-audit --no-fund express@4
+          mkdir -p packages/shield-node/node_modules
+          rm -rf packages/shield-node/node_modules/express
+          ln -s "$RUNNER_TEMP/express4/node_modules/express" packages/shield-node/node_modules/express
+          (cd packages/shield-node && node -p 'require("express/package.json").version' | tee /dev/stderr | grep -q '^4\.')
+      # With the files that measure time, which are in projects of their own (shield-node-timing and so on).
+      - name: Vitest (the packages)
+        run: >-
+          node node_modules/vitest/vitest.mjs run
+          --project "protocol*" --project "shield-node*" --project "guard*" --project "harden*"
+
+  # The guide for Harden offers a tarball that you build yourself.
+  packed-on-windows:
+    name: Packed on Windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run sdk:pack
+      - run: node tools/sdk/compat/installed.mjs dist/sdk
+
+  node-lines:
+    name: The list of Node lines
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: node tools/sdk/src/node-lines.ts

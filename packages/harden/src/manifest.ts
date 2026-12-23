@@ -22,8 +22,8 @@ export interface BuildManifestArgs {
   profile: Profile;
   /** The numeric seed. Only its fingerprint (`seed_id`) reaches the Manifest. */
   seed: number;
-  /** The protected artifacts: their path and final code. */
-  artifacts: Array<{ path: string; code: string }>;
+  /** The protected artifacts: their path and final code, or the bytes of a file that is not UTF-8 (slice 44). */
+  artifacts: Array<{ path: string; code: string | Buffer }>;
   /** The original source per path, used to measure gzip size overhead. Omit to report 0. */
   originals?: Record<string, string>;
   transform: TransformSummary;
@@ -51,15 +51,15 @@ export interface BuildManifestArgs {
   integrityFiles?: readonly string[];
 }
 
-function gzipLen(code: string): number {
-  return gzipSync(Buffer.from(code, "utf8")).length;
+function gzipLen(code: string | Buffer): number {
+  return gzipSync(code).length;
 }
 
 export function buildManifest(args: BuildManifestArgs): BuildManifest {
   const artifacts = args.artifacts.map((a) => ({
     path: a.path,
-    sha256: createHash("sha256").update(a.code, "utf8").digest("hex"),
-    bytes: Buffer.byteLength(a.code, "utf8"),
+    sha256: createHash("sha256").update(a.code).digest("hex"),
+    bytes: Buffer.byteLength(a.code),
   }));
 
   // Aggregate gzip size overhead across artifacts that have a known original.

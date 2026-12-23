@@ -13,7 +13,7 @@ import {
 import express from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createShield, type Shield, type ShieldConfig } from "../src/index.ts";
-import { exchange, KEY, type Listening, listen } from "./helpers.ts";
+import { EXPRESS, exchange, KEY, type Listening, listen } from "./helpers.ts";
 import { createSigner, fakeApi, NOW, payload, rule, signed } from "./policy-helpers.ts";
 
 const signer = createSigner();
@@ -478,11 +478,13 @@ describe("review fixes (A6)", () => {
       exchange(`${s.base}/api/items`, { method: "POST", headers: { "content-type": type }, body: latin1(text) });
     const FORM = "application/x-www-form-urlencoded; charset=iso-8859-1";
     const TEXT_1252 = "text/plain; charset=windows-1252";
-    expect((await send(FORM, "caf\xe9=1&a[__proto__][x]=1")).status).toBe(403);
+    // The form parser of Express 4 reads UTF-8 only: it refuses this one itself, before anybody sees the body.
+    const forms = EXPRESS >= 5;
+    expect((await send(FORM, "caf\xe9=1&a[__proto__][x]=1")).status).toBe(forms ? 403 : 415);
     expect((await send(TEXT_1252, "caf\xe9 a[__proto__][x]=1")).status).toBe(403);
-    expect((await send(FORM, "caf\xe9=1&a[name]=proto")).status).toBe(201);
+    expect((await send(FORM, "caf\xe9=1&a[name]=proto")).status).toBe(forms ? 201 : 415);
     expect((await send(TEXT_1252, "caf\xe9 a[name]=proto")).status).toBe(201);
-    expect(s.calls).toEqual(["items object", "items string"]);
+    expect(s.calls).toEqual(forms ? ["items object", "items string"] : ["items string"]);
   });
 
   it("F1: a body in a character set Shield cannot read is refused under enforce (D-062), recorded in monitor", async () => {

@@ -172,7 +172,7 @@ export const CRITERIA: readonly Criterion[] = [
     gaps: [
       {
         reason:
-          "G0–G4 also need a scan of the Dockerfile and the compose file, the equivalence corpus, passes with a screen reader, compatibility matrices, RRS at T2 and T3, a staging Pentest Campaign, a chaos subset, AI evaluations and a full load test; none has a runner yet. Fuzzing runs on every pull request and every night (.github/workflows/fuzz.yml), and the gate does not read the night's result",
+          "G0–G4 also need a scan of the Dockerfile and the compose file, the equivalence corpus, passes with a screen reader, a compatibility matrix of bundlers and browsers, RRS at T2 and T3, a staging Pentest Campaign, a chaos subset, AI evaluations and a full load test; none has a runner yet. Fuzzing runs on every pull request and every night (.github/workflows/fuzz.yml), and so does the compatibility matrix of systems, Node lines and Express (compatibility.yml, on pull requests that touch the SDK); the gate does not read the night's results",
         slice: "18",
       },
     ],

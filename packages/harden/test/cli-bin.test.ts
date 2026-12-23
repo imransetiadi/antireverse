@@ -29,7 +29,8 @@ const link = join(temp, "antireverse");
 symlinkSync(CLI, link);
 
 const bins: Array<[string, string]> = [["a symlink in a temp folder", link]];
-if (existsSync(NPM_BIN)) bins.push(["the npm bin in node_modules/.bin", NPM_BIN]);
+// On Windows npm writes shell scripts there, which Node cannot run: tools/sdk/compat/installed.mjs starts those.
+if (existsSync(NPM_BIN) && process.platform !== "win32") bins.push(["the npm bin in node_modules/.bin", NPM_BIN]);
 
 describe.each(bins)("the CLI started through %s", (_name, bin) => {
   it("prints the usage text for --help and exits 0", async () => {

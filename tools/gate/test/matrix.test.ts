@@ -101,7 +101,10 @@ describe("selectMatrixFiles", () => {
       "sdk:tools/sdk/test/reproducible.test.ts",
       "sdk:tools/sdk/test/safe.test.ts",
     ]);
-    expect(selected("sdk-install-smoke")).toEqual(["sdk:tools/sdk/test/install-smoke.test.ts"]);
+    expect(selected("sdk-install-smoke")).toEqual([
+      "sdk:tools/sdk/test/install-smoke.test.ts",
+      "sdk:tools/sdk/test/node-lines.test.ts",
+    ]);
     expect(selected("sdk-equivalence")).toEqual(["sdk:tools/sdk/test/equivalence.test.ts"]);
     expect(selected("sdk-sbom-allowlist")).toEqual(["sdk:tools/sdk/test/sbom-allowlist.test.ts"]);
     expect(selected("sdk-signed-manifest")).toEqual([
