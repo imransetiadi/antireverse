@@ -15,6 +15,7 @@ import type { CampaignService } from "../src/campaign/runner.ts";
 import type { Fetcher, Resolver } from "../src/prove/verify.ts";
 import { auditEntriesAfter } from "../src/stores/audit.ts";
 import { claimCampaign, endCampaign } from "../src/stores/campaigns.ts";
+import { recordCheck } from "../src/stores/targets.ts";
 import { bearer, createOrganization, expectProblem, json, makeTestApi, type TestApi, withReason } from "./helpers.ts";
 
 // Slice 15a: creating, reading and stopping Campaigns over the routes, with a runner that takes nothing (a created
@@ -262,20 +263,30 @@ describe("Campaign routes", () => {
     }
   });
 
-  it("review L3: refuses at once when the Rules of Engagement exclude the ownership file's path", async () => {
+  it("review L3, slice 50: Rules that exclude the ownership file's path refuse a Target last verified through the file, and no other", async () => {
+    /** The Target as the daily check leaves it when only the file proved it. */
+    const verifiedThrough = (org: Org, method: "dns" | "file") =>
+      api.db.tx({ organizationId: org.id }, (q) => recordCheck(q, org.targetId, { verified: true, method }, now()));
     for (const exclusions of [["/.well-known"], ["/.well-known/airverse-verification.txt"], ["/"], ["/.WELL-KNOWN"]]) {
       const org = await organization({ rules: null });
       await sign(org, [org.targetId], "safe-active", exclusions);
+      // Its Campaign would start by fetching the file, which these Rules forbid.
+      await verifiedThrough(org, "file");
       const problem = await expectProblem(await post(org, "/v1/campaigns", body(org)), 409);
       expect({ exclusions, reason: problem.reason }).toEqual({
         exclusions,
         reason: "campaign-verification-path-excluded",
       });
       expect(problem.detail).toContain("/.well-known/airverse-verification.txt");
+      expect(problem.detail).toContain("Publish the DNS record");
+      // Proven by its DNS record, the same Target needs no file (D-372): the same Rules stand in nobody's way.
+      await verifiedThrough(org, "dns");
+      expect({ exclusions, status: (await create(org)).status }).toEqual({ exclusions, status: "queued" });
     }
-    // Another exclusion does not stand in the way.
+    // Another exclusion does not stand in the way of a Target verified through the file.
     const org = await organization({ rules: null });
     await sign(org, [org.targetId], "safe-active", ["/admin", "/.well-known-not"]);
+    await verifiedThrough(org, "file");
     expect((await create(org)).status).toBe("queued");
   });
 

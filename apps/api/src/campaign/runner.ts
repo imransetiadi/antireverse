@@ -1,4 +1,5 @@
 import {
+  type AuthorizeResult,
   CAMPAIGN_END_REASONS,
   CAMPAIGN_LIMITS,
   type Campaign,
@@ -7,7 +8,9 @@ import {
   type CampaignEndReason,
   campaignCatalog,
   campaignChecksSentence,
+  campaignSentSentence,
   canonicalCampaignPath,
+  challengeRecordName,
   matchesFileChallenge,
   modelDroppedSentence,
   readWith,
@@ -26,8 +29,9 @@ import { z } from "zod";
 import { audit, operatorActor, systemActor } from "../audit.ts";
 import type { Db, Queryable } from "../db/db.ts";
 import { consoleLogger, type Logger, redacting } from "../log.ts";
-import { type Authorize, evaluateAuthorization } from "../prove/authorize.ts";
+import { type Authorize, evaluateAuthorization, evaluateStartAuthorizationIn } from "../prove/authorize.ts";
 import {
+  checkDnsChallenge,
   type GuardedFetcherTesting,
   pinnedRequest,
   type Resolver,
@@ -42,7 +46,9 @@ import {
   confirmModelFinding,
   endCampaign,
   findCampaign,
+  hasAnsweredRequest,
   hasOperatorEntry,
+  hasOwnershipRequest,
   insertCampaignRequest,
   interruptRunningCampaigns,
   lastRequestSeq,
@@ -79,9 +85,14 @@ import { createSpendLedger, type SettledCall, type SpendAlert } from "./spend.ts
 // The Campaign queue and runner (slice 15a, D-105). Queued Campaigns are taken oldest first: one per Organization (the
 // database's index), one per host across Organizations and two in all. A Campaign stays queued until every start
 // check passed again — Campaigns on, no kill switch or suspension, the Rules of Engagement bound at creation still
-// current and at most 90 days old, `authorize` from the database, the host resolved once to public addresses and
-// pinned, and the Organization's ownership file served from the pinned address itself. Only then does it run: the
-// engine in a worker thread, every probe through the request gate (gate.ts), which is the only code that sends.
+// current and at most 90 days old, `authorize.start` from the database, ownership proven now, and the host resolved
+// once to public addresses and pinned. Only then does it run: the engine in a worker thread, every probe through the
+// request gate (gate.ts), which is the only code that sends.
+//
+// Ownership at start (slice 50, D-370): the TXT record at `_airverse-challenge.<host>` is looked up again, now. When
+// it holds the Organization's token, that is the proof, and the target is asked nothing before the engine's first
+// probe. Only when it does not — no record, another value, a lookup of ours that failed — does the start fall back
+// to the well-known file, served from the pinned address itself and requested through the gate, as before slice 50.
 //
 // A stop — by the owner, the operator's kill switch or suspension, or the API closing — aborts the request in flight
 // (its socket is destroyed), terminates the worker and ends the Campaign; the durable flag is what the gate reads
@@ -103,6 +114,8 @@ export type CampaignEngineRunner = (options: RunCampaignEngineOptions) => Promis
 export interface CampaignTesting extends GuardedFetcherTesting {
   minSpacingMs?: number;
   requestTimeoutMs?: number;
+  /** Milliseconds the TXT lookup of the start has, and the one resolution after it (each its own). */
+  startTimeoutMs?: number;
   /** Milliseconds a stop waits for a Campaign's run to end before it goes on without it. */
   abortWaitMs?: number;
 }
@@ -215,7 +228,10 @@ export interface CampaignRunner extends CampaignService {
 const QUEUE_READ = 1000;
 /** Queue entries read in all per pass, page by page. */
 const QUEUE_MAX = 100_000;
-/** Milliseconds of the start checks' network part: the one resolution and the ownership file. */
+/**
+ * Milliseconds each lookup of the start checks has: the TXT record of the ownership check, then the one resolution.
+ * Each its own, so that a name server slow to say "no such record" does not take the resolution's time.
+ */
 const START_TIMEOUT_MS = 5000;
 /** Milliseconds before a Campaign whose start checks returned without an end may be taken again by this process. */
 const RELAUNCH_AFTER_MS = 60_000;
@@ -290,6 +306,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
   const engine = options.engine ?? runCampaignEngine;
   const modelEngine = options.model ?? NO_MODEL_ENGINE;
   const abortWaitMs = testing?.abortWaitMs ?? ABORT_WAIT_MS;
+  const startTimeoutMs = testing?.startTimeoutMs ?? START_TIMEOUT_MS;
   // Validated once, here: a catalog that is not one never reaches a gate.
   const probes = campaignCatalog(options.probes ?? standInEngine.probes);
   const queuePage = Math.min(Math.max(1, Math.floor(options.queuePage ?? QUEUE_READ)), QUEUE_READ);
@@ -511,7 +528,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
     const at = now();
     const written = await db.tx({ organizationId }, async (q) => {
       const before = await findCampaign(q, campaign.id);
-      if (before === null) return { status: null, entered: false };
+      if (before === null) return { status: null, reason: end.reason, entered: false };
       // What the Campaign was when it ended, not what the caller believed: it ran if the database says so.
       const started = before.status === "running";
       // A stop that is recorded when this end is written is final: a Campaign whose stop arrived while its last
@@ -528,6 +545,14 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
           else if (control.deletionPending) reason = "deletion_pending";
         }
       }
+      // The engine came to its end and the target answered no request of the Campaign (slice 50, D-373, D-376): none
+      // was sent, because every probe was refused, or none of those sent got a response. Before slice 50 the answer
+      // to the ownership file's request always came first; with the DNS record as the proof nothing has to have been
+      // sent, and nothing showed that the address answers for the name. Such a Campaign tested nothing and never
+      // reads as completed (`campaigns_end_is_final` refuses it too when nothing was sent).
+      if ((reason === "checks_complete" || reason === "agent_done") && !(await hasAnsweredRequest(q, campaign.id))) {
+        reason = before.requests_sent === 0 ? "nothing_sent" : "nothing_answered";
+      }
       let status: string | null = null;
       if (await endCampaign(q, campaign.id, { ...end, reason, started, at })) {
         status = statusOfEndReason(reason, started);
@@ -543,7 +568,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
               : ` ${modelDroppedSentence(dropped)}`;
         // Exactly what was sent, counted from the request log (every request is in it before it goes out).
         const summary = started
-          ? `The Campaign ended: ${status} (${reason}); ${sent} ${sent === 1 ? "request" : "requests"} sent (the ownership check included), ${before.requests_refused} refused. ${
+          ? `The Campaign ended: ${status} (${reason}); ${campaignSentSentence(sent, await hasOwnershipRequest(q, campaign.id))}, ${before.requests_refused} refused. ${
               end.checks === null ? "" : campaignChecksSentence(end.checks)
             }${lost}`
           : `The Campaign did not start: ${status} (${reason}). ${
@@ -560,10 +585,10 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
       // The operator's entry in the same transaction as the end, so that neither stands without the other.
       const entered =
         operator === undefined ? false : await operatorEntry(q, organizationId, campaign.id, operator, at);
-      return { status, entered };
+      return { status, reason, entered };
     });
     logger.info(
-      `campaign ${written.status === null ? "already ended" : "ended"} id=${campaign.id} status=${written.status ?? "-"} reason=${end.reason}`,
+      `campaign ${written.status === null ? "already ended" : "ended"} id=${campaign.id} status=${written.status ?? "-"} reason=${written.reason}`,
     );
     return { ended: written.status !== null, entered: written.entered };
   }
@@ -609,22 +634,48 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
     if (current.id !== campaign.roe_id) return void (await refuse("rules_replaced"));
     const ageMs = now().getTime() - Date.parse(current.signed_at);
     if (!(ageMs <= CAMPAIGN_LIMITS.roeMaxAgeDays * 86_400_000)) return void (await refuse("rules_too_old"));
-    // The first request will be the ownership file's: authorised like any other, before anything is resolved.
-    const authorized = await authorize(organizationId, {
-      host: campaign.host,
-      path: VERIFICATION_FILE_PATH,
-      intensity: campaign.intensity,
-    });
-    if (!authorized.allowed) {
-      return void (await refuse(
-        authorized.reason === "path_excluded" ? "verification_path_excluded" : authorized.reason,
-      ));
-    }
-    if (authorized.roe_id !== campaign.roe_id) return void (await refuse("rules_replaced"));
+    // The start itself, judged without a path (slice 50, D-371): the Target verified and fresh, in scope, the
+    // intensity, the window — before DNS or the target is asked anything. A start is not a request: every request,
+    // the ownership file's included, is authorised with its own path where it is sent.
+    const start = { host: campaign.host, intensity: campaign.intensity };
+    /** Why this answer refuses the start; null when it allows it under the Rules bound at creation. */
+    const startRefusal = (answer: AuthorizeResult): CampaignEndReason | null => {
+      // A start is never answered `path_excluded`; were it ever to be, nothing starts.
+      if (!answer.allowed) return answer.reason === "path_excluded" ? "engine_error" : answer.reason;
+      return answer.roe_id === campaign.roe_id ? null : "rules_replaced";
+    };
+    const early = startRefusal(await authorize.start(organizationId, start));
+    if (early !== null) return void (await refuse(early));
     if (facts.token === null) return void (await refuse("target_unknown"));
 
+    // Ownership, now (slice 50, D-370): the TXT record, looked up again. When it holds this Organization's token the
+    // DNS record alone is the proof, and no file is asked for. A lookup that fails or never answers proves nothing.
+    let byDns: boolean;
+    try {
+      byDns =
+        (await checkDnsChallenge(campaign.host, facts.token, resolver, { timeoutMs: startTimeoutMs, signal })) === null;
+    } catch {
+      byDns = false;
+    }
+    if (signal.aborted) return;
+    if (!byDns) {
+      // The record does not prove it: the first request will be the ownership file's — authorised like any other,
+      // before anything is resolved.
+      const authorized = await authorize(organizationId, {
+        host: campaign.host,
+        path: VERIFICATION_FILE_PATH,
+        intensity: campaign.intensity,
+      });
+      if (!authorized.allowed) {
+        return void (await refuse(
+          authorized.reason === "path_excluded" ? "verification_path_excluded" : authorized.reason,
+        ));
+      }
+      if (authorized.roe_id !== campaign.roe_id) return void (await refuse("rules_replaced"));
+    }
+
     // The one resolution of the run: every address must be public, and the first is pinned.
-    const starting = AbortSignal.any([signal, AbortSignal.timeout(START_TIMEOUT_MS)]);
+    const starting = AbortSignal.any([signal, AbortSignal.timeout(startTimeoutMs)]);
     let pinned: Awaited<ReturnType<typeof resolvePinned>>;
     try {
       pinned = await resolvePinned(campaign.host, { resolver, signal: starting, testing: transportTesting });
@@ -712,42 +763,55 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
       limits: gateLimits,
     });
 
-    // Ownership, now, from the pinned address itself, through the gate: the well-known file must hold this
-    // Organization's token. It is the Campaign's first request: logged, spaced and counted like the others.
-    const file = await gate.ownership();
-    // The gate could not write its log: nothing more is sent, and this process does not try this Campaign again.
-    if (gate.ended() === "engine_error" || (!file.ok && file.reason === "engine_error")) {
-      throw new Error("The ownership check could not be recorded.");
+    if (!byDns) {
+      // The fallback: ownership from the pinned address itself, through the gate. The well-known file must hold this
+      // Organization's token. It is then the Campaign's first request: logged, spaced and counted like the others.
+      const file = await gate.ownership();
+      // The gate could not write its log: nothing more is sent, and this process does not try this Campaign again.
+      if (gate.ended() === "engine_error" || (!file.ok && file.reason === "engine_error")) {
+        throw new Error("The ownership check could not be recorded.");
+      }
+      // The target answered the ownership request with more than a response may hold: refused, on the byte budget.
+      if (!file.ok && file.reason === "byte_budget") return void (await refuse("byte_budget"));
+      if (signal.aborted) return;
+      if (!file.ok) return void (await refuse(file.reason));
+      if (!matchesFileChallenge(file.body, facts.token)) return void (await refuse("target_not_verified"));
     }
-    // The target answered the ownership request with more than a response may hold: refused, on the byte budget.
-    if (!file.ok && file.reason === "byte_budget") return void (await refuse("byte_budget"));
-    if (signal.aborted) return;
-    if (!file.ok) return void (await refuse(file.reason));
-    if (!matchesFileChallenge(file.body, facts.token)) return void (await refuse("target_not_verified"));
 
     // --- Running. ------------------------------------------------------------------------------------------------
     const startedAt = now();
-    const claimed = await db.tx({ organizationId }, async (q) => {
-      if (!(await claimCampaign(q, campaign.id, startedAt, address))) return false;
+    // The two lookups above may have taken seconds. The authorization is read again in the claim's own transaction
+    // (slice 50, D-377), whichever way ownership was proven: the entry below never says that a check passed that no
+    // longer holds — the window closed, the Rules replaced, the Target lapsed meanwhile.
+    const claim = await db.tx({ organizationId }, async (q) => {
+      const refused = startRefusal(
+        await evaluateStartAuthorizationIn(q, { ...start, at: startedAt.toISOString() }, startedAt),
+      );
+      if (refused !== null) return { claimed: false, refused };
+      if (!(await claimCampaign(q, campaign.id, startedAt, address))) return { claimed: false, refused: null };
       await audit(q, systemActor(organizationId), {
         action: "campaign.start",
         appId: campaign.app_id ?? undefined,
         target: { kind: "campaign", id: campaign.id },
-        summary: `The Campaign started: every start check passed, the target's address was resolved once and pinned, and the ownership file was served from it (engine ${campaign.engine.name} ${campaign.engine.version}, ${campaign.intensity}).`,
+        // How ownership was read now. The record's name is the host's; its value, the token, is never written.
+        summary: byDns
+          ? `The Campaign started: every start check passed, the DNS record at ${challengeRecordName(campaign.host)} held the Organization's token, and the target's address was resolved once and pinned (engine ${campaign.engine.name} ${campaign.engine.version}, ${campaign.intensity}).`
+          : `The Campaign started: every start check passed, the target's address was resolved once and pinned, and the ownership file was served from it (engine ${campaign.engine.name} ${campaign.engine.version}, ${campaign.intensity}).`,
         at: startedAt,
       });
-      return true;
+      return { claimed: true, refused: null };
     });
-    if (!claimed) {
+    if (!claim.claimed) {
       // Not claimed: it is no longer queued (stopped while the start checks ran; its end is already written), or a
-      // stop, the kill switch or a suspension was committed before the claim. Then its end is written here, unless
-      // the one who stopped it already did (an end is written once).
+      // stop, the kill switch or a suspension was committed before the claim, or it may no longer start. Then its end
+      // is written here, unless the one who stopped it already did (an end is written once). A stop comes first.
       if (signal.aborted) return;
       const late = await db.tx({ organizationId }, (q) => startControl(q, campaign.id));
       if (late.killed) return void (await refuse("operator_kill"));
       if (late.suspended) return void (await refuse("organization_suspended"));
       if (late.deletionPending) return void (await refuse("deletion_pending"));
       if (late.stopRequested) return void (await refuse("owner_stop"));
+      if (claim.refused !== null) return void (await refuse(claim.refused));
       return;
     }
     logger.info(`campaign started id=${campaign.id}`);

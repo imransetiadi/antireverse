@@ -381,9 +381,9 @@ Add `--min-rrs <0–100>` to `harden --register --assess <tier>` to wait for the
 
 ## Verified Targets and Rules of Engagement
 
-Before Airverse may test a host, prove you own it under **Prove → Targets**: add the host, then publish the shown TXT record at `_airverse-challenge.<host>` or serve the token at `https://<host>/.well-known/airverse-verification.txt`, and press Verify. Ownership is re-checked daily. Under **Rules of Engagement**, sign what may be tested (hosts, excluded paths, intensity, UTC window, contacts) by typing the shown phrase; signed versions cannot be changed. **Check a test** shows whether a given test would be allowed.
+Before Airverse may test a host, prove you own it under **Prove → Targets**: add the host, then publish the shown TXT record at `_airverse-challenge.<host>`, and press Verify. The record alone is enough, also to run a Campaign: the host itself serves nothing. If you cannot edit the DNS zone, serve the token at `https://<host>/.well-known/airverse-verification.txt` instead. Ownership is re-checked daily; keep the record (or the file) in place. Under **Rules of Engagement**, sign what may be tested (hosts, excluded paths, intensity, UTC window, contacts) by typing the shown phrase; signed versions cannot be changed. **Check a test** shows whether a given test would be allowed.
 
-- **Honest limits:** "signed" means signed in a member's session or with the Organization's admin key, with no second factor; DNS and the file prove control of the name at check time only.
+- **Honest limits:** "signed" means signed in a member's session or with the Organization's admin key, with no second factor; DNS and the file prove control of the name at check time only. The record proves control of the name's DNS zone, not that the server behind the name agreed: whoever controls the zone decides where the name points.
 
 ## Pentest Campaigns
 
@@ -393,8 +393,8 @@ A Campaign is a scoped test that Airverse runs against a host **you own**, under
 
 **Before you can launch one:**
 
-1. Under **Prove → Targets**, verify the host. Whichever method verified it, a Campaign also needs the token served at `https://<host>/.well-known/airverse-verification.txt`: at the start of every Campaign that file must be answered by the very address the Campaign will test.
-2. Under **Prove → Rules of Engagement**, sign Rules that put the host in scope. They must be at most 90 days old and must not exclude the verification path.
+1. Under **Prove → Targets**, verify the host. At the start of every Campaign ownership is read again: first the TXT record at `_airverse-challenge.<host>`, and when it holds the token nothing else is asked. Only when it does not is the file read, at `https://<host>/.well-known/airverse-verification.txt`, from the very address the Campaign will test. With neither, the Campaign is refused and no probe is sent.
+2. Under **Prove → Rules of Engagement**, sign Rules that put the host in scope. They must be at most 90 days old. If the file is your proof, they must not exclude its path.
 
 **Launch (Prove → Campaigns → New Campaign):**
 
@@ -408,7 +408,7 @@ A Campaign is a scoped test that Airverse runs against a host **you own**, under
 | Limit | Value |
 |---|---|
 | Methods | GET and HEAD only; never a body, a cookie or a credential |
-| Requests | At most 60, the ownership check included |
+| Requests | At most 60, the request for the ownership file included when the file is the proof |
 | Rate | One request per second, one at a time |
 | Time | At most 300 seconds |
 | Response data | 64 KB of body read per response, about 2 MB in all. One response may make its connection read at most 64 KB of body, 16 KB of headers and 80 KB of TLS and framing overhead; beyond that the connection is cut, at most one network read (64 KB) late |
@@ -428,7 +428,7 @@ Every request carries `User-Agent: Airverse-Campaign/1` and `X-Airverse-Campaign
 - **The report** says how many checks ran, reported a finding, were inconclusive or were skipped. It never says "no vulnerabilities found".
 - **Inconclusive** means the check got an answer it could not read: a body cut at 64 KB, one that is not plain UTF-8 text, or one in which something was redacted and the check found nothing (what it looks for may be what was redacted). A body sent with a `Content-Encoding` (gzip, br), with a declared charset other than UTF-8 or US-ASCII, or with bytes that are not valid UTF-8 is not decoded or guessed at; the check is counted as inconclusive, never as "ran, nothing reported".
 - **The request log shows what each connection really read**, in bytes, failed requests included. The number is never rounded down to a limit. A request marked *Read limit passed* means the target sent more than one request may read; that Campaign ends as failed, on its byte budget.
-- **A Campaign ends** as completed, stopped, refused (a start check failed, with the reason), failed or interrupted (the API restarted; it is never resumed). If a Finding was reported and not stored, for any reason, the Campaign ends as failed and the report says how many.
+- **A Campaign ends** as completed, stopped, refused (a start check failed, with the reason), failed or interrupted (the API restarted; it is never resumed). A Campaign that tested nothing never reads as completed: when every probe was refused by the Rules it ends as failed with the reason *nothing sent*, and when no request got a response (nothing listens at the address, or the certificate is not valid for the host) as failed with *nothing answered*. If a Finding was reported and not stored, for any reason, the Campaign ends as failed and the report says how many.
 
 **Operator controls** (`/ops` in the Console, or the API with `Authorization: Bearer $AR_OPS_TOKEN`):
 

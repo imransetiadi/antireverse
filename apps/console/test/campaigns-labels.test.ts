@@ -62,7 +62,16 @@ describe("Campaign words", () => {
     expect(endReasonText("request_budget")).toBe("The budget of 60 requests was used up.");
     expect(endReasonText("refusal_limit")).toBe("20 probes were refused, so the Campaign was ended.");
     expect(endReasonText("verification_path_excluded")).toBe(
-      "The Rules of Engagement exclude the path of the ownership file, which every Campaign reads at its start. No request was sent.",
+      "The DNS record did not prove ownership at the start, and the Rules of Engagement exclude the path of the ownership file, the other way to prove it. No request was sent. Publish the DNS record, or sign Rules that do not exclude the path.",
+    );
+    expect(endReasonText("target_not_verified")).toBe(
+      "Ownership of the target could not be confirmed: its last check is too old, or at the start the DNS record did not hold the token and the verification file was not served from the address the Campaign would use.",
+    );
+    expect(endReasonText("nothing_sent")).toBe(
+      "No request was sent, so nothing was tested: every probe was refused (the Rules of Engagement may exclude the paths), or the engine asked for none.",
+    );
+    expect(endReasonText("nothing_answered")).toBe(
+      "No request got a response: the target did not accept the connection, or its certificate is not valid for the host. Nothing was tested.",
     );
     expect(t(SEND_FAILURE_LABEL.invalid_response)).toBe("Invalid response");
     expect(t(SEND_FAILURE_LABEL.read_limit)).toBe("Read limit passed");
@@ -96,14 +105,23 @@ describe("what the new Campaign form offers", () => {
     expect(eligibility([shop], edge, NOW).kind).toBe("ok");
   });
 
-  it("says when the Rules of Engagement exclude the ownership file every Campaign reads at its start", () => {
+  it("slice 50: Rules that exclude the ownership file stand in the way of a target verified through the file, and of no other", () => {
+    const byFile: Target = { ...shop, method: "file" };
+    const second: Target = { ...shop, id: "tgt_dddddddddddddddddddddddd", host: "www.acme-shop.io", method: "file" };
     for (const exclusions of [["/.well-known"], ["/.well-known/airverse-verification.txt"], ["/"]]) {
-      expect(eligibility([shop], { ...rules, exclusions }, NOW)).toEqual({
-        kind: "none",
-        why: "verification-path-excluded",
-      });
+      const excluding = { ...rules, scope: [shop.id, second.id], exclusions };
+      // Its Campaign would start by reading the file.
+      expect(eligibility([byFile], excluding, NOW)).toEqual({ kind: "none", why: "verification-path-excluded" });
+      // Proven by its DNS record, the same target needs no file.
+      expect(shop.method).toBe("dns");
+      expect(eligibility([shop], excluding, NOW)).toEqual({ kind: "ok", targets: [shop] });
+      // Of two in scope, the one the record proves is offered.
+      expect(eligibility([second, shop], excluding, NOW)).toEqual({ kind: "ok", targets: [shop] });
     }
-    expect(eligibility([shop], { ...rules, exclusions: ["/admin", "/.well-known-other"] }, NOW).kind).toBe("ok");
+    // Another exclusion stands in nobody's way.
+    const other = { ...rules, exclusions: ["/admin", "/.well-known-other"] };
+    expect(eligibility([byFile], other, NOW)).toEqual({ kind: "ok", targets: [byFile] });
+    expect(eligibility([shop], other, NOW).kind).toBe("ok");
   });
 
   it("offers passive and safe-active, never full, and never more than was signed", () => {

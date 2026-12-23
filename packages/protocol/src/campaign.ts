@@ -203,8 +203,9 @@ export const CAMPAIGN_END_REASONS = [
   "checks_complete",
   ...FATAL_CAMPAIGN_REFUSALS,
   /**
-   * A start check: the Rules of Engagement exclude the ownership file's path (`/.well-known/…`), so ownership cannot
-   * be checked without breaking them. The owner must sign Rules that do not exclude it.
+   * A start check, on the fallback only (slice 50): the DNS record did not prove ownership, and the Rules of
+   * Engagement exclude the ownership file's path (`/.well-known/…`), so the file cannot be asked for without breaking
+   * them. Publish the DNS record, or sign Rules that do not exclude the path.
    */
   "verification_path_excluded",
   /** A start check: the Rules of Engagement were signed more than 90 days ago. */
@@ -215,6 +216,16 @@ export const CAMPAIGN_END_REASONS = [
   "target_not_reachable",
   /** 20 probes were refused. */
   "refusal_limit",
+  /**
+   * The engine came to its end and no request of the Campaign was sent: every probe was refused, usually because the
+   * Rules of Engagement exclude the paths (slice 50, D-373). Nothing was tested, so the Campaign is not completed.
+   */
+  "nothing_sent",
+  /**
+   * The engine came to its end and requests were sent, but none got a response that could be read: the connection
+   * failed, or the server has no valid certificate for the name (slice 50, D-376). Nothing was tested.
+   */
+  "nothing_answered",
   /** Five failures in a row. */
   "target_unhealthy",
   /** The target answered 429. */
@@ -634,6 +645,15 @@ export function campaignChecksSentence(checks: CampaignChecks): string {
   } skipped.`;
 }
 
+/**
+ * How many requests a Campaign sent, as its audit entries say it. `ownershipFile`: its start asked the target for the
+ * well-known file — the fallback when the DNS record did not prove ownership (slice 50) — and that request is one of
+ * them. With the DNS record as the proof, every request counted is a probe.
+ */
+export function campaignSentSentence(sent: number, ownershipFile: boolean): string {
+  return `${sent} ${sent === 1 ? "request" : "requests"} sent${ownershipFile ? " (the ownership check included)" : ""}`;
+}
+
 export const CampaignSchema = z.object({
   id: z.string().regex(ID_PATTERNS.cmp),
   target_id: z.string().regex(ID_PATTERNS.tgt),
@@ -731,8 +751,8 @@ export const CampaignRequestSchema = z.object({
    * `sending`: the row is written before the request goes out, so a request that reached the target is always in the
    * log; it becomes `sent` with the result. A row still `sending` after the Campaign ended was sent, and its result
    * could not be recorded. `not_sent`: the row was written and a stop arrived before the request went out; it never
-   * left and does not count as sent. The first row of a started Campaign is the ownership check's GET of the
-   * verification file.
+   * left and does not count as sent. When the DNS record did not prove ownership at the start (slice 50), the first
+   * row of the Campaign is the ownership check's GET of the verification file.
    */
   outcome: z.enum(["sending", "sent", "not_sent", "refused"]),
   /** Why a probe was refused; null for a sent one. */

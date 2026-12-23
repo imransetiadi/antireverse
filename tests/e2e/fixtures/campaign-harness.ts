@@ -8,6 +8,7 @@ import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import {
   type CampaignEngineRunner,
+  createGuardedFetcher,
   type ModelEngineTesting,
   type Resolver,
   type RunningApi,
@@ -29,6 +30,7 @@ import {
   RulesOfEngagementResponseSchema,
   TargetResponseSchema,
   VERIFICATION_FILE_PATH,
+  VerifyTargetResponseSchema,
 } from "@antireverse/protocol";
 import { type NetworkDenyWrapper, runCampaignEngine } from "@antireverse/prove";
 import {
@@ -176,6 +178,11 @@ export interface Harness {
   modelConsent?: boolean;
   /** The engine the next Campaigns run: null for the real stand-in in its worker. */
   engine: { run: CampaignEngineRunner | null };
+  /**
+   * Whether the API's Verify can read the test target's well-known file (the guarded fetcher with its test-only
+   * option). False with `production`, where nothing test-only is passed.
+   */
+  fileProof: boolean;
   close(): Promise<void>;
 }
 
@@ -217,7 +224,22 @@ export async function startHarness(
     logger: options.logger ?? silent,
     ...(options.real === true ? {} : { now: () => new Date(clock.ms) }),
     ...(options.dataDir === undefined ? {} : { dataDir: options.dataDir }),
-    prove: { resolver: dns.resolver },
+    prove: {
+      resolver: dns.resolver,
+      // Verify reads the test target's well-known file through the real guarded fetcher with its test-only option,
+      // so that an Organization's proof can be the file (`setupOrg`). Its address lookups are its own: a test that
+      // moves the host's address moves it for Campaigns only, and `dns.lookups` counts what Campaigns asked — as
+      // before slice 50, when the harness verified through the record and Verify asked for no address at all.
+      // `production`: no test-only option at all.
+      ...(options.production === true
+        ? {}
+        : {
+            fetcher: createGuardedFetcher({
+              resolver: { txt: dns.resolver.txt, addresses: async () => ["127.0.0.1"] },
+              testing: { ca: CA, port: target.port, allowLoopback: true },
+            }),
+          }),
+    },
     recheck: { setTimer: () => ({}), clearTimer: () => {} },
     ops: { token: OPS_TOKEN, webhook: null },
     campaigns: {
@@ -240,6 +262,7 @@ export async function startHarness(
     dns,
     clock,
     engine,
+    fileProof: options.production !== true,
     close: async () => {
       await api.close();
       await target.close();
@@ -277,10 +300,6 @@ export interface Org {
 }
 
 /**
- * A new Organization with the host as a Verified Target (proven through the stand-in DNS) and signed Rules of
- * Engagement that cover it at any time of the week. The test target then serves this Organization's ownership file.
- */
-/**
  * A step of the harness itself that must hold (a status it needs before it can go on). A plain check, not a test
  * runner's assertion: this module is imported by the tests AND by the evaluation command (slice 15b, step D), which
  * runs outside any test runner. A failed step throws, which fails a test exactly as before.
@@ -290,8 +309,29 @@ function must(actual: number, expected: number, detail = ""): void {
     throw new Error(`The harness expected status ${expected} and got ${actual}. ${detail}`.trim());
 }
 
-export async function setupOrg(h: Harness, name: string, roe: RoeOptions = {}): Promise<Org> {
+/** What Verify's own fetch of the well-known file sends as its user agent (apps/api/src/prove/verify.ts). */
+const VERIFY_USER_AGENT = "Airverse-Verification/1";
+
+export interface OrgOptions {
+  /**
+   * How the Organization proves the host (slice 50, D-375).
+   *
+   * - `"file"` (default): the well-known file only. No TXT record exists; the Target is verified through the file,
+   *   and each of its Campaigns starts by fetching it from the pinned address — as every Campaign did before slice
+   *   50, so the suites written before it keep their meaning, request for request.
+   * - `"dns"`: the TXT record, which stays in place. The Target is verified through DNS, its Campaigns start on the
+   *   record alone, and the test target serves no file at all (404).
+   */
+  proof?: "dns" | "file";
+}
+
+/**
+ * A new Organization with the host as a Verified Target and signed Rules of Engagement that cover it at any time of
+ * the week. With the file as its proof (the default) the test target serves this Organization's ownership file.
+ */
+export async function setupOrg(h: Harness, name: string, roe: RoeOptions = {}, options: OrgOptions = {}): Promise<Org> {
   const { api } = h;
+  const proof = options.proof ?? "file";
   const created = CreateOrganizationResponseSchema.parse(
     await (await call(api, "/v1/organizations", { method: "POST", body: { name } })).json(),
   );
@@ -299,17 +339,41 @@ export async function setupOrg(h: Harness, name: string, roe: RoeOptions = {}): 
   const added = TargetResponseSchema.parse(
     await (await call(api, "/v1/targets", { method: "POST", key, body: { host: HOST } })).json(),
   );
-  h.dns.txt.set(added.verification.dns_name, [[added.verification.dns_value]]);
-  must((await call(api, `/v1/targets/${added.target.id}/verify`, { method: "POST", key })).status, 200);
-  const org: Org = {
-    id: created.organization.id,
-    key,
-    targetId: added.target.id,
-    token: added.verification.file_content,
-    roeId: "",
+  const token = added.verification.file_content;
+  const verify = async (method: "dns" | "file"): Promise<void> => {
+    const response = await call(api, `/v1/targets/${added.target.id}/verify`, { method: "POST", key });
+    must(response.status, 200);
+    const { target } = VerifyTargetResponseSchema.parse(await response.json());
+    if (target.status !== "verified" || target.method !== method) {
+      throw new Error(
+        `The harness expected the target verified through ${method}: ${target.status}, ${target.method}.`,
+      );
+    }
   };
+  if (proof === "dns") {
+    h.dns.txt.set(added.verification.dns_name, [[added.verification.dns_value]]);
+    await verify("dns");
+    h.target.token = null;
+  } else if (h.fileProof) {
+    // No record at all: Verify falls back to the file, and so does the start of each Campaign.
+    h.dns.txt.delete(added.verification.dns_name);
+    h.target.token = token;
+    await verify("file");
+    // Verify's own fetch is no request of a Campaign: `hits` is what Campaigns sent.
+    for (let index = h.target.hits.length - 1; index >= 0; index--) {
+      const hit = h.target.hits[index];
+      if (hit?.userAgent === VERIFY_USER_AGENT && hit.campaign === undefined) h.target.hits.splice(index, 1);
+    }
+  } else {
+    // `production`: Verify cannot reach the local target's file. The record proves the host for Verify and is then
+    // taken away, so that a Campaign's start asks for the file, as before slice 50.
+    h.dns.txt.set(added.verification.dns_name, [[added.verification.dns_value]]);
+    await verify("dns");
+    h.dns.txt.delete(added.verification.dns_name);
+    h.target.token = token;
+  }
+  const org: Org = { id: created.organization.id, key, targetId: added.target.id, token, roeId: "" };
   org.roeId = await signRoe(h, org, roe);
-  h.target.token = org.token;
   return org;
 }
 
