@@ -2,6 +2,7 @@
 // tests whose bound is a clock, in a file of its own (vitest.timing.ts; Jev own_file_in_timing, 0.94): the reader of
 // slice 47's first version took 202 s for these pages, this one about 130 ms.
 import { describe, expect, it } from "vitest";
+import { staleHashes } from "../src/hashes.ts";
 import { loadingOf } from "../src/scripts.ts";
 
 const PLAIN = `const readable = "for nobody"; self.onmessage = () => self.postMessage(readable);`;
@@ -50,6 +51,55 @@ describe("reading costs what the length costs", () => {
       "\n",
     );
     expect(loadingOf({ "app.js": imports }, pages).modules.size).toBe(0);
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
+  // The third review: 8,000 of each took 162 s.
+  it("many <base> and many scripts in one page, the same or each another", () => {
+    const started = performance.now();
+    const count = 8000;
+    const same = `<base href=/i/>`.repeat(count) + `<script src=app.js></script>`.repeat(count);
+    const each = Array.from({ length: count }, (_unused, index) => `<base href=/i${index}/>`).join("");
+    const scripts = Array.from({ length: count }, (_unused, index) => `<script src=app${index}.js></script>`).join("");
+    for (const text of [same, each + scripts]) {
+      const loading = loadingOf({ "app.js": PLAIN, "app7.js": PLAIN }, [{ path: "index.html", text }]);
+      expect(loading.classic.has(text === same ? "app.js" : "app7.js")).toBe(true);
+    }
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
+  // Two costs that stay a product, measured in the third review and written down as limits (Jev
+  // cap_with_filename_fallback, 0.84): the folders of the pages times the addresses that one script gives to workers,
+  // and the import maps of one page times its imports. Thousands of each take seconds; this holds them there.
+  it("many folders of pages and many workers of one script, many import maps and many imports in one page", () => {
+    const started = performance.now();
+    const count = 500;
+    const pages = Array.from({ length: count }, (_unused, index) => ({
+      path: `p${index}/index.html`,
+      text: "<script src=../a.js></script>",
+    }));
+    const workers = Array.from({ length: count }, (_unused, index) => `new Worker("w${index}.js");`).join("\n");
+    expect(loadingOf({ "a.js": workers }, pages).classic.has("a.js")).toBe(true);
+    const maps = Array.from(
+      { length: 5000 },
+      (_unused, index) => `<script type=importmap>{"imports":{"k${index}/":"./d${index}/"}}</script>`,
+    ).join("");
+    const imports = Array.from({ length: 5000 }, (_unused, index) => `import "x${index}";`).join("");
+    const text = `${maps}<script type=module>${imports}</script>`;
+    expect(loadingOf({ "a.js": PLAIN }, [{ path: "index.html", text }]).modules.size).toBe(0);
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
+  // The third review: 400,000 backslashes in a row took 131 s, and 130,000 hashes in Angular's list ended the run.
+  it("a file that is searched for hashes: a long row of backslashes, a long list", () => {
+    const started = performance.now();
+    const originals = { "a.js": PLAIN };
+    const written = { "a.js": `${PLAIN} ` };
+    const slashes = { path: "notes.txt", text: `Digest: SHA-256\nA row: "${"\\".repeat(400_000)}"\n` };
+    expect(staleHashes(originals, written, [slashes])).toEqual([]);
+    const words = Array.from({ length: 200_000 }, (_unused, index) => index.toString(16).padStart(40, "0"));
+    const list = { path: "ngsw.json", text: JSON.stringify({ hashTable: words }) };
+    expect(staleHashes(originals, written, [list])).toEqual([]);
     expect(performance.now() - started).toBeLessThan(5000);
   });
 });

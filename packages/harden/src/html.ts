@@ -190,8 +190,16 @@ function commentEnd(text: string, from: number): number {
   return found === null ? text.length : found.index + found[0].length;
 }
 
-/** Walks the page: `tag` for each `script`, `link` and `base`, `comment` for each comment (from, to). */
-function walk(text: string, on: { tag?: (tag: Tag) => void; comment?: (from: number, to: number) => void }): void {
+/**
+ * Walks the page: `tag` for each `script`, `link` and `base`, `comment` for each comment (from, to). `flat`: as if the
+ * page held no picture and no formula, which is how a browser reads the HTML inside the title or the foreignObject
+ * of one.
+ */
+function walk(
+  text: string,
+  on: { tag?: (tag: Tag) => void; comment?: (from: number, to: number) => void },
+  flat = false,
+): void {
   const length = text.length;
   let at = 0;
   // How deep in pictures and formulas, and in templates.
@@ -225,6 +233,8 @@ function walk(text: string, on: { tag?: (tag: Tag) => void; comment?: (from: num
       if (tag === null) return;
       at = tag.end;
       if ((tag.name === "svg" || tag.name === "math") && picture > 0) picture -= 1;
+      // Two end tags end a picture as the start tags of HTML do (the third review of slice 47).
+      else if ((tag.name === "p" || tag.name === "br") && picture > 0) picture = 0;
       else if (tag.name === "template" && template > 0) template -= 1;
     } else if (!isLetter(next)) at = open + 1;
     else {
@@ -253,7 +263,7 @@ function walk(text: string, on: { tag?: (tag: Tag) => void; comment?: (from: num
         picture = 0;
       }
       if (name === "plaintext") return;
-      if ((name === "svg" || name === "math") && !tag.closed) picture = 1;
+      if ((name === "svg" || name === "math") && !tag.closed && !flat) picture = 1;
       else if (name === "template") template += 1;
       else if (name === "script") {
         const end = scriptEnd(text, at);
@@ -299,15 +309,19 @@ export function anywhere(text: string): Tag[] {
 }
 
 /** The page without its comments: what a browser does not read is no hash and no address. */
-export function withoutComments(text: string): string {
+export function withoutComments(text: string, flat = false): string {
   const kept: string[] = [];
   let from = 0;
-  walk(text, {
-    comment: (start, end) => {
-      kept.push(text.slice(from, start));
-      from = end;
+  walk(
+    text,
+    {
+      comment: (start, end) => {
+        kept.push(text.slice(from, start));
+        from = end;
+      },
     },
-  });
+    flat,
+  );
   kept.push(text.slice(from));
   return kept.join("");
 }

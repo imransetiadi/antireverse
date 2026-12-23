@@ -81,6 +81,34 @@ it("refuses a module that awaits at its top or asks for import.meta: eval cannot
   expect(() => applyIntegrity(`with (Math) { var top = max(1, 010); }`)).not.toThrow();
 });
 
+// The third review: `await (x)` reads as a script too, as a call of a function named await. A file that does not
+// declare that name is a module that awaits (Jev undeclared_await_refused, 0.55 at confidence 0.48).
+it("refuses an await at the top that could be read as a call, an index, a template or a sum", () => {
+  for (const code of [
+    `const ready = await (document.readyState === "loading" ? wait() : "already"); console.log(ready);`,
+    `const config = await (window.shopConfig ?? Promise.resolve({ name: "shop" }));`,
+    `await (async () => { document.title = "ready"; })();`,
+    `const [first] = await [load()];`,
+    "const text = await `the name`;",
+    `const count = await +stock;`,
+    `if (ready) { const late = await (load()); }`,
+  ]) {
+    expect(() => applyIntegrity(code, { module: true }), code).toThrow(/top-level await/);
+    expect(() => applyIntegrity(code), code).toThrow(/non-ESM/);
+  }
+  // A classic script may use the name: where the file declares it, it is a name like any other.
+  for (const code of [
+    `var await = function (value) { return value; }; var ready = await (1);`,
+    `function await(value) { return value; } var ready = await (1);`,
+    `function run(await) { return await (1); } var ready = run(String);`,
+    `await: for (;;) { break await; } var done = true;`,
+    `var settings = { await: 1 }; var ready = settings.await;`,
+    `function later() { var await = Number; return await (1); }`,
+  ]) {
+    expect(() => applyIntegrity(code), code).not.toThrow();
+  }
+});
+
 it("`this` at the top of a module's payload is undefined, as it is in a module", () => {
   const context = vm.createContext({ said: [] as string[] });
   const code = `said.push("this is " + typeof this); function own() { return typeof this; } said.push(own());`;

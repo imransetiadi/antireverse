@@ -84,27 +84,34 @@ function addressOf(node: t.Node | null | undefined): Address | undefined {
   return url === undefined ? undefined : { url, beside: isImportMetaUrl(node.arguments[1]) };
 }
 
-/** `{ type: "module" }`, written out. */
-const saysModule = (node: t.Node | null | undefined): boolean =>
-  t.isObjectExpression(node) &&
-  node.properties.some(
-    (property) =>
-      t.isObjectProperty(property) &&
-      !property.computed &&
-      (t.isIdentifier(property.key, { name: "type" }) || t.isStringLiteral(property.key, { value: "type" })) &&
-      literal(property.value) === "module",
-  );
+/**
+ * `{ type: "module" }`, written out, and nothing beside it that could say otherwise: a second `type` (the last one
+ * counts), something spread into the options, a key that is computed (the third review of slice 47).
+ */
+const saysModule = (node: t.Node | null | undefined): boolean => {
+  if (!t.isObjectExpression(node)) return false;
+  let says = 0;
+  for (const property of node.properties) {
+    if (t.isSpreadElement(property) || property.computed) return false;
+    if (!t.isIdentifier(property.key, { name: "type" }) && !t.isStringLiteral(property.key, { value: "type" }))
+      continue;
+    if (!t.isObjectProperty(property) || literal(property.value) !== "module") return false;
+    says += 1;
+  }
+  return says === 1;
+};
 
 const endsIn = (node: t.Node, name: string): boolean =>
   t.isIdentifier(node, { name }) ||
   (t.isMemberExpression(node) && !node.computed && t.isIdentifier(node.property, { name }));
 
-/** `name`, `self.name` or `globalThis.name`. */
+/** `name`, `self.name` or `globalThis.name`, also as `self["name"]`. */
 function isCallOf(node: t.Node, name: string): boolean {
   if (t.isIdentifier(node)) return node.name === name;
-  if (!t.isMemberExpression(node) || node.computed || !t.isIdentifier(node.object)) return false;
+  if (!t.isMemberExpression(node) || !t.isIdentifier(node.object)) return false;
   const of = node.object.name;
-  return (of === "self" || of === "globalThis") && t.isIdentifier(node.property) && node.property.name === name;
+  if (of !== "self" && of !== "globalThis") return false;
+  return node.computed ? literal(node.property) === name : t.isIdentifier(node.property, { name });
 }
 
 /** What a script says about itself and about other files. `asModule`: it is known to be one (a module in a page). */
@@ -178,7 +185,12 @@ function readScript(path: string, code: string, asModule = false): Script {
 
 const SITE = "https://bundle.invalid";
 const FOLDER = "/.airverse-bundle/";
-const addressOfFile = (file: string) => `${SITE}${FOLDER}${file.split("/").map(encodeURIComponent).join("/")}`;
+// (`toWellFormed`: a name with half a character in it cannot be written in an address.)
+const addressOfFile = (file: string) =>
+  `${SITE}${FOLDER}${file
+    .split("/")
+    .map((part) => encodeURIComponent(part.toWellFormed()))
+    .join("/")}`;
 
 /** A file of the bundle's folder (which may not exist), or a path on a site (`""`: the bundle's own). */
 type Place = { file: string } | { site: string; path: string };
@@ -356,9 +368,26 @@ interface Found {
 }
 
 const ASCII_SPACE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
-/** The address that a script tag names: `src`, or in a picture `href`. */
-const addressOfTag = (tag: Tag): string | undefined =>
-  tag.attributes.get("src") ?? tag.attributes.get("href") ?? tag.attributes.get("xlink:href");
+/**
+ * Every address that a script tag may name: `src` in HTML, `href` or `xlink:href` in a picture. Which one a browser
+ * takes depends on where the tag stands (in a picture `href` wins over `src`: the third review), so for a sign of a
+ * classic script each of them counts.
+ */
+const addressesOfTag = (tag: Tag): string[] =>
+  ["src", "href", "xlink:href"]
+    .map((name) => tag.attributes.get(name))
+    .filter((address): address is string => address !== undefined && address !== "");
+/** At most so many places from which the addresses of one page may start are tried for each address. */
+const MOST_STARTS = 8;
+/** The name of the file that an address ends in. */
+const fileNameOf = (address: string): string => {
+  const name = (address.split(/[?#]/)[0] as string).split(/[/\\]/).at(-1) as string;
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+};
 
 /**
  * How the scripts `sources` are loaded, as far as the bundle itself says it. `texts` are its other files: its pages,
@@ -393,19 +422,27 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
       // Read without the rules of a page as well, for the signs of a classic script (see `anywhere`).
       const loose = anywhere(text);
       const starts = new Set([own, base]);
+      // A page has one `<base>`. One with many (the third review: 8,000 of them, and as many scripts, took 162 s) is
+      // read from the first few, and its scripts count for every file of their name (Jev cap_with_filename_fallback,
+      // 0.84): never fewer signs, and no square.
+      let many = false;
       for (const tag of loose) {
         const to = tag.name === "base" ? resolved(tag.attributes.get("href") ?? "", own) : undefined;
-        if (to !== undefined && /^https?:/.test(to)) starts.add(to);
+        if (to === undefined || !/^https?:/.test(to) || starts.has(to)) continue;
+        if (starts.size < MOST_STARTS) starts.add(to);
+        else many = true;
       }
-      return { tags, own, base, loose, starts: [...starts] };
+      return { tags, own, base, loose, starts: [...starts], many };
     });
   const tables: Table[] = [];
   const sameTable = new Set<string>();
   for (const { tags } of pages) {
     for (const { tag, base } of tags) {
-      // As it is written, like `module` below: Chromium takes no map whose type has white space around it.
+      // As it is written, like `module` below: Chromium takes no map whose type has white space around it. A map in
+      // a picture or in a template counts: Chromium reads it in a picture and in a shadow root that a template
+      // declares (the third review), and a map only adds ways.
       const type = (tag.attributes.get("type") ?? "").toLowerCase();
-      if (tag.name !== "script" || type !== "importmap" || tag.apart || tag.open || tag.attributes.has("src")) continue;
+      if (tag.name !== "script" || type !== "importmap" || tag.open || tag.attributes.has("src")) continue;
       for (const table of tablesOf(tag.body ?? "", base)) {
         // A thousand pages with one map are one map.
         const key = JSON.stringify([...table]);
@@ -433,10 +470,14 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
     if (direct !== undefined) places.push(placeOf(name, importer));
     if (places.length > 0) found.push({ places, use, ...(from === undefined ? {} : { from }) });
   };
-  /** An address that a script gives to a worker or the like: beside the script, or from where the page's start. */
+  /**
+   * An address that a script gives to a worker or the like: beside the script, or from where the page's start. A
+   * script of a file may itself be a worker, and a worker reads an address from its own place (the third review: a
+   * worker in a folder started a module worker `b.js`, and the `b.js` beside the page was taken for it).
+   */
   const written = (addresses: readonly Address[], own: string | undefined, starts: readonly string[], use: Use) => {
     for (const { url, beside } of addresses) {
-      const from = beside && own !== undefined ? [own] : starts;
+      const from = own === undefined ? starts : beside ? [own] : [...starts, own];
       found.push({ places: from.map((base) => placeOf(url, base)), use });
     }
   };
@@ -455,7 +496,9 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
   };
   // A script of a file may run in any page of the bundle.
   for (const [path, script] of scripts) said(script, addressOfFile(path), addressOfFile(path), everywhere, path);
-  for (const { tags, own, base: last, loose, starts } of pages) {
+  /** The names of the scripts of a page with more `<base>` than are tried: each file of such a name is a classic script. */
+  const byName = new Set<string>();
+  for (const { tags, base: last, loose, starts, many } of pages) {
     for (const { tag, base } of tags) {
       const href = tag.attributes.get("href");
       if (tag.name === "link" && href !== undefined) {
@@ -467,12 +510,18 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
       // A browser takes `module` only as it is written; around the types of a classic script it allows white space.
       const exact = (tag.attributes.get("type") ?? "").toLowerCase();
       const type = exact.replace(ASCII_SPACE, "");
-      const address = tag.apart ? addressOfTag(tag) : tag.attributes.get("src");
-      if (address !== undefined) {
+      const address = tag.attributes.get("src");
+      if (tag.apart) {
+        // In a picture the address is `href`, and with `src` alone the text runs: every address is a sign of a
+        // classic script, and so is what the text would start (below).
+        if (type !== "module") {
+          for (const each of addressesOfTag(tag)) found.push({ places: [placeOf(each, base)], use: "classic" });
+        }
+      } else if (address !== undefined) {
         // Any script with an address that is not a module: a type that only an old browser knows is a classic
         // script to that browser. An address that is empty runs nothing, and neither does the text beside it.
         if (address === "") continue;
-        if (exact === "module" && !tag.apart) found.push({ places: [placeOf(address, base)], use: "module" });
+        if (exact === "module") found.push({ places: [placeOf(address, base)], use: "module" });
         else if (type !== "module") found.push({ places: [placeOf(address, base)], use: "classic" });
         continue;
       }
@@ -482,16 +531,23 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
       // What it starts while it runs is read from where the page's addresses start then: before or after a <base>.
       const then = [...new Set([base, last])];
       // What a browser does not run says nothing of a module: a script that is never closed, one in a picture or a
-      // template, a classic script with an `import` (a syntax error). What it would start is a sign all the same.
-      if (tag.open || tag.apart || (!isModule && script.module)) written(script.classic, undefined, then, "classic");
+      // template, a classic script with an `import` (a syntax error) or with `nomodule` (a browser that knows
+      // modules leaves it out). What it would start is a sign all the same.
+      const left = !isModule && (script.module || tag.attributes.has("nomodule"));
+      if (tag.open || tag.apart || left) written(script.classic, undefined, then, "classic");
       else said(script, undefined, base, then);
     }
-    // Wherever a tag stands, and wherever the page's addresses may start.
+    // Wherever a tag stands, and wherever the page's addresses may start. Each address once.
+    const tried = new Set<string>();
     for (const tag of loose) {
-      const address = tag.name === "script" ? addressOfTag(tag) : undefined;
       const type = (tag.attributes.get("type") ?? "").replace(ASCII_SPACE, "").toLowerCase();
-      if (address === undefined || address === "" || type === "module") continue;
-      found.push({ places: [own, ...starts].map((base) => placeOf(address, base)), use: "classic" });
+      if (tag.name !== "script" || type === "module") continue;
+      for (const address of addressesOfTag(tag)) {
+        if (tried.has(address)) continue;
+        tried.add(address);
+        found.push({ places: starts.map((base) => placeOf(address, base)), use: "classic" });
+        if (many) byName.add(fileNameOf(address));
+      }
     }
   }
 
@@ -513,9 +569,18 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
       for (const { mount, file } of guesses(place)) support.set(mount, (support.get(mount) ?? new Set()).add(file));
     }
   }
-  const filesAt = (place: Place | undefined): string[] => {
+  /**
+   * `atTop`: an address that climbs above the top of the bundle (`../a.js` in a page at the top) also names the file
+   * at the top, which is where a browser stays when the bundle is the top of its site (the third review). That may
+   * add a sign of a classic script or an import to follow; it is no evidence of a module.
+   */
+  const filesAt = (place: Place | undefined, atTop = false): string[] => {
     if (place === undefined) return [];
-    if ("file" in place) return known.has(place.file) ? [place.file] : [];
+    if ("file" in place) {
+      if (known.has(place.file)) return [place.file];
+      const inside = atTop && place.file.startsWith("../") ? place.file.slice(3) : undefined;
+      return inside !== undefined && known.has(inside) ? [inside] : [];
+    }
     return [
       ...new Set(
         guesses(place)
@@ -531,15 +596,20 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
   const inWorklet = new Set([...scripts].filter(([, script]) => script.registers).map(([file]) => file));
   const edges = new Map<string, string[]>([...scripts.keys()].map((file) => [file, []]));
   const blind = new Set<string>();
+  if (byName.size > 0)
+    for (const file of scripts.keys()) if (byName.has(file.split("/").at(-1) as string)) classic.add(file);
   for (const { places, use, from } of found) {
     const each = places.map((place) => filesAt(place).filter((file) => scripts.has(file)));
     const files = [...new Set(each.flat())];
-    if (use === "classic") for (const file of files) classic.add(file);
+    // What may be taken liberally: also the file at the top for an address that climbs above it.
+    const reach = () =>
+      [...new Set(places.flatMap((place) => filesAt(place, true)))].filter((file) => scripts.has(file));
+    if (use === "classic") for (const file of reach()) classic.add(file);
     // A module only when every place that the address may lead to is the same one file.
     else if (use !== "there" && files.length === 1) modules.add(files[0] as string);
-    if (use === "worklet") for (const file of files) inWorklet.add(file);
+    if (use === "worklet") for (const file of reach()) inWorklet.add(file);
     if (use !== "first" || from === undefined) continue;
-    edges.get(from)?.push(...files);
+    edges.get(from)?.push(...reach());
     places.forEach((place, index) => {
       // What cannot be seen and can lead back: a file of this site that is not here, or one that cannot be read.
       // Another site's file does not import from this one.

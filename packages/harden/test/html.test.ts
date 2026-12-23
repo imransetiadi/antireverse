@@ -136,6 +136,10 @@ describe("a picture, a formula and a template", () => {
     expect(apart(`<svg><g><p><script src="a.js"></script>`)).toEqual(["script"]);
     expect(apart(`<svg><font color="red"><script src="a.js"></script>`)).toEqual(["script"]);
     expect(apart(`<svg><font><script href="a.js"></script>`)).toEqual(["script apart"]);
+    // So do two end tags (the third review): `</p>` and `</br>`. No other end tag does.
+    expect(apart(`<svg></p><script src="a.js"></script>`)).toEqual(["script"]);
+    expect(apart(`<svg><g></br ><script src="a.js"></script>`)).toEqual(["script"]);
+    expect(apart(`<svg></div></pre><script href="a.js"></script>`)).toEqual(["script apart"]);
   });
 
   it("text between <![CDATA[ and ]]> is text in a picture, and a comment to the next > anywhere else", () => {
@@ -155,6 +159,16 @@ describe("what a browser takes for a comment", () => {
     expect(withoutComments(`a<! one >b<? two ?>c</ three >d<!doctype html>e</>f</p>g`)).toBe("abcdef</p>g");
     expect(withoutComments(`<svg><![CDATA[ kept ]]></svg><![CDATA[ gone ]]>.`)).toBe(`<svg><![CDATA[ kept ]]></svg>.`);
   });
+});
+
+it("a page can be read as if it held no picture: what is a comment only by the rules of a picture is kept then", () => {
+  // In a browser the title of a picture holds HTML, and `<!--` in a style or a text field of HTML is text.
+  const html = `<svg><title>icon<style><!--</style></title></svg><b>kept</b><!-- gone -->`;
+  expect(withoutComments(html)).toBe(`<svg><title>icon<style>`);
+  expect(withoutComments(html, true)).toBe(`<svg><title>icon<style><!--</style></title></svg><b>kept</b>`);
+  // Without a picture both readings are one.
+  const plain = `<p>a<!-- b -->c<title><!-- d --></title>`;
+  expect(withoutComments(plain, true)).toBe(withoutComments(plain));
 });
 
 describe("a name or a number for a character", () => {

@@ -10,6 +10,10 @@
 // embedded hash is not a signature. It roughly doubles the file's size. It belongs after bundling, as the
 // last step, guarded behind `--integrity`.
 import { parse } from "@babel/parser";
+import _traverse from "@babel/traverse";
+import type { File } from "@babel/types";
+
+const traverse = _traverse as unknown as typeof import("@babel/traverse").default;
 
 /** FNV-1a (32-bit) over UTF-16 code units, as hex. Pure, dependency-free — the same function runs at runtime. */
 function tinyHash(s: string): string {
@@ -23,14 +27,32 @@ function tinyHash(s: string): string {
 }
 
 /**
+ * True when the script uses the name `await` without declaring it. `await (x)`, `await [x]` and `await +x` read as a
+ * script too, as a call, an index or a sum of that name: such a file is a module that awaits at its top (the third
+ * review of slice 47: it was wrapped, and its page stopped with "await is not defined"). A classic script that means
+ * a name of another script by it is refused as well, which is loud and costs a rename (Jev undeclared_await_refused,
+ * 0.55 at confidence 0.48, over letting a script that a page is seen to load as a classic one through, 0.41).
+ */
+function awaitsAsAName(ast: File): boolean {
+  let found = false;
+  traverse(ast, {
+    Identifier(path) {
+      if (path.node.name !== "await" || !path.isReferencedIdentifier() || path.scope.hasBinding("await", true)) return;
+      found = true;
+      path.stop();
+    },
+  });
+  return found;
+}
+
+/**
  * True when only a module can run `code`: it has `import` or `export`, awaits at its top, or asks for `import.meta`.
  * `eval` runs none of these (the second review of slice 47: such a file was wrapped, and its page stopped).
  */
 export function containsEsm(code: string): boolean {
   try {
     // What a script may hold, a wrapper can run: `with`, `010`, `import()`.
-    parse(code, { sourceType: "script" });
-    return false;
+    return awaitsAsAName(parse(code, { sourceType: "script" }));
   } catch {
     try {
       parse(code, { sourceType: "module" });

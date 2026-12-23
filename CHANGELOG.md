@@ -25,7 +25,7 @@
 - A string that begins with a byte order mark keeps it, and one that holds half of a surrogate pair stays as it is. Before, both came out changed. The literals that `import` and `export` ask for stay too.
 - The strings stay plain, and the report says why, in files that import each other in a circle and in a file that makes a worker out of the text of its own functions. Before, such a file could stop with an error. The same holds for a file that runs in a worklet, for one that exports and imports a file of the site that is not in the bundle, and inside a `with` block. A file that makes a worker out of text is named on the error output, and as `text_workers` with `--json`.
 - A file that declares `atob`, `Uint8Array` or `TextDecoder` at its top keeps working: the decoder asks `globalThis` for the browser's own, or the strings of that file stay plain where that cannot help.
-- With `--integrity`, a file that the page loads as a module keeps its names to itself, and `this` at its top stays undefined. A file with an `await` at its top or with `import.meta` is refused like one with `import`: before, it was wrapped and its page stopped.
+- With `--integrity`, a file that the page loads as a module keeps its names to itself, and `this` at its top stays undefined. A file with an `await` at its top or with `import.meta` is refused like one with `import`: before, it was wrapped and its page stopped. That includes `await (x)`, which reads as a call of a function named `await` too: a script that uses that name without declaring it is refused.
 - A folder inside the bundle that is left out because of its name (`dist`, `build`, `.next`, `coverage`) is told on the error output, and as `left_out` with `--json`, also when the leak scan stops the run.
 
 ## 0.3.0

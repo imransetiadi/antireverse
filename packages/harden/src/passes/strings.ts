@@ -99,10 +99,15 @@ export function createStringsPass(): Pass {
           own = NEEDED.some((name) => path.scope.hasOwnBinding(name));
           // `globalThis` does not help when the file declares it too, nor when a classic script declares a function
           // of the name: that replaces the page's own before the first statement runs (Jev plain_with_reason, 0.95).
-          // (Declared twice, `var atob; function atob() {}`, the name has the kind of the first: ask the statements.)
-          const asFunction = path.node.body.some(
-            (statement) => t.isFunctionDeclaration(statement) && NEEDED.some((name) => name === statement.id?.name),
-          );
+          // (Declared twice, `var atob; function atob() {}`, the name has the kind of the first: ask the statements.
+          // Behind a label, `polyfill: function atob() {}`, it is such a function too: the third review.)
+          const behindLabels = (statement: t.Statement): t.Statement =>
+            t.isLabeledStatement(statement) ? behindLabels(statement.body) : statement;
+          const asFunction = path.node.body.some((statement) => {
+            const declared = behindLabels(statement);
+            return t.isFunctionDeclaration(declared) && NEEDED.some((name) => name === declared.id?.name);
+          });
+          own ||= asFunction;
           ownGlobal = path.scope.hasOwnBinding("globalThis") || (ctx.shared !== undefined && asFunction);
           path.stop();
         },

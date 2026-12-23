@@ -444,3 +444,113 @@ describe("an import map adds ways, it takes none away", () => {
     expect(circles(page(module), beta)).toEqual(["a.js", "b.js"]);
   });
 });
+
+// The third independent review of slice 47: each of these was shown in Chromium.
+describe("an address is read from every place that a browser may read it from", () => {
+  const classicOf = (sources: Record<string, string>, ...texts: Array<{ path: string; text: string }>) =>
+    [...loadingOf(sources, texts).classic].sort();
+
+  it("a script of a picture is named by href, whatever its src says", () => {
+    const sources = { "shop.cjs": PLAIN, "one.js": PLAIN, "two.js": PLAIN };
+    const html = `<svg width="0" height="0"><script src="" href="shop.cjs"></script><script src="one.js" xlink:href="two.js"></script></svg>`;
+    expect(classicOf(sources, page(html))).toEqual(["one.js", "shop.cjs", "two.js"]);
+    // The text of a script in a picture runs when only `src` is there: what it starts is a sign too.
+    const inline = `<svg><script src="nothing.js">new Worker("one.js");</script></svg>`;
+    expect(classicOf(sources, page(inline))).toEqual(["one.js"]);
+  });
+
+  it("an address that climbs above the top of the bundle stays at the top where the bundle is the top of its site", () => {
+    const sources = { "js/shop.cjs": PLAIN, "js/page.js": PLAIN };
+    const html = `<script src="../js/shop.cjs"></script><script src="js/page.js"></script>`;
+    expect(classicOf(sources, page(html))).toEqual(["js/page.js", "js/shop.cjs"]);
+    expect(classicOf(sources, page(`<script src="../../js/shop.cjs"></script>`, "sub/index.html"))).toEqual([
+      "js/shop.cjs",
+    ]);
+    // That is no evidence of a module: served from a folder, the address names a file that is not in the bundle.
+    const asModule = page(`<script type="module" src="../js/page.js"></script>`);
+    expect(modules(sources, asModule)).toEqual([]);
+  });
+
+  it("a circle through an import that climbs above the top is seen", () => {
+    const sources = {
+      "a.js": `import { b } from "../b.js"; export const a = () => b;`,
+      "b.js": `import { a } from "./a.js"; export const b = a;`,
+    };
+    expect([...loadingOf(sources, [page(`<script type="module" src="a.js"></script>`)]).circles].sort()).toEqual([
+      "a.js",
+      "b.js",
+    ]);
+  });
+
+  it("a worker that a worker starts is read from the worker's own folder as well", () => {
+    const sources = {
+      "main.js": `new Worker("workers/a.js");`,
+      "b.js": PLAIN,
+      "workers/a.js": `new Worker("b.js", { type: "module" });`,
+      "workers/b.js": PLAIN,
+    };
+    const html = page(`<script src="main.js"></script>`);
+    // `b.js` is two files, seen from a page and seen from the worker: neither is a module on that.
+    expect(modules(sources, html)).toEqual([]);
+    // With one file of that name, the address is evidence as before.
+    const { "workers/b.js": _gone, ...one } = sources;
+    expect(modules(one, html)).toEqual(["b.js"]);
+  });
+
+  it("an import map in a picture or in a template counts: a browser reads it there", () => {
+    const sources = {
+      "a.js": `import { b } from "lib"; export const a = () => b;`,
+      "b.js": `import { a } from "./a.js"; export const b = a;`,
+      "main.js": `import "./a.js";`,
+    };
+    const map = `<script type="importmap">{"imports":{"lib":"./b.js"}}</script>`;
+    for (const html of [
+      `<svg width="0" height="0">${map}</svg><script type="module" src="main.js"></script>`,
+      `<div><template shadowrootmode="open">${map}</template></div><script type="module" src="main.js"></script>`,
+    ]) {
+      expect([...loadingOf(sources, [page(html)]).circles].sort(), html).toEqual(["a.js", "b.js"]);
+    }
+  });
+
+  it("many places to start from do not cost their square, and lose no sign", () => {
+    // More `<base>` than a page has: a script is then a classic one wherever a file of its name lies.
+    const bases = Array.from({ length: 12 }, (_, index) => `<base href="/f${index}/">`).join("");
+    const sources = { "deep/er/app.js": PLAIN, "app.js": PLAIN, "other.js": PLAIN };
+    expect(classicOf(sources, page(`${bases}<script src="app.js?v=2#top"></script>`))).toEqual([
+      "app.js",
+      "deep/er/app.js",
+    ]);
+  });
+});
+
+describe("only what says module, and nothing else, is a sign of a module", () => {
+  it.each([
+    ["a type that is written twice", `new Worker("w.js", { type: "module", type: "classic" });`],
+    ["a type beside what is spread into the options", `new Worker("w.js", { type: "module", ...options });`],
+    ["a type beside a key that is computed", `new Worker("w.js", { type: "module", [key]: "classic" });`],
+  ])("%s", (_name, code) => {
+    const sources = { "main.js": code, "w.js": PLAIN };
+    const loading = loadingOf(sources, [page(`<script src="main.js"></script>`)]);
+    expect([...loading.modules]).toEqual([]);
+    expect([...loading.classic].sort()).toEqual(["main.js", "w.js"]);
+  });
+
+  it("a script in the page that a browser with modules does not run says nothing of a module", () => {
+    const sources = { "a.js": PLAIN };
+    expect(modules(sources, page(`<script nomodule>import("./a.js");</script>`))).toEqual([]);
+    expect(modules(sources, page(`<script>import("./a.js");</script>`))).toEqual(["a.js"]);
+  });
+
+  it("importScripts counts when it is asked for by its name in brackets", () => {
+    const sources = { "w.js": `self["importScripts"]("lib.js");`, "lib.js": PLAIN };
+    const loading = loadingOf(sources, [
+      page(`<script type="module">new Worker("./w.js", { type: "module" });</script>`),
+    ]);
+    expect([...loading.classic].sort()).toEqual(["lib.js", "w.js"]);
+    expect([...loading.modules]).toEqual([]);
+  });
+
+  it("a file whose name is no text that can be written is read without an error", () => {
+    expect(() => loadingOf({ "a\ud800.js": PLAIN }, [page(`<script src="a.js"></script>`)])).not.toThrow();
+  });
+});

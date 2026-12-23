@@ -418,7 +418,7 @@
       "file": "packages/harden/src/html.ts",
       "sha256": "5b8108cf7e074887696c170cd51751cc5a0ccc5bc8d8c331db999d034955239e",
       "count": 1,
-      "reason": "not a filter and not a comment: the expression finds where a script element ends by the script-data states of the HTML standard, where only --> leaves the escaped state and --!> does not (comments are ended by commentEnd, which takes both). Harden reads the developer's own pages to learn how scripts are loaded; it removes nothing from them. Adding --!> would end a script where a browser does not (slice 47, Jev accept_with_reason 1.0)"
+      "reason": "not a filter and not a comment: the expression finds where a script element ends by the script-data states of the HTML standard, where only --> leaves the escaped state and --!> does not (comments are ended by commentEnd, which takes both). Harden reads the developer's own pages to learn how scripts are loaded; it removes nothing from them. Adding --!> would end a script where a browser does not (slice 47, Jev accept_with_reason 1.0). Read OPERATION.md §5.1 before you delete this entry"
     }
   ],
   "images": []

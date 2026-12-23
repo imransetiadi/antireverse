@@ -172,12 +172,55 @@ describe("a bundle that holds the hash of a script (slice 47)", () => {
     }
   });
 
+  // The third review: after a quotation mark that is written by its number (`\\u0022`, as .NET, PHP and Go write
+  // it in JSON), after `\\n`, an underscore or `%22`, the hash follows a letter or a digit (Jev
+  // no_boundary_exact_length, 0.98).
+  it("directly after a letter, a digit or an underscore, and in an address", async () => {
+    let rich = MODULE;
+    const both = (text: string) => /\+.*\/|\/.*\+/.test(hash("sha384", text));
+    while (!both(rich)) rich += "\n";
+    const long = hash("sha384", rich);
+    const inJson = long.replaceAll("+", "\\u002B");
+    for (const [file, text] of [
+      ["page.json", `{"html":"\\u003Cscript src=\\u0022main.js\\u0022 integrity=\\u0022${inJson}\\u0022\\u003E"}`],
+      ["page.json", `{"integrity":"sha256-AAAA\\n${long}"}`],
+      ["page.json", `{"integrity":"\\t${long}"}`],
+      ["page.json", `{"csp":"script-src \\u0027${inJson}\\u0027"}`],
+      ["loader.js", `var held = '\\x22${long}\\x22';\n`],
+      ["loader.js", `var held = "integrity_${long}";\n`],
+      ["loader.js", `var held = "x?i=${encodeURIComponent(long)}";\n`],
+      // Two in a row, and one with more behind it: each algorithm's hash has its own length.
+      ["loader.js", `var held = "${hash("sha256", "another")}${long}${hash("sha512", "one more")}";\n`],
+    ] as const) {
+      const r = await refused({ "main.js": rich, [file]: text });
+      expect(r.err, text).toContain(`${file} holds the hash of main.js`);
+    }
+  });
+
+  // The third review: where a picture stands, Harden and a browser may not agree on what is a comment. A hash is
+  // hidden only where it is one read both ways (Jev hidden_only_when_both_readings_hide, 0.55 at confidence 0.48).
+  it("after a picture whose text a browser reads as HTML", async () => {
+    const tag = html(hash("sha384", MODULE));
+    for (const before of [
+      `<svg width="0" height="0"></p><title><!--</title>`,
+      `<svg width="0" height="0"><title>icon<style><!--</style></title></svg>`,
+      `<svg width="0" height="0"><foreignObject><textarea><!--</textarea></foreignObject></svg>`,
+    ]) {
+      const r = await refused({ "main.js": MODULE, "index.html": `${before}${tag}<!-- -->` });
+      expect(r.err, before).toContain("index.html holds the hash of main.js");
+    }
+  });
+
   it("is no problem in a comment of the page: a browser does not read it there", async () => {
     const commented = `<!-- <script src="/main.js" integrity="${hash("sha384", MODULE)}"></script> --><script type="module" src="/main.js"></script>`;
     expect((await refused({ "main.js": MODULE, "index.html": commented })).code).toBe(0);
     // Nor in what a browser takes for a comment, also after a picture whose title closes itself.
-    const bogus = `<svg><title/></svg><! ${hash("sha384", MODULE)} ><!-- ${hash("sha384", MODULE)} --><script type="module" src="/main.js"></script>`;
+    const bogus = `<svg><title></title></svg><! ${hash("sha384", MODULE)} ><!-- ${hash("sha384", MODULE)} --><script type="module" src="/main.js"></script>`;
     expect((await refused({ "main.js": MODULE, "index.html": bogus })).code).toBe(0);
+    // Where the two ways to read a picture part (a title that closes itself is text to the end of an HTML page), the
+    // comment hides nothing: the stop is the cheap mistake.
+    const parted = bogus.replace("<title></title>", "<title/>");
+    expect((await refused({ "main.js": MODULE, "index.html": parted })).err).toContain("index.html holds the hash");
     // Marked text of a picture is text: a `<!--` in it starts no comment that would hide a real hash.
     const marked = `<svg><text><![CDATA[ a > b <!-- ]]></text></svg>${html(hash("sha384", MODULE))}`;
     expect((await refused({ "main.js": MODULE, "index.html": marked })).code).toBe(1);

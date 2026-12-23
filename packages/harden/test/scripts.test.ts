@@ -273,6 +273,9 @@ describe("a file that declares what the decoder needs", () => {
       // The second review: declared twice, where the first is a `var`.
       `var atob;\nfunction atob(text) { return "only for " + text; }`,
       `var Uint8Array = Uint8Array; function Uint8Array() {}`,
+      // The third review: behind a label such a function is the page's own all the same.
+      `polyfill: function atob(text) { return "only for " + text; }`,
+      `outer: inner: function TextDecoder() { this.decode = function () { return "not the word"; }; }`,
     ]) {
       const code = `${own}\nsay("a word of the page");`;
       const { files } = harden({ "a.js": code }, { profile: "balanced", seed: 7, budget: ROOMY });
