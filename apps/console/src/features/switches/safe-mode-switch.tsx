@@ -121,6 +121,7 @@ export function SafeModeSwitch({ appId, appName, environment, state, counts }: S
                 required
                 aria-required="true"
                 pattern={environment}
+                data-ask-again=""
                 autoComplete="off"
                 autoCapitalize="none"
                 autoCorrect="off"

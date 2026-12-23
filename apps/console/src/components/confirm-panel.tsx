@@ -177,6 +177,7 @@ export function ConfirmPanel({
               autoCorrect="off"
               spellCheck={false}
               mono
+              data-ask-again=""
               data-testid="confirm-typed"
             />
           </div>

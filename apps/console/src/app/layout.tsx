@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { FocusInView } from "@/components/focus-in-view.tsx";
+import { KeptChange } from "@/features/security/kept-change.tsx";
 import { VitalsBeacon } from "@/features/vitals/beacon.tsx";
 import { t } from "@/lib/t.ts";
 import "./globals.css";
@@ -42,6 +43,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         </a>
         {children}
         <FocusInView />
+        <KeptChange />
         <VitalsBeacon enabled={Boolean(process.env.AR_VITALS_TOKEN?.trim())} />
       </body>
     </html>

@@ -192,6 +192,7 @@ describe("SafeModeSwitch", () => {
     expect(fieldsOf(form)).toMatchObject({ appId: APP, environment: "production", on: "true" });
     const typed = within(confirm).getByLabelText(/Type production to confirm/) as HTMLInputElement;
     expect(typed.required).toBe(true);
+    expect(typed.dataset.askAgain).toBe("");
     const reason = within(confirm).getByLabelText(/Reason/) as HTMLInputElement;
     expect(reason.required).toBe(true);
   });
@@ -394,6 +395,7 @@ describe("GuardCard typed confirmation (review L10)", () => {
     const typed = screen.getByLabelText(`Type ${APP} to confirm`) as HTMLInputElement;
     expect(typed.name).toBe("typedApp");
     expect(typed.required).toBe(true);
+    expect(typed.dataset.askAgain).toBe("");
     pick("on");
     expect(screen.queryByTestId("guard-typed")).toBeNull();
   });

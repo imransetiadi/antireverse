@@ -13,6 +13,7 @@ import { ErrorSummary, fieldError, type SummaryError } from "@/components/error-
 import { Select } from "@/components/input.tsx";
 import { SubmitButton } from "@/components/submit-button.tsx";
 import { CELL, HEAD, STICKY } from "@/features/policy/table.ts";
+import { useKeptStep } from "@/features/security/kept-change.tsx";
 import { ROUTES } from "@/lib/routes.ts";
 import { type MessageKey, t } from "@/lib/t.ts";
 import { utcMinute, utcTime } from "./format.ts";
@@ -83,6 +84,13 @@ export function RetentionSettings({ retention, lastRun }: RetentionSettingsProps
       setConfirming((open) => (open?.days === days ? open : shortening(days)));
     }
   }, [state]);
+
+  useKeptStep((about) => {
+    const days = EVENT_RETENTION_DAYS.find((each) => String(each) === about.event_retention_days);
+    if (about.confirm !== "shorten" || days === undefined || days >= current) return;
+    setSelected(String(days));
+    setConfirming(shortening(days));
+  });
 
   const onSave = (event: FormEvent<HTMLFormElement>) => {
     const days = Number(selected);

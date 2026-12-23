@@ -60,7 +60,7 @@ interface AppShellProps {
    * The Organization of the session; without it (and without a pending deletion) the bar shows the brand only. Null
    * while its deletion is pending: the API no longer names it.
    */
-  organization?: (Organization & { role?: MemberRole }) | null | undefined;
+  organization?: (Organization & { role?: MemberRole; person?: string }) | null | undefined;
   /**
    * The pending deletion of the session's Organization (slice 18b): a banner above the bar says when the data is
    * erased and links to Data controls. The navigation and sign-out stay.
@@ -149,6 +149,8 @@ export function AppShell({ organization, deletion, switches, width = "wide", cur
       </header>
       <main
         id="content"
+        // Whose page this is: what one person typed is not brought back for another (features/security/kept-change.tsx).
+        data-session={organization ? `${organization.id} ${organization.person ?? ""}` : undefined}
         className={`mx-auto flex w-full flex-1 flex-col gap-6 px-4 py-6 ${width === "narrow" ? "max-w-xl" : "max-w-6xl"}`}
       >
         {children}

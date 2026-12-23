@@ -6,6 +6,7 @@ import { finishStepUpAction, finishStepUpCodeAction, startStepUpAction, startSte
 import { Button } from "@/components/button.tsx";
 import { Input } from "@/components/input.tsx";
 import { t } from "@/lib/t.ts";
+import { confirmedChange } from "./kept-change.tsx";
 import { fromBase64Url, supportsPasskeys, toBase64Url } from "./webauthn-client.ts";
 
 /**
@@ -19,7 +20,7 @@ export function StepUpPanel({ next, hasPasskeys }: { next: string; hasPasskeys: 
   const [code, setCode] = useState("");
   const [working, setWorking] = useState(false);
 
-  const back = (to: string | undefined) => router.replace(to ?? next);
+  const back = (to: string | undefined) => router.replace(confirmedChange(to ?? next));
 
   async function withPasskey() {
     setMessage(null);

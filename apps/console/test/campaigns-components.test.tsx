@@ -281,6 +281,13 @@ describe("NewCampaignForm", () => {
     expect(production.className).toContain("group-has-[input[name=declaration][value=production]:checked]/launch:flex");
     expect(production.className.split(" ")).toContain("hidden");
     expect((screen.getByLabelText("Production phrase") as HTMLInputElement).required).toBe(false);
+    // Made again for every attempt: what brings a refused change back leaves these empty (slice 46).
+    expect([...document.querySelectorAll<HTMLInputElement>("[data-ask-again]")].map((each) => each.name)).toEqual([
+      "confirm",
+      "declaration",
+      "declaration",
+      "production_confirm",
+    ]);
     fireEvent.click(screen.getByRole("radio", { name: "A production system" }));
     expect(screen.getByTestId("campaign-production-phrase").textContent).toBe(
       "I accept a test against production at shop.acme-shop.io",

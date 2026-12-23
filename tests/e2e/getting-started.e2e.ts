@@ -61,20 +61,18 @@ test("Getting started says every step between the sign-in and a Rule in enforce"
   await fill("Rule name", "Admin area");
   await fill("Path pattern", "/api/admin/**");
   await press("Add Rule");
-  const promote = async () => {
-    // A row of the table has the link; the step that asks for the reason has the button.
-    await follow("Promote to enforce");
-    await fill("Reason", "Nobody outside may read it");
-    await press("Promote to enforce");
-  };
-  await promote();
+  // A row of the table has the link; the step that asks for the reason has the button.
+  await follow("Promote to enforce");
+  await fill("Reason", "Nobody outside may read it");
+  await press("Promote to enforce");
   await heading("Confirm it is you");
   expect(codeMailedTo(address)).toBe(signInCode);
   await press("Email me a code");
   await fill("Code of six digits", await codeAfter(address, signInCode));
   await press("Confirm");
   await expect(page.getByTestId("policy-version")).toHaveText("Version 1");
-  await promote();
+  await expect(page.getByTestId("confirm-reason")).toHaveValue("Nobody outside may read it");
+  await press("Promote to enforce");
   await expect(page.getByTestId("policy-version")).toHaveText(told("Version 2"));
   await expect(page.getByTestId("rule-row").getByTestId("mode-tag")).toHaveText(told("Enforce"));
 });

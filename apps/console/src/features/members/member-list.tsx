@@ -100,7 +100,11 @@ export function MemberList({
                             </option>
                           ))}
                         </select>
-                        <Button type="submit" variant="secondary">
+                        <Button
+                          type="submit"
+                          variant="secondary"
+                          aria-label={t("members.role.save.label", { email: member.email })}
+                        >
                           {t("members.role.save")}
                         </Button>
                       </form>
@@ -178,7 +182,11 @@ function AppAccess({
                 <option value="viewer">{t("members.apps.role.viewer")}</option>
                 <option value="admin">{t("members.apps.role.admin")}</option>
               </select>
-              <Button type="submit" variant="secondary">
+              <Button
+                type="submit"
+                variant="secondary"
+                aria-label={t("members.apps.save.label", { email, app: app.name })}
+              >
                 {t("members.apps.save")}
               </Button>
             </form>

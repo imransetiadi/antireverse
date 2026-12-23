@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { type FormEvent, useState } from "react";
 import { finishPasskeyRegistrationAction, startPasskeyRegistrationAction } from "@/app/actions.ts";
 import { Button } from "@/components/button.tsx";
 import { Input } from "@/components/input.tsx";
@@ -18,7 +18,8 @@ export function AddPasskey() {
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
 
-  async function add() {
+  async function add(event: FormEvent) {
+    event.preventDefault();
     setMessage(null);
     if (name.trim().length === 0) return setMessage({ text: t("security.error.name.required"), ok: false });
     if (!supportsPasskeys()) return setMessage({ text: t("security.add.unsupported"), ok: false });
@@ -84,22 +85,25 @@ export function AddPasskey() {
             {message.text}
           </p>
         )}
-        <Input
-          id="passkey-name"
-          name="name"
-          label={t("security.add.name")}
-          hint={t("security.add.name.help")}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          autoComplete="off"
-          spellCheck={false}
-          maxLength={64}
-        />
-        <div>
-          <Button type="button" onClick={add} disabled={working}>
-            {working ? t("security.add.working") : t("security.add.submit")}
-          </Button>
-        </div>
+        {/* A form, so that the name is still there after "Confirm it is you" (slice 46). */}
+        <form onSubmit={add} className="flex flex-col gap-4">
+          <Input
+            id="passkey-name"
+            name="name"
+            label={t("security.add.name")}
+            hint={t("security.add.name.help")}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={64}
+          />
+          <div>
+            <Button type="submit" disabled={working}>
+              {working ? t("security.add.working") : t("security.add.submit")}
+            </Button>
+          </div>
+        </form>
       </div>
     </section>
   );

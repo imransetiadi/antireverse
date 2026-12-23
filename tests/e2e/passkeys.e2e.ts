@@ -3,7 +3,7 @@
 // and the act goes through. The step-up by email code is the other way in. The journey opens the Console as `localhost`:
 // a relying-party id must be a domain, and the e2e API trusts that origin (playwright.config.ts).
 import { CONSOLE_PORT } from "./playwright.config.ts";
-import { codeAfter, codeMailedTo, signIn, stepUp } from "./support/sign-in.ts";
+import { codeAfter, codeMailedTo, confirmHere, signIn } from "./support/sign-in.ts";
 import { expect, test } from "./support/test.ts";
 
 test.use({ baseURL: `http://localhost:${CONSOLE_PORT}` });
@@ -32,12 +32,18 @@ test("a member adds a passkey and confirms a sensitive act with it, or with an e
   await page.getByRole("link", { name: "Continue" }).click();
 
   // Without a passkey, the Security page says so; then one is added with the browser's own prompt.
-  // Changing passkeys is a step-up act too, so that a stolen session cannot add its own: a code confirms first.
-  await stepUp(page, address, "/settings/security");
+  // Changing passkeys is a step-up act too, so that a stolen session cannot add its own: a code confirms first, and the
+  // name is still there afterwards (slice 46).
+  await page.goto("/settings/security");
   await expect(page.getByTestId("passkeys-empty")).toBeVisible();
   await page.getByLabel("Name", { exact: true }).fill("Test device");
   await page.getByRole("button", { name: "Add passkey" }).click();
+  await confirmHere(page, address);
+  await expect(page.getByTestId("kept-change")).toHaveText(/press “Add passkey” again\.$/);
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Test device");
+  await page.getByRole("button", { name: "Add passkey" }).click();
   await expect(page.getByTestId("add-passkey-message")).toHaveText("Passkey added.");
+  await expect(page.getByTestId("kept-change")).toHaveCount(0);
   await expect(page.getByTestId("passkey-row")).toHaveCount(1);
   await expect(page.getByTestId("passkey-row")).toContainText("Test device");
 
@@ -54,7 +60,7 @@ test("a member adds a passkey and confirms a sensitive act with it, or with an e
   await expect(page).toHaveURL(/\/step-up\?next=%2Fsettings%2Fkeys/);
   await page.getByRole("button", { name: "Use my passkey" }).click();
   await expect(page).toHaveURL(/\/settings\/keys$/);
-  await page.getByLabel("Name", { exact: true }).fill("CI deploy");
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("CI deploy");
   await page.getByRole("button", { name: "Make key" }).click();
   await expect(page.getByTestId("key-made")).toBeVisible();
   await expect(page.getByTestId("made-admin-key")).toHaveText(/^aro_/);

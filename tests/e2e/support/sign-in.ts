@@ -73,6 +73,15 @@ export async function signIn(page: Page, address: string = newAddress()): Promis
   return address;
 }
 
+/** Confirms by a mailed code on the page "Confirm it is you", where a change that was refused has led (slice 46). */
+export async function confirmHere(page: Page, address: string): Promise<void> {
+  await expect(page.getByRole("heading", { name: "Confirm it is you" })).toBeVisible();
+  const earlier = codeMailedTo(address);
+  await page.getByRole("button", { name: "Email me a code" }).click();
+  await page.getByLabel("Code of six digits").fill(await codeAfter(address, earlier));
+  await page.getByRole("button", { name: "Confirm" }).click();
+}
+
 /**
  * Slice 24b: confirms it is the person for the next ten minutes, the way a member with no passkey does: on the step-up
  * page, with a fresh code mailed to `address`. Ends back on `next`, a path of the Console. A journey that changes

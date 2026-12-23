@@ -6,8 +6,11 @@ import { ApiError, DeletionPendingError, getDeletionStatus, getMe, getOrganizati
 import { ROUTES } from "./routes.ts";
 import { readSession, readSessionToken } from "./session.ts";
 
-/** The Organization of a session with the role the signed-in person holds in it, when it could be read (slice 26h3). */
-export type SessionOrganization = Organization & { role?: MemberRole };
+/**
+ * The Organization of a session with the signed-in person's id and the role they hold in it, when these could be read
+ * (slice 26h3).
+ */
+export type SessionOrganization = Organization & { role?: MemberRole; person?: string };
 
 export interface Session {
   /**
@@ -39,22 +42,22 @@ function leftOrganization(error: unknown): boolean {
 /** The Organization as the API names it, with the person's role in it when that could be read. */
 async function organizationOf(key: string): Promise<SessionOrganization> {
   const { organization } = await getOrganization(key);
-  const role = await roleIn(organization.id);
-  return role === undefined ? organization : { ...organization, role };
+  return { ...organization, ...(await personIn(organization.id)) };
 }
 
 /**
- * The role of the signed-in person in the Organization, to shape the navigation (slice 26h3). Only a hint for the
- * screen: the API decides what is allowed. Undefined when it cannot be read (a legacy admin key has no session token).
+ * The signed-in person and their role in the Organization, to shape the navigation (slice 26h3). Only a hint for the
+ * screen: the API decides what is allowed. Empty when it cannot be read (a legacy admin key has no session token).
  */
-async function roleIn(organizationId: string): Promise<MemberRole | undefined> {
+async function personIn(organizationId: string): Promise<{ role?: MemberRole; person?: string }> {
   const token = await readSessionToken();
-  if (!token) return undefined;
+  if (!token) return {};
   try {
-    const me = await getMe(token);
-    return me?.organizations.find((entry) => entry.id === organizationId)?.role;
+    const { user, organizations } = await getMe(token);
+    const role = organizations.find((entry) => entry.id === organizationId)?.role;
+    return role === undefined ? { person: user.id } : { person: user.id, role };
   } catch {
-    return undefined;
+    return {};
   }
 }
 

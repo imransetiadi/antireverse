@@ -66,7 +66,11 @@ function withoutNumbers(html: string): string {
   );
 }
 
-async function scan(page: Page): Promise<void> {
+const bodyOf = async (page: Page): Promise<string> =>
+  withoutNumbers(await page.evaluate(() => document.body.outerHTML));
+
+/** `mayChange`: a page that changes by itself while it is looked at is looked at as it is. */
+async function scan(page: Page, mayChange = false): Promise<void> {
   if (journey === null || page.isClosed() || unscanned.has(page.context())) return;
   const url = new URL(page.url());
   if (!ORIGINS.includes(url.origin)) return;
@@ -75,13 +79,17 @@ async function scan(page: Page): Promise<void> {
   // The address of an Incident that shows "Page not found" is not the page of an Incident.
   const route = (await shownInstead(page)) ?? routeOf(url.pathname, routes) ?? "not found";
   const title = await page.title();
-  const state = `${route} ${title} ${withoutNumbers(await page.evaluate(() => document.body.outerHTML))}`;
+  const body = await bodyOf(page);
+  const state = `${route} ${title} ${body}`;
   if (states.has(state)) return;
   // The walk with the Tab key takes longer: once for each set of controls that a route shows.
   const controls = `${route} ${await controlsOf(page)}`;
   const defects = await defectsOf(page, { keyboard: !walked.has(controls) });
   // A link of the Console changes the page without loading one: half of what was read is of the page that was left.
   if ((await page.title()) !== title || page.url() !== url.href) throw new Error("navigation without a load");
+  // A page may ask for itself again, as that of a Build does while an Assessment runs: a control that went away in the
+  // middle of the walk with the Tab key is not one that the key passes by. Without a defect there is nothing to doubt.
+  if (defects.length > 0 && !mayChange && (await bodyOf(page)) !== body) throw new Error("navigation within the page");
   // Only now: a page that moved on in the middle is looked at again.
   states.add(state);
   walked.add(controls);
@@ -92,11 +100,11 @@ async function scan(page: Page): Promise<void> {
   }
 }
 
-/** A page that moves on by itself while it is scanned is scanned where it arrives. */
+/** A page that moves on or changes by itself while it is scanned is scanned where it arrives. */
 async function scanSettled(page: Page): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      await scan(page);
+      await scan(page, attempt === 3);
       return;
     } catch (error) {
       if (page.isClosed()) return;
