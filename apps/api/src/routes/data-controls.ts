@@ -44,7 +44,7 @@ const UNIQUE_VIOLATION = "23505";
 /** Which rows of a subject: the Events and the blocks of one actor hash. */
 function subjectSources(ipHash: string): ExportSource[] {
   return [
-    { table: "events", where: "payload->'actor'->>'ip_hash' = $2", params: [ipHash] },
+    { table: "events", where: "ip_hash = $2", params: [ipHash] },
     { table: "containments", where: "ip_hash = $2", params: [ipHash] },
   ];
 }
@@ -272,7 +272,7 @@ export function dataControlRoutes(deps: {
     const at = now();
     await db.tx({ organizationId }, async (q) => {
       const { rows } = await q.query<{ events: number; containments: number }>(
-        `SELECT (SELECT count(*)::int FROM events WHERE payload->'actor'->>'ip_hash' = $1) AS events,
+        `SELECT (SELECT count(*)::int FROM events WHERE ip_hash = $1) AS events,
            (SELECT count(*)::int FROM containments WHERE ip_hash = $1) AS containments`,
         [ip_hash],
       );

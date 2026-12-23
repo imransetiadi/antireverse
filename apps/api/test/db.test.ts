@@ -324,6 +324,7 @@ describe("data directory", () => {
         { version: "0069_distributed_stuffing.sql" },
         { version: "0070_enumeration.sql" },
         { version: "0071_scraping.sql" },
+        { version: "0072_event_actor_columns.sql" },
       ]);
     } finally {
       await second.close();

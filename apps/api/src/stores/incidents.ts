@@ -414,8 +414,9 @@ async function evidenceScope(
   }
   if (incident.rule === "distributed-stuffing") {
     return {
-      where: `app_id = $1 AND environment = $2 AND ts BETWEEN $3::timestamptz AND $4::timestamptz
-       AND ${ruleConditionSql(incident.rule, "$5")}`,
+      // Every Event has this type. Named, because the index that begins with the time holds those of it (`events_replay`).
+      where: `app_id = $1 AND environment = $2 AND type = 'request.decision'
+       AND ts BETWEEN $3::timestamptz AND $4::timestamptz AND ${ruleConditionSql(incident.rule, "$5")}`,
       params: [incident.app_id, incident.environment, incident.first_seen, incident.last_seen, incident.route],
     };
   }
@@ -448,7 +449,7 @@ async function evidenceScope(
     condition = ruleConditionSql(incident.rule);
   }
   return {
-    where: `app_id = $1 AND environment = $2 AND payload->'actor'->>'ip_prefix' = $3
+    where: `app_id = $1 AND environment = $2 AND ip_prefix = $3
        AND ts BETWEEN $4::timestamptz AND $5::timestamptz
        AND ${condition}`,
     params,
@@ -461,7 +462,7 @@ async function evidenceScope(
  * have renewed the time without a Detection; then the evidence shows more of the network's logins than were counted.
  */
 const LOGIN_SCOPE: LoginScope = {
-  events: `app_id = $1 AND environment = $2 AND payload->'actor'->>'ip_prefix' = $3
+  events: `app_id = $1 AND environment = $2 AND ip_prefix = $3
       AND ts BETWEEN $4::timestamptz - interval '${STUFFING_WINDOW_S} seconds' AND $5::timestamptz`,
   waves: `(SELECT range_agg(tstzrange(detected_at - interval '1 second', detected_at + interval '${WAVE_COVERS_MS} milliseconds'))
       FROM detections WHERE incident_id IN (SELECT id FROM incidents
@@ -484,7 +485,7 @@ async function coveredBy(q: Queryable, scope: unknown[]): Promise<CoverageEntry[
     `SELECT version, rules FROM policy_versions
      WHERE app_id = $1 AND environment = $2 AND version::text IN (
        SELECT DISTINCT payload->'decision'->>'policy_version' FROM events
-       WHERE app_id = $1 AND environment = $2 AND payload->'actor'->>'ip_prefix' = $3
+       WHERE app_id = $1 AND environment = $2 AND ip_prefix = $3
          AND ts BETWEEN $4::timestamptz AND $5::timestamptz
          AND ${NEEDS_COVERAGE_SQL})
      ORDER BY version DESC
@@ -517,8 +518,8 @@ export async function listActors(
   const scope = await evidenceScope(q, incident, catalog);
   if (scope === null) return [];
   const { rows } = await q.query<{ ip_hash: string; events: number }>(
-    `SELECT payload->'actor'->>'ip_hash' AS ip_hash, count(*)::int AS events FROM events
-     WHERE ${scope.where} AND payload->'actor'->>'ip_hash' IS NOT NULL
+    `SELECT ip_hash, count(*)::int AS events FROM events
+     WHERE ${scope.where} AND ip_hash IS NOT NULL
      GROUP BY 1
      ORDER BY 2 DESC, 1
      LIMIT ${nextParam(scope.params)}`,
@@ -537,7 +538,7 @@ export async function hasActor(
   const scope = await evidenceScope(q, incident, catalog);
   if (scope === null) return false;
   const { rows } = await q.query(
-    `SELECT 1 FROM events WHERE ${scope.where} AND payload->'actor'->>'ip_hash' = ${nextParam(scope.params)} LIMIT 1`,
+    `SELECT 1 FROM events WHERE ${scope.where} AND ip_hash = ${nextParam(scope.params)} LIMIT 1`,
     [...scope.params, ipHash],
   );
   return rows.length > 0;

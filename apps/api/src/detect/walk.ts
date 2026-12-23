@@ -65,11 +65,8 @@ async function mostlyRefused(q: Queryable, walker: Walker, from: Date, to: Date)
   const { appId, environment, ipPrefix, ipHash, route } = walker;
   const since = new Date(Math.min(from.getTime(), to.getTime() - OWN_MS));
   // An actor hash stands for one address. By the hash alone, so that PostgreSQL reads the client's Events
-  // (`events_by_actor_hash`) and not those of its whole network, for each of its clients.
-  const client =
-    ipHash === null
-      ? "payload->'actor'->>'ip_prefix' = $3 AND payload->'actor'->>'ip_hash' IS NULL"
-      : "payload->'actor'->>'ip_hash' = $3";
+  // (`events_by_client`) and not those of its whole network, for each of its clients.
+  const client = ipHash === null ? "ip_prefix = $3 AND ip_hash IS NULL" : "ip_hash = $3";
   const { rows } = await q.query<{ refused: number; served: number }>(
     `SELECT count(*) FILTER (WHERE ${OBJECT_SQL.refused})::int AS refused,
        count(*) FILTER (WHERE ${OBJECT_SQL.served})::int AS served
