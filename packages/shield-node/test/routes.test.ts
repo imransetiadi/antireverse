@@ -1,12 +1,12 @@
 // Regression guard for the route template. The technique relies on internals of router 2.2.0 (Express 5.3.0, pinned
-// exactly): the router assigns `req.route` and `req.params` with plain assignments while `req.baseUrl` still holds
+// exactly) and of Express 4, which the compatibility workflow runs this file with (slice 44): the router assigns `req.route` and `req.params` with plain assignments while `req.baseUrl` still holds
 // the concrete mount path. If an Express upgrade changes that, this table fails before a concrete URL can leak.
 import http from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { UNMATCHED_ROUTE } from "@antireverse/protocol";
 import express from "express";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Captured, captureShield, type Listening, listen } from "./helpers.ts";
+import { type Captured, captureShield, EXPRESS, type Listening, listen, wildcard } from "./helpers.ts";
 
 const ok: express.RequestHandler = (_req, res) => void res.send("ok");
 const pass: express.RequestHandler = (_req, _res, next) => next();
@@ -34,9 +34,12 @@ function makeApp(captured: Captured): express.Express {
   v1.get("/boom", () => {
     throw new Error("boom");
   });
-  v1.get("/async-boom", async () => {
-    throw new Error("async boom");
-  });
+  // Express 4 leaves a rejected handler to the process.
+  if (EXPRESS >= 5) {
+    v1.get("/async-boom", async () => {
+      throw new Error("async boom");
+    });
+  }
   api.use("/v1", v1);
   api.use("/orgs/:orgId", v1);
   app.use("/api", api);
@@ -74,7 +77,7 @@ function makeApp(captured: Captured): express.Express {
   app.use("/files/:name.:ext", file);
   const wild = express.Router();
   wild.get("/", ok);
-  app.use("/wild/*path", wild);
+  app.use(`/wild/${wildcard("path")}`, wild);
   const numbered = express.Router();
   numbered.get("/show", ok);
   app.use(/^\/rx\/(\d+)/, numbered);
@@ -98,7 +101,7 @@ function makeApp(captured: Captured): express.Express {
   return app;
 }
 
-describe("route template of an Express 5 request", () => {
+describe(`route template of an Express ${EXPRESS} request`, () => {
   const captured = captureShield();
   let listening: Listening;
   let seen = 0;
@@ -135,7 +138,10 @@ describe("route template of an Express 5 request", () => {
     ["/api/orgs/9/zzz", 404, UNMATCHED_ROUTE],
     ["/fallthrough", 404, "/fallthrough"],
     ["/api/v1/boom", 500, "/api/v1/boom"],
-    ["/api/v1/async-boom", 500, "/api/v1/async-boom"],
+    [
+      "/api/v1/async-boom",
+      ...(EXPRESS >= 5 ? ([500, "/api/v1/async-boom"] as const) : ([404, UNMATCHED_ROUTE] as const)),
+    ],
     ["/api/orgs/9/boom", 500, "/api/orgs/:orgId/boom"],
     ["/mw-only/x", 200, UNMATCHED_ROUTE],
     // Beyond the spike: every way a concrete segment of a mount path could survive.
@@ -150,7 +156,8 @@ describe("route template of an Express 5 request", () => {
     ["/tenants/a%20b%2Fc/things/9", 200, "/tenants/:tenantId/things/:thingId"],
     ["/tenants/%E2%9C%93/things/9", 200, "/tenants/:tenantId/things/:thingId"],
     ["/files/report.pdf/meta", 200, "/files/:name.:ext/meta"],
-    ["/wild/a/b/c", 200, "/wild/*path/"],
+    // A wildcard without a name (Express 4) is as a regular expression: nothing to call it by, so nothing is shown.
+    ["/wild/a/b/c", 200, EXPRESS >= 5 ? "/wild/*path/" : UNMATCHED_ROUTE],
     // A regular-expression mount has no template: its capture is never shown as ":0" beside literal text.
     ["/rx/123/show", 200, UNMATCHED_ROUTE],
     ["/sub/acme/inner/5", 200, "/sub/:tenant/inner/:x"],
@@ -241,7 +248,7 @@ describe("route template: a route that passes the request on", () => {
     const captured = captureShield();
     const app = express();
     app.use(captured.shield.express());
-    app.all("/:first/*rest", pass); // matches almost everything and calls next()
+    app.all(`/:first/${wildcard("rest")}`, pass); // matches almost everything and calls next()
     const reports = express.Router();
     reports.get("/reports/:reportId", ok);
     app.use("/accounts/:accountId", reports);
@@ -252,7 +259,7 @@ describe("route template: a route that passes the request on", () => {
       const events = await captured.events(2);
       expect(events.map((event) => [event.request.status, event.request.route])).toEqual([
         [200, "/accounts/:accountId/reports/:reportId"],
-        [404, "/:first/*rest"], // the route did match; the template still holds nothing concrete
+        [404, `/:first/${wildcard("rest")}`], // the route did match; the template still holds nothing concrete
       ]);
     } finally {
       await listening.stop();

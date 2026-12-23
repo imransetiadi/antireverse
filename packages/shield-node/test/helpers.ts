@@ -1,5 +1,6 @@
 // Shared by the adapter tests. Not a test file: Vitest collects only *.test.ts.
 import http from "node:http";
+import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { EventBatchSchema, type ShieldEvent } from "@antireverse/protocol";
@@ -7,6 +8,14 @@ import { generateKey } from "@antireverse/protocol/server";
 import { createShield, type Shield, type ShieldConfig, type Transport } from "../src/index.ts";
 
 export const KEY = generateKey("shield", "development").key;
+
+/**
+ * The major version of Express that the tests run with: 5, or 4 where the compatibility workflow puts that in its
+ * place (slice 44).
+ */
+export const EXPRESS = Number.parseInt(createRequire(import.meta.url)("express/package.json").version, 10);
+/** The rest of a path, as this Express writes it: with a name since 5. */
+export const wildcard = (name: string): string => (EXPRESS >= 5 ? `*${name}` : "*");
 
 export interface Listening {
   server: http.Server;

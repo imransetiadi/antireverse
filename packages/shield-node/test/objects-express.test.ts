@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { describeClient } from "../src/containment.ts";
 import { createExpressMiddleware } from "../src/express.ts";
 import { createShield, type Shield, type ShieldConfig } from "../src/index.ts";
-import { type Captured, captureShield, KEY, type Listening, listen } from "./helpers.ts";
+import { type Captured, captureShield, KEY, type Listening, listen, wildcard } from "./helpers.ts";
 import { createSigner, fakeApi, NOW, payload, rule, signed } from "./policy-helpers.ts";
 
 const open: Listening[] = [];
@@ -55,7 +55,7 @@ async function site(config: Partial<ShieldConfig> = {}): Promise<Site> {
   });
   app.options("/orders/:id", (_req, res) => void res.status(204).end());
   app.delete("/orders/:id", (_req, res) => void res.status(403).json({}));
-  app.get("/files/*path", (_req, res) => void res.status(404).json({}));
+  app.get(`/files/${wildcard("path")}`, (_req, res) => void res.status(404).json({}));
   app.get(/^\/old\/(\d+)$/, (_req, res) => void res.status(410).json({}));
   const nested = express.Router();
   nested.get("/", (_req, res) => void res.status(404).json({}));
