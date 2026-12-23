@@ -13,4 +13,5 @@ Ticket: `tickets/48-minified-bundles.md`, section 48b.
 6. Break each new rule on purpose and see a test turn red. Generated templates before and after. The scripts of the review of 48a again.
 7. Documents; the pre-push list; journeys and bundlers locally, because the output changes.
 8. Jev on the diff; independent review that reproduces what it reports, corrections test first; pull request.
+9. After the review (seven findings): Jev on which file holds what is planted (D-359), the corrections test first, each new rule broken on purpose, the reviewer's scripts again, the documents, Jev on the corrected diff.
 9. 48c: deep files, in the tool (D-355).

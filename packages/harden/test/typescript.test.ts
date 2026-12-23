@@ -441,6 +441,13 @@ const SHAPES: Record<string, Shape> = {
     code: `declare module "./helper.js" { interface Shape { "added-key"?: string } } const shape: import("./helper.js").Shape = { area: 2, "added-key": "added text" }; export const out = [shape.area, shape["added-key"]];`,
     gone: ["shape"],
   },
+  // The review of slice 48b: in an ambient declaration TypeScript takes a literal and no expression (TS1254).
+  // (`declare global` is in the test of the text below: two files of one program cannot both declare a global.)
+  ambientLiteral: {
+    code: `declare const buildMode = "production"; declare namespace Depot { const currency = "euro"; } declare class Remote { static readonly kind = "far away"; } const shown: string = typeof buildMode === "undefined" ? "no mode" : buildMode; export const out = [shown, "plain text"];`,
+    gone: ["shown"],
+    stays: ["buildMode", "Depot", "Remote"],
+  },
 };
 
 for (const [name, code] of Object.entries({ ...REVIEW_SHAPES, ...AFTER_REVIEW_SHAPES })) {
@@ -610,6 +617,31 @@ describe("TypeScript", () => {
     ]) {
       expect(file?.code, kept).toContain(kept);
     }
+  });
+
+  // The review of slice 48b: in an ambient declaration TypeScript takes a literal and no expression (TS1254), and
+  // Harden could not read its own output again. Nothing of a declaration runs: there is nothing to hide in it.
+  it("a string in an ambient declaration stays one, and the string beside it is encrypted", () => {
+    const code = [
+      'declare const buildMode = "production";',
+      'declare module "some-module" { export const kind = "inner text"; }',
+      'declare global { const flavour = "vanilla"; }',
+      'declare namespace Shop { const currency = "euro"; }',
+      'declare class Remote { static readonly kind = "far away"; }',
+      'export const out = "an ordinary text";',
+    ].join("\n");
+    const file = harden({ "a.ts": code }, { profile: "balanced", seed: 7, budget: { sizePct: 1e6, runPct: 1e6 } })
+      .files[0];
+    expect(file?.error).toBeUndefined();
+    expect(file?.stringsEncrypted).toBe(1);
+    expect(file?.code).not.toContain("an ordinary text");
+    for (const kept of ['"production"', '"inner text"', '"vanilla"', '"euro"', '"far away"']) {
+      expect(file?.code, kept).toContain(kept);
+    }
+    // Harden reads what it wrote, as a second run over the same folder does.
+    const again = harden({ "a.ts": file?.code ?? "" }, { profile: "light", seed: 7 }).files[0];
+    expect(again?.error).toBeUndefined();
+    expect(again?.skipped).toBe(false);
   });
 
   it("what stands in a declared module keeps its name", () => {

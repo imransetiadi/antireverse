@@ -58,10 +58,13 @@ export interface PlantedMarker {
   eligible: number;
 }
 
-/** The files that can hold what is planted, by path: the protected ones that may contain a statement. */
+/** True for a file that can hold what is planted: a protected one that may contain a statement. */
+const mayHold = (file: PlantableFile): boolean => !file.skipped && !isDeclarationFile(file.path);
+
+/** The files that can hold what is planted, by path. */
 function candidatesOf(files: readonly PlantableFile[]): string[] {
   return files
-    .filter((f) => !f.skipped && !isDeclarationFile(f.path))
+    .filter(mayHold)
     .map((f) => f.path)
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
@@ -95,6 +98,32 @@ export function plantedWhole(
   return lines.join("\n");
 }
 
+/** True when `code`, which stands for the file at `path`, is within the budget (always, where none is given). */
+function within(budget: PlantBudget | undefined, path: string, before: string, code: string): boolean {
+  if (!budget) return true;
+  const original = gzipLen(budget.originals[path] ?? before);
+  const overhead = original === 0 ? Number.POSITIVE_INFINITY : ((gzipLen(code) - original) / original) * 100;
+  return overhead <= budget.sizePct;
+}
+
+/** The Canary statement, and the beacon's after it when there is one: what a file must hold to be planted into. */
+function statementOf(canaries: readonly Canary[], beacon?: string): string {
+  return beacon === undefined ? canaryStatement(canaries) : `${canaryStatement(canaries)}\n${beacon}`;
+}
+
+/**
+ * True when `file` can be planted into and holds the Canaries, and the beacon when given, within the budget: the
+ * question that `plantCanaries` asks of each file in turn. The engine asks it of one file (slice 48b).
+ */
+export function holdsPlanted(
+  file: PlantableFile,
+  canaries: readonly Canary[],
+  budget?: PlantBudget,
+  beacon?: string,
+): boolean {
+  return mayHold(file) && within(budget, file.path, file.code, withStatement(file.code, statementOf(canaries, beacon)));
+}
+
 /** True when the marker lists every file that it can list (or none was asked for). */
 export function markerIsWhole(integrity: PlantedMarker | undefined): boolean {
   return integrity === undefined || integrity.files.length >= Math.min(integrity.eligible, INTEGRITY_LIMITS.filesMax);
@@ -119,7 +148,7 @@ export function plantCanaries<F extends PlantableFile>(
   // A marker that names no Build is the caller's mistake: refused before anything is planted, so that it can never be
   // taken for a planting failure and cost the Canaries.
   if (marker !== undefined) assertMarkerBuildId(marker.buildId);
-  const statement = beacon === undefined ? canaryStatement(canaries) : `${canaryStatement(canaries)}\n${beacon}`;
+  const statement = statementOf(canaries, beacon);
   const what = beacon === undefined ? "Canaries" : "Canaries and the Clone Beacon";
   const candidates = candidatesOf(files);
   if (candidates.length === 0) {
@@ -127,12 +156,7 @@ export function plantCanaries<F extends PlantableFile>(
   }
   for (const path of candidates) {
     const file = files.find((f) => f.path === path) as F;
-    const fits = (code: string): boolean => {
-      if (!budget) return true;
-      const before = gzipLen(budget.originals[path] ?? file.code);
-      const overhead = before === 0 ? Number.POSITIVE_INFINITY : ((gzipLen(code) - before) / before) * 100;
-      return overhead <= budget.sizePct;
-    };
+    const fits = (code: string): boolean => within(budget, path, file.code, code);
     let planted = withStatement(file.code, statement);
     if (!fits(planted)) continue;
     let integrity: PlantedMarker | undefined;

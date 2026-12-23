@@ -10,6 +10,7 @@ import type * as t from "@babel/types";
 import { generateCode, parseAsLoaded, sharesItsNames } from "./babel.ts";
 import { type BeaconConfig, beaconStatement } from "./beacon.ts";
 import {
+  holdsPlanted,
   isDeclarationFile,
   markerIsWhole,
   type PlantedMarker,
@@ -167,7 +168,10 @@ function withSomeStrings(
     const weight = above.weight * ((room * A_LITTLE_LESS) / above.used) ** (1 / exponent);
     let atMost = 0;
     while (atMost + 1 < above.count && (upTo[atMost + 1] as number) <= weight) atMost++;
-    // No more than the number that fits already: nothing to gain. (And none at all: nothing to try.)
+    // The estimate holds none where the decoder is most of what the strings cost. The one longest string is tried
+    // all the same, unless it is known to be too much: "not one string fits" is said of a file that was tried.
+    if (atMost === 0 && below === undefined && above.count > 1) atMost = 1;
+    // No more than the number that fits already: nothing to gain.
     if (atMost <= (below?.count ?? 0)) break;
     const some = again(atMost);
     const tried = { count: atMost, weight: upTo[atMost] as number, used: size(some) - withNone };
@@ -444,54 +448,77 @@ export function hardenBundle(input: BundleInput, options: BundleOptions): Bundle
   try {
     // A bad beacon configuration throws here and becomes a plant error: the engine never throws.
     const beacon = wanted ? beaconStatement(wanted.appId, wanted.token, wanted.origins, wanted.endpoint) : undefined;
+    const sizeBudget = { originals: input.sources, sizePct: budget?.sizePct ?? DEFAULT_BUDGET.sizePct };
     const plant = (files: readonly FileResult[], marker: { buildId: string } | undefined) =>
-      plantCanaries(
-        files,
-        canaries,
-        { originals: input.sources, sizePct: budget?.sizePct ?? DEFAULT_BUDGET.sizePct },
-        beacon,
-        marker,
-      );
-    // What is planted comes first, in the one file that holds it (slice 48b, Jev
-    // holder_taken_again_with_planted_counted, 0.95). Every file has filled its own budget with strings; where nothing
-    // more fits (no file holds the Canaries, or a marker would list fewer files than it could), one file is taken
-    // again with the planted text counted beside its strings: it keeps the longest that fit beside it, and says so.
-    // That is the file that holds what is planted or, where none does, the first file by path that then does. The
-    // other files keep their strings. (Slice 48a had the rule for the Canaries only, and the file gave up every
-    // string.)
+      plantCanaries(files, canaries, sizeBudget, beacon, marker);
+    // What is planted comes before the strings, in the one file that holds it (slice 48b, Jev
+    // holder_taken_again_with_planted_counted, 0.95). Every file has filled its own budget with strings. The file that
+    // holds what is planted is then hardened once more with the planted text counted beside its strings: it keeps the
+    // longest that fit beside it, and says so. The other files keep their strings. (Slice 48a had the rule for the
+    // Canaries only, and the file gave up every string.)
+    //
+    // Which file that is: the file that held it before this slice (Jev holder_chosen_as_before_the_slice, 0.78, after
+    // the review). Then a file had all its strings or none, and the first by path in which the Canaries still fitted
+    // was taken. A file that has only some of its strings now, because all of them were over its budget, had none
+    // then: it is asked as it is with the planted text counted. As first built it counted as full, and the Canaries
+    // went on to a file where the marker had no room.
     //
     // The room is measured with a marker that names no Build, asked for or not (Jev marker_room_counted_always, 0.96):
     // the strings of a file then depend neither on the Build id, which is new at every run, nor on whether a marker
     // is planted, and two runs are the same bytes apart from the marker's line, as docs/harden.md promises.
     const measured = { buildId: NO_BUILD };
-    const lists = (of: ReturnType<typeof plant> | undefined): number => of?.integrity?.files.length ?? -1;
-    const trial = (files: readonly FileResult[]): ReturnType<typeof plant> | undefined => {
-      try {
-        return plant(files, measured);
-      } catch {
-        return undefined;
-      }
-    };
+    const holds = (file: FileResult): boolean => holdsPlanted(file, canaries, sizeBudget, beacon);
     let files: readonly FileResult[] = result.files;
-    let tried = trial(files);
-    if (tried === undefined || !markerIsWhole(tried.integrity)) {
-      const paths =
-        tried === undefined
-          ? files.map((file) => file.path).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-          : [tried.plantedIn];
-      for (const path of paths) {
-        if (files.find((file) => file.path === path)?.stringsEncrypted === 0) continue;
-        const whole = plantedWhole(files, path, canaries, beacon, measured);
-        const again = hardenOne(path, input.sources[path] as string, hardenOptions, loading, whole);
-        const lighter = files.map((file) => (file.path === path ? again : file));
-        const next = trial(lighter);
-        // This file has no room either way: the next one.
-        if (next === undefined) continue;
-        if (lists(next) > lists(tried)) {
-          tried = next;
-          files = lighter;
-        }
+    const withPlanted = (path: string): FileResult =>
+      hardenOne(
+        path,
+        input.sources[path] as string,
+        hardenOptions,
+        loading,
+        plantedWhole(files, path, canaries, beacon, measured),
+      );
+    const swapped = (file: FileResult): FileResult[] => files.map((other) => (other.path === file.path ? file : other));
+    const byPath = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    // 1. The first file by path that holds the Canaries: as it is, or, where it has only a part of its strings, as it
+    //    is with the planted text counted.
+    let holder: FileResult | undefined;
+    let again = false;
+    for (const file of byPath) {
+      if (file.stringsPlain === undefined) {
+        if (!holds(file)) continue;
+        holder = file;
         break;
+      }
+      const lighter = withPlanted(file.path);
+      if (!holds(lighter)) continue;
+      [holder, again, files] = [lighter, true, swapped(lighter)];
+      break;
+    }
+    // 2. No file holds them: the strings give way. The first file by path that holds all its strings, and holds the
+    //    Canaries with fewer.
+    if (holder === undefined) {
+      for (const file of byPath) {
+        if (file.stringsEncrypted === 0 || file.stringsPlain !== undefined) continue;
+        const lighter = withPlanted(file.path);
+        if (!holds(lighter)) continue;
+        [holder, again, files] = [lighter, true, swapped(lighter)];
+        break;
+      }
+    }
+    // 3. The file holds the Canaries beside all its strings, and a marker would list fewer files than it could: the
+    //    strings give way to the marker too, where that makes it list more.
+    if (holder !== undefined && !again && holder.stringsEncrypted > 0) {
+      const listed = (theFiles: readonly FileResult[]): ReturnType<typeof plant>["integrity"] => {
+        try {
+          return plant(theFiles, measured).integrity;
+        } catch {
+          return undefined;
+        }
+      };
+      const now = listed(files);
+      if (!markerIsWhole(now)) {
+        const lighter = swapped(withPlanted(holder.path));
+        if ((listed(lighter)?.files.length ?? 0) > (now?.files.length ?? 0)) files = lighter;
       }
     }
     // Throws where the Canaries have no room in any file, with or without strings.

@@ -81,9 +81,17 @@ function mustKeep(path: NodePath<StringLiteral | TemplateLiteral>, value: string
   if (t.isImportAttribute(parent)) return true; // `with { type: "json" }`
   if (t.isTSLiteralType(parent) || t.isTSEnumMember(parent)) return true; // a TS type-level string
   if (t.isJSXAttribute(parent)) return true; // a JSX attribute value needs to stay a literal
+  // One walk up for two rules.
   // In the body of `with` a name may be a property of the object: `with (proxy) { __ar_s0 }` asks the proxy.
-  if (path.findParent((above) => above.key === "body" && above.parentPath?.isWithStatement() === true)) return true;
-  return false;
+  // In an ambient declaration (`declare const mode = "production"`, and what stands in `declare module`, `declare
+  // global`, a declared namespace or class) TypeScript takes a literal and no expression, and nothing of it runs
+  // (the review of slice 48b: Harden could not read its own output again).
+  const kept = path.findParent(
+    (above) =>
+      (above.node as { declare?: boolean | null }).declare === true ||
+      (above.key === "body" && above.parentPath?.isWithStatement() === true),
+  );
+  return kept !== null;
 }
 
 /**
@@ -123,7 +131,8 @@ const declaresShared = (node: t.Statement): boolean =>
 
 /**
  * `atMost` (slice 48b): encrypt so many strings and no more, the longest first, and of two of one length the one that
- * stands first in the file. The engine asks so where all the strings of a file are over its budget (Jev
+ * the pass meets first: the order of the file, except that a string inside the `${…}` of a template comes after the
+ * pieces of that template. The engine asks so where all the strings of a file are over its budget (Jev
  * longest_first, 0.98): a long string is the one worth the room, and the same file gives the same choice at every run.
  */
 export function createStringsPass(options: { atMost?: number } = {}): Pass {

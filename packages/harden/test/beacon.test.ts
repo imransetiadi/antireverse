@@ -39,9 +39,6 @@ const reportOf = (o: string, g = ",") => JSON.stringify({ a: APP, t: TOKEN, o, g
 function runIn(code: string, origin: unknown, opts: { send?: boolean; search?: string } = {}): Run {
   const calls: Array<[unknown, unknown]> = [];
   const context: Record<string, unknown> = {
-    // What every browser has and a bare context has not: the decoder of encrypted strings asks for them.
-    atob,
-    TextDecoder,
     URLSearchParams,
     location: { origin, search: opts.search ?? "" },
     navigator: {
@@ -618,6 +615,8 @@ describe("hardenBundle with a beacon", () => {
     expect(unplanted).not.toBe(code);
     const names = (c: string, origin: string) => {
       const context: Record<string, unknown> = {
+        // This context runs a whole protected script, strings and all: the decoder of encrypted strings asks for
+        // what every browser has and a bare context has not. (`runIn` above stays bare: it runs the beacon alone.)
         atob,
         TextDecoder,
         URLSearchParams,

@@ -262,9 +262,9 @@ describe("antireverse CLI", () => {
     /string encryption in part: the (\d+) longest of (\d+) strings; all of them beside what is planted would be gzip size \+[\d.]+%, over the [\d.]+% budget$/;
   const ROOM_FOR_PLANTED = "string encryption skipped: the file needed the room for what is planted";
 
-  it("strings give way to what is planted: the file is taken again, keeps the strings that fit beside it, and says so", () => {
-    // This module is small: what is planted is more than a third of it, and no string fits beside it. (A file that
-    // keeps some of its strings is in the tests below.)
+  it("strings give way to what is planted: this small file is taken again, gives up every string, and says so", () => {
+    // This module is small: what is planted is more than a third of it, and no string fits beside it, for any seed.
+    // (A file that keeps some of its strings is in the tests below.)
     const gz = (code: string) => gzipSync(Buffer.from(code, "utf8")).length;
     let gaveWay = 0;
     for (let i = 0; i < 40; i++) {
@@ -283,15 +283,10 @@ describe("antireverse CLI", () => {
       expect(result.transform.strings_encrypted).toBe(file.stringsEncrypted);
       if (file.stringsEncrypted === alone.stringsEncrypted) continue;
       gaveWay++;
-      expect(file.stringsEncrypted, `seed ${seed}`).toBeLessThan(alone.stringsEncrypted);
+      expect(file.stringsEncrypted, `seed ${seed}`).toBe(0);
       expect(result.transform.files_mangle_only).toBe(1);
-      if (file.stringsEncrypted === 0) {
-        expect(file.mangleOnly).toBe(ROOM_FOR_PLANTED);
-        expect(file.code).toContain("unknown tier: ");
-      } else {
-        expect(IN_PART_BESIDE.exec(file.mangleOnly ?? "")?.[1]).toBe(String(file.stringsEncrypted));
-        expect(file.stringsPlain).toBeGreaterThan(0);
-      }
+      expect(file.mangleOnly, `seed ${seed}`).toBe(ROOM_FOR_PLANTED);
+      expect(file.code).toContain("unknown tier: ");
     }
     expect(gaveWay).toBeGreaterThan(0);
   }, 30_000);
@@ -333,7 +328,7 @@ describe("antireverse CLI", () => {
         String(second?.stringsEncrypted),
       ]);
       expect(first?.stringsPlain).toBe((second?.stringsEncrypted ?? 0) - (first?.stringsEncrypted ?? 0));
-      // The longest go first, and of those of one length the one that stands first in the file.
+      // The longest go first, and of those of one length the one that the pass meets first.
       expect(first?.code).toContain('"key a 0"');
       expect(first?.code).not.toContain("the value number 10 of a, in words");
       expect(grown(sources["a.mjs"], first?.code ?? "")).toBeLessThanOrEqual(options.budget.sizePct);
