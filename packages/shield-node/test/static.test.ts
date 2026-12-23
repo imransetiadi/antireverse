@@ -16,6 +16,9 @@ import { createSigner, type FakeApi, fakeApi, payload, rule, signed } from "./po
 
 const signer = createSigner();
 const PRIVATE = rule(0xf1, { path: "/files/private/**", mode: "enforce" });
+const CONFIDENTIAL = rule(0xf2, { path: "/files/confidential/**", mode: "enforce" });
+const REPORT = rule(0xf3, { path: "/files/public/salary-overview.txt", mode: "enforce" });
+const WINDOWS = process.platform === "win32";
 const SECRET = "zq-top-secret-file-content";
 const PUBLIC = "public file content";
 
@@ -26,9 +29,12 @@ beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "shield-static-"));
   mkdirSync(join(dir, "public"));
   mkdirSync(join(dir, "private"));
+  mkdirSync(join(dir, "confidential"));
   writeFileSync(join(dir, "public", "a.txt"), PUBLIC);
   writeFileSync(join(dir, "public", "a b.txt"), PUBLIC);
   writeFileSync(join(dir, "private", "secret.txt"), SECRET);
+  writeFileSync(join(dir, "confidential", "secret.txt"), SECRET);
+  writeFileSync(join(dir, "public", "salary-overview.txt"), SECRET);
   caseInsensitive = existsSync(join(dir, "PRIVATE"));
 });
 afterAll(() => {
@@ -53,7 +59,9 @@ async function serveFiles(shield?: Shield): Promise<Listening> {
   return listening;
 }
 
-async function protect(): Promise<{ shield: Shield; api: FakeApi; events(count: number): Promise<ShieldEvent[]> }> {
+async function protect(
+  rules = [PRIVATE],
+): Promise<{ shield: Shield; api: FakeApi; events(count: number): Promise<ShieldEvent[]> }> {
   const api = fakeApi();
   const shield = createShield({
     key: KEY,
@@ -65,9 +73,9 @@ async function protect(): Promise<{ shield: Shield; api: FakeApi; events(count: 
     logger: { warn: () => {} },
   });
   shields.push(shield);
-  api.publish(signed(signer, payload(KEY, { version: 3, rules: [PRIVATE], issued_at: new Date().toISOString() })));
+  api.publish(signed(signer, payload(KEY, { version: 3, rules, issued_at: new Date().toISOString() })));
   await shield.refreshPolicy();
-  expect(shield.stats()).toMatchObject({ policyVersion: 3, policyRules: 1, lastPolicyError: null });
+  expect(shield.stats()).toMatchObject({ policyVersion: 3, policyRules: rules.length, lastPolicyError: null });
   const recorded = (): number => shield.stats().buffered + shield.stats().sent + shield.stats().dropped;
   return {
     shield,
@@ -124,20 +132,28 @@ describe("an Enforce Rule on /files/private/** in front of express.static", () =
     "/files/public/a%252f..%2f..%2f..%2fprivate/secret.txt",
     "/files/public/a%5c..%2f..%2f..%2fprivate/secret.txt",
     "/files/public/a%255c..%2f..%2f..%2fprivate/secret.txt",
+    // A backslash separates folders on Windows.
+    "/files/private%5csecret.txt",
+    "/files/private\\secret.txt",
+    "/files/public%5c..%5cprivate%5csecret.txt",
   ];
+  /** The status of a spelling without Shield: 200 where it names the file on this system, else 404. */
+  const served = (target: string): number => {
+    // Not found where the file system tells capitals from small letters.
+    if (target.includes("/PRIVATE/")) return caseInsensitive ? 200 : 404;
+    // `a\\..` is one odd name where a backslash is a letter, and the folder above where it separates.
+    if (target === "/files/public/a%5c..%2f..%2f..%2fprivate/secret.txt") return WINDOWS ? 404 : 200;
+    if (/^[^%]*(%5c|\\)/.test(target)) return WINDOWS ? 200 : 404;
+    return 200;
+  };
 
   it("without Shield, every spelling serves the private file: what the Rule must stop", async () => {
     const { port } = await serveFiles();
     for (const target of spellings) {
       const response = await raw(port, target);
-      // A different capitalisation reaches the file only where the file system ignores case; where it does not
-      // (Linux), the file is not found and there is nothing to stop. Shield blocks that spelling in both cases (below).
-      if (target.includes("/PRIVATE/") && !caseInsensitive) {
-        expect(response.status, target).toBe(404);
-        continue;
-      }
-      expect(response.status, target).toBe(200);
-      expect(response.body, target).toBe(SECRET);
+      // Where a spelling does not name the file there is nothing to stop. Shield blocks it on every system (below).
+      expect(response.status, target).toBe(served(target));
+      if (response.status === 200) expect(response.body, target).toBe(SECRET);
     }
   });
 
@@ -188,5 +204,39 @@ describe("an Enforce Rule on /files/private/** in front of express.static", () =
     expect((await raw(port, "/files/privateer.txt")).status).toBe(404);
     // Malformed: send cannot decode it and express.static passes the request on (404). Shield does not block it.
     expect((await raw(port, "/files/public/%zz.txt")).status).toBe(404);
+  });
+});
+
+// Slice 44: NTFS gives a file more names than its own.
+describe.runIf(WINDOWS)("Enforce Rules in front of express.static on Windows", () => {
+  const streams = [
+    "/files/private::$INDEX_ALLOCATION/secret.txt",
+    "/files/private:$I30:$INDEX_ALLOCATION/secret.txt",
+    "/files/private%3a%3a$INDEX_ALLOCATION/secret.txt",
+    "/files/private/secret.txt::$DATA",
+    "/files/confidential::$INDEX_ALLOCATION/secret.txt",
+    "/files/public/salary-overview.txt::$DATA",
+    "/files/public/salary-overview.txt::%24data",
+  ];
+  /** Only where the drive keeps short names: drive C usually does. */
+  const short = () =>
+    existsSync(join(dir, "CONFID~1"))
+      ? ["/files/CONFID~1/secret.txt", "/files/confid~1/secret.txt", "/files/public/salary~1.txt"]
+      : [];
+
+  it("without Shield, each name serves the file", async () => {
+    const { port } = await serveFiles();
+    for (const target of [...streams, ...short()]) {
+      expect(await raw(port, target), target).toEqual({ status: 200, body: SECRET });
+    }
+  });
+
+  it("with Shield, each name is answered 403", async () => {
+    const guarded = await protect([PRIVATE, CONFIDENTIAL, REPORT]);
+    const { port } = await serveFiles(guarded.shield);
+    for (const target of [...streams, ...short()]) {
+      expect(await raw(port, target), target).toEqual({ status: 403, body: BLOCK_RESPONSE_BODY });
+    }
+    expect(await raw(port, "/files/public/a.txt")).toEqual({ status: 200, body: PUBLIC });
   });
 });

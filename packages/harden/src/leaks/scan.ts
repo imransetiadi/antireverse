@@ -2,10 +2,11 @@
 // encryption would hide is still found. A finding carries the rule, path, line, a mask and a fingerprint —
 // never the value. An allowlist suppresses findings by fingerprint. The scan never runs on Harden's output:
 // the planted Canary statement would match `secret-assignment` (plan amendment A3).
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { type LeakAllowlist, LeakAllowlistSchema, type LeakRuleId } from "@antireverse/protocol";
 import { leakFingerprint } from "@antireverse/protocol/server";
+import { readJsonText } from "../text.ts";
 import { isSourceMapPath, LEAK_DETECTORS } from "./rules.ts";
 
 export interface LeakFinding {
@@ -118,7 +119,7 @@ export function loadAllowlist(opts: {
   }
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(path, "utf8"));
+    raw = JSON.parse(readJsonText(path));
   } catch {
     return { error: `leak allowlist is not valid JSON: ${path}` };
   }

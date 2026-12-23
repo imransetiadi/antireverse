@@ -2,8 +2,8 @@
 // `:param` segments, at most 2,000, each once (method compared without case) — the protocol's
 // `RouteInventorySchema`. The inventory is what W1 Map is judged against, so it is never given to the agent, never
 // written into the output bundle and never printed: error messages name an entry by its position, not its value.
-import { readFileSync } from "node:fs";
 import { parseRouteEntry, ROUTE_LIMITS, RouteInventorySchema } from "@antireverse/protocol";
+import { readJsonText } from "./text.ts";
 
 export type ReadRoutesResult = { routes: string[] } | { error: string };
 
@@ -12,7 +12,7 @@ const count = (n: number) => n.toLocaleString("en-US");
 export function readRoutes(file: string): ReadRoutesResult {
   let raw: string;
   try {
-    raw = readFileSync(file, "utf8");
+    raw = readJsonText(file);
   } catch {
     return { error: "cannot be read" };
   }

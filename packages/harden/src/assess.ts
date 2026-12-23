@@ -16,7 +16,8 @@ import {
 /** One protected output file: its path (as in the Manifest) and its final code. */
 export interface AssessmentFile {
   path: string;
-  code: string;
+  /** Its text, or its bytes when it is not UTF-8 (slice 44). */
+  code: string | Buffer;
 }
 
 export interface AssessArgs {
@@ -38,7 +39,10 @@ const count = (n: number) => n.toLocaleString("en-US");
 function assessmentRequest(tier: AssessmentTier, files: readonly AssessmentFile[]): CreateAssessmentRequest {
   return {
     tier,
-    files: files.map((file) => ({ path: file.path, base64: Buffer.from(file.code, "utf8").toString("base64") })),
+    files: files.map((file) => ({
+      path: file.path,
+      base64: (typeof file.code === "string" ? Buffer.from(file.code) : file.code).toString("base64"),
+    })),
   };
 }
 
@@ -52,7 +56,7 @@ export function assessmentUploadProblem(files: readonly AssessmentFile[]): strin
   if (files.length > ASSESSMENT_LIMITS.filesMax) {
     return `the protected output has ${count(files.length)} files; an Assessment takes at most ${count(ASSESSMENT_LIMITS.filesMax)}`;
   }
-  const bytes = files.reduce((total, file) => total + Buffer.byteLength(file.code, "utf8"), 0);
+  const bytes = files.reduce((total, file) => total + Buffer.byteLength(file.code), 0);
   if (bytes > ASSESSMENT_LIMITS.artifactBytesMax) {
     return `the protected output is ${count(bytes)} bytes; an Assessment takes at most 25 MB (${count(ASSESSMENT_LIMITS.artifactBytesMax)} bytes)`;
   }

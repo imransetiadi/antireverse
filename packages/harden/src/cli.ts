@@ -99,6 +99,7 @@ import { buildManifest } from "./manifest.ts";
 import { applyIntegrity } from "./passes/integrity.ts";
 import { registerBuild } from "./register.ts";
 import { readRoutes } from "./routes.ts";
+import { readJsonText, utf8OrNull, utf16OrNull } from "./text.ts";
 
 /** The I/O surface, injected so the CLI is testable without spawning a process. */
 export interface CliIo {
@@ -386,10 +387,15 @@ function parseFlags(args: string[]): { dir: string | undefined; flags: Flags; un
   return { dir, flags, unknown };
 }
 
-/** Reads every source file under `dir`, keyed by its path relative to `dir` (posix separators, sorted). */
-function readSources(dir: string): Record<string, string> {
+/**
+ * Reads every source file under `dir`, keyed by its path relative to `dir` (posix separators, sorted). A file that is
+ * not UTF-8 is in `notUtf8`, as bytes: Harden cannot know which letters a browser would read in it, so it is written
+ * as it is (Jev copy_bytes, 0.93).
+ */
+function readSources(dir: string): { sources: Record<string, string>; notUtf8: Map<string, Buffer> } {
   const entries = readdirSync(dir, { recursive: true, withFileTypes: true });
   const files: Array<[string, string]> = [];
+  const notUtf8 = new Map<string, Buffer>();
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     if (!SOURCE_EXTENSIONS.some((ext) => entry.name.endsWith(ext))) continue;
@@ -404,16 +410,31 @@ function readSources(dir: string): Record<string, string> {
         .some((part) => SKIP_DIRS.has(part))
     )
       continue;
-    files.push([rel, readFileSync(full, "utf8")]);
+    const bytes = readFileSync(full);
+    const text = utf8OrNull(bytes);
+    if (text === null) notUtf8.set(rel, bytes);
+    else files.push([rel, text]);
   }
-  files.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return Object.fromEntries(files);
+  files.sort(([a], [b]) => byName(a, b));
+  return { sources: Object.fromEntries(files), notUtf8 };
+}
+
+const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The file that an entry of the --map file names: as it is written, else with Windows' separators read as `/` and
+ * without `./` in front. `named` is false when the bundle has no such file.
+ */
+function mapEntry(entry: string, fileNames: ReadonlySet<string>): { path: string; named: boolean } {
+  if (fileNames.has(entry)) return { path: entry, named: true };
+  const path = entry.replaceAll("\\", "/").replace(/^(?:\.\/+)+/, "");
+  return { path, named: fileNames.has(path) };
 }
 
 interface BundleFiles {
   /** Every file name under `dir` (relative, posix, sorted), binary ones included. */
   fileNames: string[];
-  /** The non-source files that are valid UTF-8 text: scanned, never transformed. */
+  /** The files that are scanned and never transformed: every other text, and a source that is not UTF-8. */
   extraFiles: Array<{ path: string; text: string }>;
   /** What the scan could not read as UTF-8 (reported, by path). */
   coverage: ScanCoverage;
@@ -428,7 +449,6 @@ interface ScanCoverage {
 
 /** Reads every non-source file under `dir` for the leak scan (skipping only node_modules and .git). */
 function readBundleFiles(dir: string, sources: Record<string, string>): BundleFiles {
-  const decoder = new TextDecoder("utf-8", { fatal: true });
   const fileNames: string[] = [];
   const extraFiles: Array<{ path: string; text: string }> = [];
   const notScanned: string[] = [];
@@ -441,9 +461,10 @@ function readBundleFiles(dir: string, sources: Record<string, string>): BundleFi
     fileNames.push(rel);
     if (rel in sources) continue;
     const bytes = readFileSync(full);
-    try {
-      extraFiles.push({ path: rel, text: decoder.decode(bytes) });
-    } catch {
+    const text = utf16OrNull(bytes) ?? utf8OrNull(bytes)?.replace(/^\ufeff/, "") ?? null;
+    if (text !== null) {
+      extraFiles.push({ path: rel, text });
+    } else {
       // Not UTF-8. A file with a NUL byte is treated as binary and skipped (but listed); anything else is
       // scanned decoded as latin1, which maps every byte to one character, so ASCII secrets are still found.
       if (bytes.includes(0)) {
@@ -454,11 +475,10 @@ function readBundleFiles(dir: string, sources: Record<string, string>): BundleFi
       }
     }
   }
-  const byPath = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-  fileNames.sort(byPath);
-  extraFiles.sort((a, b) => byPath(a.path, b.path));
-  notScanned.sort(byPath);
-  latin1.sort(byPath);
+  fileNames.sort(byName);
+  extraFiles.sort((a, b) => byName(a.path, b.path));
+  notScanned.sort(byName);
+  latin1.sort(byName);
   return { fileNames, extraFiles, coverage: { notScanned, latin1 } };
 }
 
@@ -659,28 +679,33 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
   }
 
   let sources: Record<string, string>;
+  let notUtf8: Map<string, Buffer>;
   try {
-    sources = readSources(dir);
+    ({ sources, notUtf8 } = readSources(dir));
   } catch (error) {
     io.stderr(`harden: cannot read ${dir} (${error instanceof Error ? error.message : String(error)})\n`);
     return 2;
   }
   if (Object.keys(sources).length === 0) {
-    io.stderr(`harden: no source files found under ${dir}\n`);
+    io.stderr(
+      notUtf8.size > 0
+        ? `harden: no source file that is UTF-8 under ${dir} (${[...notUtf8.keys()].join(", ")}): convert the bundle\n`
+        : `harden: no source files found under ${dir}\n`,
+    );
     return 2;
   }
 
-  let protectionMap: Record<string, "skip"> | undefined;
+  let mapEntries: string[] | undefined;
   if (flags.map) {
     try {
-      const raw = JSON.parse(readFileSync(flags.map, "utf8")) as Record<string, string>;
-      protectionMap = {};
+      const raw = JSON.parse(readJsonText(flags.map)) as Record<string, string>;
+      mapEntries = [];
       for (const [path, value] of Object.entries(raw)) {
         if (value !== "skip") {
           io.stderr(`harden: --map value for "${path}" must be "skip"\n`);
           return 2;
         }
-        protectionMap[path] = "skip";
+        mapEntries.push(path);
       }
     } catch (error) {
       io.stderr(`harden: cannot read --map file (${error instanceof Error ? error.message : String(error)})\n`);
@@ -694,6 +719,16 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
   } catch (error) {
     io.stderr(`harden: cannot read ${dir} (${error instanceof Error ? error.message : String(error)})\n`);
     return 2;
+  }
+
+  let protectionMap: Record<string, "skip"> | undefined;
+  let mapUnmatched: string[] | undefined;
+  if (mapEntries) {
+    const names = new Set(bundleFiles.fileNames);
+    const entries = mapEntries.map((entry) => ({ entry, ...mapEntry(entry, names) }));
+    protectionMap = Object.fromEntries(entries.map(({ path }) => [path, "skip"]));
+    // Told, not refused (Jev warn, 0.72): bundlers put a hash in a name, so an entry goes stale with the next build.
+    mapUnmatched = entries.filter(({ named }) => !named).map(({ entry }) => entry);
   }
 
   const result = hardenBundle(
@@ -781,8 +816,10 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
 
   const transform = { ...result.transform, integrity };
 
-  // The Assessment's upload is exactly the Manifest's artifacts.
-  const assessFiles: AssessmentFile[] = Object.entries(protectedFiles).map(([path, code]) => ({ path, code }));
+  // What is written, registered and uploaded for an Assessment: the same files, those that are not UTF-8 as they were.
+  const assessFiles: AssessmentFile[] = [...Object.entries(protectedFiles), ...notUtf8]
+    .map(([path, code]) => ({ path, code }))
+    .sort((a, b) => byName(a.path, b.path));
 
   // Register (sends only the Manifest and, beside it, the components).
   let registered: { build_id: string } | { error: string } | undefined;
@@ -866,10 +903,10 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
   // (review F5): a Build that failed to register leaves nothing behind that could be deployed unwatched. They are
   // written before the RRS gate waits (slice 13), so a CI job killed during a long wait still has its output.
   if (flags.out) {
-    for (const [rel, code] of Object.entries(protectedFiles)) {
-      const dest = join(flags.out, rel);
+    for (const { path, code } of assessFiles) {
+      const dest = join(flags.out, path);
       mkdirSync(dirname(dest), { recursive: true });
-      writeFileSync(dest, code, "utf8");
+      writeFileSync(dest, code);
     }
   }
 
@@ -902,7 +939,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
   // registered, so it is watched) and the run then exits 4.
   const gate = failOn ? evaluateGate(failOn, findings) : null;
 
-  const fileReports = result.files.map((f) => ({
+  const fileReports: FileReport[] = result.files.map((f) => ({
     path: f.path,
     bytes: Buffer.byteLength(protectedFiles[f.path] ?? f.code, "utf8"),
     renamed: f.renamed,
@@ -910,6 +947,9 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     skipped: f.skipped,
     ...(f.mangleOnly ? { mangle_only: f.mangleOnly } : {}),
   }));
+  for (const [path, { length: bytes }] of notUtf8)
+    fileReports.push({ path, bytes, renamed: 0, strings_encrypted: 0, skipped: true, not_utf8: true });
+  fileReports.sort((a, b) => byName(a.path, b.path));
 
   emitReport(io, {
     profile,
@@ -918,6 +958,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     integrity,
     transform,
     files: fileReports,
+    mapUnmatched,
     registered,
     flags,
     leakScan: result.leakScan,
@@ -1274,6 +1315,8 @@ interface FileReport {
   strings_encrypted: number;
   skipped: boolean;
   mangle_only?: string;
+  /** The file is not UTF-8: it was emitted byte for byte. */
+  not_utf8?: true;
 }
 
 interface ReportInput {
@@ -1283,6 +1326,8 @@ interface ReportInput {
   integrity: boolean;
   transform: { mangled: number; strings_encrypted: number; files_mangle_only: number; integrity: boolean };
   files: FileReport[];
+  /** The entries of the --map file that name no file of the bundle, as written; undefined without --map. */
+  mapUnmatched: string[] | undefined;
   registered?: { build_id: string } | { error: string } | undefined;
   flags: Flags;
   leakScan: BundleLeakScan;
@@ -1315,6 +1360,7 @@ function emitReport(io: CliIo, input: ReportInput): void {
       equivalence: input.equivalence,
       transform: input.transform,
       files: input.files,
+      ...(input.mapUnmatched ? { map_unmatched: input.mapUnmatched } : {}),
       leak_scan: leakScanReport(input.leakScan, input.coverage),
       // Decoy values are not secrets: the developer may want to test with them.
       canaries: input.canaries,
@@ -1371,7 +1417,10 @@ function emitReport(io: CliIo, input: ReportInput): void {
   lines.push(`  equivalence: ${input.equivalence}`);
   for (const f of input.files) {
     if (f.mangle_only) lines.push(`  - ${f.path}: ${f.mangle_only}`);
+    if (f.not_utf8) lines.push(`  - ${f.path}: not UTF-8, emitted unchanged`);
   }
+  for (const entry of input.mapUnmatched ?? [])
+    lines.push(`! --map: no file of the bundle is named ${JSON.stringify(entry)}`);
   lines.push(...leakScanLines(input.leakScan, input.coverage));
   const watched = input.flags.register ? "" : " (not watched: pass --register)";
   lines.push(`✓ ${input.canaries.length} Canaries planted in ${input.plantedIn}${watched}`);

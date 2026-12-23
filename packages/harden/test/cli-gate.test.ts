@@ -4,7 +4,7 @@
 // (unless --on-no-score pass), 4 (findings) wins over 5/6 and both gates are reported. The key is never printed.
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   type Assessment,
   AssessmentResponseSchema,
@@ -820,7 +820,7 @@ describe("harden --min-rrs", () => {
 
   it("writes --out before waiting, so the files exist while waiting and when the gate fails or times out", async () => {
     const d = bundle();
-    const out = join(d, "..", `${d.split("/").pop()}-out`);
+    const out = join(d, "..", `${basename(d)}-out`);
     temps.push(out);
     const seen: boolean[] = [];
     const onSleep = () => {

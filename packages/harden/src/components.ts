@@ -8,8 +8,8 @@
 //   - dev = `dev || devOptional`; a name@version seen several times is dev only if every occurrence is dev;
 //   - an entry without a semver version (git, file:, URL, npm: alias in v1) or with a name npm forbids is
 //     skipped and counted; more than 5,000 distinct components is an error.
-import { readFileSync } from "node:fs";
 import { type Component, ComponentSchema, EXPOSURE_LIMITS } from "@antireverse/protocol";
+import { readJsonText } from "./text.ts";
 
 export interface ComponentInventory {
   /** De-duplicated by name@version, sorted by name then version (plain string order). */
@@ -107,7 +107,7 @@ export function componentsFromLockfile(lockfile: unknown): ComponentsResult {
 export function readComponents(path: string): ComponentsResult {
   let text: string;
   try {
-    text = readFileSync(path, "utf8");
+    text = readJsonText(path);
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;
     return { error: code === "ENOENT" ? "not found" : `cannot be read (${typeof code === "string" ? code : "error"})` };

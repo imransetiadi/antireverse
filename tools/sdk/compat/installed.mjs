@@ -184,6 +184,8 @@ if (got !== process.env.EXPECTED) { console.error("got " + got); process.exit(1)
 `,
   );
   put("run.mjs", `const m = await import("./" + process.argv[2] + "/assets/app.js");\nconsole.log(${PROBE});\n`);
+  // A path as this system writes it, and the byte order mark that PowerShell puts in front.
+  put("map.json", `\ufeff${JSON.stringify({ [join("assets", "vendor.js")]: "skip" })}`);
   const before = await shell("node run.mjs dist");
   const EXPECTED = before.stdout.trim();
   const test = `--test "node \\"${join(project, "check.mjs")}\\""`;
@@ -226,7 +228,7 @@ if (got !== process.env.EXPECTED) { console.error("got " + got); process.exit(1)
 
   await step("harden protects a bundle, proves it with --test and registers what it wrote", async () => {
     const result = await shell(
-      `npx --no-install antireverse harden dist --profile balanced --out dist-protected ${test} --register --endpoint ${endpoint} --key-env AR_ADMIN_KEY --app ${APP} --environment development --build-version 1.4.0`,
+      `npx --no-install antireverse harden dist --profile balanced --out dist-protected --map map.json ${test} --register --endpoint ${endpoint} --key-env AR_ADMIN_KEY --app ${APP} --environment development --build-version 1.4.0`,
       { AR_ADMIN_KEY: ADMIN_KEY, EXPECTED },
     );
     ran(result);
@@ -242,6 +244,7 @@ if (got !== process.env.EXPECTED) { console.error("got " + got); process.exit(1)
       assert.equal(artifact.sha256, sha256(bytes), artifact.path);
       assert.equal(artifact.bytes, bytes.length, artifact.path);
     }
+    assert.deepEqual(read("dist-protected/assets/vendor.js"), read("dist/assets/vendor.js"));
     assert.equal(manifest.integrity.files[0], "assets/app.js");
     assert.ok(components.some((component) => component.name === "express"));
   });
@@ -273,6 +276,9 @@ process.stdin.on("end", async () => {
   put("files/hello.txt", "hello");
   put("files/private/secret.txt", "secret");
 
+  // The last two name the file only on Windows, and only there Shield reads them so.
+  const refused = ["/files/private/secret.txt", "/files/PRIVATE/secret.txt", "/files/private%5csecret.txt"];
+  if (windows) refused.push("/files/private::$INDEX_ALLOCATION/secret.txt", "/files/private/secret.txt::$DATA");
   await step(
     `a server with Shield and Express ${expressVersion} applies the Policy and reports its requests`,
     async () => {
@@ -293,7 +299,7 @@ process.stdin.on("end", async () => {
       try {
         assert.deepEqual(await get("/api/products/41"), [200, '{"id":"41"}']);
         assert.deepEqual(await get("/files/hello.txt"), [200, "hello"]);
-        for (const path of ["/files/private/secret.txt", "/files/PRIVATE/secret.txt", "/files/private%5csecret.txt"]) {
+        for (const path of refused) {
           const [status, body] = await get(path);
           assert.equal(status, 403, path);
           assert.equal(body, '{"error":"request_blocked"}', path);
@@ -307,7 +313,7 @@ process.stdin.on("end", async () => {
         [
           ["/api/products/:id", 200, "allow"],
           ["(unmatched)", 200, "allow"],
-          ...Array.from({ length: 3 }, () => ["/files/private/**", 403, "block"]),
+          ...refused.map(() => ["/files/private/**", 403, "block"]),
         ],
       );
       assert.equal(received.inventories.length, 1);

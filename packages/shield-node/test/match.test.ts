@@ -7,10 +7,13 @@ import { describe, expect, it } from "vitest";
 import {
   canonicalPaths,
   compilePattern,
+  matchForms,
   matchMethod,
   matchPath,
   matchSplit,
   normalisePath,
+  type PathPattern,
+  pathForms,
   splitPath,
 } from "../src/policy/match.ts";
 
@@ -273,6 +276,23 @@ describe("matchPath: cost", () => {
     expect(matched).toBe(25 * 20);
     expect(perDecision).toBeLessThan(5);
   });
+
+  it("is linear with the readings of Windows: 16,000 characters of colons and short names", () => {
+    const patterns = Array.from({ length: 200 }, (_, i) => compilePattern(`/files/confidential${i}/**`) as PathPattern);
+    for (const path of [
+      `/files/${"a:b/".repeat(4_000)}`,
+      `/files/${"/".repeat(15_000)}a:b`,
+      `/files/${"confid~1/".repeat(1_700)}`,
+      `/files/${"%2563onfix~1%253A/".repeat(900)}`,
+    ]) {
+      const started = performance.now();
+      for (let round = 0; round < 20; round++) {
+        const forms = pathForms(path, true);
+        for (const pattern of patterns) matchForms(pattern, forms);
+      }
+      expect((performance.now() - started) / 20, path.slice(0, 24)).toBeLessThan(5);
+    }
+  });
 });
 
 describe("matchMethod", () => {
@@ -367,5 +387,72 @@ describe("canonicalPaths: the forms a later middleware may read", () => {
   it("decodes byte by byte: a non-ASCII character never becomes a separator or a dot", () => {
     // %c0%ae is an overlong `.`: a decoder that accepts it would see `..`. Shield reads two characters that are not.
     expect(canonicalPaths("/a/%c0%ae%c0%ae/b")).toEqual(["/a/\u00c0\u00ae\u00c0\u00ae/b"]);
+  });
+});
+
+// Slice 44. NTFS serves a file under more names than one: with a stream after a colon, and, where the drive keeps
+// them, under a short name. Tried on Windows with express.static; test/static.test.ts pins it there.
+describe("the second names of files on Windows", () => {
+  const matches = (pattern: string, path: string, windows: boolean) =>
+    matchForms(compilePattern(pattern) as PathPattern, pathForms(path, windows));
+
+  it.each([
+    ["/files/private/**", "/files/private::$INDEX_ALLOCATION/secret.txt"],
+    ["/files/private/**", "/files/PRIVATE:$I30:$INDEX_ALLOCATION/secret.txt"],
+    ["/files/private/**", "/files/private%3a%3A%24INDEX_ALLOCATION/secret.txt"],
+    ["/files/private/**", "/files/public\\..\\private::$INDEX_ALLOCATION\\secret.txt"],
+    ["/files/private/secret.txt", "/files/private/secret.txt::$DATA"],
+    ["/files/private/secret.txt", "/files/private/secret.txt:note"],
+    ["/files/private/secret.txt", "/files/private::$INDEX_ALLOCATION/secret.txt::$DATA"],
+    ["/files/confidential/**", "/files/CONFID~1/secret.txt"],
+    ["/files/confidential/**", "/files/confid~2/secret.txt"],
+    ["/files/confidential/**", "/files/confid%7e1/secret.txt"],
+    ["/files/confidential/**", "/files/confid~1::$INDEX_ALLOCATION/secret.txt"],
+    ["/files/confidential/**", "/files/CO1A2B~1/secret.txt"], // from the fifth name alike on, NTFS writes a hash
+    ["/files/confidential/**", "/files/CONFI~10/secret.txt"],
+    ["/files/salary-overview.txt", "/files/salary~1.txt"],
+    ["/files/index.html", "/files/INDEX~1.HTM"],
+    ["/files/a.html", "/files/A~1.HTM"],
+    ["/files/a.html", "/files/A1B2C~1.HTM"],
+    ["/files/annual.report.2026.pdf", "/files/ANNUAL~1.PDF"],
+    ["/files/an.report.2026.pdf", "/files/ANREPO~1.PDF"],
+    ["/files/.env.production", "/files/ENV~1.PRO"],
+    ["/files/.environment", "/files/ENVIRO~1"],
+  ])("%s is matched by %s on Windows only", (pattern, path) => {
+    expect(matches(pattern, path, true)).toBe(true);
+    expect(matches(pattern, path, false)).toBe(false);
+  });
+
+  it.each([
+    ["/files/confidential/**", "/files/confid~x/secret.txt"],
+    ["/files/confidential/**", "/files/confid~/secret.txt"],
+    ["/files/confidential/**", "/files/~1/secret.txt"],
+    ["/files/confidential/**", "/files/confix~1/secret.txt"],
+    ["/files/confidential/**", "/files/confid~1.txt/secret.txt"],
+    ["/files/confidential/**", "/files/confidential~1/secret.txt"],
+    ["/files/confidential/**", "/files/COXYZW~1/secret.txt"],
+    ["/files/salary-overview.txt", "/files/salary~1.pdf"],
+    ["/files/salary-overview.txt", "/files/salary~1"],
+    ["/files/private/**", "/files/:private/secret.txt"],
+    ["/files/private/**", "/files/x:private/secret.txt"],
+    ["/files/private/**", "/files/%3aprivate/secret.txt"],
+  ])("%s is not matched by %s, which names no such file", (pattern, path) => {
+    expect(matches(pattern, path, true)).toBe(false);
+    expect(matches(pattern, path, false)).toBe(false);
+  });
+
+  it("matches the text on every system as before, a colon or a tilde in it or not", () => {
+    for (const windows of [true, false]) {
+      expect(matches("/v1/things/*", "/v1/things/a:run", windows)).toBe(true);
+      expect(matches("/~joe/**", "/~joe/x", windows)).toBe(true);
+      expect(matches("/v1/a~1", "/v1/a~1", windows)).toBe(true);
+      expect(matches("/v1/a~1", "/v1/A~1:x", windows)).toBe(windows);
+    }
+  });
+
+  it("reads the system it runs on", () => {
+    const pattern = compilePattern("/files/private/**") as PathPattern;
+    const forms = pathForms("/files/private::$INDEX_ALLOCATION/secret.txt");
+    expect(matchForms(pattern, forms)).toBe(process.platform === "win32");
   });
 });

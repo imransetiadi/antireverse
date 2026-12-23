@@ -12,6 +12,12 @@
 // three times, dot segments resolved, a backslash read as text and as a separator). A Rule matches when any form
 // matches. That only ever adds matches: what the text alone matched still matches.
 //
+// On Windows a file also answers to names that are not its own (slice 44, seen with express.static): NTFS reads
+// `private::$INDEX_ALLOCATION` and `secret.txt::$DATA` as `private` and `secret.txt`, and a drive that keeps short
+// names finds `confidential` as `CONFID~1`. There, and only there, each form is also read with its segments cut at
+// their colon, and a segment written as a short name matches the literals it can stand for (Jev
+// windows_only_readings, 0.69). Elsewhere both are ordinary characters: `/v1/things/a:run` is not `/v1/things/a`.
+//
 // Nothing here builds a regular expression from a pattern. Each form is split into segments once per request
 // (`splitPath`), and every Rule compares its segments against that shared split: a `*` costs one comparison
 // whatever the length of the segment, so the cost of a Decision is linear in the length of the path plus, per
@@ -103,6 +109,8 @@ export interface SplitPath {
   readonly starts: readonly number[];
   readonly ends: readonly number[];
   readonly more: boolean;
+  /** A segment may be the short name of a file (Windows): it matches what it can stand for. */
+  readonly shortNames?: true;
 }
 
 /** The segments of `path`, or null when it is not a path (it does not start with `/`). One pass, no substrings. */
@@ -151,7 +159,7 @@ function scan(path: string): { split: SplitPath; canonical: boolean } | null {
 /**
  * Whether a split path matches the pattern. ASCII letters match without regard to case; every other character
  * matches only itself. A `*` is one segment that is not empty, checked by its length alone; a literal is compared
- * only when the lengths agree. No allocation.
+ * only when the lengths agree. No allocation, except for a segment that is written like a short name on Windows.
  */
 export function matchSplit(pattern: PathPattern, split: SplitPath): boolean {
   const segments = pattern.segments;
@@ -167,14 +175,44 @@ export function matchSplit(pattern: PathPattern, split: SplitPath): boolean {
       if (size === 0) return false; // `*` is one segment that is not empty
       continue;
     }
-    if (size !== literal.length) return false; // `/admin` is not `/administrator`
-    for (let k = 0; k < size; k++) {
-      let code = text.charCodeAt(start + k);
-      if (code >= 65 && code <= 90) code += 32; // A-Z
-      if (code !== literal.charCodeAt(k)) return false;
-    }
+    if (sameText(text, start, size, literal)) continue;
+    if (split.shortNames !== true || size > SHORT_NAME_MAX) return false;
+    if (!isShortNameOf(text.slice(start, start + size), literal)) return false;
   }
   return true;
+}
+
+/** Whether the `size` characters of `text` at `start` are `literal`, which is in lower case, ASCII letters folded. */
+function sameText(text: string, start: number, size: number, literal: string): boolean {
+  if (size !== literal.length) return false; // `/admin` is not `/administrator`
+  for (let k = 0; k < size; k++) {
+    let code = text.charCodeAt(start + k);
+    if (code >= 65 && code <= 90) code += 32; // A-Z
+    if (code !== literal.charCodeAt(k)) return false;
+  }
+  return true;
+}
+
+/** `CONFID~1`, `SALARY~2.TXT`: up to six characters, a tilde, a number, and up to three characters of an ending. */
+const SHORT_NAME_MAX = 17;
+const SHORT_NAME = /^([^.]{1,6})~\d{1,6}(?:\.([^.]{1,3}))?$/;
+const HASH = /^[0-9a-f]{1,4}$/;
+
+/**
+ * Whether NTFS can have made the short name `segment` for the file `literal` (in lower case): the ending is cut to
+ * three characters, the dots of the rest are left out, and of that remain up to six characters, or, where several
+ * names begin alike, two and a hash that cannot be told from here.
+ */
+function isShortNameOf(segment: string, literal: string): boolean {
+  const parts = SHORT_NAME.exec(segment.toLowerCase());
+  if (parts === null) return false;
+  const [, short = "", ending = ""] = parts;
+  const name = literal.replace(/^\.+/, "");
+  const dot = name.lastIndexOf(".");
+  if (ending !== (dot === -1 ? "" : name.slice(dot + 1, dot + 4))) return false;
+  const base = (dot === -1 ? name : name.slice(0, dot)).replaceAll(".", "");
+  const head = base.slice(0, 2);
+  return base.startsWith(short) || (short.startsWith(head) && HASH.test(short.slice(head.length)));
 }
 
 /** Whether `path` — already through `normalisePath` — matches the pattern, read as text. */
@@ -275,8 +313,29 @@ function resolveSplit(text: string, backslash: boolean): SplitPath | null {
  * Each decoding depth is a form of its own because the middleware that serves the request decodes a fixed number
  * of times — `send` once — and a form decoded further can climb out of the directory the once-decoded form stays
  * in. For the same reason a backslash is read both ways. Forms may repeat; a repeat matches as its twin does.
+ *
+ * With `windows`, each form is also read as NTFS reads a name (see the top of this file).
  */
-export function pathForms(path: string): SplitPath[] {
+export function pathForms(path: string, windows = process.platform === "win32"): SplitPath[] {
+  const forms = readings(path);
+  return windows ? forms.flatMap(asNtfsReads) : forms;
+}
+
+/** `form`, its short names marked, and beside it, when it holds a colon, the same with each segment cut at its colon. */
+function asNtfsReads(form: SplitPath): SplitPath[] {
+  const { text, starts } = form;
+  const marked: SplitPath = text.includes("~") ? { ...form, shortNames: true } : form;
+  let colon = text.indexOf(":");
+  if (colon === -1) return [marked];
+  const ends = form.ends.map((end, s) => {
+    const start = starts[s] as number;
+    if (colon !== -1 && colon < start) colon = text.indexOf(":", start);
+    return colon > start && colon < end ? colon : end; // a segment that begins with a colon has no name before it
+  });
+  return [marked, { ...marked, ends }];
+}
+
+function readings(path: string): SplitPath[] {
   const scanned = scan(path);
   if (scanned === null) return [];
   if (scanned.canonical) return [scanned.split];
