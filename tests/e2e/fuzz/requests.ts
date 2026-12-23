@@ -8,6 +8,8 @@ export interface RawRequest {
   target: string;
   headers: (readonly [string, string])[];
   body: Buffer;
+  /** The client goes away before the end of its body. */
+  leaves: boolean;
 }
 
 /** As it goes over the wire: one byte for each character of the head, as HTTP has it. */
@@ -206,7 +208,6 @@ function framedRequest({ method, target, headers, content, framing }: Parts): Ra
         Buffer.from("0\r\n\r\n"),
       ]),
     ],
-    // The client goes away before the end of its body.
     short: [[["content-length", String(body.length + 3)]], body],
   };
   const [extra, sent] = framed[framing];
@@ -221,6 +222,7 @@ function framedRequest({ method, target, headers, content, framing }: Parts): Ra
       ["connection", "close"] as const,
     ],
     body: sent,
+    leaves: framing === "short",
   };
 }
 

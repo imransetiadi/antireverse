@@ -2,7 +2,7 @@
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bytesOf, meaningful, request } from "./requests.ts";
-import { options, TIME_LIMIT_MS } from "./run.ts";
+import { MANY, options, TIME_LIMIT_MS } from "./run.ts";
 import { everything, type Watched, watchedShield } from "./shield.ts";
 import { createShop, type Listening, listen, ROUTES, type Seen } from "./shop.ts";
 
@@ -34,10 +34,11 @@ describe("a Shield that only observes", () => {
         fc.asyncProperty(request, async (raw) => {
           const bytes = bytesOf(raw);
           reached = 0;
-          const [without, given] = await Promise.all([plain.send(bytes), shielded.send(bytes)]);
+          const [without, given] = await Promise.all([plain.send(bytes, raw.leaves), shielded.send(bytes, raw.leaves)]);
+          // First, so that a failure leaves no Event behind for the next input.
+          const events = await watched.events(reached);
           expect(withoutDate(given)).toBe(withoutDate(without));
           expect(watched.shield.stats().internalErrors).toBe(0);
-          const events = await watched.events(reached);
           expect(events).toHaveLength(reached);
           for (const event of events) expect(KNOWN).toContain(event.request.route);
         }),
@@ -132,6 +133,7 @@ describe("a Shield that enforces", () => {
         options(4_000),
       );
       // Inputs that never give a reason would prove nothing.
+      if (!MANY) return;
       for (const reason of Object.keys(REASONS)) expect(times.get(reason) ?? 0, reason).toBeGreaterThan(10);
     },
     TIME_LIMIT_MS,

@@ -187,6 +187,12 @@ export const TIMING_FILES: readonly TimingFile[] = [
     bound: "test-timeout",
     why: "D-196: every test starts the model engine — the sandbox self-test, engine children and the broker child — within the 20 s test timeout. Timed out there in the release gate's full run at a load average of 40 to 50; alone, its 16 tests pass (47 of 47 with campaign-model and kill-switch-drill).",
   },
+  {
+    project: "fuzz",
+    file: "tests/e2e/fuzz/slow.test.ts",
+    kind: "cpu",
+    why: "Slice 43: Shield's patches on 15 KB of head and 100 KB of body, and the API on 60 KB of one text, each under 250 ms (best of three) for input that repeats itself. Alone at most 15 ms: CPU work under a bound.",
+  },
 ];
 
 export interface ClockClearance {
@@ -268,6 +274,7 @@ const PROJECT_ROOTS: Readonly<Record<string, string>> = {
   prove: "packages/prove",
   api: "apps/api",
   e2e: "tests/e2e",
+  fuzz: "tests/e2e/fuzz",
 };
 
 /** The name of the project that runs a project's late files. */

@@ -6,7 +6,7 @@ import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { withReason } from "../../../apps/api/test/helpers.ts";
 import { anything, changed, json, madeOf, oddValue } from "./parts.ts";
-import { options, TIME_LIMIT_MS } from "./run.ts";
+import { MANY, options, TIME_LIMIT_MS } from "./run.ts";
 import { type Service, startService } from "./service.ts";
 
 let service: Service;
@@ -120,6 +120,7 @@ describe("the API", () => {
         }),
         options(4_000),
       );
+      if (!MANY) return;
       // The requests got behind the door and past the first check: most routes did what they were asked, and every
       // kind of answer came up.
       const took = [...given.values()].filter((statuses) => [...statuses.keys()].some((status) => status < 400));

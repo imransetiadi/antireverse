@@ -692,6 +692,7 @@ npm run sdk:record-check -- releases/0.2.0 --online        # the same, then asks
 | `npm run verify` | Lint and format check, type-check, all unit and integration tests, the HTTP journey |
 | `npm test` | Tests only |
 | `npm run e2e` | The browser journeys (Playwright), which also check every page of the Console for accessibility. One-time set-up: `npx playwright install --only-shell --no-remove chromium` (about 100 MB) |
+| `npx vitest run --project fuzz --project fuzz-timing` | Hostile input made up by the thousand, against Shield and the API. `FUZZ_SEED` and `FUZZ_SECONDS` try other input, for longer (`tests/e2e/fuzz/run.ts`) |
 | `npm run bench` | Shield overhead benchmark; fails when p99 exceeds 0.5 ms per request |
 | `npm run dev` | API and Console |
 | `npm run dev:range` | The reference target (needs `AR_SHIELD_KEY`) |

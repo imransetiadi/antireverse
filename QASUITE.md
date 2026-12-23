@@ -59,7 +59,7 @@ How we know Airverse works: that it protects, that it does not break the custome
 | G4 | Release candidate | RRS at T3, full load test, performance budgets, security release gate, exit criteria (§16) |
 | G5 | After release | Canary analysis, synthetic probes, SDK adoption and field metrics |
 
-As run today (slice 31a): the secret, code and image scans of G0 and G1 run in CI on every pull request (OPERATION.md §5.1), not before a commit on a developer's machine.
+As run today (slice 31a): the secret, code and image scans of G0 and G1 run in CI on every pull request (OPERATION.md §5.1), not before a commit on a developer's machine. Fuzzing (slice 43) runs on every pull request with a fixed seed and every night with a new one; the release gate does not read the night's result. Of the rest of G3, nothing runs by itself yet.
 
 ## 4. Environments and fixtures
 
@@ -210,6 +210,7 @@ As run today (slice 31a): the secret, code and image scans of G0 and G1 run in C
 
 - **Isolation and authorization** are matrix-generated from the API description, so a new endpoint is covered the day it is added (TS-TENANT, TS-AUTHZ).
 - **Parsers** — policy language, tokens, event schema, bundle analysis — are fuzzed continuously.
+  As run today (slice 43, `tests/e2e/fuzz`): requests to an application behind Shield, everything that Shield and the protocol each read by their own code (addresses, object paths, tokens, signatures, patches, the Policy bundle), and every route of the API, a new one from the day it is added. Each property has an answer to compare with: what the application saw, the second implementation, the schema. Bundle analysis (Harden) is not fuzzed.
 - **Critical modules** — `decide`, token and signature verification, policy compilation, the RRS scorer, authorization — carry a branch-coverage floor of 90 % and a mutation-score floor of 70 %. Elsewhere, coverage is watched, not chased.
 - **Supply chain**: every release is rebuilt independently and compared; signatures, provenance and bill of materials are verified (TS-SUPPLY).
 - **Dogfooding**: our Console and site run Guard and Shield; their Builds pass the same RRS gate we ask of customers.

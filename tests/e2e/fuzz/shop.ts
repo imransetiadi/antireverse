@@ -52,7 +52,8 @@ export function createShop(shield?: Shield, onRequest: () => void = () => undefi
     next();
   });
   app.set("query parser", "extended");
-  const verify = shield === undefined ? {} : { verify: shield.verifyBody };
+  // With any `verify` Express names another reason for a body with two things wrong with it, so that both have one.
+  const verify = { verify: shield === undefined ? () => undefined : shield.verifyBody };
   if (shield !== undefined) app.use(shield.express());
   app.use(express.json({ ...verify, strict: false }));
   app.use(express.urlencoded({ ...verify, extended: true }));
@@ -68,8 +69,11 @@ export function createShop(shield?: Shield, onRequest: () => void = () => undefi
 }
 
 export interface Listening {
-  /** Sends the bytes on a connection of their own and gives back every byte of the answer. */
-  send(request: Buffer): Promise<Buffer>;
+  /**
+   * Sends the bytes on a connection of their own and gives back every byte of the answer. The client waits for it,
+   * unless it `leaves` as soon as it has sent them: Node then gives up on an answer that is not ready.
+   */
+  send(request: Buffer, leaves?: boolean): Promise<Buffer>;
   stop(): Promise<void>;
 }
 
@@ -78,13 +82,17 @@ export async function listen(app: Express): Promise<Listening> {
   await once(server, "listening");
   const { port } = server.address() as AddressInfo;
   return {
-    async send(request) {
+    async send(request, leaves = false) {
       const socket = connect(port, "127.0.0.1");
       const answer: Buffer[] = [];
       socket.on("data", (chunk) => answer.push(chunk));
       socket.on("error", () => undefined);
-      socket.end(request);
+      if (leaves) socket.end(request);
+      else socket.write(request);
+      // Node waits for the rest of a request that says it is longer than it is: the client does not wait for ever.
+      const patience = setTimeout(() => socket.end(), 250);
       await once(socket, "close");
+      clearTimeout(patience);
       return Buffer.concat(answer);
     },
     async stop() {
