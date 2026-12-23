@@ -73,3 +73,8 @@ The reviewer worked in a checkout of its own, from the commit and the ticket, an
 Also found by the review, in this ticket itself: the line about `export { x as "a name" }` above said "a syntax error". It was worse, and is corrected: the export went out under another name.
 
 **Decisions after the review (Jev).** `root_or_confirmed` 0.91 (0.89); `file_and_warn` 0.68 (**0.63**, the weakest: over keeping the whole bundle plain, 0.08, and the importers too, 0.06); `plain_when_exporting` 0.80 (0.76), over stopping the run (0.16); `globalthis_when_shadowed` 0.76 (0.71), over `globalThis` always (0.15); `bare_cannot_lead_back` 0.81 (0.77); `plain_with_reason` 0.95 (0.94) for a function of that name in a classic script; `own_file_in_timing` 0.94 (0.93) for the one test with a clock. No requirement contradicted.
+
+**Jev on the diff.** Gate *escalate* (composite 0.70; 0.74 for the files of the corrections) and review *escalate* (0.72), for low confidence only: no defect named, ten claims verified (0.43 to 0.98), none contradicted. Lowest confidence for `bundled.mjs` and `mangle.ts`. Merged under the owner's standing word that a pull request may be merged when every check is green; the owner is told.
+
+**Checks.** Harden with its timing project: 620 tests in 30 files. `bundled.mjs` with the packed tarball: nine of nine pages say the same, and it is red with a package that writes nothing. `installed.mjs`: every step held. The journeys `clone-beacon` and `tamper-guard`: passed. sdk 176, gate 46, e2e 28 (the files to run before a push), types and Biome clean.
+
