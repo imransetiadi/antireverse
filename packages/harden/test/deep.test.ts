@@ -1,5 +1,5 @@
 // Slice 48c: a file nested too deep. The parser, the passes and the printer walk a tree by calling themselves, and
-// the stack of the thread that Node starts with holds one or two thousand levels: a text built from 4,000 pieces
+// the stack of the thread that Node starts with holds some hundred to two thousand levels: a text of 4,000 pieces
 // joined by `+` ended the run with "parse error: Maximum call stack size exceeded". The command now does its
 // computation again in a thread with a stack of 64 MB (Jev again_in_a_thread_when_too_deep 0.84,
 // computation_again_in_thread 1.00), and a file too deep for that thread fails the run in plain words (Jev
@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BuildManifest, EXAMPLE_BUILD, RegisterBuildRequestSchema } from "@antireverse/protocol";
-import { deriveCanaries } from "@antireverse/protocol/server";
+import { deriveCanaries, seedId } from "@antireverse/protocol/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type CliIo, main } from "../src/cli.ts";
 import { type Computation, type Computed, compute, computeInThread, DEEP_STACK_MB } from "../src/deep.ts";
@@ -24,8 +24,14 @@ import { beaconHostModule } from "./helpers.ts";
 
 /** Arrays inside arrays: quick to read, and too deep for the thread of a test from 2,000 levels on. */
 const nested = (levels: number): string => `export const out = ${"[".repeat(levels)}1${"]".repeat(levels)};\n`;
-/** What the thread of a test cannot read and the thread with the larger stack can. */
-const DEEP = nested(20_000);
+/**
+ * What the thread of a test cannot read (it stops before 2,000) and the thread with the larger stack can (it stops
+ * before 28,000, measured with Node 22): well away from both edges.
+ */
+const LEVELS = 10_000;
+const DEEP = nested(LEVELS);
+/** The same in a script that is no module. */
+const DEEP_SCRIPT = `var deep = ${"[".repeat(LEVELS)}1${"]".repeat(LEVELS)};`;
 /** What no thread reads. */
 const DEEPER = nested(400_000);
 /**
@@ -77,6 +83,12 @@ async function run(argv: string[], cwd: string, more: Partial<CliIo> = {}) {
 }
 
 const notes = (err: string): string[] => err.split("\n").filter((line) => NOTE.test(line));
+/** Every line of the command about a text too deep. */
+const said = (err: string): string[] => err.split("\n").filter((line) => /nested|larger stack/.test(line));
+const readAgain = (path: string): string =>
+  `harden: ${path}: nested very deep; the bundle is read again with a larger stack, which takes longer.`;
+const NOT_KNOWN =
+  "What is loaded from there is not known: a file loaded from there as a classic script, in a worker or in a worklet may not work after Harden. Leave such a file as it is with --map as well, and check the output with --test.";
 
 describe("the engine and a file nested too deep", () => {
   it("says that the file is nested too deep, not that it does not parse, and passes it through", () => {
@@ -109,7 +121,51 @@ describe("the engine and a file nested too deep", () => {
     expect(loaded?.error).toMatch(/^nested too deep for the stack of this thread/);
   });
 
-  it("counts every stack overflow that it catches, whichever result that ends in", () => {
+  it("nor is one in the second reading answered by the syntax error of the first", () => {
+    // A module without `import` or `export` that awaits at its top: as a script it fails at its first line, and the
+    // reading as a module is the one that fills the stack (the review of this slice).
+    const file = harden({ "tla.js": `await 0;\n${DEEP_SCRIPT}\n` }, { profile: "balanced", seed: 7 }).files[0];
+    expect(file?.error).toMatch(/^nested too deep for the stack of this thread/);
+    expect(file?.tooDeep).toBe(true);
+    // A text that neither reading takes keeps its syntax error, however short the way to it.
+    const broken = harden({ "tla.js": "await 0;\nvar out = [[[;\n" }, { profile: "balanced", seed: 7 }).files[0];
+    expect(broken?.error).toMatch(/^parse error: /);
+  });
+
+  it("a file that was too deep only while it was read for how it loads is too deep all the same", () => {
+    // The two readings do not take the same stack. At its edge a file overflowed the first and passed the second, and
+    // was protected without what the first would have said: a worklet got strings that it cannot decode, with exit
+    // code 0 (the review of this slice). `loadingOf` says which files those are, and the engine does not go on.
+    const loading = loadingOf({ "worklet.js": DEEP_SCRIPT, "broken.js": "var out = [[[;", "fine.js": "var a = 1;" });
+    expect([...loading.tooDeep]).toEqual(["worklet.js"]);
+    // The same name with a text that this thread reads: only the first reading was too deep.
+    const options = { profile: "balanced", seed: 7, loading } as const;
+    const text = 'var said = "a text that is long enough to be encrypted";\n';
+    const file = harden({ "worklet.js": text }, options).files[0];
+    expect(file).toMatchObject({ tooDeep: true, skipped: true, code: text });
+    expect(file?.error).toMatch(/^nested too deep for the stack of this thread/);
+    expect(harden({ "fine.js": text }, options).files[0]?.tooDeep).toBeUndefined();
+    // A file that is left as it is has no use for the answer.
+    const left = harden({ "worklet.js": text }, { ...options, protectionMap: { "worklet.js": "skip" } }).files[0];
+    expect(left?.error).toBeUndefined();
+  });
+
+  it("around the edge of the stack a file is read whole or is too deep, and nothing between", () => {
+    for (let levels = 200; levels <= 3_000; levels += 40) {
+      const text = `registerProcessor("gain", ${"f(".repeat(levels)}"the gain of the left channel"${")".repeat(levels)});\n`;
+      const { result, deep } = compute({
+        input: { sources: { "gain.js": text, "index.mjs": MODULE } },
+        options: { profile: "balanced", seed: 7 },
+        integrity: false,
+      });
+      const file = result.files.find((entry) => entry.path === "gain.js");
+      expect(file?.tooDeep === true, `${levels} levels`).toBe(deep.includes("gain.js"));
+      // Read: it runs in a worklet, where nothing decodes a string.
+      if (file?.tooDeep !== true) expect(file?.stringsEncrypted, `${levels} levels`).toBe(0);
+    }
+  }, 60_000);
+
+  it("counts a stack overflow of the engine once, by the name of the file, and no syntax error", () => {
     // How the files load is given, so that the engine alone reads the file: the count is its own. The command reads
     // the bundle again when the count moved, also where the result with the overflow was put aside (a file taken a
     // second time with fewer strings).
@@ -161,10 +217,16 @@ describe("the computation, here and in a thread with a larger stack", () => {
   }, 60_000);
 
   it("a bundle that this thread reads is the same bytes here and in the thread", async () => {
-    const plain = job({ "index.mjs": MODULE, "other.mjs": nested(50) }, true);
+    const script = MODULE.replace(/export /g, "");
+    const plain = job({ "index.js": script, "other.js": nested(50).replace("export const", "var") }, true);
     const here = compute(plain);
     expect(here.tooDeep).toBe(false);
+    expect(Object.keys(here.wrapped ?? {}).sort()).toEqual(["index.js", "other.js"]);
     expect(JSON.stringify(await computeInThread(plain))).toBe(JSON.stringify(here));
+    // And one that the wrapper refuses.
+    const refused = job({ "index.mjs": MODULE }, true);
+    expect(compute(refused).refused?.path).toBe("index.mjs");
+    expect(JSON.stringify(await computeInThread(refused))).toBe(JSON.stringify(compute(refused)));
   }, 60_000);
 
   it("a text deeper still ends in the thread as it ends here: too deep, and no exception", async () => {
@@ -177,7 +239,7 @@ describe("the computation, here and in a thread with a larger stack", () => {
   }, 60_000);
 
   it("a stack overflow that is caught on purpose counts: a page whose script is too deep to walk", () => {
-    const page = `<!doctype html><script>var deep = ${"[".repeat(20_000)}1${"]".repeat(20_000)};</script>`;
+    const page = `<!doctype html><script>${DEEP_SCRIPT}</script>`;
     const withPage: Computation = {
       input: { sources: { "index.mjs": MODULE }, extraFiles: [{ path: "index.html", text: page }] },
       options: { profile: "balanced", seed: 7 },
@@ -195,7 +257,7 @@ describe("the computation, here and in a thread with a larger stack", () => {
   });
 
   it("so do a file that is left as it is and a script that is not protected, each by its name", () => {
-    const script = `var deep = ${"[".repeat(20_000)}1${"]".repeat(20_000)};\n`;
+    const script = `${DEEP_SCRIPT}\n`;
     const here = compute({
       input: {
         sources: { "index.mjs": MODULE, "left.js": script },
@@ -250,11 +312,11 @@ describe("the computation, here and in a thread with a larger stack", () => {
 
   it("whether a text too deep is a module is answered by its words, and counted", () => {
     const before = stackOverflowsCaught().length;
-    expect(containsEsm(`var deep = ${"[".repeat(20_000)}1${"]".repeat(20_000)};`)).toBe(false);
+    expect(containsEsm(DEEP_SCRIPT, "deep.js")).toBe(false);
     expect(stackOverflowsCaught()).toHaveLength(before + 1);
     expect(containsEsm(DEEP)).toBe(true);
-    // Counted without a name: the text has none here.
-    expect(stackOverflowsCaught().slice(before)).toEqual(["", ""]);
+    // Counted by its name, where the caller gives it one.
+    expect(stackOverflowsCaught().slice(before)).toEqual(["deep.js", ""]);
     // A text that does not parse either way is answered by its words too, and is no stack overflow.
     expect(containsEsm("var deep = [[[;")).toBe(false);
     expect(stackOverflowsCaught()).toHaveLength(before + 2);
@@ -295,37 +357,55 @@ describe("the command and a file nested too deep", () => {
     expect(readFileSync(join(out, "withs.js"), "utf8")).toMatch(/^var word=.*;var a=\{b:1\};with\(a\)with\(a\)/);
   }, 60_000);
 
-  it("uses one seed and one Build id from start to end", async () => {
-    const manifests: BuildManifest[] = [];
-    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
-      manifests.push(RegisterBuildRequestSchema.parse(JSON.parse(String(init.body))).manifest);
-      return new Response(JSON.stringify({ build: EXAMPLE_BUILD }), {
-        status: 201,
-        headers: { "content-type": "application/json" },
+  it.each([
+    ["given", ["--seed", "5"]],
+    ["derived", []],
+  ] as const)(
+    "uses one seed (%s) and one Build id from start to end, and registers once",
+    async (_, seed) => {
+      const manifests: BuildManifest[] = [];
+      vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+        manifests.push(RegisterBuildRequestSchema.parse(JSON.parse(String(init.body))).manifest);
+        return new Response(JSON.stringify({ build: EXAMPLE_BUILD }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
       });
-    });
-    const folder = bundle({ "deep.mjs": DEEP, "index.mjs": MODULE });
-    const out = join(temp("harden-deep-out-"), "out");
-    const register = ["--register", "--endpoint", "https://api.example.test", "--key-env", "AR_ADMIN_KEY"];
-    const build = ["--app", EXAMPLE_BUILD.app_id, "--environment", "development", "--build-version", "1.0.0"];
-    const r = await run(["harden", folder, "--seed", "5", "--out", out, ...register, ...build, "--json"], folder);
-    expect(r.code).toBe(0);
-    expect(notes(r.err)).toHaveLength(1);
-    const [manifest] = manifests;
-    if (manifest === undefined) throw new Error("nothing was registered");
-    const written = readFileSync(join(out, "index.mjs"), "utf8");
-    // The marker that the thread planted names the Build that this thread registered.
-    expect(written.trimEnd().split("\n").at(-1)).toBe(markerStatement(manifest.build_id, ["index.mjs", "deep.mjs"]));
-    // And the Canaries that the thread planted are those of the seed that this thread was given.
-    const canaries = deriveCanaries(5, { appId: EXAMPLE_BUILD.app_id, version: "1.0.0" });
-    expect(canaries.length).toBeGreaterThan(0);
-    for (const canary of canaries) expect(written, canary.kind).toContain(canary.value);
-    expect(manifest.canaries?.map((canary) => canary.id)).toEqual(canaries.map((canary) => canary.id));
-  }, 60_000);
+      const folder = bundle({ "deep.mjs": DEEP, "index.mjs": MODULE });
+      const out = join(temp("harden-deep-out-"), "out");
+      const jobs: Computation[] = [];
+      const inThread = (job: Computation): Promise<Computed> => {
+        jobs.push(job);
+        return computeInThread(job);
+      };
+      const register = ["--register", "--endpoint", "https://api.example.test", "--key-env", "AR_ADMIN_KEY"];
+      const build = ["--app", EXAMPLE_BUILD.app_id, "--environment", "development", "--build-version", "1.0.0"];
+      const r = await run(["harden", folder, ...seed, "--out", out, ...register, ...build, "--json"], folder, {
+        inThread,
+      });
+      expect(r.code).toBe(0);
+      expect(notes(r.err)).toHaveLength(1);
+      expect(manifests).toHaveLength(1);
+      const [manifest] = manifests;
+      if (manifest === undefined) throw new Error("nothing was registered");
+      const written = readFileSync(join(out, "index.mjs"), "utf8");
+      // The marker that the thread planted names the Build that this thread registered.
+      expect(written.trimEnd().split("\n").at(-1)).toBe(markerStatement(manifest.build_id, ["index.mjs", "deep.mjs"]));
+      // And the Canaries that the thread planted are those of the seed that this thread chose.
+      const used = jobs[0]?.options.seed ?? -1;
+      if (seed.length > 0) expect(used).toBe(5);
+      expect(manifest.seed_id).toBe(seedId(String(used)));
+      const canaries = deriveCanaries(used, { appId: EXAMPLE_BUILD.app_id, version: "1.0.0" });
+      expect(canaries.length).toBeGreaterThan(0);
+      for (const canary of canaries) expect(written, canary.kind).toContain(canary.value);
+      expect(manifest.canaries?.map((canary) => canary.id)).toEqual(canaries.map((canary) => canary.id));
+    },
+    60_000,
+  );
 
   it("with --integrity the wrapper of the thread is what is written", async () => {
     const script = MODULE.replace(/export /g, "");
-    const deep = `var deep = ${"[".repeat(20_000)}1${"]".repeat(20_000)};\n`;
+    const deep = `${DEEP_SCRIPT}\n`;
     const folder = bundle({ "deep.js": deep, "s.js": script });
     const out = join(temp("harden-deep-out-"), "out");
     const r = await run(["harden", folder, "--seed", "1", "--out", out, "--integrity"], folder);
@@ -341,7 +421,7 @@ describe("the command and a file nested too deep", () => {
     const out = join(temp("harden-deep-out-"), "out");
     const r = await run(["harden", folder, "--seed", "1", "--out", out], folder);
     expect(r.code).toBe(1);
-    expect(notes(r.err)).toHaveLength(1);
+    expect(said(r.err)).toHaveLength(2);
     expect(r.err).toContain(
       "harden: deeper.mjs: nested too deep for Harden to read, also with a stack of 64 MB. Split the expression that is so deep (tens of thousands of terms in a row, or calls inside calls), or leave the file as it is with --map. Nothing was written or registered.\n",
     );
@@ -350,17 +430,20 @@ describe("the command and a file nested too deep", () => {
     expect(existsSync(out)).toBe(false);
   }, 60_000);
 
-  it("the way out works: left as it is with --map, the file is copied and the others are protected", async () => {
-    const folder = bundle({ "deeper.mjs": DEEPER, "index.mjs": MODULE });
+  it("the way out works: left as it is with --map, and what is not known then is said", async () => {
+    const folder = bundle({ "deeper.mjs": DEEPER, "deep.mjs": DEEP, "index.mjs": MODULE });
     const map = join(temp("harden-deep-map-"), "map.json");
-    writeFileSync(map, JSON.stringify({ "deeper.mjs": "skip" }));
+    writeFileSync(map, JSON.stringify({ "deeper.mjs": "skip", "deep.mjs": "skip" }));
     const out = join(temp("harden-deep-out-"), "out");
-    const r = await run(["harden", folder, "--seed", "1", "--out", out, "--map", map], folder);
+    const r = await run(["harden", folder, "--seed", "1", "--out", out, "--map", map, "--json"], folder);
     expect(r.code).toBe(0);
-    // It is still read for what it loads, in the thread too, and the note names it.
-    expect(notes(r.err)).toEqual([
-      "harden: deeper.mjs: nested very deep; the bundle is read again with a larger stack, which takes longer.",
+    // Both are still read for what they load. The thread reads one of them; the other stays unread, and what it loads
+    // may be protected in a way that does not work there (the review of this slice: a worker's library was renamed).
+    expect(said(r.err)).toEqual([
+      expect.stringMatching(/^harden: deep(er)?\.mjs, deep(er)?\.mjs: nested very deep; the bundle is read again/),
+      `harden: deeper.mjs: nested too deep to read, also with a stack of 64 MB. ${NOT_KNOWN}`,
     ]);
+    expect(JSON.parse(r.out).files).toHaveLength(3);
     expect(readFileSync(join(out, "deeper.mjs"), "utf8")).toBe(DEEPER);
     expect(readFileSync(join(out, "index.mjs"), "utf8")).not.toBe(MODULE);
   }, 60_000);
@@ -378,58 +461,71 @@ describe("the command and a file nested too deep", () => {
     expect(notes(r.err)).toEqual([]);
   });
 
-  it("the thread gets the computation that this thread could not do, once", async () => {
-    const folder = bundle({ "deep.mjs": DEEP, "index.mjs": MODULE });
+  it("the thread gets the computation that this thread could not do, whole and once", async () => {
+    const page = '<!doctype html><script type="module" src="./index.mjs"></script>';
+    const folder = bundle({ "deep.mjs": DEEP, "index.mjs": MODULE, "left.mjs": MODULE, "index.html": page });
+    const map = join(temp("harden-deep-map-"), "map.json");
+    writeFileSync(map, JSON.stringify({ "left.mjs": "skip" }));
     const jobs: Computation[] = [];
     const inThread = (job: Computation): Promise<Computed> => {
       jobs.push(job);
       return computeInThread(job);
     };
-    const r = await run(["harden", folder, "--seed", "5"], folder, { inThread });
+    const r = await run(["harden", folder, "--seed", "5", "--profile", "light", "--map", map], folder, { inThread });
     expect(r.code).toBe(0);
     expect(jobs).toHaveLength(1);
-    expect(Object.keys(jobs[0]?.input.sources ?? {}).sort()).toEqual(["deep.mjs", "index.mjs"]);
-    expect(jobs[0]?.options.seed).toBe(5);
-    expect(jobs[0]?.integrity).toBe(false);
+    const { input, options, integrity } = jobs[0] as Computation;
+    expect(input.sources).toEqual({ "deep.mjs": DEEP, "index.mjs": MODULE, "left.mjs": MODULE });
+    expect(input.extraFiles).toEqual([{ path: "index.html", text: page }]);
+    expect([...(input.fileNames ?? [])].sort()).toEqual(["deep.mjs", "index.html", "index.mjs", "left.mjs"]);
+    expect(options).toEqual({
+      profile: "light",
+      seed: 5,
+      allow: { version: 1, allow: [] },
+      protectionMap: { "left.mjs": "skip" },
+    });
+    expect(integrity).toBe(false);
   }, 60_000);
+
+  const noThread = (): Promise<Computed> => Promise.reject(new Error("the thread ended with code 1 and no result"));
 
   it("a thread that fails ends the run with what it said, and nothing is written", async () => {
     const folder = bundle({ "deep.mjs": DEEP, "index.mjs": MODULE });
     const out = join(temp("harden-deep-out-"), "out");
-    const inThread = (): Promise<Computed> => Promise.reject(new Error("the thread ended with code 1 and no result"));
-    const r = await run(["harden", folder, "--seed", "1", "--out", out], folder, { inThread });
+    const r = await run(["harden", folder, "--seed", "1", "--out", out], folder, { inThread: noThread });
     expect(r.code).toBe(1);
-    expect(r.err).toContain(
-      "harden: the bundle could not be read with a larger stack (the thread ended with code 1 and no result). Nothing was written or registered.\n",
-    );
+    expect(said(r.err)).toEqual([
+      readAgain("deep.mjs"),
+      "harden: the bundle could not be read with a larger stack (the thread ended with code 1 and no result). Nothing was written or registered.",
+    ]);
     expect(existsSync(out)).toBe(false);
   });
 
   it("a page whose script is too deep to walk makes the bundle be read again too", async () => {
-    const page = `<!doctype html><script>var deep = ${"[".repeat(20_000)}1${"]".repeat(20_000)};</script><script type="module" src="./index.mjs"></script>`;
+    const page = `<!doctype html><script>${DEEP_SCRIPT}</script><script type="module" src="./index.mjs"></script>`;
     const folder = bundle({ "index.html": page, "index.mjs": MODULE });
     const r = await run(["harden", folder, "--seed", "1"], folder);
     expect(r.code).toBe(0);
-    expect(notes(r.err)).toEqual([
-      "harden: index.html: nested very deep; the bundle is read again with a larger stack, which takes longer.",
-    ]);
+    // The thread reads it: nothing more is said.
+    expect(said(r.err)).toEqual([readAgain("index.html")]);
   }, 60_000);
 
-  it("where the thread fails and no file ended with a stack overflow, the first reading stands", async () => {
-    // The release before completed such a run: a text that is only read for what it loads was answered for with
-    // care. A system that gives no thread of that size must not turn that into a failure.
-    const page = `<!doctype html><script>var deep = ${"[".repeat(20_000)}1${"]".repeat(20_000)};</script><script type="module" src="./index.mjs"></script>`;
+  it("where the thread fails and every protected file was read, the run goes on and says what is not known", async () => {
+    // The release before completed such a run and said nothing. A system that gives no thread must not turn it into a
+    // failure, and the user must hear what may follow.
+    const page = `<!doctype html><script>${DEEP_SCRIPT}</script><script type="module" src="./index.mjs"></script>`;
     const folder = bundle({ "index.html": page, "index.mjs": MODULE });
     const out = join(temp("harden-deep-out-"), "out");
-    const inThread = (): Promise<Computed> => Promise.reject(new Error("the thread ended with code 1 and no result"));
-    const r = await run(["harden", folder, "--seed", "1", "--out", out], folder, { inThread });
-    expect(r.err).toContain(
-      "harden: the bundle could not be read with a larger stack (the thread ended with code 1 and no result). It is protected as the first reading left it: what index.html loads is not known, and the names that it may use are kept.\n",
-    );
+    const r = await run(["harden", folder, "--seed", "1", "--out", out], folder, { inThread: noThread });
     expect(r.code).toBe(0);
+    expect(said(r.err)).toEqual([
+      readAgain("index.html"),
+      `harden: index.html: nested too deep to read, and a larger stack could not be used (the thread ended with code 1 and no result). ${NOT_KNOWN}`,
+    ]);
+    // This page's script loads nothing, so the thread's answer is the same bytes.
+    const other = join(temp("harden-deep-out-"), "out");
+    expect((await run(["harden", folder, "--seed", "1", "--out", other], folder)).code).toBe(0);
+    expect(readFileSync(join(out, "index.mjs"), "utf8")).toBe(readFileSync(join(other, "index.mjs"), "utf8"));
     expect(readFileSync(join(out, "index.mjs"), "utf8")).not.toBe(MODULE);
-    // The same bytes as the thread gives here: the careful answer changed nothing in this bundle.
-    const whole = await run(["harden", folder, "--seed", "1", "--out", join(temp("harden-deep-out-"), "out")], folder);
-    expect(whole.code).toBe(0);
   }, 60_000);
 });

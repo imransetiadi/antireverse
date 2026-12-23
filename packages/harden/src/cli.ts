@@ -796,28 +796,31 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
   // a thread with a larger stack, with the same input, seed and Build id. Everything around it happens once, here.
   let computed: Computed = compute(job);
   if (computed.tooDeep) {
-    // By name where the text has one: a file, or the page of a script. Without one, the output of a file that the
-    // wrapper asked about.
-    const texts = computed.deep.length > 0 ? computed.deep.join(", ") : "a text of the bundle";
+    // The files, and the pages of the scripts, that were too deep here.
     io.stderr(
-      `harden: ${texts}: nested very deep; the bundle is read again with a larger stack, which takes longer.\n`,
+      `harden: ${computed.deep.join(", ")}: nested very deep; the bundle is read again with a larger stack, which takes longer.\n`,
     );
+    const failed = () => computed.result.files.some((f) => f.tooDeep === true);
+    let but = `also with a stack of ${DEEP_STACK_MB} MB`;
     try {
       computed = await (io.inThread ?? computeInThread)(job);
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
-      // A file that ended with a stack overflow has no result: the run fails. Without such a file the first reading
-      // is whole: a text that is only read for what it loads was answered for with care, as the release before did,
-      // and a run that it completed is still completed (the requirement that Jev named with
-      // read_again_and_name_the_text, 0.54 at confidence 0.46).
-      if (computed.result.files.some((f) => f.tooDeep === true)) {
+      if (failed()) {
         io.stderr(
           `harden: the bundle could not be read with a larger stack (${why}). Nothing was written or registered.\n`,
         );
         return 1;
       }
+      but = `and a larger stack could not be used (${why})`;
+    }
+    // Every file that is protected was read, and a page or a file that is left as it is was not. The release before
+    // went on and said nothing. The run goes on (leaving a file as it is must stay a way out) and says what may
+    // follow: a library of a worker had its functions renamed, and a script of a worklet had strings that it cannot
+    // decode (Jev go_on_and_warn_truthfully, 0.97).
+    if (computed.tooDeep && !failed()) {
       io.stderr(
-        `harden: the bundle could not be read with a larger stack (${why}). It is protected as the first reading left it: what ${texts} loads is not known, and the names that it may use are kept.\n`,
+        `harden: ${computed.deep.join(", ")}: nested too deep to read, ${but}. What is loaded from there is not known: a file loaded from there as a classic script, in a worker or in a worklet may not work after Harden. Leave such a file as it is with --map as well, and check the output with --test.\n`,
       );
     }
   }

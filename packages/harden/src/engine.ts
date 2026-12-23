@@ -197,6 +197,11 @@ function withSomeStrings(
   return best;
 }
 
+/** What becomes of a file that is nested too deep: it says so, and its code is as it was. */
+export function tooDeepResult(path: string, code: string): FileResult {
+  return { path, code, skipped: true, error: TOO_DEEP, tooDeep: true, renamed: 0, stringsEncrypted: 0 };
+}
+
 function hardenOne(
   path: string,
   code: string,
@@ -212,6 +217,9 @@ function hardenOne(
   if (options.protectionMap?.[path] === "skip" || isDeclarationFile(path)) {
     return { path, code, skipped: true, renamed: 0, stringsEncrypted: 0 };
   }
+  // It filled the stack while it was read for how it loads. The passes take another stack than that reading, and at
+  // the edge the file came through them: a script of a worklet with strings that it cannot decode (slice 48c).
+  if (loading.tooDeep.has(path)) return tooDeepResult(path, code);
 
   const sizePct = options.budget?.sizePct ?? DEFAULT_BUDGET.sizePct;
   const encrypts = options.profile === "balanced" || options.profile === "maximum";
@@ -318,7 +326,7 @@ function hardenOne(
     // caught (stack.ts): this result may be put aside, where a file is taken a second time.
     if (isStackOverflow(error)) {
       noteStackOverflow(error, path);
-      return { path, code, skipped: true, error: TOO_DEEP, tooDeep: true, renamed: 0, stringsEncrypted: 0 };
+      return tooDeepResult(path, code);
     }
     const message = error instanceof Error ? error.message : String(error);
     return { path, code, skipped: true, error: `parse error: ${message}`, renamed: 0, stringsEncrypted: 0 };
@@ -522,8 +530,7 @@ export function hardenBundle(input: BundleInput, options: BundleOptions): Bundle
       const listed = (theFiles: readonly FileResult[]): ReturnType<typeof plant>["integrity"] => {
         try {
           return plant(theFiles, measured).integrity;
-        } catch (error) {
-          noteStackOverflow(error);
+        } catch {
           return undefined;
         }
       };
@@ -547,7 +554,6 @@ export function hardenBundle(input: BundleInput, options: BundleOptions): Bundle
       integrity: planted.integrity ?? null,
     };
   } catch (error) {
-    noteStackOverflow(error);
     const plantError = error instanceof Error ? error.message : String(error);
     return { ...result, leakScan, seed, canaries, plantedIn: null, plantError, beacon: null, integrity: null };
   }

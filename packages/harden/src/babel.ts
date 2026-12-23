@@ -65,6 +65,8 @@ export function parseAsLoaded(code: string, path: string, isModule: boolean, isC
     try {
       return parse(code, { sourceType: "module" });
     } catch (asModule) {
+      // Nor is a module too deep a script with a syntax error: `await` at its top failed the first reading at once.
+      if (isStackOverflow(asModule)) throw asModule;
       throw /\b(?:import|export)\b/.test(code) ? asModule : asScript;
     }
   }

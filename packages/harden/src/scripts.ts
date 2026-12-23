@@ -11,7 +11,7 @@
 import * as t from "@babel/types";
 import { parseAsLoaded } from "./babel.ts";
 import { anywhere, type Tag, tagsOf } from "./html.ts";
-import { noteStackOverflow } from "./stack.ts";
+import { isStackOverflow, noteStackOverflow } from "./stack.ts";
 
 export interface Loading {
   /** The files without module syntax that are known to be loaded as modules. */
@@ -27,6 +27,11 @@ export interface Loading {
   unseen: ReadonlySet<string>;
   /** The files that run in a worklet, and what they import: a worklet has nothing to decode strings with. */
   worklets: ReadonlySet<string>;
+  /**
+   * The files that were too deep for the stack here (slice 48c): how they load, and what they load, is not known. The
+   * engine does not protect such a file on a guess (Jev engine_says_too_deep, 0.99).
+   */
+  tooDeep: ReadonlySet<string>;
 }
 
 interface Text {
@@ -43,6 +48,8 @@ interface Address {
 interface Script {
   /** False when the text could not be read as a script: what it imports is then not known. */
   read: boolean;
+  /** Not read because the stack was full. */
+  tooDeep: boolean;
   /** What runs before the script does. */
   first: string[];
   /** What it asks for while it runs. */
@@ -119,6 +126,7 @@ function isCallOf(node: t.Node, name: string): boolean {
 function readScript(path: string, code: string, asModule = false, file = path): Script {
   const script: Script = {
     read: false,
+    tooDeep: false,
     first: [],
     later: [],
     classic: [],
@@ -177,6 +185,7 @@ function readScript(path: string, code: string, asModule = false, file = path): 
   } catch (error) {
     // A syntax error, which the engine reports for a file that it protects; or a text too deep to walk, which is
     // counted by the name of its file: on a larger stack it is read (slice 48c).
+    script.tooDeep = isStackOverflow(error);
     noteStackOverflow(error, file);
   }
   return script;
@@ -629,5 +638,6 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
   // A page that loads it as a classic script is enough: there its names are shared.
   for (const file of classic) modules.delete(file);
   const unseen = new Set([...reaching(blind, edges)].filter((file) => scripts.get(file)?.exports === true));
-  return { modules, classic, circles: circlesOf(edges), unseen, worklets: reached(inWorklet, edges) };
+  const tooDeep = new Set([...scripts].filter(([, script]) => script.tooDeep).map(([path]) => path));
+  return { modules, classic, circles: circlesOf(edges), unseen, worklets: reached(inWorklet, edges), tooDeep };
 }

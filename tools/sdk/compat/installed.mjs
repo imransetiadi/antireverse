@@ -250,9 +250,9 @@ if (got !== process.env.EXPECTED) { console.error("got " + got); process.exit(1)
   });
 
   await step("a file nested too deep for the first stack is read in a thread with a larger one", async () => {
-    // 20,000 arrays, one inside the other: no system's first thread reads that. How large the stack of a thread can
+    // 10,000 arrays, one inside the other: no system's first thread reads that. How large the stack of a thread can
     // be made is the system's and the Node line's business, so this is asked of the packed command on each of them.
-    put("dist/assets/table.js", `export const table = ${"[".repeat(20_000)}7${"]".repeat(20_000)};\n`);
+    put("dist/assets/table.js", `export const table = ${"[".repeat(10_000)}7${"]".repeat(10_000)};\n`);
     const result = await shell("npx --no-install antireverse harden dist --out dist-deep --json");
     ran(result);
     assert.equal(
@@ -268,7 +268,7 @@ if (got !== process.env.EXPECTED) { console.error("got " + got); process.exit(1)
       "assets/table.js",
       "assets/vendor.js",
     ]);
-    assert.match(read("dist-deep/assets/table.js").toString("utf8"), /^export const table=\[{20000}7\]{20000};/);
+    assert.match(read("dist-deep/assets/table.js").toString("utf8"), /^export const table=\[{10000}7\]{10000};/);
     const after = await shell("node run.mjs dist-deep");
     assert.equal(after.stdout.trim(), EXPECTED, after.stderr);
   });
