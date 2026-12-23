@@ -172,7 +172,7 @@ const refusedObject = (event: StoredEvent) =>
  * An object new to the client that the app gave it (slice 37). A redirect or "not modified" gives nothing. Without a tag
  * nobody can say how many different ones they are, and without a hash of the client whose they are.
  */
-const givenObject = (event: Pick<StoredEvent, "request" | "actor">) =>
+const givenObject = (event: StoredEvent) =>
   event.actor.ip_prefix !== null &&
   typeof event.actor.ip_hash === "string" &&
   event.request.new_object === true &&
@@ -182,11 +182,7 @@ const givenObject = (event: Pick<StoredEvent, "request" | "actor">) =>
   event.request.status < 300;
 
 /** The route of an Event as "METHOD /route/template". */
-export const walkedRoute = ({ request }: Pick<StoredEvent, "request">): string => `${request.method} ${request.route}`;
-
-/** The column `given_route` of an Event: the route of an object that `scraping` counts, or compares with, else null. */
-export const givenRoute = (event: Pick<StoredEvent, "request" | "actor">): string | null =>
-  givenObject(event) ? walkedRoute(event) : null;
+export const walkedRoute = (event: StoredEvent): string => `${event.request.method} ${event.request.route}`;
 
 /** `legacy`: what the coverage guess says of an Event of an older Shield; only two rules ask. */
 const COUNTS: Record<DetectionRuleKey, (event: StoredEvent, legacy: LegacyCoverage) => boolean> = {

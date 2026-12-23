@@ -1704,6 +1704,7 @@ export const en = {
   "data.retention.table.detections": "Detections",
   "data.retention.table.alert_deliveries": "Alert deliveries",
   "data.retention.table.assessments": "Assessments",
+  "data.retention.table.route_reads": "Hourly counts per network and route",
   "incident.evidence.retention":
     "Events older than the Organization's Event retention are removed, and Events carrying a Guard report after at most 30 days, so the evidence of an older Incident may be empty. Retention is set in ",
   "incident.evidence.retention.link": "Settings → Data controls",

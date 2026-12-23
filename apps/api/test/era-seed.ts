@@ -1016,6 +1016,15 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
       );
     }
   },
+  "0071_scraping.sql": async (db, ctx) => {
+    for (const t of [ctx.a, ctx.b]) {
+      await db.query(
+        `INSERT INTO route_reads (organization_id, app_id, environment, route, hour, ip_prefix, objects)
+         VALUES ($1, $2, 'production', 'GET /api/products/:id', date_trunc('hour', $3::timestamptz), '198.51.100.0/24', 3)`,
+        [t.organizationId, t.appId, ctx.at],
+      );
+    }
+  },
 };
 
 /**

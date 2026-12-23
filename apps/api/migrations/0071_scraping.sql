@@ -18,9 +18,26 @@ ALTER TABLE detections ADD CONSTRAINT detections_wave_check
               WHEN rule IN ('enumeration', 'scraping') THEN route IS NOT NULL AND networks IS NULL
               ELSE route IS NULL AND networks IS NULL END);
 
--- What the clients of a route got, the newest first: `scraping` reads it to say what is usual there. The route stands in a
--- column of its own, written with the Event (`givenRoute`), and is null for every Event that the rule does not count. Under
--- row-level security PostgreSQL uses no index for a condition on an expression of the payload: `->>` is not leakproof.
-ALTER TABLE events ADD COLUMN given_route text;
-CREATE INDEX events_given ON events (organization_id, app_id, environment, given_route, received_at DESC)
-  WHERE given_route IS NOT NULL;
+-- What the networks of a route got: for each hour of the clock the most different objects that one client of the network
+-- had got within an hour. `scraping` compares with it. One row however often the network asks, and no matter of any
+-- person: neither an address nor an actor hash. The Detector writes it as the request role; the retention job removes a
+-- row after seven days.
+CREATE TABLE route_reads (
+  organization_id text NOT NULL REFERENCES organizations(id),
+  app_id text NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+  environment text NOT NULL CHECK (environment IN ('production', 'staging', 'development')),
+  route text NOT NULL,
+  hour timestamptz NOT NULL,
+  ip_prefix text NOT NULL,
+  objects integer NOT NULL CHECK (objects >= 0),
+  -- In this order: the read of a route begins with its newest hour.
+  PRIMARY KEY (organization_id, app_id, environment, route, hour, ip_prefix)
+);
+-- The retention job's question: which rows are too old. Over an expression, so that it cannot serve the read of a route: in
+-- the order of `hour` alone PostgreSQL would go through the rows of all Organizations to find those of one.
+CREATE INDEX route_reads_by_age ON route_reads ((hour AT TIME ZONE 'UTC'));
+GRANT SELECT, INSERT, UPDATE ON route_reads TO ar_app;
+ALTER TABLE route_reads ENABLE ROW LEVEL SECURITY;
+CREATE POLICY route_reads_tenant ON route_reads
+  USING (organization_id = NULLIF(current_setting('app.tenant_id', true), ''))
+  WITH CHECK (organization_id = NULLIF(current_setting('app.tenant_id', true), ''));

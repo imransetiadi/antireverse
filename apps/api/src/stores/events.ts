@@ -1,6 +1,5 @@
 import type { Environment, ShieldEvent, StoredEvent } from "@antireverse/protocol";
 import type { Queryable } from "../db/db.ts";
-import { givenRoute } from "../detect/rules.ts";
 import type { ReplayEvent } from "../simulate/replay.ts";
 import { RECORDED_IN_SAFE_MODE_SQL } from "./safe-mode.ts";
 import { addRequests } from "./usage.ts";
@@ -16,8 +15,7 @@ export interface EventOrigin {
 /**
  * Stores a batch in one statement. An Event whose `(organization, event_id)` is already stored, or that
  * repeats inside the batch, is skipped. Returns the identifiers that were newly stored.
- * `events` must be validated Events: each one is stored whole as the payload. Beside it stands `given_route` (slice 37),
- * drawn from it: row-level security lets no index over an expression of the payload find a route.
+ * `events` must be validated Events: each one is stored whole as the payload, and nothing else is.
  * The newly stored Events are metered as protected requests (slice 17a) in the same transaction, from the insert's
  * RETURNING count: a batch sent again adds nothing. Tenant transaction (the origin's Organization).
  * Each newly stored identifier maps to whether the Event was recorded during safe mode of its App Environment (slice
@@ -29,17 +27,11 @@ export async function insertEvents(
   origin: EventOrigin,
   events: ShieldEvent[],
 ): Promise<Map<string, boolean>> {
-  const records = events.map((event) => ({
-    event_id: event.event_id,
-    ts: event.ts,
-    type: event.type,
-    given_route: givenRoute(event),
-    payload: event,
-  }));
+  const records = events.map((event) => ({ event_id: event.event_id, ts: event.ts, type: event.type, payload: event }));
   const { rows } = await q.query<{ event_id: string; safe_mode: boolean }>(
-    `INSERT INTO events AS e (organization_id, event_id, app_id, environment, ts, received_at, type, given_route, payload)
-     SELECT $1::text, r.event_id, $2::text, $3::text, r.ts, $4::timestamptz, r.type, r.given_route, r.payload
-     FROM jsonb_to_recordset($5::jsonb) AS r(event_id uuid, ts timestamptz, type text, given_route text, payload jsonb)
+    `INSERT INTO events AS e (organization_id, event_id, app_id, environment, ts, received_at, type, payload)
+     SELECT $1::text, r.event_id, $2::text, $3::text, r.ts, $4::timestamptz, r.type, r.payload
+     FROM jsonb_to_recordset($5::jsonb) AS r(event_id uuid, ts timestamptz, type text, payload jsonb)
      ON CONFLICT (organization_id, event_id) DO NOTHING
      RETURNING e.event_id, ${RECORDED_IN_SAFE_MODE_SQL} AS safe_mode`,
     [origin.organizationId, origin.appId, origin.environment, origin.receivedAt.toISOString(), JSON.stringify(records)],

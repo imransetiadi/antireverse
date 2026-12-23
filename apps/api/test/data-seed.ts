@@ -417,6 +417,12 @@ export async function seedOrganization(api: TestApi, name: string, options: Seed
        VALUES ($1, $2, $3, $4, NULL)`,
       [organizationId, appId, environment, now()],
     );
+    // What a network got on a route (slice 37): the Detector writes it a minute later.
+    await q.query(
+      `INSERT INTO route_reads (organization_id, app_id, environment, route, hour, ip_prefix, objects)
+       VALUES ($1, $2, $3, 'GET /api/products/:id', date_trunc('hour', $4::timestamptz), '198.51.100.0/24', 3)`,
+      [organizationId, appId, environment, now()],
+    );
     // A subscription (slice 29a): written by the payment path, which is the owner's, never by the tenant.
     await q.query(
       `INSERT INTO subscriptions (organization_id, plan_key, status, period_start, period_end)

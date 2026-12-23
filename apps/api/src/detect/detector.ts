@@ -19,7 +19,8 @@ import { type Coverage, covers, limitCoverage, namesRule } from "./coverage.ts";
 import { isCrawlerNetwork } from "./crawlers.ts";
 import {
   addRead,
-  createReadingCheck,
+  createUsualReads,
+  enoughToldOf,
   forgetReads,
   mayReadAll,
   type Reader,
@@ -63,8 +64,9 @@ import { createWindows } from "./windows.ts";
 // objects on one route, the same questions are asked first. A walk is recorded under the new name, unless a Detection
 // says so already, and the rest of the burst counts on; otherwise the burst is recorded as ever.
 // `scraping` (slice 37) counts what the app gave, per client and route, for an hour. Ordinary visitors do that all day: so
-// it keeps numbers and no Events (`reading.ts`), and has bounds of its own as well. At its threshold it asks the database
-// how much is usual on the route, and asks again when the client got as much as it takes, or after ten minutes.
+// it keeps numbers and no Events (`reading.ts`), and has bounds of its own as well. Once a minute it writes how much each
+// network got. At its threshold it asks how much is usual on the route, and asks again when the client got as much as it
+// takes, or after ten minutes.
 // It runs on the bus, after the ingest transaction committed, and never on the ingest path: an error here is
 // logged without data and swallowed. Its memory is bounded: at most `maxKeysPerOrg` windows per Organization
 // (over it, that Organization's least recently updated window is evicted), at most `maxKeys` windows in all
@@ -314,7 +316,7 @@ export function createDetector(deps: DetectorDeps): Detector {
   );
   const writes = new Set<Promise<void>>();
   const isWalk = createWalkCheck();
-  const neededToScrape = createReadingCheck(db);
+  const usual = createUsualReads(db);
   let unsubscribe: (() => void) | undefined;
 
   const coverage = new Map<string, OrgCoverage>();
@@ -332,19 +334,25 @@ export function createDetector(deps: DetectorDeps): Detector {
     logger.warn(`detector failed ${error instanceof Error ? error.name : "error"}`);
   };
 
-  /** Runs `record`, and notes for SLO-05 whether what it had to tell was written. */
-  function track(receivedAt: number, record: () => Promise<Recorded | null>): void {
-    const promise = record().then(
-      (recorded) => {
-        if (recorded !== null) observe(true, receivedAt);
-      },
-      (error: unknown) => {
-        observe(false, receivedAt);
-        failed(error);
-      },
-    );
+  /** `flush` waits for it. */
+  function waitFor(promise: Promise<void>): void {
     writes.add(promise);
     void promise.finally(() => writes.delete(promise));
+  }
+
+  /** Runs `record`, and notes for SLO-05 whether what it had to tell was written. */
+  function track(receivedAt: number, record: () => Promise<Recorded | null>): void {
+    waitFor(
+      record().then(
+        (recorded) => {
+          if (recorded !== null) observe(true, receivedAt);
+        },
+        (error: unknown) => {
+          observe(false, receivedAt);
+          failed(error);
+        },
+      ),
+    );
   }
 
   /**
@@ -446,8 +454,11 @@ export function createDetector(deps: DetectorDeps): Detector {
     addRead(known, Math.min(Date.parse(event.ts), ms), tag);
     known.seenAt = ms;
     readers.set(organizationId, key, known);
+    const { count } = readWithinHour(known);
+    const written = usual.note(organizationId, known, count, at);
+    if (written !== undefined) waitFor(written.catch(failed));
     const needed = ms < known.neededUntil ? known.needed : SCRAPING.threshold;
-    if (ms < known.quietUntil || readWithinHour(known).count < needed) return;
+    if (ms < known.quietUntil || count < needed) return;
     // Nothing is asked while an answer is awaited.
     known.quietUntil = Number.POSITIVE_INFINITY;
     track(Date.parse(event.received_at), async () => {
@@ -462,15 +473,15 @@ export function createDetector(deps: DetectorDeps): Detector {
     });
   }
 
-  /** `"wait"` when the client has to get more than it did: `needed` says how much. Null when it may read all it likes. */
+  /** `"wait"` when the client has to get more than it did: `needed` says how much. Null when it is not to be told of. */
   async function recordReading(organizationId: string, reader: Reader, at: Date): Promise<Recorded | "wait" | null> {
-    reader.needed = Math.max(SCRAPING.threshold, await neededToScrape(organizationId, reader, at));
+    reader.needed = Math.max(SCRAPING.threshold, await usual.needed(organizationId, reader, at));
     reader.neededUntil = at.getTime() + SHARED_MS;
     // With what came in the meantime.
     const read: SpanRead = readWithinHour(reader);
     if (read.count < reader.needed) return "wait";
     const recorded = await recordAndAlert(db, notifier, organizationId, async (q) => {
-      if (await mayReadAll(q, reader.appId, reader.ipPrefix)) return null;
+      if ((await mayReadAll(q, reader.appId, reader.ipPrefix)) || (await enoughToldOf(q, reader, at))) return null;
       return recordDetection(q, {
         organizationId,
         appId: reader.appId,
@@ -815,6 +826,7 @@ export function createDetector(deps: DetectorDeps): Detector {
         windows.clear();
         walks.clear();
         readers.clear();
+        for (const written of usual.end()) waitFor(written.catch(failed));
         coverage.clear();
       };
     },
@@ -829,6 +841,7 @@ export function createDetector(deps: DetectorDeps): Detector {
       windows.forget(organizationId);
       walks.forget(organizationId);
       readers.forget(organizationId);
+      usual.forget(organizationId);
       if ((coverage.get(organizationId)?.waiting ?? 0) === 0) coverage.delete(organizationId);
     },
     waitingEvents: () => waiting,

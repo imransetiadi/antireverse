@@ -254,8 +254,9 @@ const amongLogins =
   };
 
 /**
- * An attack on a shop that has visitors: forty of them within the hour that ends an hour before it. An attack session
- * begins eight days after the one before, so without them it would meet a shop that nobody has used.
+ * An attack on a shop that has visitors: they come within the hour that ends two and a half hours before it, long enough
+ * ago for `scraping` to compare with. An attack session begins eight days after the one before, so without them it would
+ * meet a shop that nobody has used.
  */
 const afterVisitors =
   (attack: Make, visitors = 120): Make =>
@@ -264,7 +265,7 @@ const afterVisitors =
       const from = random.int(0, HOUR);
       return browse(random, networks.v4()(), "").map((step) => ({ ...step, at: from + step.at }));
     });
-    const later = attack(random, networks).map((step) => ({ ...step, at: 2.5 * HOUR + step.at }));
+    const later = attack(random, networks).map((step) => ({ ...step, at: 3.5 * HOUR + step.at }));
     return [...visits.flat(), ...later].sort((a, b) => a.at - b.at);
   };
 const VISITED = "and the 120 visitors before it";

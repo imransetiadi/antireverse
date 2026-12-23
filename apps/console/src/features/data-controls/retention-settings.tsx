@@ -30,6 +30,7 @@ const TABLES: Readonly<Record<string, MessageKey>> = {
   detections: "data.retention.table.detections",
   alert_deliveries: "data.retention.table.alert_deliveries",
   assessments: "data.retention.table.assessments",
+  route_reads: "data.retention.table.route_reads",
 };
 const ORDER = Object.keys(TABLES);
 const rank = (table: string): number => (ORDER.includes(table) ? ORDER.indexOf(table) : ORDER.length);
