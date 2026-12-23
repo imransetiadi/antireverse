@@ -1,0 +1,36 @@
+# Exploration for slice 44: what fails on Windows. Replaced before the pull request.
+name: Compatibility
+
+on:
+  push:
+    branches: ["claude/compatibility-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  suites:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Harden
+        if: always()
+        run: node node_modules/vitest/vitest.mjs run --project harden --project harden-timing
+      - name: Shield
+        if: always()
+        run: node node_modules/vitest/vitest.mjs run --project shield-node --project shield-node-timing
+      - name: Guard and protocol
+        if: always()
+        run: node node_modules/vitest/vitest.mjs run --project guard --project guard-timing --project protocol
+      - name: SDK tools
+        if: always()
+        run: node node_modules/vitest/vitest.mjs run --project sdk install-smoke build
