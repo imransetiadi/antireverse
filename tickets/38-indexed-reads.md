@@ -14,7 +14,8 @@
 4. The evidence of an Incident about a sign-in route is of all networks. It names the type of its Events (there is one), and so finds the index that begins with the time.
    PostgreSQL expects fewer of them than the twenty that are shown, and would fetch and sort the whole span: for this one read it is kept to the index.
 5. **Safe mode** begins after the last Event received. It looks for Events of the last millisecond only: an older one moves nothing, and the last one of a quiet Environment may be a month back.
-6. **A test that explains these statements as the request role**, as they are sent, and wants each scan of `events` bounded by a network, a client, a time or an identifier.
+6. **The question whether sign-ins are refused everywhere** gets its times worked out by the API. PostgreSQL 16.16 uses no index for a time that the query works out for each span: it now takes such arithmetic for leaky ("Treat application of a leaky function to a CaseTestExpr or internal Param node as leaky").
+7. **A test that explains these statements as the request role**, as they are sent, and wants each scan of `events` bounded by a network, a client, a time or an identifier.
 
 **Decisions (Jev)**
 
@@ -32,6 +33,7 @@
 | A client's own Events (at each question of the Enumeration rule) | 415 ms | 0.2 ms |
 | Events of a data subject | 164 ms on three cores | 0.2 ms |
 | Evidence about a route, 30 days (600,000 Events, 360,000 of the App) | 443 ms | 0.5 ms |
+| Whether sign-ins are refused everywhere, on 16.16 (600,000 Events, 360,000 of the App) | 2,992 ms | 1 ms |
 | Safe mode for an Environment that was last used 28 days ago (reviewer) | 340 to 530 ms | 4 ms |
 
 They grew with the Events of the App, that of the data subject with those of all customers. Now they grow with the Events of that network or client in that time.
@@ -52,5 +54,7 @@ They grew with the Events of the App, that of the data subject with those of all
 ## Independent review
 
 One round, on PostgreSQL 16 with a million Events. It found the same answers for 15 odd payloads, the migration sound for an ordinary owner, backup and restore the same, and no statement slower. Corrected, each with a test that failed first: a test in `data-subjects.test.ts` that looked for the old index (high; it had not been run); the evidence of a long Incident about a route, and safe mode in a quiet Environment (medium); the tests did not see the statement inside `subject_erase`, the exploit evidence, the hits of the patches or an index without its time (medium). Nine mutants, eight caught at once, the ninth after one more expectation. Sentences here and in OPERATION.md put right (low). Left as limits: the set-up page (slice 39), the first minutes after a restore.
+
+The new test then failed in CI and nowhere else: CI runs the newest PostgreSQL 16, which was 16.16, and the machine of the review 16.15. Point 6 is what it found; the same failure was seen on a local 16.16 before the change, and none after.
 
 Jev on the diff: gate *escalate* and review *review*, for low confidence (composite 0.73 and 0.79; lowest for the migration, 0.38 safe to apply, because it rewrites the table), no defect named; all four claims verified.

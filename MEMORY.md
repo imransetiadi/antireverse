@@ -826,6 +826,7 @@ Next step for whoever continues:
 - **Rule:** a condition on `events` that is to find an index names a column, never a part of `payload`. A new read of `events` gets a case in `event-reads.test.ts`, which explains each statement as the request role; an `EXPLAIN` as the owner proves nothing.
 - **Lesson:** before a change to an index, `grep` the tests for its definition; the review found one red that had not been run.
 - **Lesson:** a test with `enable_seqscan = off` on a small table shows that an index can serve, not that PostgreSQL takes it. For `ORDER BY … LIMIT` measure on a server with a million rows.
+- **Lesson:** a minor version of PostgreSQL can take an index away. Under row-level security 16.16 uses none for `column >= f(value of an outer row)` when `f` is not leakproof (`-`, `*` on times are not). Work such values out in the API and pass them. To see what CI sees, run the newest 16 (`apt.postgresql.org`, unpacked with `dpkg -x`).
 - Partial indexes over an expression do work where the expression stands in their `WHERE` alone (`events_by_patch`, `events_first_attested`): PostgreSQL proves the predicate when it plans.
 
 **2026-12-22, slice 37, a client that copies the catalogue**
