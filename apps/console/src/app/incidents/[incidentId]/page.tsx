@@ -1,4 +1,5 @@
 import { ID_PATTERNS } from "@antireverse/protocol";
+import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
 import { blockRequestFrom, liftFrom } from "@/features/containment/query.ts";
@@ -8,6 +9,9 @@ import { patchesOrNull, patchTitles } from "@/features/patches/load.ts";
 import { getApp, getBuild, getIncident, NotFoundError, UnauthorizedError } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
+import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("title.incident") };
 
 /** A fallback for a lookup whose resource is gone (404); any other failure is passed on. */
 function orIfGone<T>(fallback: T): (error: unknown) => T {

@@ -413,7 +413,8 @@ Rules for every chart: a title that states the finding or the question; direct l
 
 ## 12. Accessibility
 
-- **Target:** WCAG 2.2 AA.
+- **Target:** WCAG 2.2 AA. The browser journeys check every page for what a program can see of it (QASUITE.md §13).
+- **Titles:** every page has a title of its own, then the name of the product. A page of one thing says what kind of thing it is.
 - **Contrast:** text ≥ 4.5 : 1, large text and control boundaries ≥ 3 : 1 — verified per token pair in §4.
 - **Colour independence:** severity, decision, posture and block status always carry an icon and a word.
 - **Keyboard:** every action reachable; visible focus ring on every control; logical order; no traps; focus is never hidden under sticky bars; shortcuts are discoverable and remappable.

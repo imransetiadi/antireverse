@@ -46,7 +46,7 @@ export function MakeKeyForm({ apps = [] }: { apps?: { id: string; name: string }
           chosen would fall back to the whole Organization and never. */}
       <form key={roundOf(state)} action={formAction} className="flex flex-col gap-4" data-testid="make-key-form">
         {state?.ok === false ? (
-          <p ref={refusal} tabIndex={-1} data-testid="make-key-error" role="alert" className="text-danger">
+          <p ref={refusal} tabIndex={-1} data-testid="make-key-error" role="alert" className="text-sev-critical-text">
             {state.message}
           </p>
         ) : null}

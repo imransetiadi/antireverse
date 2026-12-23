@@ -9,9 +9,10 @@ import {
   TargetResponseSchema,
   VerifyTargetResponseSchema,
 } from "@antireverse/protocol";
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { API_URL, FAKE_DNS_FILE } from "./playwright.config.ts";
 import { newAddress, signIn, stepUp, stepUpHere } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 const ALPHA_HOST = "alpha.member-e2e.io";
 const NEW_HOST = "new.member-e2e.io";

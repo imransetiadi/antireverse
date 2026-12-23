@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
 import { noAppAccessPage } from "@/components/no-app-access.tsx";
@@ -9,6 +10,8 @@ import { loadAppChoices } from "@/lib/app-choices.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("targets.title") };
 
 const SECTION = "flex flex-col gap-3";
 const SECTION_TITLE = "heading-4";

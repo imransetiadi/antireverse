@@ -4,9 +4,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { buildManifest, checkEquivalence, harden } from "@antireverse/harden";
 import { newId } from "@antireverse/protocol/server";
-import { expect, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
 import { signIn } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 const webDir = fileURLToPath(new URL("../../apps/range/web", import.meta.url));
 const read = (rel: string) => readFileSync(`${webDir}/${rel}`, "utf8");

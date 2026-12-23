@@ -3,10 +3,10 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { createShield } from "@antireverse/shield-node";
-import { expect, test } from "@playwright/test";
 import express from "express";
 import { API_URL } from "./playwright.config.ts";
 import { signIn } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 /** PB-13: an Event is visible within five seconds. */
 const VISIBLE_BUDGET_MS = 5_000;

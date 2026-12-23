@@ -16,10 +16,11 @@ import { fileURLToPath } from "node:url";
 import { verdictFor } from "@antireverse/protocol";
 import { createRangeServer } from "@antireverse/range";
 import { createShield, type Shield } from "@antireverse/shield-node";
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import express from "express";
 import { API_URL } from "./playwright.config.ts";
 import { signIn } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 /** PB-13: an Event is visible within five seconds. */
 const VISIBLE_BUDGET_MS = 5_000;

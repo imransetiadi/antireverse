@@ -1,0 +1,41 @@
+# 42. Every page of the Console is checked for accessibility
+
+**Status:** built 2026-12-23, D-296.
+
+**Goal:** a person who uses a screen reader, a keyboard or large text can use the Console, and a pull request that takes that away fails. UIUX.md §12 and goal G7 promise WCAG 2.2 AA, and gate G2 of QASUITE.md asks for automated checks on every route. There were none: only the contrast of the colour tokens was computed. Nobody had measured the pages.
+
+**Measured first (2026-12-23).** All browser journeys ran with axe-core 4.14.1 reading the page just before each action: 543 states of 35 pages. Then again at 320 px, with text at 200 %, and with the focus on each control. Once, axe also read 698 states that the component tests render (all but contrast, sizes and page structure). Found:
+
+| Defect | Where | WCAG |
+|---|---|---|
+| Every page had the title "Airverse Console": a screen reader says the same words at each navigation, and six tabs look alike | 34 of 36 pages | 2.4.2 |
+| The name of a button leaves out the words it shows ("End session" was named "End the session started …"): who says the words to a voice control gets no answer | Apps, Members, Security | 2.5.3 |
+| Terms outside their list | Campaign | 1.3.1 |
+| The page scrolls sideways on a phone, one of them also with large text: text for screen readers only stood beside the table that scrolls, or the name of an Organization did not fit its button | Audit log, Data controls, Choose an organization | 1.4.10, 1.4.4 |
+| Two regions with one name | Audit log, Security, Service levels | none, best practice |
+| Four error messages had the class `text-danger`, a colour that does not exist, and looked like any other text | Sign in with a passkey, step-up, passkeys, admin keys | none; seen while at it |
+
+The component tests, the focus rings and the order of the Tab key showed nothing more.
+
+**What to build**
+
+1. `test` of `tests/e2e/support/test.ts` in place of Playwright's in all journeys. It looks at every distinct state of a Console page that a journey reaches: just before each action, which is what the person saw when they acted, and at the end. A defect fails that journey after its own steps, with the page, the rule and the element.
+2. What is looked at (`support/accessibility.ts`): axe-core with the rules for WCAG 2.0 to 2.2, A and AA, and its best practices, where "cannot be decided" counts as a defect; a title of the page's own; a focus ring on every control; no sideways scroll at 320 px and with text at 200 %. Once for each route a walk with the Tab key, wide and at 320 px: every control gets the focus, in the order of the page, nothing holds it, and it can be seen.
+3. A run of all journeys fails when a route of the Console was in none of them (`support/scanned-routes.ts`). The routes are read from the source, so a new page cannot escape.
+4. A journey for the pages that none opened: admin keys, billing, and "not found". Its Organization has the longest name there can be, in one word.
+5. The defects above, corrected. `apps/console/test/titles.test.ts` keeps every page to a title that no other page has.
+
+**Decisions (Jev)**
+
+- The slice: `accessibility` 0.82 (confidence 0.79), over a rule for probing (0.06) and a scan of the Dockerfile and the workflows (0.05).
+- How: `journeys_and_coverage` 0.87 (0.85), over a journey of its own (0.03).
+- The titles: `metadata_per_page` 0.76 (0.71), over a title element in the shared header (0.12) and titles with the name of the thing, which need a second read (0.05).
+
+**Honest limits**
+
+- A program finds a part of what makes a page hard to use. Whether a name makes sense, whether an announcement comes at the right time, what a screen reader really says: the five key journeys with a screen reader (QASUITE.md §13) are still to be done by a person.
+- States that no journey reaches are not looked at. The layout for touch (controls of 48 px) and the high-contrast variant are not either.
+- The title of an Incident, a Build, a Finding or a Campaign says what it is, not which one: two of them in two tabs look alike.
+- The journeys run the Console in development mode. Its tools are left out of the scan.
+- Pages with JavaScript off are not scanned: axe needs it.
+- The scan does not ask for "cannot be decided" where the edge of a scrolling table cuts off a cell. Its colours are tokens, and the design-system test computes every pair.

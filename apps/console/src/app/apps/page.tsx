@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell.tsx";
 import { ButtonLink } from "@/components/button.tsx";
@@ -11,6 +12,8 @@ import { listApps } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("apps.title") };
 
 // `/apps` — the Organization's Apps, newest first, each with its set-up progress until all three steps are done.
 export default async function AppsPage() {

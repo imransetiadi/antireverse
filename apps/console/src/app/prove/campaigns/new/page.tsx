@@ -1,4 +1,5 @@
 import { CAMPAIGN_LIMITS, VERIFICATION_FILE_PATH } from "@antireverse/protocol";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
@@ -18,6 +19,8 @@ import {
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("campaign.new.title") };
 
 /** Where each reason nothing qualifies is fixed: on Targets, or on Rules of Engagement. */
 const FIX: Readonly<Record<NotEligible, "targets" | "rules">> = {

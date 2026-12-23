@@ -7,9 +7,10 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { verifyWebhookSignature } from "@antireverse/protocol/server";
 import { SDK_NAME, SDK_VERSION } from "@antireverse/shield-node";
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
 import { signIn, stepUpHere } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 /** PB-14: a Detection is recorded within 10 s of the Event that completes it. */
 const DETECTION_BUDGET_MS = 10_000;

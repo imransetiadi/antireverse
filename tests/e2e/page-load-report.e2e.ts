@@ -2,7 +2,8 @@
 // Slice 28g: what the Console's page-load script sends, in a real browser. The unit tests stand in for the library
 // that measures; here the browser measures. A tab opened in the background and a page whose small layout shifts lie
 // far apart were both reported as bad page loads before (independent review of slice 28e).
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./support/test.ts";
 
 interface Seen {
   reports: { lcp_ms?: number; inp_ms?: number; cls?: number }[];

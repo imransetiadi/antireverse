@@ -309,6 +309,12 @@
     text-decoration-thickness: 2px;
   }
 
+  /* A region that scrolls holds what is placed in it: text for screen readers only (`sr-only` is placed absolutely)
+     would else stand beside it and make the whole page scroll sideways (§13). */
+  :where(.overflow-x-auto) {
+    position: relative;
+  }
+
   /* One focus ring for every interactive element: 2 px --ring with a 2 px offset (§4.1, §12). */
   :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
     outline: 2px solid var(--ring);

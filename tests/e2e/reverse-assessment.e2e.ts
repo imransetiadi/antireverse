@@ -17,9 +17,9 @@ import {
   EXAMPLE_ROUTE_INVENTORY,
   ListAssessmentsResponseSchema,
 } from "@antireverse/protocol";
-import { expect, test } from "@playwright/test";
 import { API_URL, ASSESS_HOLD_FILE, CONSOLE_URL } from "./playwright.config.ts";
 import { signIn } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const webDir = join(root, "apps/range/web");

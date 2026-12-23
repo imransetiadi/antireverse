@@ -14,10 +14,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BLOCK_RESPONSE_BODY, CONTENT_HASH_HEADER, SIGNATURE_HEADER } from "@antireverse/protocol";
 import { createShield, type Shield } from "@antireverse/shield-node";
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import express from "express";
 import { API_URL } from "./playwright.config.ts";
 import { signIn, stepUpHere } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 /** PB-13: an Event is visible within five seconds. */
 const VISIBLE_BUDGET_MS = 5_000;

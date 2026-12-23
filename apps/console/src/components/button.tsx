@@ -7,9 +7,13 @@ export type ButtonVariant = "primary" | "secondary" | "quiet" | "destructive";
 // variant has a border, transparent where it is not drawn, so all buttons are the same height. 48 px high on
 // touch layouts. Press feedback (opacity, a 2 % settle) comes from the press utility (UIUX.md §4.4).
 const BASE =
-  "press inline-flex min-w-8 shrink-0 items-center justify-center gap-2 rounded-control border px-3 py-2 button-md " +
-  "no-underline whitespace-nowrap pointer-coarse:min-h-12 pointer-coarse:px-4 " +
+  "press inline-flex min-w-8 items-center justify-center gap-2 rounded-control border px-3 py-2 button-md " +
+  "no-underline pointer-coarse:min-h-12 pointer-coarse:px-4 " +
   "disabled:cursor-not-allowed disabled:opacity-60";
+
+const ONE_LINE = "shrink-0 whitespace-nowrap";
+/** For a label with a name that a customer chose: it may be longer than a phone is wide (UIUX.md §13). */
+const LINES = "max-w-full wrap-anywhere";
 
 const VARIANTS: Record<ButtonVariant, string> = {
   primary: "border-transparent bg-primary text-on-primary hover:opacity-85 disabled:hover:opacity-60",
@@ -21,14 +25,18 @@ const VARIANTS: Record<ButtonVariant, string> = {
   destructive: "border-transparent bg-destructive text-on-destructive hover:opacity-85 disabled:hover:opacity-60",
 };
 
-export function buttonClass(variant: ButtonVariant = "primary", extra = ""): string {
-  return `${BASE} ${VARIANTS[variant]} ${extra}`.trim();
+export function buttonClass(variant: ButtonVariant = "primary", extra = "", wraps = false): string {
+  return `${BASE} ${wraps ? LINES : ONE_LINE} ${VARIANTS[variant]} ${extra}`.trim();
 }
 
-type ButtonProps = ComponentProps<"button"> & { variant?: ButtonVariant };
+type ButtonProps = ComponentProps<"button"> & {
+  variant?: ButtonVariant;
+  /** The label holds a name that a customer chose and may take more than one line. */
+  wraps?: boolean;
+};
 
-export function Button({ variant = "primary", className, type = "button", ...rest }: ButtonProps) {
-  return <button type={type} className={buttonClass(variant, className)} {...rest} />;
+export function Button({ variant = "primary", wraps = false, className, type = "button", ...rest }: ButtonProps) {
+  return <button type={type} className={buttonClass(variant, className, wraps)} {...rest} />;
 }
 
 type ButtonLinkProps = ComponentProps<typeof Link> & { variant?: ButtonVariant };

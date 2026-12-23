@@ -107,7 +107,7 @@ function Budget({ slo }: { slo: SloStatus }) {
  */
 function BurnRates({ slo }: { slo: SloStatus }) {
   return (
-    <section aria-label={t("ops.burn.title")} className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2">
       <h3 className={SUBTITLE}>{t("ops.burn.title")}</h3>
       <p className="body-5 text-fg-muted">{t("ops.burn.lead")}</p>
       <dl data-testid="slo-burn" className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
@@ -149,7 +149,7 @@ function BurnRates({ slo }: { slo: SloStatus }) {
           );
         })}
       </dl>
-    </section>
+    </div>
   );
 }
 
@@ -166,7 +166,7 @@ function observedOf(row: SloLatency, total: number): string {
 
 function LatencyTable({ slo }: { slo: SloStatus }) {
   return (
-    <section aria-label={t("ops.latency.title")} className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2">
       <h3 className={SUBTITLE}>{t("ops.latency.title")}</h3>
       <section
         aria-label={t("ops.latency.caption", { name: slo.name })}
@@ -227,7 +227,7 @@ function LatencyTable({ slo }: { slo: SloStatus }) {
           </tbody>
         </table>
       </section>
-    </section>
+    </div>
   );
 }
 
@@ -243,7 +243,7 @@ function ruleText(alert: SloAlert): string {
 
 function Alerts({ slo }: { slo: SloStatus }) {
   return (
-    <section aria-label={t("ops.alerts.title")} className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2">
       <h3 className={SUBTITLE}>{t("ops.alerts.title")}</h3>
       <ul className="flex flex-col gap-1">
         {slo.alerts.map((alert) => {
@@ -278,7 +278,7 @@ function Alerts({ slo }: { slo: SloStatus }) {
           );
         })}
       </ul>
-    </section>
+    </div>
   );
 }
 

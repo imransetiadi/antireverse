@@ -2,9 +2,9 @@
 // device), then a sensitive act — making an admin key — sends them to the step-up page, where the passkey confirms it
 // and the act goes through. The step-up by email code is the other way in. The journey opens the Console as `localhost`:
 // a relying-party id must be a domain, and the e2e API trusts that origin (playwright.config.ts).
-import { expect, test } from "@playwright/test";
 import { CONSOLE_PORT } from "./playwright.config.ts";
 import { codeAfter, codeMailedTo, signIn, stepUp } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 test.use({ baseURL: `http://localhost:${CONSOLE_PORT}` });
 

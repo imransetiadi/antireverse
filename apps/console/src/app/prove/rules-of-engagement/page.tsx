@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
 import { ButtonLink } from "@/components/button.tsx";
@@ -10,6 +11,8 @@ import { listRulesOfEngagement, listTargets, UnauthorizedError } from "@/lib/api
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("roe.title") };
 
 const SECTION = "flex flex-col gap-3";
 const SECTION_TITLE = "heading-4";

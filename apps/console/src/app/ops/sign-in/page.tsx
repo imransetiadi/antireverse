@@ -7,7 +7,7 @@ import { t } from "@/lib/t.ts";
 // `/ops/sign-in` (slice 18d) — paste the operator token. Not linked from the tenant navigation, and a tenant session
 // plays no part. It never redirects on its own: it is where a token the API stopped accepting ends up.
 // The route types of `.next/types` come from `next typegen`, which this slice does not run: the props are written out.
-export const metadata: Metadata = { robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: t("ops.signin.title"), robots: { index: false, follow: false } };
 
 interface OpsSignInPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;

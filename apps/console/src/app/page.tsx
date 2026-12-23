@@ -1,4 +1,5 @@
 import type { MeResponse } from "@antireverse/protocol";
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { answerInvitationAction, chooseOrganizationAction, signOutAction } from "@/app/actions.ts";
 import { AppShell } from "@/components/app-shell.tsx";
@@ -11,6 +12,9 @@ import { isActionRequest } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { readChosenOrganization, readSessionToken } from "@/lib/session.ts";
 import { t } from "@/lib/t.ts";
+
+// In full: the template of the root layout is not for what stands beside it.
+export const metadata: Metadata = { title: { absolute: `${t("onboarding.title")} · ${t("meta.title")}` } };
 
 // `/` — the Organizations of the signed-in person (slice 24a): open one, create one, or claim one made before user
 // accounts. Without a session it goes to sign-in. With an Organization already open it goes to the Apps, unless the
@@ -70,7 +74,7 @@ export default async function OnboardingPage({ searchParams }: HomeProps) {
                   <form action={answerInvitationAction}>
                     <input type="hidden" name="invitation" value={invitation.id} />
                     <input type="hidden" name="answer" value="accept" />
-                    <Button type="submit">
+                    <Button type="submit" wraps>
                       {t("invitations.accept", { organization: invitation.organization.name })}
                     </Button>
                   </form>
@@ -105,7 +109,7 @@ export default async function OnboardingPage({ searchParams }: HomeProps) {
                 </span>
                 <form action={chooseOrganizationAction}>
                   <input type="hidden" name="organization" value={organization.id} />
-                  <Button type="submit" variant="secondary">
+                  <Button type="submit" variant="secondary" wraps>
                     {t("onboarding.open", { organization: organization.name })}
                   </Button>
                 </form>

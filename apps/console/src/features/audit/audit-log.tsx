@@ -185,7 +185,7 @@ export function AuditLog({ entries: first, nextCursor: firstCursor, query, apps,
   return (
     <div className="flex flex-col gap-3">
       <section
-        aria-label={t("audit.caption")}
+        aria-label={t("audit.table")}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be reachable by keyboard
         tabIndex={0}
         className="overflow-x-auto"
