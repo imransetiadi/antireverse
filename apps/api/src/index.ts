@@ -77,7 +77,14 @@ export {
 } from "./probe/runner.ts";
 export { PROBE_VARIABLES, type ProbeSettings, readProbeSettings } from "./probe/settings.ts";
 export { isPublicAddress } from "./prove/address.ts";
-export { type Authorize, type AuthorizeTarget, createAuthorize, evaluateAuthorization } from "./prove/authorize.ts";
+export {
+  type Authorize,
+  type AuthorizeStartTarget,
+  type AuthorizeTarget,
+  createAuthorize,
+  evaluateAuthorization,
+  evaluateStartAuthorization,
+} from "./prove/authorize.ts";
 export type { ProveDeps, ProveNetwork } from "./prove/deps.ts";
 export {
   createRecheckJob,

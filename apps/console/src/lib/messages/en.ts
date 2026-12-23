@@ -1181,7 +1181,7 @@ export const en = {
   "target.status.pending": "Pending",
   "target.status.verified": "Verified",
   "target.status.lapsed": "Lapsed",
-  "target.status.help.pending": "Not proven yet. Publish the record or the file, then verify.",
+  "target.status.help.pending": "Not proven yet. Publish the DNS record, then verify.",
   "target.status.help.verified": "Ownership proven. It is checked again every day.",
   "target.status.help.lapsed": "The daily check failed. Tests are refused until it passes again.",
   "target.method.dns": "DNS record",
@@ -1198,15 +1198,16 @@ export const en = {
   "target.added": "Added",
   "target.prove.title": "Prove ownership",
   "target.prove.lead":
-    "Use either way. Verify checks the DNS record first, then the file. Keep the record or the file in place: the daily check needs it.",
+    "Publish the DNS record. It is all that is needed, also to run a Campaign: the host itself serves nothing. If you cannot edit DNS, serve the file instead. Keep the one you use in place: the daily check and the start of every Campaign read it.",
   "target.prove.dns": "DNS record",
-  "target.prove.dns.help": "Add a TXT record to the DNS zone of the host. It can take a few minutes to appear.",
+  "target.prove.dns.help":
+    "Add a TXT record to the DNS zone of the host. It can take a few minutes to appear. This record alone proves ownership.",
   "target.prove.dns.name": "Record name",
   "target.prove.dns.type": "Record type",
   "target.prove.dns.value": "Value",
-  "target.prove.file": "File",
+  "target.prove.file": "File, if you cannot edit DNS",
   "target.prove.file.help":
-    "Serve this text over HTTPS with a valid certificate at the exact address, without redirects. It must hold only the token.",
+    "Not needed beside the DNS record. Serve this text over HTTPS with a valid certificate at the exact address, without redirects. It must hold only the token. A Campaign then starts by reading this file, so the Rules of Engagement must not exclude its path.",
   "target.prove.file.url": "Address",
   "target.prove.file.content": "Content",
   "target.copy": "Copy {field}",
@@ -2080,7 +2081,7 @@ export const en = {
   "campaign.status.help.completed": "Every check the engine had was run.",
   "campaign.status.help.stopped": "Stopped before the end. A stop is final.",
   "campaign.status.help.refused": "A start check failed. No request was sent.",
-  "campaign.status.help.failed": "Ended early after it had started.",
+  "campaign.status.help.failed": "It started and could not finish its checks.",
   "campaign.status.help.interrupted": "The API restarted or shut down. The Campaign is never resumed.",
   "campaign.end.active.queued": "Queued. It starts once every start check has passed again.",
   "campaign.end.active.running": "Running. This page refreshes every {seconds} seconds.",
@@ -2091,7 +2092,7 @@ export const en = {
   "campaign.end.deletion_pending": "The Organization is scheduled for deletion.",
   "campaign.end.target_unknown": "The target no longer exists.",
   "campaign.end.target_not_verified":
-    "Ownership of the target could not be confirmed: its last check is too old, or the verification file was not served from the address the Campaign would use.",
+    "Ownership of the target could not be confirmed: its last check is too old, or at the start the DNS record did not hold the token and the verification file was not served from the address the Campaign would use.",
   "campaign.end.no_rules_of_engagement": "There are no signed Rules of Engagement.",
   "campaign.end.out_of_scope": "The target is not in the scope of the Rules of Engagement.",
   "campaign.end.intensity_exceeds": "The Rules of Engagement allow less than the intensity of this Campaign.",
@@ -2113,7 +2114,11 @@ export const en = {
   "campaign.end.byte_budget":
     "The budget of response bytes was used up, or one response sent more than a single request may read.",
   "campaign.end.verification_path_excluded":
-    "The Rules of Engagement exclude the path of the ownership file, which every Campaign reads at its start. No request was sent.",
+    "The DNS record did not prove ownership at the start, and the Rules of Engagement exclude the path of the ownership file, the other way to prove it. No request was sent. Publish the DNS record, or sign Rules that do not exclude the path.",
+  "campaign.end.nothing_answered":
+    "No request got a response: the target did not accept the connection, or its certificate is not valid for the host. Nothing was tested.",
+  "campaign.end.nothing_sent":
+    "No request was sent, so nothing was tested: every probe was refused (the Rules of Engagement may exclude the paths), or the engine asked for none.",
   "campaign.end.rules_too_old": "The Rules of Engagement were signed more than {days} days ago.",
   "campaign.end.campaigns_disabled": "Campaigns are switched off on this API.",
   "campaign.end.target_not_reachable":
@@ -2278,7 +2283,7 @@ export const en = {
     "Launch a test against one of your own verified hosts: a staging or test system, or production. Every request is checked against the Rules of Engagement before it is sent.",
   "campaign.new.target": "Target",
   "campaign.new.target.help":
-    "Only verified targets in the scope of the current Rules of Engagement are offered. Each has its own phrase.",
+    "Only verified targets in the scope of the current Rules of Engagement are offered. A target verified through the file is left out while the Rules exclude the file's path. Each has its own phrase.",
   "campaign.new.target.phrase": "Phrase:",
   "campaign.new.intensity": "Intensity",
   "campaign.new.intensity.help":
@@ -2316,7 +2321,7 @@ export const en = {
   "campaign.new.none.rules-too-old":
     "The current Rules of Engagement were signed more than {days} days ago. Sign them again first.",
   "campaign.new.none.verification-path-excluded":
-    "The current Rules of Engagement exclude {path}, the ownership file every Campaign reads at its start. Sign a version that does not exclude it first.",
+    "The current Rules of Engagement exclude {path}, the ownership file that a Campaign reads at its start when the target was verified through the file. Publish the DNS record and verify the target again, or sign a version that does not exclude the path.",
   "campaign.new.toTargets": "Go to Targets",
   "campaign.new.toRules": "Go to Rules of Engagement",
   "campaign.new.askOwner": "Only an Owner or an Admin can sign Rules of Engagement. Ask one of them.",
@@ -2339,7 +2344,7 @@ export const en = {
   "error.campaign.rulesTooOld":
     "Nothing was launched. The current Rules of Engagement were signed more than {days} days ago. Sign them again first.",
   "error.campaign.verificationPathExcluded":
-    "Nothing was launched. The current Rules of Engagement exclude {path}, the ownership file every Campaign reads at its start. Sign Rules that do not exclude it.",
+    "Nothing was launched. This target was last verified through the file, and the current Rules of Engagement exclude {path}. Publish the DNS record and verify the target again, or sign Rules that do not exclude the path.",
   "error.campaign.limited":
     "Nothing was launched. At most {organization} Campaigns per Organization and {target} per target can be created in 24 hours. Try again in about {minutes} minutes.",
   "error.campaign.limited.hours":

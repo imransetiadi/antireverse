@@ -21,6 +21,7 @@ import {
   modelFindingStateAfterRepeat,
   type ProveOperatorState,
   statusOfEndReason,
+  VERIFICATION_FILE_PATH,
 } from "@antireverse/protocol";
 import type { GateControl, GateRecord } from "../campaign/gate.ts";
 import type { Queryable } from "../db/db.ts";
@@ -399,6 +400,37 @@ export async function lastRequestSeq(q: Queryable, id: string): Promise<number> 
     [id],
   );
   return rows[0]?.seq ?? 0;
+}
+
+/**
+ * Whether the target answered a request of the Campaign: a sent row that holds a response's status (slice 50, D-376).
+ * Stricter than what the database asks before a Campaign may be `completed` (`campaigns_end_is_final`: a sent row,
+ * a failure included). A row still `sending` holds no answer.
+ */
+export async function hasAnsweredRequest(q: Queryable, id: string): Promise<boolean> {
+  const { rows } = await q.query(
+    "SELECT 1 FROM campaign_requests WHERE campaign_id = $1 AND outcome = 'sent' AND status IS NOT NULL LIMIT 1",
+    [id],
+  );
+  return rows.length === 1;
+}
+
+/**
+ * Whether the Campaign's start asked the target for the ownership file: the fallback when the DNS record did not
+ * prove ownership (slice 50, D-374). Read from the request log, of the rows that left: the row whose source says so
+ * (a model Campaign's rows carry their source), or a row without a source whose target is the file's path — the
+ * gate writes no source for the stand-in, whose catalog does not hold that path, so only the ownership check can
+ * have asked for it.
+ */
+export async function hasOwnershipRequest(q: Queryable, id: string): Promise<boolean> {
+  const { rows } = await q.query(
+    `SELECT 1 FROM campaign_requests
+     WHERE campaign_id = $1 AND outcome IN ('sending', 'sent')
+       AND (source = 'ownership' OR (source IS NULL AND target = $2))
+     LIMIT 1`,
+    [id, VERIFICATION_FILE_PATH],
+  );
+  return rows.length === 1;
 }
 
 interface RequestRow {

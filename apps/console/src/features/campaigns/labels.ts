@@ -69,6 +69,8 @@ export const END_REASON_LABEL: Readonly<Record<CampaignEndReason, MessageKey>> =
   time_budget: "campaign.end.time_budget",
   byte_budget: "campaign.end.byte_budget",
   verification_path_excluded: "campaign.end.verification_path_excluded",
+  nothing_sent: "campaign.end.nothing_sent",
+  nothing_answered: "campaign.end.nothing_answered",
   rules_too_old: "campaign.end.rules_too_old",
   campaigns_disabled: "campaign.end.campaigns_disabled",
   target_not_reachable: "campaign.end.target_not_reachable",
@@ -216,7 +218,8 @@ export type Eligibility = { kind: "ok"; targets: Target[] } | { kind: "none"; wh
 
 /**
  * The targets a Campaign can be launched against now: verified, and in the scope of the current Rules of Engagement,
- * which were signed at most 90 days ago and do not exclude the ownership file every Campaign reads at its start.
+ * which were signed at most 90 days ago. A target verified through the file starts its Campaign by reading that file,
+ * so Rules that exclude the file's path leave it out; a target its DNS record proves needs no file (slice 50, D-372).
  * Otherwise the first reason nothing qualifies. The API checks all of it again (and that the last ownership check is
  * recent) and alone decides.
  */
@@ -234,10 +237,11 @@ export function eligibility(
   }
   const inScope = verified.filter((target) => current.scope.includes(target.id));
   if (inScope.length === 0) return { kind: "none", why: "none-in-scope" };
-  if (isPathExcluded(VERIFICATION_FILE_PATH, current.exclusions)) {
-    return { kind: "none", why: "verification-path-excluded" };
-  }
-  return { kind: "ok", targets: inScope };
+  const startable = isPathExcluded(VERIFICATION_FILE_PATH, current.exclusions)
+    ? inScope.filter((target) => target.method !== "file")
+    : inScope;
+  if (startable.length === 0) return { kind: "none", why: "verification-path-excluded" };
+  return { kind: "ok", targets: startable };
 }
 
 /** The intensities the form offers: passive and safe-active, never full, and never more than was signed. */

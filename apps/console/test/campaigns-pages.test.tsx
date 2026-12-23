@@ -177,10 +177,10 @@ describe("/prove/campaigns/new", () => {
         "/prove/rules-of-engagement",
       ],
       [
-        [shop],
+        [{ ...shop, method: "file" }],
         { ...rules, exclusions: ["/.well-known"] },
-        "The current Rules of Engagement exclude /.well-known/airverse-verification.txt, the ownership file every Campaign reads at its start. Sign a version that does not exclude it first.",
-        "/prove/rules-of-engagement",
+        "The current Rules of Engagement exclude /.well-known/airverse-verification.txt, the ownership file that a Campaign reads at its start when the target was verified through the file. Publish the DNS record and verify the target again, or sign a version that does not exclude the path.",
+        "/prove/targets",
       ],
       [
         [shop],

@@ -12,6 +12,7 @@ import {
   campaignChecksSentence,
   campaignProductionPhrase,
   campaignReportLimits,
+  campaignSentSentence,
   ID_PATTERNS,
   intensityRank,
   isPathExcluded,
@@ -44,6 +45,7 @@ import {
   endCampaign,
   findCampaign,
   hasActiveCampaign,
+  hasOwnershipRequest,
   insertCampaign,
   listCampaignFindings,
   listCampaignRequests,
@@ -166,8 +168,10 @@ export function campaignRoutes(deps: {
       }
       if (intensityRank(body.intensity) > intensityRank(current.intensity))
         return conflict("campaign-intensity-exceeds");
-      // Every Campaign starts by fetching the ownership file: Rules that exclude its path can never be met.
-      if (isPathExcluded(VERIFICATION_FILE_PATH, current.exclusions)) {
+      // A Target whose last successful check passed by the file has no DNS record that proves it: its Campaign would
+      // start by fetching the ownership file, and Rules that exclude its path could not be met. A Target proven by
+      // its DNS record needs no file (slice 50, D-372). The start decides again, by what is true then.
+      if (target.method === "file" && isPathExcluded(VERIFICATION_FILE_PATH, current.exclusions)) {
         return conflict("campaign-verification-path-excluded");
       }
       if (await hasActiveCampaign(q)) return conflict("campaign-active");
@@ -408,9 +412,10 @@ export function campaignRoutes(deps: {
           action: "campaign.end",
           appId: current.app_id ?? undefined,
           target: { kind: "campaign", id },
-          summary: `The Campaign ended: stopped (owner_stop); ${current.requests_sent} ${
-            current.requests_sent === 1 ? "request" : "requests"
-          } sent (the ownership check included), ${current.requests_refused} refused. Its run was no longer active; the stop wrote its end.`,
+          summary: `The Campaign ended: stopped (owner_stop); ${campaignSentSentence(
+            current.requests_sent,
+            await hasOwnershipRequest(q, id),
+          )}, ${current.requests_refused} refused. Its run was no longer active; the stop wrote its end.`,
           at,
         });
       }

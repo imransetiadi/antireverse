@@ -220,7 +220,7 @@ describe("createCampaignAction", () => {
       [
         "campaign-verification-path-excluded",
         "",
-        "Nothing was launched. The current Rules of Engagement exclude /.well-known/airverse-verification.txt, the ownership file every Campaign reads at its start. Sign Rules that do not exclude it.",
+        "Nothing was launched. This target was last verified through the file, and the current Rules of Engagement exclude /.well-known/airverse-verification.txt. Publish the DNS record and verify the target again, or sign Rules that do not exclude the path.",
       ],
       [
         undefined,

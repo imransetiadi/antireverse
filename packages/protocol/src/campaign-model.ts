@@ -22,7 +22,7 @@ import { deepFreeze } from "./shared.ts";
 
 /** The budgets of a model Campaign (the owner's O-5), fixed in code like `CAMPAIGN_LIMITS`. No setting changes them. */
 export const CAMPAIGN_MODEL_LIMITS = deepFreeze({
-  /** Requests sent, in all: the ownership check, the model's and the automatic repeats. */
+  /** Requests sent, in all: the ownership file's when the file is the proof, the model's and the automatic repeats. */
   requestsMax: 40,
   /** Requests sent at the model's request. */
   modelRequestsMax: 29,
