@@ -61,6 +61,18 @@ describe("a body that makes the schema itself throw (slice 43)", () => {
     expect(lines.map((line) => / schema=(\w+)/.exec(line)?.[1])).toEqual(["TypeError", undefined]);
   });
 
+  it("is refused for a name that the database cannot hold: NUL, and half of a pair", async () => {
+    for (const name of ["a\u0000b", "a\ud800", "\udfff"]) {
+      for (const [path, init] of [
+        ["/v1/organizations", json({ name })],
+        ["/v1/apps", json({ name }, bearer(admin))],
+      ] as [string, RequestInit][]) {
+        const problem = await expectProblem(await api.app.request(path, init), 400);
+        expect(problem.errors?.[0]?.path, path).toBe("name");
+      }
+    }
+  });
+
   it("counts as malformed for a Clone Beacon, whose answer never says", async () => {
     const answer = await api.app.request("/v1/beacon", {
       method: "POST",
@@ -73,8 +85,11 @@ describe("a body that makes the schema itself throw (slice 43)", () => {
     const root = join(import.meta.dirname, "../src");
     const direct = readdirSync(root, { recursive: true, encoding: "utf8" })
       .filter((file) => file.endsWith(".ts"))
-      .filter((file) => /\.safeParse(?:Async)?\(/.test(readFileSync(join(root, file), "utf8")));
-    expect(direct).toEqual([]);
+      // `Schema.parse(…)` too: only the catalog of patches, which is our own, is read so.
+      .filter((file) =>
+        /\.safeParse(?:Async)?\(|(?<!\b(?:JSON|Date))\.parse(?:Async)?\(/.test(readFileSync(join(root, file), "utf8")),
+      );
+    expect(direct).toEqual([join("patches", "catalog.ts")]);
   });
 
   it("is refused for nesting more than 100 levels, before anything reads it level by level", async () => {

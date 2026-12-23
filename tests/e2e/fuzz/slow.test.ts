@@ -9,6 +9,7 @@ import { withReason } from "../../../apps/api/test/helpers.ts";
 import { parseAddress } from "../../../packages/shield-node/src/address.ts";
 import * as patches from "../../../packages/shield-node/src/patches.ts";
 import { escaped, madeOf, oddCharacter, word } from "./parts.ts";
+import { inTarget } from "./requests.ts";
 import { options, TIME_LIMIT_MS } from "./run.ts";
 import { type Route, type Service, startService } from "./service.ts";
 import { everything } from "./shield.ts";
@@ -74,7 +75,7 @@ describe("long input that repeats itself", () => {
       await fc.assert(
         fc.asyncProperty(repeated, repeated, repeated, type, inside, async (path, query, body, type, written) => {
           // As long as Node takes a head, and as Shield reads a body.
-          const url = encodeURI(`/${path(7_000).toWellFormed()}?${query(8_000).toWellFormed()}`).slice(0, 15_000);
+          const url = `/${inTarget(path(7_000)).slice(0, 7_000)}?${inTarget(query(8_000)).slice(0, 8_000)}`;
           const headers = { "content-type": type, "x-a": query(8_000).replace(/[^\t -~]/g, "") };
           const incoming = { method: "POST", url, originalUrl: url, headers } as unknown as IncomingMessage;
           const text = body(100_000);
@@ -91,6 +92,26 @@ describe("long input that repeats itself", () => {
     },
     TIME_LIMIT_MS,
   );
+
+  it("is read once for all the names that a Policy asks about", async () => {
+    // As many conditions as a bundle holds, each with a name of its own.
+    const prepared = Array.from({ length: 30 }, (_, n) =>
+      patches.preparePatch({
+        conditions: Array.from({ length: 8 }, (_, at) => ({
+          target: "query_value" as const,
+          name: `n${n * 8 + at}`,
+          op: "present" as const,
+        })),
+      }),
+    );
+    const url = `/?${"[a]=]=&".repeat(2_000)}`;
+    const incoming = { method: "GET", url, originalUrl: url, headers: {} } as unknown as IncomingMessage;
+    const ms = await timeOf(() => {
+      const view = new patches.RequestView(patches.patchRequestOf(incoming, "GET"));
+      for (const patch of prepared) for (const each of patch.conditions) view.candidates(each, null);
+    });
+    expect(ms).toBeLessThan(LIMIT_MS / 5);
+  });
 
   it(
     "is answered by the API without holding the others up",

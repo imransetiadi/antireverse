@@ -443,9 +443,31 @@ describe("matchPatch: query (evasion)", () => {
       expect(matches([value], { query }), query).toBe(false);
     }
     const deeper: Condition = { target: "query_value", name: "a[b]", op: "contains", value: "x" };
-    for (const query of ["a[b][]=x", "[a][b]=x"]) expect(matches([deeper], { query }), query).toBe(true);
-    for (const query of ["a[b]c=x", "a[c][b]=x", "a[]=x"]) expect(matches([deeper], { query }), query).toBe(false);
+    // What stands between a `]` and the next `[` is dropped.
+    for (const query of ["a[b][]=x", "[a][b]=x", "a[b]c=x", "a%5Bb%5Dc=x", "a[b]c[d]=x", "[a]c[b]=x"]) {
+      expect(matches([deeper], { query }), query).toBe(true);
+    }
+    for (const query of ["a[c][b]=x", "a[]=x", "a[b=x", "ac[b]=x", "a[b[c]]=x", "[][a][b]=x"]) {
+      expect(matches([deeper], { query }), query).toBe(false);
+    }
     expect(matches([{ target: "query_value", name: "a", op: "present" }], { query: "a[]" })).toBe(true);
+  });
+
+  it("splits a pair at the first ]= however the bracket is written (slice 43)", () => {
+    for (const bracket of ["]", "%5D", "%5d"]) {
+      const query = `a[b=${bracket}=evil`;
+      expect(matches([{ target: "query_value", name: "a", op: "equals", value: "evil" }], { query }), query).toBe(true);
+      const key: Condition = { target: "query_key", op: "contains", value: "constructor" };
+      expect(matches([key], { query: `x=1[constructor${bracket}=1` }), bracket).toBe(true);
+      const form: Condition = { target: "body", op: "form_key", value: "constructor" };
+      const headers = { "content-type": "application/x-www-form-urlencoded" };
+      expect(matches([form], { headers, body: new TextEncoder().encode(`x=1[constructor${bracket}=1`) }), bracket).toBe(
+        true,
+      );
+    }
+    // qs before 6.12.2 looks for the bracket as it is written only.
+    const query = "a[b=%5D=1]=evil";
+    expect(matches([{ target: "query_value", name: "a", op: "equals", value: "evil" }], { query })).toBe(true);
   });
 
   it("reads the value behind the first = as well, as an application without brackets does (slice 43)", () => {

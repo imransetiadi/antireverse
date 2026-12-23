@@ -10,9 +10,19 @@ import type fc from "fast-check";
 
 /** The seed of every pull request. Any number does; a new one finds other things, and breaks what was compared. */
 const SEED = 20_261_223;
-const seconds = Number(process.env.FUZZ_SECONDS ?? 0);
-const seed = Number(process.env.FUZZ_SEED || SEED);
+/** A shorter run reaches too little for what is counted at its end, and would fail without a defect. */
+const SECONDS_MIN = 20;
+const seconds = numberOf("FUZZ_SECONDS", 0);
+if (seconds !== 0 && seconds < SECONDS_MIN) throw new Error(`FUZZ_SECONDS is ${SECONDS_MIN} at least.`);
+const seed = numberOf("FUZZ_SEED", SEED);
 const path = process.env.FUZZ_PATH;
+
+/** The whole number in a variable of the environment, or `otherwise` where it is empty. */
+function numberOf(name: string, otherwise: number): number {
+  const text = process.env[name] || String(otherwise);
+  if (!/^\d{1,10}$/.test(text)) throw new Error(`${name} is not a whole number.`);
+  return Number(text);
+}
 
 /** Vitest gives a property this long: what it may run for, and time to look for the smallest input. */
 export const TIME_LIMIT_MS = seconds * 1_000 + 120_000;

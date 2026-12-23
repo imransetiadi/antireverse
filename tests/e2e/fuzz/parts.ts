@@ -48,8 +48,14 @@ export const escaped = fc.constantFrom(...ESCAPES);
 /** A few letters and digits, as names and ids are made of. */
 export const word = fc.string({ unit: fc.constantFrom(..."abcdefxyzABZ0129"), minLength: 1, maxLength: 8 });
 
-/** Anything a string can hold, half of a pair included. */
-export const anything = fc.string({ unit: "binary", maxLength: 24 });
+/** Anything a string can hold: any character, and often one of the odd ones, half of a pair among them. */
+export const anything = fc.string({
+  unit: fc.oneof(
+    { weight: 3, arbitrary: fc.string({ unit: "binary", minLength: 1, maxLength: 1 }) },
+    { weight: 1, arbitrary: oddCharacter },
+  ),
+  maxLength: 24,
+});
 
 /** Joined pieces: the known words of a parser, odd characters, escapes and plain words. */
 export function madeOf(...known: string[]): fc.Arbitrary<string> {
@@ -121,19 +127,28 @@ export const json: fc.Arbitrary<unknown> = fc.letrec((tie) => ({
 /** A value that nobody expects. */
 export const oddValue = fc.oneof(json, anything, fc.constantFrom(undefined, 2 ** 53, 1e300, -0));
 
+/** Every place in `value` where something stands, however deep: the way to it. */
+export function placesIn(value: unknown, way: readonly string[] = []): (readonly string[])[] {
+  const within = typeof value === "object" && value !== null ? Object.entries(value) : [];
+  return [...(way.length > 0 ? [way] : []), ...within.flatMap(([key, each]) => placesIn(each, [...way, key]))];
+}
+
+/** What holds the thing at `place` in `value`. */
+const holderOf = (value: unknown, place: readonly string[]): Record<string, unknown> =>
+  place.slice(0, -1).reduce((at, key) => (at as Record<string, unknown>)[key], value) as never;
+
+/** A copy of `whole` with `value` at `place`. */
+export function withAt(whole: unknown, place: readonly string[], value: unknown): unknown {
+  const copy = structuredClone(whole);
+  holderOf(copy, place)[place.at(-1) as string] = value;
+  return copy;
+}
+
 /** A value like `whole` with one part of it changed: another value, a bent text, gone, twice, or with a member more. */
 export function changed(whole: unknown, values: fc.Arbitrary<unknown>): fc.Arbitrary<unknown> {
-  const places: (string | number)[][] = [];
-  const find = (value: unknown, at: (string | number)[]): void => {
-    if (at.length > 0) places.push(at);
-    if (typeof value !== "object" || value === null) return;
-    for (const key of Object.keys(value)) find((value as Record<string, unknown>)[key], [...at, key]);
-  };
-  find(whole, []);
-  return fc.constantFrom(...places).chain((place) => {
+  return fc.constantFrom(...placesIn(whole)).chain((place) => {
     const last = place.at(-1) as string;
-    const parentOf = (copy: unknown): Record<string, unknown> =>
-      place.slice(0, -1).reduce((value, key) => (value as Record<string, unknown>)[key], copy) as never;
+    const parentOf = (copy: unknown) => holderOf(copy, place);
     const now = parentOf(whole)[last];
     const other =
       typeof now === "string"

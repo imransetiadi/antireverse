@@ -5,7 +5,7 @@ import { ORGANIZATION_HEADER, ProblemSchema } from "@antireverse/protocol";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { withReason } from "../../../apps/api/test/helpers.ts";
-import { anything, changed, json, madeOf, oddValue } from "./parts.ts";
+import { anything, changed, json, madeOf, oddValue, placesIn, withAt } from "./parts.ts";
 import { MANY, options, TIME_LIMIT_MS } from "./run.ts";
 import { type Service, startService } from "./service.ts";
 
@@ -20,11 +20,27 @@ const DEEP = "(deep)";
 const written = (value: unknown): string =>
   (JSON.stringify(value) ?? "").replaceAll(`"${DEEP}"`, () => "[".repeat(20_000) + "]".repeat(20_000));
 
-/** What the validator of a bounded text or list trips over: a length that cannot be compared (found by this file). */
-const hostile = fc.oneof(
-  oddValue,
-  fc.constantFrom(DEEP, { length: { toString: null } }, { size: { valueOf: 1 } }, [[]], {}),
-);
+/**
+ * What a schema trips over (a length that cannot be compared), or the database behind one that lets it through (NUL,
+ * half of a pair). Each was the cause of a 500 once.
+ */
+const TROUBLE = [
+  DEEP,
+  { length: { toString: null } },
+  { size: { valueOf: 1 } },
+  "a\u0000b",
+  "a\ud800",
+  "\udfff",
+  "a".repeat(70_000),
+  2 ** 53,
+  -1e308,
+  0.5,
+  "",
+  null,
+  [[]],
+  {},
+];
+const hostile = fc.oneof(oddValue, fc.constantFrom(...TROUBLE));
 const odd = madeOf("0123456789abcdef01234567", "app_", "development", "..", "%2f", "\0", "1");
 const header = fc.oneof(
   fc.tuple(fc.constantFrom("x-airverse-reason", "authorization", ORGANIZATION_HEADER, "last-event-id"), odd),
@@ -59,7 +75,45 @@ class NotJson {
   }
 }
 
+/** Sends it, and holds the answer to the two rules of this file. */
+async function answerTo(route: Service["routes"][number], path: string, headers: HeadersInit, body: string) {
+  const { logger } = service.api;
+  const lines = logger.lines.length;
+  const answer = await service.send(path, {
+    method: route.method,
+    headers,
+    ...(route.method === "GET" ? {} : { body }),
+  });
+  const told = `${route.method} ${route.path} ${body.slice(0, 500)}\n${logger.lines.slice(lines).join("\n")}`;
+  expect(answer.status, told).not.toBe(500);
+  if (answer.status >= 400) {
+    expect(answer.type, told).toBe("application/problem+json");
+    expect(ProblemSchema.parse(JSON.parse(answer.text)).status).toBe(answer.status);
+  }
+  return answer;
+}
+
 describe("the API", () => {
+  it(
+    "answers each value that once was trouble, in each place of each body",
+    async () => {
+      let asked = 0;
+      for (const route of service.routes) {
+        const body = service.bodyOf(route);
+        const who = service.credentials[service.welcome(route)[0] ?? 0];
+        const headers = { ...withReason(who), "content-type": "application/json" };
+        for (const place of placesIn(body)) {
+          for (const value of TROUBLE) {
+            await answerTo(route, service.pathOf(route), headers, written(withAt(body, place, value)));
+            asked += 1;
+          }
+        }
+      }
+      expect(asked).toBeGreaterThan(2_000);
+    },
+    TIME_LIMIT_MS,
+  );
+
   /** How often each route gave each status. */
   const given = new Map<string, Map<number, number>>();
   it(
@@ -104,19 +158,10 @@ describe("the API", () => {
             all.set(name, value.replace(/[^\t -~\u0080-\u00ff]/g, ""));
           }
           const text = body instanceof NotJson ? body.text : written(body ?? service.bodyOf(route));
-          const lines = service.api.logger.lines.length;
-          const answer = await service.send(`${service.pathOf(route, others)}?${query}`, {
-            method: route.method,
-            headers: all,
-            ...(route.method === "GET" ? {} : { body: text }),
-          });
+          const answer = await answerTo(route, `${service.pathOf(route, others)}?${query}`, all, text);
           const name = `${route.method} ${route.path}`;
           const statuses = given.get(name) ?? new Map<number, number>();
           given.set(name, statuses.set(answer.status, (statuses.get(answer.status) ?? 0) + 1));
-          expect(answer.status, service.api.logger.lines.slice(lines).join("\n")).not.toBe(500);
-          if (answer.status < 400) return;
-          expect(answer.type).toBe("application/problem+json");
-          expect(ProblemSchema.parse(JSON.parse(answer.text)).status).toBe(answer.status);
         }),
         options(4_000),
       );

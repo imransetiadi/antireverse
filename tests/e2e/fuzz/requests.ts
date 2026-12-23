@@ -21,7 +21,7 @@ export function bytesOf({ method, target, headers, body }: RawRequest): Buffer {
 /** Without what would end the line or the head: that is another request, and Node's to read. */
 const inLine = (text: string): string => text.replace(/[\r\n]/g, "");
 /** As Node lets it through: other characters in escapes, as a browser sends them. One in ten keeps what Node refuses. */
-const inTarget = (text: string): string =>
+export const inTarget = (text: string): string =>
   text.toWellFormed().replace(/[^!-~]/gu, (character) => encodeURIComponent(character));
 const inHeader = (text: string): string => text.replace(/[^\t -~\u0080-\u00ff]/g, "");
 const mostly = (allowed: (text: string) => string, text: fc.Arbitrary<string>): fc.Arbitrary<string> =>

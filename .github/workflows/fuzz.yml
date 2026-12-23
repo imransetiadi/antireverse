@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       seconds:
-        description: How long each property goes on, in seconds
+        description: How long each property goes on, in seconds (20 to 300)
         default: "180"
       seed:
         description: The seed (empty for a new one)
@@ -45,4 +45,6 @@ jobs:
         run: |
           export FUZZ_SECONDS="${ASKED_SECONDS:-180}" FUZZ_SEED="${ASKED_SEED:-$((GITHUB_RUN_ID % 2147483647))}"
           echo "FUZZ_SEED=$FUZZ_SEED FUZZ_SECONDS=$FUZZ_SECONDS"
+          # More does not fit in the time of the job.
+          if [ "$FUZZ_SECONDS" -gt 300 ]; then echo "At most 300 seconds."; exit 1; fi
           node node_modules/vitest/vitest.mjs run --project fuzz --project fuzz-timing

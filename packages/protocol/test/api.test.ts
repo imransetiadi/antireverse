@@ -37,6 +37,11 @@ describe("CreateOrganizationRequestSchema", () => {
     expect(parsed).toEqual({ name: "Acme" });
   });
 
+  it("follows the rule of an App's name (slice 43): the database holds no NUL and no half of a pair", () => {
+    for (const name of UNSAFE_NAMES) expect(CreateOrganizationRequestSchema.safeParse({ name }).success).toBe(false);
+    for (const name of SAFE_NAMES) expect(CreateOrganizationRequestSchema.safeParse({ name }).success).toBe(true);
+  });
+
   it("rejects an empty name, also when it is only whitespace", () => {
     expect(CreateOrganizationRequestSchema.safeParse({ name: "" }).success).toBe(false);
     expect(CreateOrganizationRequestSchema.safeParse({ name: "   " }).success).toBe(false);

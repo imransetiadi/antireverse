@@ -10,6 +10,7 @@ import {
   verifyAttestationToken,
   verifyRequestSignature,
 } from "@antireverse/protocol/server";
+import express from "express";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import * as theirPath from "../../../packages/protocol/src/object-path.ts";
@@ -27,9 +28,9 @@ import {
   header,
 } from "../../../packages/shield-node/test/attestation-helpers.ts";
 import { createSigner, payload, signed } from "../../../packages/shield-node/test/policy-helpers.ts";
-import { anything, bent, changed, json, madeOf, oddValue, word } from "./parts.ts";
+import { anything, bent, changed, escaped, json, madeOf, oddValue, word } from "./parts.ts";
 import { meaningful } from "./requests.ts";
-import { options, TIME_LIMIT_MS } from "./run.ts";
+import { MANY, options, TIME_LIMIT_MS } from "./run.ts";
 import { everything } from "./shield.ts";
 
 const property = <T extends [unknown, ...unknown[]]>(
@@ -247,6 +248,81 @@ describe("virtual patches", () => {
     const judge = protocol.matchPatch(patch, { ...theirs, body });
     expect(patches.matchPatch(patches.preparePatch(read), new patches.RequestView(ours), body)).toEqual(judge);
   });
+});
+
+/** A query as Express hands it over: with the simple parser (`querystring`) and with the extended one (`qs`). */
+const parsers = ["simple", "extended"].map(
+  (name) => express().set("query parser", name).get("query parser fn") as (query: string) => Record<string, unknown>,
+);
+const PLACES = { a: ["a"], "a[b]": ["a", "b"], "a[b][constructor]": ["a", "b", "constructor"] };
+const keyText = fc
+  .array(
+    fc.oneof(
+      { weight: 8, arbitrary: fc.constantFrom("a", "a", "[a]", "[b]", "b", "[]", "[0]", "[constructor]") },
+      { weight: 4, arbitrary: fc.constantFrom("=", "[", "]", "%5B", "%5b", "%5D", "%5d", "+", "%61", "A") },
+      { weight: 1, arbitrary: word },
+      { weight: 1, arbitrary: escaped },
+    ),
+    { minLength: 1, maxLength: 6 },
+  )
+  .map((pieces) => pieces.join(""));
+const queryText = fc
+  .array(
+    fc
+      .tuple(
+        keyText,
+        fc.constantFrom("=", "=", "]=", "%5D=", "%5d=", ""),
+        fc
+          .array(fc.constantFrom("x", "x", "y", "=", "]=", "%5D=", "+", "%78", "[a]"), { minLength: 1, maxLength: 3 })
+          .map((pieces) => pieces.join("")),
+      )
+      .map((pieces) => pieces.join("")),
+    { minLength: 1, maxLength: 3 },
+  )
+  .map((pairs) => pairs.join("&"));
+
+/** What stands in `value` under `path`; undefined when there is nothing. */
+const under = (value: unknown, path: readonly string[]): unknown =>
+  path.reduce<unknown>(
+    (at, name) => (typeof at === "object" && at !== null && Object.hasOwn(at, name) ? (at as never)[name] : undefined),
+    value,
+  );
+/** The names and the texts in it, however deep. */
+function partsOf(value: unknown): { names: string[]; texts: string[] } {
+  if (typeof value !== "object" || value === null) return { names: [], texts: value === undefined ? [] : [`${value}`] };
+  const within = Object.values(value).map(partsOf);
+  return {
+    names: [...(Array.isArray(value) ? [] : Object.keys(value)), ...within.flatMap(({ names }) => names)],
+    texts: within.flatMap(({ texts }) => texts),
+  };
+}
+
+describe("a condition about the query", () => {
+  const holds = (query: string, condition: protocol.Condition): boolean =>
+    protocol.matchPatch(
+      { conditions: [condition] },
+      { method: "GET", path: "/", rawPath: "/", query, headers: {}, body: null },
+    ).matched;
+  // A text that qs could not decode is left as it was written: no patch names one.
+  const isNamable = (text: string): boolean => /^[ -$&-~]{1,256}$/.test(text);
+  let found = 0;
+  property("holds for whatever an application reads in the field, or as a name", 20_000, [queryText], (query) => {
+    for (const parse of parsers) {
+      const read = parse(query);
+      for (const [name, path] of Object.entries(PLACES)) {
+        const inIt = [under(read, path), Object.hasOwn(read, name) ? read[name] : undefined];
+        for (const value of inIt.flatMap((each) => partsOf(each).texts).filter(isNamable)) {
+          found += 1;
+          expect(holds(query, { target: "query_value", name, op: "equals", value }), `${name} is ${value}`).toBe(true);
+        }
+      }
+      // qs numbers what stands in `[]`: that is no name of the client's.
+      for (const value of partsOf(read).names.filter((each) => isNamable(each) && !/^\d+$/.test(each))) {
+        expect(holds(query, { target: "query_key", op: "contains", value }), value).toBe(true);
+      }
+    }
+  });
+  it.runIf(MANY)("was asked about many", () => expect(found).toBeGreaterThan(10_000));
 });
 
 describe("the Policy bundle", () => {

@@ -89,8 +89,8 @@ export async function listen(app: Express): Promise<Listening> {
       socket.on("error", () => undefined);
       if (leaves) socket.end(request);
       else socket.write(request);
-      // Node waits for the rest of a request that says it is longer than it is: the client does not wait for ever.
-      const patience = setTimeout(() => socket.end(), 250);
+      // Every request that is not left is whole, so Node answers it: this only ends a wait that is a defect.
+      const patience = setTimeout(() => socket.end(), 10_000);
       await once(socket, "close");
       clearTimeout(patience);
       return Buffer.concat(answer);
