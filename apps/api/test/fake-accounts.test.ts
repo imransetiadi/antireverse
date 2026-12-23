@@ -298,9 +298,17 @@ describe("Fake accounts", () => {
       );
       await wait();
       expect(await incidentsOf(a)).toEqual([]);
-      await answers(a, from(2, 50, { ts: -5 * HOUR }));
+      // Its busiest hour counts, whatever it did later, and whatever another server's clock says.
+      await answers(a, [...from(2, 50, { ts: -5 * HOUR }), ...from(2, 1)]);
       await wait();
-      expect(await networksOf(a)).toEqual(["10.0.2.0/24"]);
+      await answers(a, [...from(3, 50), ...from(3, 1, { ts: 61 * MINUTE })]);
+      await wait();
+      expect(await networksOf(a)).toEqual(["10.0.2.0/24", "10.0.3.0/24"]);
+      const [incident] = (await incidentsOf(a)).filter(({ ip_prefix }) => ip_prefix === "10.0.2.0/24");
+      const [detection] = (await detail(incident?.id)).detections;
+      expect(detection?.count).toBe(50);
+      const span = [detection?.window_start, detection?.window_end].map((ts) => Date.parse(ts ?? ""));
+      expect((span[1] ?? 0) - (span[0] ?? 0)).toBeLessThan(MINUTE);
     });
 
     it("tells of the accounts made since, and of none twice", async () => {
@@ -518,6 +526,20 @@ describe("Fake accounts", () => {
       await answers(a, [first as Answer]);
       await wait();
       expect(await incidentsOf(a)).toHaveLength(1);
+      // Whoever uses the app a lot afterwards does not push the page out that he opened first.
+      const b = await app();
+      await answers(b, people(homes(100)));
+      const busy = homes(100).flatMap((home) => times(200, () => ({ ...home, status: 409 })));
+      await api.db.owner((q) =>
+        q.query(
+          `INSERT INTO events (organization_id, event_id, app_id, environment, ts, received_at, type, payload)
+           SELECT $1, gen_random_uuid(), $2, 'development', $3, $3, 'request.decision', payload
+           FROM jsonb_array_elements($4::jsonb) AS payload`,
+          [organizationId, b.appId, new Date(clock.ms + JUDGED_AFTER_MS + SECOND), JSON.stringify(busy.map(stored))],
+        ),
+      );
+      await wait(2 * MINUTE);
+      expect(await incidentsOf(b)).toEqual([]);
     });
 
     it("looks for other requests in the same App and Environment only", async () => {
@@ -604,6 +626,21 @@ describe("Fake accounts", () => {
       expect(await told()).toEqual([26]);
     });
 
+    it("leaves out nobody who came while the others were judged", async () => {
+      const a = await app();
+      const told = async () => (await incidentsOf(a)).map(({ detection_count }) => detection_count);
+      await answers(a, homes(110));
+      await answers(a, homes(60, 2_000), MINUTE);
+      // The second question was asked with the first of the sixty; the route rests for 20 seconds after it.
+      await wait(20 * SECOND);
+      expect(await told()).toEqual([1]);
+      await answers(a, homes(40, 3_000));
+      await wait();
+      expect(await told()).toEqual([2]);
+      const [incident] = await incidentsOf(a);
+      expect((await detail(incident?.id)).detections.map(({ networks }) => networks)).toEqual([100, 110]);
+    });
+
     it("does not count networks of the never block list, and tells of one busy network beside them", async () => {
       const a = await app();
       await block("10.7.208.0/24", a);
@@ -668,6 +705,26 @@ describe("Fake accounts", () => {
     const before = reads;
     await answers(a, homes(50).map(page), HOUR);
     expect(reads).toBe(before);
+    // Rested, it begins anew; and so it does when the system's clock was set back.
+    for (const after of [HOUR, -HOUR]) {
+      asked.length = 0;
+      clock.ms += after;
+      for (let second = 0; second <= 40; second++) {
+        const was = reads;
+        await answers(a, homes(1, 2_000 + second), SECOND);
+        if (reads > was) asked.push(second);
+      }
+      expect(asked, String(after)).toEqual([0, 10, 30]);
+    }
+    // Nothing is left of an Organization that was purged, nor after a stop.
+    detector.forget(organizationId);
+    expect(detector.trackedKeys()).toBe(0);
+    await answers(a, homes(1));
+    expect(detector.trackedKeys()).toBeGreaterThan(0);
+    stop();
+    expect(detector.trackedKeys()).toBe(0);
+    detector = createDetector({ db: counting(), bus: api.bus, notifier, now });
+    stop = detector.start();
   }, 60_000);
 
   it("asks one question after the other for an Organization, and by itself when nobody comes any more", async () => {
@@ -699,20 +756,40 @@ describe("Fake accounts", () => {
     stop = detector.start();
   });
 
-  it("asks once more after an error", async () => {
+  it("asks once more after an error, and says for the SLO how late what it tells of is", async () => {
     let broken = true;
+    const samples: [boolean, number][] = [];
+    const slo = { record: (_: string, good: boolean, ms: number) => void samples.push([good, ms]) };
     const failing: Db = {
       tx: (scope, fn) => (broken ? Promise.reject(new Error("connection lost")) : api.db.tx(scope, fn)),
       close: () => Promise.resolve(),
     };
     stop();
-    detector = createDetector({ db: failing, bus: api.bus, notifier, now, logger: { info() {}, warn() {} } });
+    detector = createDetector({ db: failing, bus: api.bus, notifier, now, slo, logger: { info() {}, warn() {} } });
     stop = detector.start();
     const a = await app();
+    // An ordinary account that nobody could ask about says nothing.
+    await answers(a, from(1, 1));
+    expect(samples).toEqual([]);
     await answers(a, from(1, 60));
     broken = false;
-    await wait(10 * SECOND);
+    await wait(12 * SECOND);
     expect(await networksOf(a)).toEqual(["10.0.1.0/24"]);
+    expect(samples).toEqual([[false, 13 * SECOND]]);
+    // In time, each by itself; and those that the first answer had no room for, late.
+    samples.length = 0;
+    const b = await app();
+    const eightEach = times(96, (n) => ({ network: 1 + (n % 12) }));
+    for (let round = 0; round < 6; round++) await answers(b, eightEach, 0);
+    await wait(10 * SECOND);
+    expect(samples).toEqual([]);
+    await answers(b, eightEach, 20 * SECOND);
+    await wait(40 * SECOND);
+    expect(samples).toEqual([
+      ...Array.from({ length: 10 }, () => [true, 0]),
+      [false, 40 * SECOND],
+      [false, 40 * SECOND],
+    ]);
     stop();
     detector = createDetector({ db: counting(), bus: api.bus, notifier, now });
     stop = detector.start();

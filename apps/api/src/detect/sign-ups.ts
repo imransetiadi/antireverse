@@ -59,8 +59,8 @@ const NOT_ALLOWED = `NOT EXISTS (SELECT 1 FROM allowlist_entries
     WHERE (app_id IS NULL OR app_id = $1) AND cidr::cidr && network.ip_prefix::cidr)`;
 
 /**
- * Per network the accounts between two times that no Detection of the network told of: those it made within an hour by its
- * own clock, up to the newest, because a Shield may send hours at once. And when the last one arrived that can be judged.
+ * Per network the accounts between two times that no Detection of the network told of: those of its busiest hour by the
+ * time they were made, because a Shield may send hours at once. And when the last one arrived that can be judged.
  * `told` is the last Detection about many networks. Parameters: App, Environment, route, from, to, judged until.
  */
 export const MADE_SQL = `WITH told AS (
@@ -73,13 +73,17 @@ export const MADE_SQL = `WITH told AS (
     ORDER BY received_at DESC
     LIMIT ${ACCOUNTS_MAX}
   ), made AS (
-    SELECT recent.*, (told.at IS NULL OR received_at > told.at)
-      AND ts > max(ts) OVER (PARTITION BY recent.ip_prefix) - interval '1 hour' AS counts
-    FROM recent LEFT JOIN told ON told.ip_prefix = recent.ip_prefix
+    SELECT recent.*, count(*) FILTER (WHERE fresh) OVER hour AS accounts, min(ts) FILTER (WHERE fresh) OVER hour AS since
+    FROM (
+      SELECT recent.*, told.at IS NULL OR received_at > told.at AS fresh
+      FROM recent LEFT JOIN told ON told.ip_prefix = recent.ip_prefix
+    ) AS recent
+    WINDOW hour AS (PARTITION BY ip_prefix ORDER BY ts RANGE BETWEEN interval '1 hour' PRECEDING AND CURRENT ROW)
   ), network AS (
     SELECT ip_prefix, max(received_at) FILTER (WHERE received_at <= $6::timestamptz) AS judged,
-      count(*) FILTER (WHERE counts)::int AS accounts,
-      min(ts) FILTER (WHERE counts) AS "from", max(ts) FILTER (WHERE counts) AS "to"
+      max(accounts)::int AS accounts,
+      (array_agg(since ORDER BY accounts DESC, ts DESC))[1] AS "from",
+      (array_agg(ts ORDER BY accounts DESC, ts DESC))[1] AS "to"
     FROM made GROUP BY ip_prefix
   )
   SELECT network.*, (SELECT at FROM told WHERE ip_prefix IS NULL) AS told FROM network WHERE ${NOT_ALLOWED}`;
@@ -115,13 +119,13 @@ const ALONE_SQL = `SELECT spans.hours, seen.*
     FROM (
       SELECT network.*, NOT EXISTS (
         SELECT 1 FROM (
-          SELECT payload->'request'->>'route' AS route, received_at FROM events
+          SELECT payload->'request'->>'route' AS route FROM events
           WHERE app_id = $1 AND environment = $2 AND ip_prefix = network.ip_prefix
-            AND ts BETWEEN network.since AND network.until
+            AND ts BETWEEN network.since AND network.until AND received_at <= network.known
           ORDER BY ts DESC
           LIMIT ${LOOKED_AT}
         ) AS other
-        WHERE other.route <> $8 AND other.received_at <= network.known) AS alone
+        WHERE other.route <> $8) AS alone
       FROM (
         SELECT ip_prefix, count(*) AS accounts, min(ts) AS first, max(ts) AS last,
           min(ts) - interval '1 hour' AS since, max(ts) + interval '5 minutes' AS until,

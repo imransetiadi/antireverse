@@ -601,7 +601,7 @@ export const en = {
   "incident.tamper.containment":
     "Containment does not apply to a tampered Build: the reports come from visitors who received changed files, not from an attacker's network. Check where the files are served from — the deployment, the CDN and any step that rewrites them after Harden.",
   "incident.fact.route.wave": "Login route",
-  "incident.fact.route.accounts": "Sign-up route",
+  "incident.fact.route.accounts": "Route for new accounts",
   "incident.wave.containment":
     "Blocking networks one by one does little against this attack: it comes from many at once. A Rule on {route} that requires a signed request refuses scripts without Guard, and a second factor protects accounts whose password is known. Check the accounts that logged in during this time.",
   "incident.wave.policy": "Open the Policy",
@@ -613,7 +613,7 @@ export const en = {
   "incident.accounts.note":
     "The app made these accounts for one network. Check them before they are used. If you know the network, such as a school, an event or an import of your own, add it to the never block list: then it opens no Fake accounts Incident, and containment and request limits leave it alone.",
   "incident.accounts.containment":
-    "Blocking networks one by one does little: each made an account or two. Check the accounts made during this time before they are used, and ask for a confirmed email address or a challenge at sign-up. A Rule on {route} that requires a signed request refuses scripts without Guard.",
+    "Blocking networks one by one does little: each made an account or two. Check the accounts made during this time before they are used, and ask for a confirmed email address or a challenge before an account is made. A Rule on {route} that requires a signed request refuses scripts without Guard.",
   "incident.time.utc": "{time} UTC",
   "incident.actions": "Status",
   "incident.acknowledge": "Acknowledge",
@@ -660,7 +660,7 @@ export const en = {
   "incident.evidence.accounts.lead":
     "Up to 20 accounts made on this route in the Incident's time span, newest first, as stored. Those of real newcomers are among them.",
   "incident.evidence.accounts.caption": "Accounts made on {route} in {app}, newest first",
-  "incident.evidence.accounts.none": "No stored sign-ups on this route in the Incident's time span.",
+  "incident.evidence.accounts.none": "No stored accounts made on this route in the Incident's time span.",
 
   // Alert channels (/settings/alerts)
   "alerts.title": "Alert channels",

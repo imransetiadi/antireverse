@@ -830,6 +830,8 @@ Next step for whoever continues:
 - **Lesson:** "did nothing else in the minute after" can only be judged when the minute is over. A rule that waits needs a clock of its own (`askEveryMs` of the Detector); with a `now` of the caller's, as in tests and the replay, only `flush` and `judged` ask, so that a run is the same every time.
 - **Lesson:** a threshold counted in the memory of a process is lost at a restart and halved by a second process. Memory may say when to ask; the count belongs in the database.
 - **Lesson:** a measure taken from others ("ten times the fifth") can be bought by whoever has a few networks. Bound it by something he cannot make cheaply, here the count of all networks.
+- **Lesson:** a `LIMIT` that bounds a read stands behind every condition that decides what counts. With one of them outside, the newest 200 rows were all thrown away, and "nothing found" was taken for "did nothing".
+- **Lesson:** a second review of the corrections alone found a high one again. What is written anew after a review needs a look by somebody else as much as the first version.
 - **Lesson:** a replay can run in parts side by side (`attackSessions(seed, packs)`), one process with the benign day: 110 seconds instead of 220.
 
 **2026-12-23, slice 39, the first Event of an Environment is recorded**

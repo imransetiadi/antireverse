@@ -422,6 +422,16 @@ describe.skipIf(!ADMIN_URL)("backup and restore of a server database (slice 28c)
     expect(await stateOf(live)).toEqual(before);
   });
 
+  it("names pg_restore when a dump breaks off in the middle of a row, and not what psql says of half a row", async () => {
+    const { live, restore } = await twoWithBackup("half");
+    const before = await stateOf(live);
+    const half = `REAL "$@" | sed "/^COPY public.schema_migrations /q"; printf 0001_ha; echo "end of file" >&2; exit 1`;
+    await withTool("pg_restore", `${LOADING} ${half}`, async () => {
+      for (let i = 0; i < 4; i++) await expect(restore()).rejects.toThrow(/^pg_restore failed: end of file/);
+    });
+    expect(await stateOf(live)).toEqual(before);
+  });
+
   it("says why, every time, when the server refuses a statement of the dump", async () => {
     const { live, from, other } = await twoWithBackup("refused");
     for (const one of [live, other]) await one.query("CREATE COLLATION public.own_order (locale = 'C')");

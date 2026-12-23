@@ -39,7 +39,8 @@
 - The App's answer decides: accounts that wait for a confirmed address count as made, and an App that answers 200 to a refused form counts each as an account.
 - A network is a /24 or a /48. Homes that share one count together, and one allowed address keeps the rule silent for its whole network.
 - At most ten networks are told of with one question; the others follow with the next, ten seconds to a minute later.
-- Of the requests that a network sent around its accounts the newest 200 are looked at.
+- Of the requests that a network sent around its accounts, and that had arrived by the time it is judged, the newest 200 are looked at.
+- A restart of the API within 75 seconds after the last account forgets that they are to be judged. The next account on the route brings them up again, when it comes within the hour; if none does, many networks are not told of.
 - Two servers whose clocks differ by more than five minutes make a page look as if it belonged to another visit; a page that Shield delivers more than 75 seconds after the account does too.
 - On a route that a hundred to a thousand networks use in a week, whoever has 5 % of them can raise the number for one network to as many as there are.
 - After an erasure or the end of the retention there is less to compare with, and the rule is quicker to fire.
@@ -56,7 +57,7 @@ The new benign traffic, on each target: a class of 30 behind one address, 300 ne
 
 **Sources of the corpus:** Thomas et al., *Trafficking Fraudulent Accounts*, USENIX Security 2013 (79 % of 121,027 bought accounts from an address of their own; the ten most used /24 networks made 3 %); Pathak, thesis, 2014 (40 accounts from one address in half an hour); Castle, blog (80,000 sign-ups in under a week, very few for each address). What they do not give is marked "own choice" with each attack.
 
-**Cost** on PostgreSQL 16.16 with 400,000 Events, 100,000 of them of the App and 2 % of those sign-ups. The index holds only the Events that made an account: storing one of those takes 7 µs longer (54 instead of 47), storing any other as long as before. A question takes 2 ms on an ordinary day and 11 to 17 ms with 200 accounts in ten minutes, also when one of the networks was refused 120,000 times in the hour. With 10,000 homes in one minute 0.3 seconds, and 2 if 10,000 came at each of the seven times it compares with. The reviewer measured 1 second for 10,000 homes with a hundred entries on the never block list, and 0.45 for a route beside another with 600,000 accounts a week. Other transactions of the Organization wait for a question.
+**Cost** on PostgreSQL 16.16 with 400,000 Events, 100,000 of them of the App and 2 % of those sign-ups. The index holds only the Events that made an account: storing one of those takes 7 µs longer (54 instead of 47), storing any other as long as before. A question takes 2 to 4 ms on an ordinary day and 15 to 20 ms with 200 accounts in ten minutes, and 20 to 30 when one of the networks was refused 120,000 times in the hour. With 10,000 homes in one minute 0.3 seconds, and 2 if 10,000 came at each of the seven times it compares with. The reviewer measured 1 second for 10,000 homes with a hundred entries on the never block list, and 0.45 for a route beside another with 600,000 accounts a week. Other transactions of the Organization wait for a question.
 
 **Independent review** (2026-12-23), by somebody who had not written the code: two high findings, five medium and three low, each with a script. Its scripts were run again after the corrections.
 
@@ -74,5 +75,16 @@ The new benign traffic, on each target: a class of 30 behind one address, 300 ne
 Its five changes to the code that no test had noticed each fail one now.
 
 **Also in this slice:** the evidence of an Incident about an exploit is now bounded by the time of receipt. PostgreSQL does not know how few Events a patch hit, and read an index over all Events of the App: 14 to 130 ms with 100,000 of them, now 0.1 to 0.6.
+
+**Second review** (2026-12-23), of the corrections alone, by somebody else again: one high finding, two medium and three low, all reproduced and corrected, and its scripts run again.
+
+1. High: whoever sent 200 requests or more between 75 seconds and five minutes after his account counted as somebody who had asked for nothing else, since the page he opened first was not among the newest 200. An App that asks the server every second was told of with a hundred newcomers. Now only what had arrived when he is judged is looked at.
+2. Of one network only the hour before its newest account counted: 99 accounts that came late and one of now, or one from a server whose clock is an hour ahead, were not told of. Now its busiest hour counts.
+3. The objective for the time to a Detection (SLO-05) got a bad sample for every ordinary account while the database was away, and a good one for Detections that had waited for their turn. Now a failed question says nothing, and what the next one finds counts from the first.
+4. The limit about a restart above was not written down.
+5. After the system's clock was set back an hour, a route was not asked about for that hour.
+6. Changes to the code that no test noticed: accounts that came while the others were judged, and what is left after a purge or a stop, are tested now; a line that did nothing is gone.
+
+The first run of CI showed that a restore from a dump that breaks off in the middle of a row named the wrong program: psql, which complains about half a row, and not pg_restore. Whether it did depended on the size of the dump, and this migration made it longer. Now whoever ended first says why (Jev: `first_to_end` 0.96, confidence 0.95, over a test that accepts both).
 
 **Jev on the diff** (after the corrections): gate *escalate*, composite 0.65, lowest safe to apply 0.39 (`sign-ups.ts`); review *review*, composite 0.77, safe to apply 0.59, with a part of the context cut off. Its reason is its own low confidence; it named no defect. Of the five claims it verified four (0.19 to 0.66) and called the one about honest newcomers unsupported, because its test was in the part cut off; with that test and the statement as evidence it verified it (0.72). The weakest, that two hundred homes open an Incident, rests on the replay: 3 of 3 on both Apps.

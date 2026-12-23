@@ -74,13 +74,13 @@ describe("IncidentDetail: Fake accounts of many networks", () => {
   it("names the sign-up route, and says why no network can be blocked and what helps", () => {
     show(ofMany);
     const facts = within(screen.getByTestId("incident-facts"));
-    expect(facts.getAllByRole("term").map((term) => term.textContent)).toContain("Sign-up route");
+    expect(facts.getAllByRole("term").map((term) => term.textContent)).toContain("Route for new accounts");
     expect(facts.getByTestId("fact-route").textContent).toBe(ROUTE);
     expect(screen.queryByTestId("containment-bar")).toBeNull();
     expect(screen.queryByTestId("incident-accounts-note")).toBeNull();
     const note = screen.getByTestId("containment-wave-note");
     expect(note.textContent).toBe(
-      `Blocking networks one by one does little: each made an account or two. Check the accounts made during this time before they are used, and ask for a confirmed email address or a challenge at sign-up. A Rule on ${ROUTE} that requires a signed request refuses scripts without Guard. Open the Policy`,
+      `Blocking networks one by one does little: each made an account or two. Check the accounts made during this time before they are used, and ask for a confirmed email address or a challenge before an account is made. A Rule on ${ROUTE} that requires a signed request refuses scripts without Guard. Open the Policy`,
     );
     expect(within(note).getByRole("link", { name: "Open the Policy" }).getAttribute("href")).toBe(
       `/apps/${ofMany.app_id}/policy?environment=${ofMany.environment}`,
@@ -108,7 +108,7 @@ describe("IncidentDetail: Fake accounts of many networks", () => {
   it("says so when none is stored any more", () => {
     show(ofMany, []);
     expect(screen.getByTestId("evidence-empty").textContent).toContain(
-      "No stored sign-ups on this route in the Incident's time span.",
+      "No stored accounts made on this route in the Incident's time span.",
     );
   });
 });

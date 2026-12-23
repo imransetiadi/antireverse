@@ -143,7 +143,10 @@ export interface DetectorDeps {
 /** How often the Detector asks what is due without an Event. */
 const ASK_EVERY_MS = 5_000;
 
-/** SLO-05's bound (PB-14): a Detection recorded within 10 s of its triggering Event's receipt. */
+/**
+ * SLO-05's bound (PB-14): a Detection recorded within 10 s of its triggering Event's receipt. For `fake-accounts`, which
+ * rests between its questions and judges after a minute, within 10 s of the time at which it could first be asked for.
+ */
 export const DETECTION_GOOD_MS = 10_000;
 
 /** A Policy version that was just published (or rolled back to): the App Environment's new latest version. */
@@ -541,10 +544,10 @@ export function createDetector(deps: DetectorDeps): Detector {
         }
         return all;
       });
-      if (recorded.length > 0) observe(true, due);
+      for (const _ of recorded) observe(true, due);
       return more;
     } catch (error) {
-      observe(false, due);
+      // No Detection failed as far as anybody knows. One that the next question finds counts as late from `due` on.
       failed(error);
       return true;
     }
