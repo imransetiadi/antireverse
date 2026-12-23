@@ -22,14 +22,28 @@ export async function recordAndAlert(
   organizationId: string,
   record: (q: Queryable) => Promise<Recorded | null>,
 ): Promise<Recorded | null> {
+  const [recorded = null] = await recordAllAndAlert(db, notifier, organizationId, async (q) => {
+    const one = await record(q);
+    return one === null ? [] : [one];
+  });
+  return recorded;
+}
+
+/** The same for what one question finds together, of several groups: all of it is written, or nothing. */
+export async function recordAllAndAlert(
+  db: Db,
+  notifier: Pick<Notifier, "incidentOpened">,
+  organizationId: string,
+  record: (q: Queryable) => Promise<readonly Recorded[]>,
+): Promise<readonly Recorded[]> {
   const run = () => db.tx({ organizationId }, record);
-  let result: Recorded | null;
+  let results: readonly Recorded[];
   try {
-    result = await run();
+    results = await run();
   } catch (error) {
     if ((error as { code?: unknown }).code !== UNIQUE_VIOLATION) throw error;
-    result = await run();
+    results = await run();
   }
-  if (result?.opened === true) notifier.incidentOpened(result.incident, organizationId);
-  return result;
+  for (const { opened, incident } of results) if (opened) notifier.incidentOpened(incident, organizationId);
+  return results;
 }

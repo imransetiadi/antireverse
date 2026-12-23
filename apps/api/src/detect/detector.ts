@@ -29,7 +29,7 @@ import {
   SHARED_MS,
   type SpanRead,
 } from "./reading.ts";
-import { type Recorded, recordAndAlert } from "./record.ts";
+import { type Recorded, recordAllAndAlert, recordAndAlert } from "./record.ts";
 import {
   type LegacyCoverage,
   matchingRules,
@@ -42,6 +42,8 @@ import {
   WAVE_COVERS_MS,
   walkedRoute,
 } from "./rules.ts";
+import { createSignUpTimes } from "./sign-up-times.ts";
+import { FAKE_ACCOUNTS, findSignUps, type SignUpRoute } from "./sign-ups.ts";
 import { createWalkCheck, type Walker, walkIsTold } from "./walk.ts";
 import { findWave, WAVE_QUIET_MS, WAVE_SPAN_MIN_MS } from "./wave.ts";
 import { createWindows } from "./windows.ts";
@@ -68,6 +70,9 @@ import { createWindows } from "./windows.ts";
 // it keeps numbers and no Events (`reading.ts`), and has bounds of its own as well. Once a minute it writes how much each
 // network got. At its threshold it asks how much is usual on the route, and asks again when the client got as much as it
 // takes, or after ten minutes.
+// `fake-accounts` (slice 40) reads all of its numbers from the stored Events (`sign-ups.ts`). In memory it only knows when
+// to ask (`sign-up-times.ts`), and a clock of its own asks when nobody comes any more. One question may find several
+// networks, and the many.
 // It runs on the bus, after the ingest transaction committed, and never on the ingest path: an error here is
 // logged without data and swallowed. Its memory is bounded: at most `maxKeysPerOrg` windows per Organization
 // (over it, that Organization's least recently updated window is evicted), at most `maxKeys` windows in all
@@ -116,6 +121,11 @@ export interface DetectorDeps {
   maxKeys?: number | undefined;
   /** Windows kept at once for one Organization. Default 1,000. */
   maxKeysPerOrg?: number | undefined;
+  /**
+   * How often it asks what is due though no Event comes (`fake-accounts`). Default: every 5 seconds, and with a `now` of
+   * the caller's never: then `flush` does.
+   */
+  askEveryMs?: number | undefined;
   /** The Virtual patch catalog, for the advisory of an `exploit-attempt` Event. Default: `PATCH_CATALOG`. */
   patches?: PatchCatalog | undefined;
   /**
@@ -129,6 +139,9 @@ export interface DetectorDeps {
    */
   isSystemOrganization?: ((organizationId: string) => boolean) | undefined;
 }
+
+/** How often the Detector asks what is due without an Event. */
+const ASK_EVERY_MS = 5_000;
 
 /** SLO-05's bound (PB-14): a Detection recorded within 10 s of its triggering Event's receipt. */
 export const DETECTION_GOOD_MS = 10_000;
@@ -144,7 +157,7 @@ export interface PolicyPublished {
 export interface Detector {
   /** Subscribes to every Event on the bus. Returns the function that stops it; calling it twice is harmless. */
   start(): () => void;
-  /** Resolves when every Detection write started so far has finished (committed or failed). */
+  /** Asks what is due, and resolves when every Detection write started so far has finished (committed or failed). */
   flush(): Promise<void>;
   /** Windows currently kept, all Organizations together: never more than `maxKeys`. */
   trackedKeys(): number;
@@ -315,6 +328,10 @@ export function createDetector(deps: DetectorDeps): Detector {
       size: { of: ({ objects }) => objects.size, inAll: MAX_OBJECTS, perOrganization: MAX_OBJECTS_PER_ORG },
     },
   );
+  const signUps = createSignUpTimes({ now, bounds, ask: askForSignUps, asking: waitFor });
+  /** With a clock of the caller's nothing goes by itself, unless he says so. */
+  const askEveryMs = deps.askEveryMs ?? (deps.now === undefined ? ASK_EVERY_MS : null);
+  let ticking: NodeJS.Timeout | undefined;
   const writes = new Set<Promise<void>>();
   const isWalk = createWalkCheck();
   const usual = createUsualReads(db);
@@ -500,6 +517,37 @@ export function createDetector(deps: DetectorDeps): Detector {
     // The next Detection is about what it gets from here on.
     if (recorded !== null) forgetReads(reader);
     return recorded;
+  }
+
+  /** Asks who made accounts on a route, and records it. True when there is more to tell, or nobody knows. */
+  async function askForSignUps(organizationId: string, signUp: SignUpRoute, at: Date, due: number): Promise<boolean> {
+    const { appId, environment, route } = signUp;
+    let more = false;
+    try {
+      const recorded = await recordAllAndAlert(db, notifier, organizationId, async (q) => {
+        const { networks, many, others } = await findSignUps(q, signUp, at);
+        more = others;
+        const detection = { organizationId, appId, environment, rule: FAKE_ACCOUNTS, detectedAt: at };
+        const all: Recorded[] = [];
+        for (const { ipPrefix, accounts, from, to } of networks) {
+          const span = { count: accounts, windowStart: from.toISOString(), windowEnd: to.toISOString() };
+          all.push(await recordDetection(q, { ...detection, ...span, ipPrefix, walk: { route } }));
+        }
+        if (many !== null) {
+          const { accounts, from, to } = many;
+          const span = { count: accounts, windowStart: from.toISOString(), windowEnd: to.toISOString() };
+          const wave = { route, networks: many.networks };
+          all.push(await recordDetection(q, { ...detection, ...span, ipPrefix: null, wave, severity: "high" }));
+        }
+        return all;
+      });
+      if (recorded.length > 0) observe(true, due);
+      return more;
+    } catch (error) {
+      observe(false, due);
+      failed(error);
+      return true;
+    }
   }
 
   async function record(window: Window, entries: readonly Entry[], detectedAt: Date): Promise<Recorded | null> {
@@ -712,8 +760,14 @@ export function createDetector(deps: DetectorDeps): Detector {
   ): void {
     const ipPrefix = event.actor.ip_prefix;
     if (matching.includes(SCRAPING)) countRead(event, at);
+    if (matching.includes(FAKE_ACCOUNTS)) {
+      const signUp = { appId: event.app_id, environment: event.environment, route: walkedRoute(event) };
+      signUps.heard(event.organization_id, signUp, at);
+    }
     // Without a prefix only `exploit-attempt` counts: its Incident is grouped by advisory, not by network.
-    const rules = matching.filter((rule) => rule !== SCRAPING && (ipPrefix !== null || rule.key === "exploit-attempt"));
+    const rules = matching.filter(
+      (rule) => rule !== SCRAPING && rule !== FAKE_ACCOUNTS && (ipPrefix !== null || rule.key === "exploit-attempt"),
+    );
     if (rules.length === 0) return;
     const walked = rules.includes(ENUMERATION) ? walkedRoute(event) : undefined;
     const ms = at.getTime();
@@ -822,27 +876,33 @@ export function createDetector(deps: DetectorDeps): Detector {
           failed(error);
         }
       });
+      if (askEveryMs !== null) ticking ??= setInterval(() => signUps.askDue(), askEveryMs).unref();
       return () => {
+        clearInterval(ticking);
+        ticking = undefined;
         unsubscribe?.();
         unsubscribe = undefined;
         windows.clear();
         walks.clear();
         readers.clear();
+        signUps.clear();
         for (const written of usual.end()) waitFor(written.catch(failed));
         coverage.clear();
       };
     },
 
     async flush() {
+      signUps.askDue();
       while (writes.size > 0) await Promise.allSettled([...writes]);
     },
 
-    trackedKeys: () => windows.size() + walks.size() + readers.size(),
+    trackedKeys: () => windows.size() + walks.size() + readers.size() + signUps.size(),
 
     forget(organizationId) {
       windows.forget(organizationId);
       walks.forget(organizationId);
       readers.forget(organizationId);
+      signUps.forget(organizationId);
       usual.forget(organizationId);
       if ((coverage.get(organizationId)?.waiting ?? 0) === 0) coverage.delete(organizationId);
     },

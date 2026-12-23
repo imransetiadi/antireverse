@@ -210,8 +210,11 @@ function TamperFacts({ incident, build }: { incident: Incident; build: Build | n
   );
 }
 
-/** What a Detection counted: Events, or refused logins of many networks, or objects of one route, refused or given. */
+/** What a Detection counted: Events, refused logins of many networks, accounts, or objects of a route, refused or given. */
 function countText(detection: Detection) {
+  if (detection.rule === "fake-accounts") {
+    return detection.networks === null ? "incident.detection.accounts" : "incident.detection.accounts.many";
+  }
   if (detection.networks !== null) return "incident.detection.wave";
   if (detection.rule === "scraping") return "incident.detection.reading";
   return detection.route === null ? "incident.detection.window" : "incident.detection.walk";
@@ -229,7 +232,8 @@ function countText(detection: Detection) {
  * (slice 33b) is about a sign-in route: its evidence is the sign-ins refused there, and as its attack uses each network
  * only a few times it has no containment, Actors or blocks; a note says what helps instead. The timeline of an
  * Enumeration Incident (slice 34) names the route of each Detection, and a note says to look at what the app gave. So
- * does that of a Scraping Incident (slice 37), whose note says how to allow a reader that is known.
+ * does that of a Scraping Incident (slice 37), whose note says how to allow a reader that is known. A Fake accounts
+ * Incident (slice 40) is about a network, with a note of that kind, or about a sign-up route, as one about logins is.
  */
 export function IncidentDetail({
   incident,
@@ -250,13 +254,14 @@ export function IncidentDetail({
   const tamper = incident.rule === "tampered-build";
   /** Reported from a browser rather than counted from Events: no network of its own, no Actors, no evidence. */
   const reported = clone || tamper;
-  /** The sign-in route the Incident is about, if it is about one. */
+  /** The sign-in or sign-up route the Incident is about, if it is about one. */
   const route = incident.route;
+  const ofRoute = incident.rule === "fake-accounts" ? "accounts" : "wave";
   const network = incident.ip_prefix ?? t("incident.fact.none");
   const evidenceCaption =
     route === null
       ? t("incident.evidence.caption", { network, app: appName })
-      : t("incident.evidence.wave.caption", { route, app: appName });
+      : t(`incident.evidence.${ofRoute}.caption`, { route, app: appName });
 
   return (
     <>
@@ -293,7 +298,7 @@ export function IncidentDetail({
             data-testid="containment-wave-note"
             className="rounded-card border border-border bg-surface p-3 text-fg-muted"
           >
-            {t("incident.wave.containment", { route })}{" "}
+            {t(`incident.${ofRoute}.containment`, { route })}{" "}
             <Link href={ROUTES.policy(incident.app_id, incident.environment)} prefetch={false}>
               {t("incident.wave.policy")}
             </Link>
@@ -311,6 +316,14 @@ export function IncidentDetail({
         {incident.rule === "enumeration" ? (
           <p data-testid="incident-walk-note" className="max-w-3xl body-5 text-fg-muted">
             {t("incident.walk.note")}
+          </p>
+        ) : null}
+        {incident.rule === "fake-accounts" && route === null ? (
+          <p data-testid="incident-accounts-note" className="max-w-3xl body-5 text-fg-muted">
+            {t("incident.accounts.note")}{" "}
+            <Link href={ROUTES.allowlist()} prefetch={false}>
+              {t("incident.reading.allowlist")}
+            </Link>
           </p>
         ) : null}
         {incident.rule === "scraping" ? (
@@ -354,7 +367,7 @@ export function IncidentDetail({
             <OriginFact origin={incident.origin} />
           ) : tamper ? null : route !== null ? (
             <div className="flex min-w-0 flex-col gap-1">
-              <dt className={TERM}>{t("incident.fact.route")}</dt>
+              <dt className={TERM}>{t(`incident.fact.route.${ofRoute}`)}</dt>
               <dd data-testid="fact-route" className={`${DATA} break-all`}>
                 {route}
               </dd>
@@ -537,7 +550,7 @@ export function IncidentDetail({
             {t("incident.evidence")}
           </h2>
           <p className="text-fg-muted">
-            {t(route === null ? "incident.evidence.lead" : "incident.evidence.wave.lead")}
+            {t(route === null ? "incident.evidence.lead" : `incident.evidence.${ofRoute}.lead`)}
           </p>
           {/* Slice 18c: the retention job removes old Events; a static note, so the page makes no extra request. */}
           <p data-testid="evidence-retention" className="max-w-3xl body-5 text-fg-muted">
@@ -549,7 +562,9 @@ export function IncidentDetail({
           </p>
           {evidence.length === 0 ? (
             <div data-testid="evidence-empty">
-              <EmptyState>{t(route === null ? "incident.evidence.none" : "incident.evidence.wave.none")}</EmptyState>
+              <EmptyState>
+                {t(route === null ? "incident.evidence.none" : `incident.evidence.${ofRoute}.none`)}
+              </EmptyState>
             </div>
           ) : (
             <>

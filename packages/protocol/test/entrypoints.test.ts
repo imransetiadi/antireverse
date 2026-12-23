@@ -277,6 +277,7 @@ describe("entry points", () => {
       "ExportLineSchema",
       "ExportManifestLineSchema",
       "ExportRowLineSchema",
+      "FAKE_ACCOUNT_NETWORKS",
       "FATAL_CAMPAIGN_REFUSALS",
       "FILE_VERIFY_FAILURES",
       "FINDING_SEVERITIES",

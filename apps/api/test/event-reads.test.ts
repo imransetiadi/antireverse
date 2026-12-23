@@ -10,6 +10,7 @@ import { actorHash } from "@antireverse/protocol/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Queryable } from "../src/db/db.ts";
 import { createDetector, type Detector } from "../src/detect/detector.ts";
+import { JUDGED_AFTER_MS } from "../src/detect/sign-ups.ts";
 import { FIXTURE_PATCH_CATALOG } from "./fixtures/patch-catalog.ts";
 import {
   batchOf,
@@ -40,6 +41,7 @@ const BOUNDED: Readonly<Record<string, RegExp>> = {
   events_replay: /\(ts [<>]/,
   events_recent: /\(received_at [<>]/,
   events_pkey: /\(event_id [=<>]/,
+  events_sign_ups: /\(received_at [<>]/,
   // These hold only a few of the Events: those that name a Virtual patch, and those with a Guard's word.
   events_by_patch: /^/,
   events_first_attested: /^/,
@@ -231,6 +233,28 @@ describe("Reads of Events", () => {
     expect(actors?.settings).toBe(usual[0]?.now);
   });
 
+  it("asks who made accounts, what is usual, and who asked for nothing else; and shows both Incidents", async () => {
+    const signUp = { status: 201, method: "POST", route: "/api/accounts", fresh: false } as const;
+    const alone = Array.from({ length: 120 }, (_, n) => event({ ...signUp, network: 2_000 + n }));
+    // The accounts of each network; then also what one usually makes, and the networks that did nothing else.
+    for (const [list, after, questions] of [
+      [alone, 0, 1],
+      [Array.from({ length: 60 }, () => event({ ...signUp, network: 3_000 })), JUDGED_AFTER_MS, 3],
+    ] as const) {
+      clock.ms += after;
+      await bounded(() => ingest(list), questions);
+      for (const { scans } of seen) expect(scans.join("\n")).toMatch(/events_sign_ups/);
+    }
+    const both = (await incidents()).filter(({ rule }) => rule === "fake-accounts");
+    expect(both.map(({ ip_prefix }) => ip_prefix).sort()).toEqual(["10.11.184.0/24", null]);
+    for (const { id } of both) {
+      await bounded(async () => {
+        const res = await api.app.request(`/v1/incidents/${id}`, { headers: bearer(admin) });
+        expect(IncidentDetailResponseSchema.parse(await res.json()).evidence).toHaveLength(20);
+      }, 2);
+    }
+  });
+
   it("shows an Incident about an exploit, and the hits of the Virtual patches", async () => {
     const hit = { patch: "vp_fixture_range_query", network: 3, fresh: false } as const;
     await ingest(Array.from({ length: 5 }, () => event(hit)));
@@ -298,7 +322,7 @@ describe("Reads of Events", () => {
         [organizationId],
       ),
     );
-    expect(rows).toEqual([{ same: true, events: 1_200 + 40 + 40 + 30 + 120 + 5 - 24 }]);
+    expect(rows).toEqual([{ same: true, events: 1_200 + 40 + 40 + 30 + 120 + 180 + 5 - 24 }]);
     await expect(
       api.db.tx({ organizationId }, (q) =>
         q.query(

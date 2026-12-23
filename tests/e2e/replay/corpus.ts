@@ -7,7 +7,7 @@
 import type { DetectionRuleKey } from "@antireverse/protocol";
 
 /** Raised with every change of the sessions: a baseline is compared with a run of the same version only. */
-export const CORPUS_VERSION = 7;
+export const CORPUS_VERSION = 8;
 
 /** `shop`: the Rules the documentation recommends are published. `plain`: Shield installed, no Rule. */
 export type Target = "shop" | "plain";
@@ -34,7 +34,7 @@ export const PACKS = {
   enumeration: { title: "Enumeration", rules: ["enumeration"], evidence: "http", on: BOTH },
   // Nothing is blocked, and no Build is registered, on `plain`.
   "api-probing": { title: "API probing", rules: ["blocked-burst"], evidence: "http", on: ["shop"] },
-  "fake-accounts": { title: "Fake-account creation", rules: [], evidence: "http", on: BOTH },
+  "fake-accounts": { title: "Fake-account creation", rules: ["fake-accounts"], evidence: "http", on: BOTH },
   "replayed-request": { title: "Replayed request", rules: ["blocked-burst"], evidence: "http", on: ["shop"] },
   "canary-use": { title: "Canary use", rules: ["canary-touched"], evidence: "http", on: ["shop"] },
   "known-exploit": { title: "Known exploit", rules: ["exploit-attempt"], evidence: "http", on: ["shop"] },
@@ -269,6 +269,19 @@ const afterVisitors =
     return [...visits.flat(), ...later].sort((a, b) => a.at - b.at);
   };
 const VISITED = "and the 120 visitors before it";
+
+const makeAccount = (at: number, client: string, n: number) => post(at, client, "/api/accounts", { user: `new-${n}` });
+
+/** An attack that takes ten minutes, while so many real `newcomer`s come, each from a network of its own. */
+const amongNewcomers =
+  (attack: Make, newcomers: number): Make =>
+  (random, networks) => {
+    const real = Array.from({ length: newcomers }, () => {
+      const from = random.int(0, 9 * MINUTE);
+      return newcomer(random, networks.v4()(), "").map((step) => ({ ...step, at: from + step.at }));
+    });
+    return [...attack(random, networks), ...real.flat()].sort((a, b) => a.at - b.at);
+  };
 
 /** One stolen pair after another; 1 % of them work (Shape Security: 0.2 to 2 %). */
 const stolenPair = (at: number, client: string, n: number, random: Random) =>
@@ -591,17 +604,53 @@ const ATTACKS: Record<Pack, readonly Variant[]> = {
     {
       name: "one address, fast",
       source: `OWASP OAT-019; rate, count and addresses: ${OWN}`,
-      make: spread(200, 200, SECOND, 1, (at, client, n) => post(at, client, "/api/accounts", { user: `new-${n}` })),
+      make: spread(200, 200, SECOND, 1, makeAccount),
+      targets: BOTH,
+    },
+    {
+      name: "one address, 40 in half an hour",
+      source: `Pathak, thesis on fake accounts, 2014: 40 from one address in half an hour; even pace: ${OWN}`,
+      make: spread(40, 40, 45 * SECOND, 1, makeAccount),
     },
     {
       name: "data centres",
       source: `OWASP OAT-019; rate, count and addresses: ${OWN}`,
-      make: spread(200, 10, 3 * SECOND, 10, (at, client, n) => post(at, client, "/api/accounts", { user: `new-${n}` })),
+      make: spread(200, 10, 3 * SECOND, 10, makeAccount),
     },
     {
       name: "homes, one or two per address",
       source: `OWASP OAT-019; rate, count and addresses: ${OWN}`,
-      make: spread(200, 1.5, 3 * SECOND, 1, (at, client, n) => post(at, client, "/api/accounts", { user: `new-${n}` })),
+      make: spread(200, 1.5, 3 * SECOND, 1, makeAccount),
+      targets: BOTH,
+    },
+    {
+      name: "homes, 476 an hour: twenty minutes of it",
+      source: `Castle, blog: 80,000 accounts in under a week, very few per address; 60,000 homes: ${OWN}`,
+      make: piece(20 * 60, 80_000 / (7 * 24 * 3_600), 60_000, 1, makeAccount),
+    },
+    {
+      name: "homes, one or two per address, among 100 real newcomers",
+      source: `as above, with visitors before it and newcomers beside it: ${OWN}`,
+      make: afterVisitors(amongNewcomers(spread(200, 1.5, 3 * SECOND, 1, makeAccount), 100)),
+    },
+    {
+      name: "homes, 40 an hour for five hours",
+      source: `OWASP OAT-019; rate, count and addresses: ${OWN}`,
+      make: spread(200, 1.5, 90 * SECOND, 1, makeAccount),
+    },
+    {
+      name: "homes, one or two per address, each opens a page first",
+      source: `a script that drives a browser; rate, count and addresses: ${OWN}`,
+      make: (random, networks) =>
+        spread(
+          200,
+          1.5,
+          3 * SECOND,
+          1,
+          makeAccount,
+        )(random, networks)
+          .flatMap((step) => [get(step.at, (step as HttpStep).client, "/"), { ...step, at: step.at + 2 * SECOND }])
+          .sort((a, b) => a.at - b.at),
     },
   ],
   "replayed-request": [
@@ -687,7 +736,7 @@ const REPEATS: Record<Pack, number> = {
   scraping: 3,
   enumeration: 4,
   "api-probing": 4,
-  "fake-accounts": 5,
+  "fake-accounts": 3,
   "replayed-request": 6,
   "canary-use": 4,
   "known-exploit": 2,
@@ -943,12 +992,30 @@ const QUOTES: readonly [name: string, persona: Persona, people: number][] = [
   ["error report with a line of the bundle", quotes("quoted-report"), 60],
   ["post that quotes the bundle", quotes("quoted-post"), 40],
 ];
+/** Comes from an advertisement straight to the form, and looks around with the new account. One in ten leaves at once. */
+const advertised: Persona = (random, client) => [
+  post(0, client, "/api/accounts", { user: `new-${random.int(1, 1_000_000)}` }),
+  ...(random.chance(0.1)
+    ? []
+    : [
+        get(random.int(1, 20) * SECOND, client, "/"),
+        get(random.int(25, 90) * SECOND, client, `/api/products/${random.int(1, 800)}`),
+      ]),
+];
+/** A system of the shop's own that brings the users of another one. */
+const userImport: Persona = (_random, client, user) =>
+  Array.from({ length: 200 }, (_, n) => post(SECOND * n, client, "/api/accounts", { user: `new-${n}` }, user));
+const CLASS = 30;
+/** Newcomers within ten minutes, more than the homes of an attack: own choice. */
+const NEWCOMERS = 300;
+
 /** Benign sessions that send requests, about half of them to each target, and pages that only report. */
 export const VISITS =
   EVERYDAY_VISITS +
   2 * (SALE + SIGNED_OUT + OLD_PASSWORDS[7]) +
   2 * MISSING_OBJECTS.reduce((sum, [, , people]) => sum + people, 0) +
   2 * (1 + READERS.reduce((sum, [, , people]) => sum + people, 0)) +
+  2 * (CLASS + 2 * NEWCOMERS + 1) +
   QUOTES.reduce((sum, [, , people]) => sum + people, 0);
 export const PAGE_REPORTS = 1_000;
 /** The share of page views through Google Translate, which serves the page under a name of its own: own choice. */
@@ -1065,6 +1132,22 @@ export function benignSessions(seed: number): BenignSession[] {
         add(name, persona, networks.v4()(), random.int(0, DAY - HOUR), on, "scraping");
       }
     }
+  }
+  for (const on of ["shop", "plain"] as const) {
+    // A class has one address, and signs up in the lesson.
+    const school = networks.v4()();
+    for (let n = 0; n < CLASS; n++) {
+      add("class, one address", newcomer, school, HOUR + random.int(0, 10 * MINUTE), on, "fake-accounts");
+    }
+    for (const [name, persona, from] of [
+      ["newcomer of a sale", newcomer, 4.5 * HOUR],
+      ["newcomer of an advertisement", advertised, 2.5 * HOUR],
+    ] as const) {
+      for (let n = 0; n < NEWCOMERS; n++) {
+        add(name, persona, networks.v4()(), from + random.int(0, 10 * MINUTE), on, "fake-accounts");
+      }
+    }
+    add("import of users", userImport, partnerAt(on, 0, networks), 6.5 * HOUR, on, "fake-accounts");
   }
   return sessions;
 }

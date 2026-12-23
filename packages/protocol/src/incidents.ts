@@ -116,6 +116,12 @@ export const CONFIRMATION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
  * gave the client (GET, 2xx). It records its Detection from `threshold` on, when they are ten times what the
  * fifth of the networks got on the route in its busiest hour (or the one at 5 % from the top); where fewer than a hundred
  * networks can be compared, from 3,000 on; and always from 10,000 on.
+ * `fake-accounts` (slice 40) counts accounts: a POST to a route with a common name for a sign-up that the application
+ * answered with 2xx or 3xx. It records a Detection about one network from `threshold` on, and where a hundred networks can
+ * be compared, from ten times what the fifth of them made in its busiest hour, but never more than there are networks; always from 1,000
+ * on. And one about the
+ * route, High and with `networks`, when `FAKE_ACCOUNT_NETWORKS` different networks made an account and asked the
+ * application for nothing else: at least half of those that made one, and three times as many as is usual there.
  * Deeply frozen: no consumer can change a threshold at run time.
  */
 export const DETECTION_RULES = deepFreeze([
@@ -136,6 +142,7 @@ export const DETECTION_RULES = deepFreeze([
   },
   { key: "enumeration", title: "Enumeration", severity: "high", threshold: 30, window_s: 300 },
   { key: "scraping", title: "Scraping", severity: "high", threshold: 300, window_s: 3600 },
+  { key: "fake-accounts", title: "Fake accounts", severity: "medium", threshold: 50, window_s: 3600 },
 ] as const satisfies readonly {
   key: string;
   title: string;
@@ -154,6 +161,12 @@ export type DetectionRuleKey = DetectionRule["key"];
 export const ENUMERATION_REFUSED = 100;
 /** The answers that refuse an object. */
 export const ENUMERATION_STATUSES = [403, 404, 410] as const;
+
+/**
+ * Different networks that made an account and asked for nothing else before `fake-accounts` tells of a sign-up route: as
+ * many as `distributed-stuffing` takes.
+ */
+export const FAKE_ACCOUNT_NETWORKS = 100;
 
 export const INCIDENT_LIMITS = {
   /** Incidents returned by the Incident list. */
@@ -180,7 +193,8 @@ const EnvironmentSchema = z.enum(ENVIRONMENTS);
 const RuleKeySchema = z.enum(RULE_KEYS);
 /**
  * The network prefix of a Detection or Incident. Event-counting rules always have one (Events with
- * `ip_prefix: null` are never counted), except `distributed-stuffing`, which is about many networks and has null; a
+ * `ip_prefix: null` are never counted), except `distributed-stuffing` and a `fake-accounts` Detection with `networks`,
+ * which are about many networks and have null; a
  * `clone-origin` Detection has the reporter's prefix or null, and a `clone-origin` Incident null.
  */
 const IpPrefixSchema = z.string().regex(IP_PREFIX_PATTERN).nullable();
@@ -206,7 +220,8 @@ const ObservedSha256Schema = z
 /**
  * The route a Detection is about, as "METHOD /route/template": for `distributed-stuffing` the sign-in route, which its
  * Incident is about as well; for `enumeration` the route that was walked, and for `scraping` the one that was read, while
- * their Incidents are about the network and have null. Null for every other rule. Additive (slice 33b): one from before the slice parses with null.
+ * their Incidents are about the network and have null; for `fake-accounts` the sign-up route, which its Incident is
+ * about when it has no network. Null for every other rule. Additive (slice 33b): one from before the slice parses with null.
  */
 const DetectionRouteSchema = text(HTTP_METHOD_MAX + 1 + LIMITS.routeMax)
   .min(1)
@@ -234,14 +249,18 @@ export const DetectionSchema = z.object({
   artifact_path: ArtifactPathSchema,
   observed_sha256: ObservedSha256Schema,
   route: DetectionRouteSchema,
-  /** For `distributed-stuffing`: the different networks refused in the window; null for every other rule. */
+  /**
+   * For `distributed-stuffing`: the different networks refused in the window; for `fake-accounts` about a route: those
+   * that made an account and asked for nothing else. Null for every other Detection.
+   */
   networks: CountSchema.nullable().default(null),
 });
 export type Detection = z.infer<typeof DetectionSchema>;
 
 /**
  * Detections of one (App, Environment, rule, prefix) — for `clone-origin`, of one (App, Environment, origin), for
- * `distributed-stuffing` of one (App, Environment, route) — grouped while the Incident is open or acknowledged.
+ * `distributed-stuffing`, and `fake-accounts` of many networks, of one (App, Environment, route) — grouped while the
+ * Incident is open or acknowledged.
  */
 export const IncidentSchema = z.object({
   id: z.string().regex(ID_PATTERNS.inc),
@@ -274,7 +293,7 @@ export const IncidentSchema = z.object({
    * from before the field parses with false.
    */
   detections_capped: z.boolean().default(false),
-  /** The group of a `distributed-stuffing` Incident. */
+  /** The group of a `distributed-stuffing` Incident, and of a `fake-accounts` one of many networks. */
   route: DetectionRouteSchema,
 });
 export type Incident = z.infer<typeof IncidentSchema>;
