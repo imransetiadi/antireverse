@@ -30,10 +30,11 @@ import { REPO_ROOT } from "../../gate/src/paths.ts";
 import { defaultKeyFile, loadOrCreateKey } from "../../gate/src/sign.ts";
 import { currentAllowlist } from "./allowlist.ts";
 import { buildAll } from "./build.ts";
+import { checkCommand, cleanWhenStopped } from "./check-command.ts";
 import { MANIFEST_FILE, verifyArtifacts } from "./manifest.ts";
 import { SDK_PACKAGES } from "./packages.ts";
 import { buildAndPack, stagedClosures } from "./pipeline.ts";
-import { type CheckResult, NPM_REGISTRY, publishedCheck, releaseCheck, shellQuote } from "./publish.ts";
+import { NPM_REGISTRY, shellQuote } from "./publish.ts";
 import { recordCheck } from "./record.ts";
 import { releaseState } from "./release.ts";
 import { cleanBuildDir, type Layout, prepareBuildDir, repoLayout, TEMP_PREFIX, tempLayout } from "./safe.ts";
@@ -174,104 +175,16 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  if (command === "release-check" || command === "published-check") {
-    let expect: string | undefined;
-    let waitSeconds: number | undefined;
-    const paths: string[] = [];
-    for (let i = 0; i < args.length; i++) {
-      const arg = args[i] as string;
-      if (arg === "--expect") {
-        expect = args[++i];
-        if (expect === undefined || !/^[0-9a-f]{64}$/.test(expect)) {
-          err(`--expect needs a 64-character hex fingerprint\n${USAGE}`);
-          return 2;
-        }
-      } else if (arg === "--wait" && command === "published-check") {
-        const seconds = args[++i] ?? "";
-        if (!/^[1-9]\d{0,3}$/.test(seconds) || Number(seconds) > 3600) {
-          err(`--wait needs a number of seconds from 1 to 3600\n${USAGE}`);
-          return 2;
-        }
-        waitSeconds = Number(seconds);
-      } else if (arg.startsWith("--")) {
-        err(USAGE);
-        return 2;
-      } else paths.push(arg);
-    }
-    if (paths.length !== 1) {
-      err(USAGE);
-      return 2;
-    }
-    const dir = resolve(cwd(), paths[0] as string);
-    const keyFile = defaultKeyFile(process.env);
-    let local: string | null = null;
-    if (existsSync(keyFile)) {
-      try {
-        local = loadOrCreateKey(keyFile).fingerprint;
-      } catch {}
-    }
-    // npm's cache and (empty) configuration for the read-only questions: a build folder of this run's own, in the
-    // temporary directory, removed through the same function as every other.
-    const base = mkdtempSync(join(tmpdir(), `${TEMP_PREFIX}check-`));
-    const work = tempLayout(base).work;
-    prepareBuildDir(work);
-    let result: CheckResult;
-    try {
-      const options = {
-        registry: NPM_REGISTRY,
-        work,
-        localFingerprint: local,
-        ...(expect === undefined ? {} : { expect }),
-        ...(waitSeconds === undefined
-          ? {}
-          : {
-              wait: {
-                seconds: waitSeconds,
-                onWait: (names: string[]) =>
-                  err(`published-check: not listed yet: ${names.join(", ")}; asking again\n`),
-              },
-            }),
-      };
-      result = command === "release-check" ? await releaseCheck(dir, options) : await publishedCheck(dir, options);
-    } finally {
-      cleanBuildDir(work);
-      rmdirSync(base);
-    }
-    out(`${command}: ${dir}\n`);
-    out(
-      result.asked
-        ? `Registry asked (read-only): ${NPM_REGISTRY}\n\n`
-        : "No registry was asked: the folder itself was refused.\n\n",
-    );
-    for (const tarball of result.tarballs) {
-      out(
-        `${tarball.name}@${tarball.version}\n  file       ${tarball.file}\n  size       ${tarball.size} bytes\n  sha256     ${tarball.sha256}\n  integrity  ${tarball.integrity}\n  registry   ${tarball.registry}\n`,
-      );
-    }
-    if (!result.ok) {
-      out(`\nNOT READY:\n`);
-      for (const problem of result.problems) out(`  ${problem}\n`);
-      return 1;
-    }
-    if (command === "published-check") {
-      out(
-        `\npublished: the registry has ${result.tarballs.length} packages with exactly the bytes of the local tarballs (signed by ${result.fingerprint}).\n`,
-      );
-      return 0;
-    }
-    out(
-      `\nready: the folder verifies (signed by ${result.fingerprint}, a local signature, not provenance) and none of these versions is on the registry.\n` +
-        "This command published nothing. To publish, run these yourself, one by one, with your own npm login and one-time code:\n\n",
-    );
-    for (const line of result.commands) out(`${line}\n`);
-    out("\n");
-    for (const note of result.notes) out(`${note}\n`);
-    out(
-      "\nA published version can never be used again, and unpublishing is restricted: check the list above first.\n" +
-        `Afterwards: npm run sdk:published-check -- ${shellQuote(dir)}\n`,
-    );
-    return 0;
-  }
+  if (command === "release-check" || command === "published-check")
+    return checkCommand(command, args, {
+      out,
+      err,
+      usage: USAGE,
+      cwd: cwd(),
+      registry: NPM_REGISTRY,
+      env: process.env,
+      whileRunning: cleanWhenStopped,
+    });
 
   if (command !== "build" && command !== "pack" && command !== "allowlist" && command !== "release") {
     err(USAGE);
