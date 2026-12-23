@@ -23,7 +23,24 @@ export interface CheckOptions {
   work: string;
   localFingerprint?: string | null;
   expect?: string;
+  /**
+   * published-check only: for how long to ask again while a version is not listed. npm answers `npm publish` at once
+   * and lists the version some minutes later. The clock and the pause can be given, for tests.
+   */
+  wait?: {
+    /** Anything that is no positive number of seconds is no wait. */
+    seconds: number;
+    /** Milliseconds between two questions; 15 seconds unless a test says otherwise. */
+    every?: number;
+    now?: () => number;
+    sleep?: (ms: number) => Promise<void>;
+    /** Called before each pause: the packages that are waited for, and whether the registry answered at all. */
+    onWait?: (waiting: { names: string[]; answered: boolean }) => void;
+  };
 }
+
+/** The pause between two questions of a published-check that waits. */
+const ASK_AGAIN_MS = 15_000;
 
 export interface CheckedTarball {
   name: string;
@@ -188,8 +205,36 @@ export async function releaseCheck(dir: string, options: CheckOptions): Promise<
   return result;
 }
 
-/** After publishing: the registry has each version, with the bytes of the local tarball. */
+/**
+ * After publishing: the registry has each version, with the bytes of the local tarball. With `options.wait` a version
+ * that is not listed yet, and a registry that does not answer, are asked again every 15 seconds, and a last time when
+ * the time is over: what is returned is always the last answer. Other bytes than the local ones fail at once, because
+ * time does not change them.
+ */
 export async function publishedCheck(dir: string, options: CheckOptions): Promise<CheckResult> {
+  const { wait } = options;
+  const now = wait?.now ?? (() => performance.now());
+  const sleep = wait?.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const seconds = wait !== undefined && Number.isFinite(wait.seconds) && wait.seconds > 0 ? wait.seconds : 0;
+  const end = now() + seconds * 1000;
+  for (let round = 0; ; round++) {
+    // Each later question has a folder, and so an npm cache, of its own: when the registry is gone, npm answers from
+    // its cache what the registry said before, and the end would not say that the registry could not be reached.
+    const work = round === 0 ? options.work : join(options.work, `again-${round}`);
+    const result = await publishedOnce(dir, { ...options, work });
+    const states = result.tarballs.map((tarball) => tarball.registry);
+    const mayCome = result.asked && !result.ok && !states.includes("different");
+    const left = end - now();
+    if (!mayCome || !(left > 0)) return result;
+    wait?.onWait?.({
+      names: result.tarballs.filter((tarball) => tarball.registry !== "same").map((tarball) => tarball.name),
+      answered: !states.includes("unknown"),
+    });
+    await sleep(Math.min(wait?.every ?? ASK_AGAIN_MS, left));
+  }
+}
+
+async function publishedOnce(dir: string, options: CheckOptions): Promise<CheckResult> {
   const result = releaseFolder(dir, options);
   if (result.problems.length > 0) return result;
   result.asked = true;

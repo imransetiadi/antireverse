@@ -9,7 +9,7 @@ Responsible use: Harden protects software you own. It is not for evading detecti
 The `antireverse` command is the `@antireverse/harden` package, which is on npm. Install it as a development dependency of the project whose bundle you protect, at an exact version:
 
 ```bash
-npm install --save-dev --save-exact @antireverse/harden@0.2.0
+npm install --save-dev --save-exact @antireverse/harden@0.3.0
 npx --no-install antireverse --help
 ```
 

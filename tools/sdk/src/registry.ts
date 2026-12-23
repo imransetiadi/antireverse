@@ -15,6 +15,8 @@ export interface LoopbackRegistry {
   url: string;
   /** Every request, in order, with the status it got. */
   requests: Array<{ path: string; status: number }>;
+  /** Lists one more version from now on, as a registry does some time after a publish. */
+  add(item: Served): void;
   close(): Promise<void>;
 }
 
@@ -55,10 +57,11 @@ export async function startRegistry(served: readonly Served[]): Promise<Loopback
   const requests: LoopbackRegistry["requests"] = [];
   const byName = new Map<string, Served[]>();
   const byFile = new Map<string, Served>();
-  for (const item of served) {
+  const add = (item: Served): void => {
     byName.set(item.tarball.name, [...(byName.get(item.tarball.name) ?? []), item]);
     byFile.set(item.tarball.file, item);
-  }
+  };
+  for (const item of served) add(item);
   let origin = "";
   const server: Server = createServer((request, response) => {
     const path = decodeURIComponent(new URL(request.url ?? "/", "http://registry.invalid").pathname.slice(1));
@@ -96,6 +99,7 @@ export async function startRegistry(served: readonly Served[]): Promise<Loopback
   return {
     url: `${origin}/`,
     requests,
+    add,
     close: () => new Promise<void>((done) => server.close(() => done())),
   };
 }

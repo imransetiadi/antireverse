@@ -74,12 +74,12 @@ The slices are the delivery plan in [PRD.md](PRD.md) §18. Slices 01–14, 16, 1
 
 Requirements: Node.js 22.12 or newer and npm. No Docker, no database to install.
 
-**What is on npm, and what is not.** Three packages are on npm at version 0.2.0 ([what changed](CHANGELOG.md)), published from CI with provenance: `@antireverse/shield-node`, `@antireverse/guard` and `@antireverse/harden`. Not on npm: `@antireverse/protocol` (Harden carries its own copy) and the Airverse API and Console, which you run from a clone of this repository as described below; there is no hosted service. In a project of your own:
+**What is on npm, and what is not.** Three packages are on npm at version 0.3.0 ([what changed](CHANGELOG.md)), published from CI with provenance: `@antireverse/shield-node`, `@antireverse/guard` and `@antireverse/harden`. Not on npm: `@antireverse/protocol` (Harden carries its own copy) and the Airverse API and Console, which you run from a clone of this repository as described below; there is no hosted service. In a project of your own:
 
 ```bash
-npm install --save-exact @antireverse/shield-node@0.2.0            # the server middleware
-npm install --save-exact @antireverse/guard@0.2.0                  # the browser client
-npm install --save-dev --save-exact @antireverse/harden@0.2.0      # the build step
+npm install --save-exact @antireverse/shield-node@0.3.0            # the server middleware
+npm install --save-exact @antireverse/guard@0.3.0                  # the browser client
+npm install --save-dev --save-exact @antireverse/harden@0.3.0      # the build step
 npx --no-install antireverse harden --help                         # Harden's command, once installed
 ```
 
@@ -202,7 +202,7 @@ To install it, copy the folder into your skills directory:
 cp -R skills/airverse-setup ~/.claude/skills/
 ```
 
-By default the skill installs the three packages from npm at an exact version it names (`0.2.0`), never `latest`, and tells you which version it installed; it needs no clone for that. Name a folder of tarballs (see [SDK packages](#sdk-packages)) or a clone of this repository (or set `AIRVERSE_REPO`) if you prefer those: it uses the tarballs only when its check of the folder passes, and tells you the fingerprint of the key that signed them so you can confirm it. The API and Console still run from a clone.
+By default the skill installs the three packages from npm at an exact version it names (`0.3.0`), never `latest`, and tells you which version it installed; it needs no clone for that. Name a folder of tarballs (see [SDK packages](#sdk-packages)) or a clone of this repository (or set `AIRVERSE_REPO`) if you prefer those: it uses the tarballs only when its check of the folder passes, and tells you the fingerprint of the key that signed them so you can confirm it. The API and Console still run from a clone.
 
 - **What it will not do:** write a key into a file or ask you to paste one, add a leak-allowlist entry to get past the scan, promote a Rule to Enforce, launch a Campaign, or invent support for a framework Shield does not support.
 - **Limits (honest):** the skill is instructions for a model, not a program: a run can still make mistakes, so read its report and its diff. It was tried on two sample projects (see [tickets/22-claude-skill.md](tickets/22-claude-skill.md)), not on real ones. A test in `tools/gate/test` fails when the skill names a flag, variable, method or guide that no longer exists; it checks names, not meaning. Keep your clone beside your project, not inside it.
@@ -669,14 +669,14 @@ By hand, and to try a release out, these prepare and check. None of them publish
 npm run sdk:release                                  # the three publishable tarballs → dist/sdk-release
 npm run sdk:release-check -- dist/sdk-release        # before: verifies the folder, asks the registry (read-only), prints the commands
 npm run sdk:published-check -- dist/sdk-release      # after: the registry has the same bytes
-npm run sdk:record-check -- releases/0.2.0           # anyone, any time: the committed record of a release
+npm run sdk:record-check -- releases/0.3.0           # anyone, any time: the committed record of a release
 ```
 
 1. **`sdk:release`** refuses a working tree with uncommitted changes and a `HEAD` that is not `origin/main` as this clone last fetched it (it fetches nothing: run `git fetch origin` yourself first); a file that git ignores inside a package's source folder, or a tracked file marked skip-worktree or assume-unchanged (neither shows in `git status`); and an `origin` that holds credentials or is not this project's repository. Only files compiled or copied from sources that the release commit tracks go into a tarball. It writes three tarballs without `"private"`, with `publishConfig.access: "public"` and the repository's public metadata, a bill of materials for each and a signed `sdk-manifest.json` naming the commit. The README inside each tarball is its npm page: it says that this is an early release, that there is no hosted Airverse service, that the release gate is blocked and that scores come from a stand-in. Each tarball also carries the part of `CHANGELOG.md` about its package; without a section for the version nothing is built.
 2. **`sdk:release-check`** verifies the folder as `sdk:verify` does, prints each tarball's name, version, size, SHA-256 and npm `integrity`, asks the public registry — read-only — that none of the three versions exists yet, and prints the commands to run, one per line: `npm login`, then one `npm publish <tarball> --access public` per package, then a note about staging (step 4). It runs none of them. Offline, it says so and prints no commands.
 3. **Publishing by hand** is done by the owner, with their own npm login and one-time code. A published version can never be used again, even after an unpublish, and npm restricts unpublishing: look at the list before the first `npm publish`.
 4. **Approving a staged publish.** As observed on 2026-11-28, npm *staged* the first publish of each package instead of releasing it ([staged publishing](https://docs.npmjs.com/staged-publishing/)): the package appeared with a placeholder version `0.0.0-stage`, and the real version stayed hidden until the owner approved it on npmjs.com under "Staged Packages". Until then `npm view <name>@<version>` answers 404, and a second `npm publish` of the same tarball answers `409 Conflict … Cannot publish over previously staged version`, which is harmless. `0.0.0-stage` stays listed beside the real version afterwards.
-5. **`sdk:published-check`** compares the registry's `dist.integrity` of each `name@version` with the local tarball and fails on a difference or a missing package. When the name is on the registry but the version is not listed, it says that the publish may be staged and waits for step 4.
+5. **`sdk:published-check`** compares the registry's `dist.integrity` of each `name@version` with the local tarball and fails on a difference or a missing package. When the name is on the registry but the version is not listed, it says that the publish may be staged and waits for step 4. With `--wait <seconds>` (1 to 3600) it asks again every 15 seconds while a version is not listed or the registry does not answer, and a last time when the seconds are over, because npm lists a version some minutes after `npm publish` has answered; other bytes than the local ones fail at once. While it waits it says on the error stream what it waits for; what it prints at the end is what one question prints. Stopped during a wait (Ctrl-C), it takes its temporary folder with it. The release workflow waits ten minutes.
 6. **The record.** After the check passes, the signed `sdk-manifest.json` and the three bills of materials of the release folder are committed under `releases/<version>/` (never the tarballs), with `integrity.json`: the npm `integrity` (sha512) of each tarball. `integrity.json` is derived when the record is written and is **not signed**; the signed manifest holds the SHA-256 of each tarball.
 
 #### Checking a published package
@@ -684,9 +684,9 @@ npm run sdk:record-check -- releases/0.2.0           # anyone, any time: the com
 Anyone can compare what the registry serves with the record, without trusting this README:
 
 ```bash
-npm view @antireverse/shield-node@0.2.0 dist.integrity     # what the registry holds; compare with releases/0.2.0/integrity.json
-npm run sdk:record-check -- releases/0.2.0                 # in a clone: the record's signature and files, offline
-npm run sdk:record-check -- releases/0.2.0 --online        # the same, then asks the registry (read-only) and compares
+npm view @antireverse/shield-node@0.3.0 dist.integrity     # what the registry holds; compare with releases/0.3.0/integrity.json
+npm run sdk:record-check -- releases/0.3.0                 # in a clone: the record's signature and files, offline
+npm run sdk:record-check -- releases/0.3.0 --online        # the same, then asks the registry (read-only) and compares
 ```
 
 `sdk:record-check` writes nothing in the repository, prints the fingerprint of the key that signed the record, and accepts `--expect <fingerprint>`. It shows that the record was signed by that key and, online, that the registry holds the bytes the record lists. It does not show who holds the key or what source built the bytes.
