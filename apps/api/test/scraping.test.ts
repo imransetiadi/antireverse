@@ -83,6 +83,8 @@ describe("Scraping", () => {
   let transactions = 0;
   let notes = 0;
   let readsOfUsual = 0;
+  /** How many of those followed the settings that bound them. */
+  let boundedReads = 0;
   /** The statement that fails. */
   let broken: string | undefined;
   /** What the Detector's transactions wait for, and how many were open at once. */
@@ -98,11 +100,16 @@ describe("Scraping", () => {
       tx: (scope, fn) => {
         transactions++;
         openAtMost = Math.max(openAtMost, ++openNow);
+        let bounded = false;
         const run = () =>
           api.db.tx(scope, (q) =>
             fn({
               query: (sql, params) => {
-                if (sql === USUAL_SQL) readsOfUsual++;
+                if (sql === PLAN_SQL) bounded = true;
+                if (sql === USUAL_SQL) {
+                  readsOfUsual++;
+                  if (bounded) boundedReads++;
+                }
                 if (sql === NOTE_SQL) {
                   notes++;
                   transactions--;
@@ -426,6 +433,10 @@ describe("Scraping", () => {
     const b = await shop(visitors(191, 3), visitors(9, 200, {}, 1_000));
     await got(b, reads(300));
     expect(await rulesOf(b)).toEqual(["scraping"]);
+    // Of 201 networks 5 % are more than ten.
+    const d = await shop(visitors(191, 3), visitors(10, 200, {}, 1_000));
+    await got(d, reads(300));
+    expect(await rulesOf(d)).toEqual(["scraping"]);
     const c = await shop(visitors(190, 3), visitors(10, 200, {}, 1_000));
     await got(c, reads(1_999));
     expect(await incidentsOf(c)).toEqual([]);
@@ -464,6 +475,44 @@ describe("Scraping", () => {
     // Who reads much more than that page is told of.
     await got(a, reads(3_200, { network: 5 }));
     expect(await incidentsOf(a)).toHaveLength(12);
+  });
+
+  it("does not let ten that go on hide the next one, nor anybody who got ten thousand", async () => {
+    // So many networks that ten are less than 5 %.
+    const a = await shop(visitors(210, 1));
+    const page = Array.from({ length: 300 }, (_, object): Read => ({ object }));
+    const decoys = Array.from({ length: 10 }, (_, n) => page.map((read) => ({ ...read, network: 3_000 + n }))).flat();
+    await got(a, decoys);
+    await got(a, [...reads(300, { network: 5 }), ...reads(300, { network: 6 })]);
+    expect(await incidentsOf(a)).toHaveLength(10);
+    const told = async () => (await incidentsOf(a)).map(({ ip_prefix }) => ip_prefix);
+    await got(a, reads(9_698, { network: 5 }), 10 * MINUTE);
+    await got(a, reads(1, { network: 5 }), 10 * MINUTE);
+    expect(await told()).not.toContain("10.0.5.0/24");
+    await got(a, reads(1, { network: 5 }), 10 * MINUTE);
+    expect(await told()).toContain("10.0.5.0/24");
+    expect(await told()).not.toContain("10.0.6.0/24");
+    // An hour later those ten are no news.
+    await got(a, decoys, 31 * MINUTE);
+    await got(a, reads(300, { network: 6 }));
+    expect(await told()).toContain("10.0.6.0/24");
+    // Two days later they are again.
+    for (let hour = 0; hour < 4; hour++) await got(a, visitors(100, 1, {}, 4_000 + 100 * hour), 12 * HOUR);
+    await got(a, decoys);
+    await got(a, reads(300, { network: 7 }));
+    expect(await told()).not.toContain("10.0.7.0/24");
+  }, 60_000);
+
+  it("counts for those ten what was told of the same route by the same rule in the same Environment", async () => {
+    for (const other of ["environment = 'staging'", "rule = 'enumeration'", "route = 'GET /api/articles/:id'"]) {
+      const a = await shop();
+      await got(a, visitors(10, 300, {}, 1_000));
+      await got(a, reads(300, { network: 1 }));
+      expect(await incidentsOf(a)).toHaveLength(10);
+      await api.db.owner((q) => q.query(`UPDATE detections SET ${other} WHERE app_id = $1`, [a.appId]));
+      await got(a, reads(300, { network: 2 }));
+      expect(await incidentsOf(a), other).toHaveLength(11);
+    }
   });
 
   it("wants three thousand objects where fewer than a hundred networks came before", async () => {
@@ -512,10 +561,24 @@ describe("Scraping", () => {
       await got(a, page.slice(50));
     }
     expect(notes).toBeLessThanOrEqual(61);
-    // A stop loses nothing of it.
+    // A stop loses nothing of it: whoever closes the database waits for the write.
     await got(a, reads(1, { network: 4, route: "/api/articles/:id" }));
+    const [stopped, before] = [detector, notes];
+    let release = () => {};
+    held = new Promise((resolve) => {
+      release = resolve;
+    });
     startDetector();
-    await detector.flush();
+    let over = false;
+    const flushed = stopped.flush().then(() => {
+      over = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(over).toBe(false);
+    held = undefined;
+    release();
+    await flushed;
+    expect(notes).toBe(before + 1);
     const rows = (await rowsOf(a)).filter(({ ip_prefix }) => ip_prefix === "10.0.4.0/24");
     const products = rows.filter(({ route }) => route === `GET ${PRODUCTS}`);
     expect(rows).toHaveLength(products.length + 1);
@@ -540,16 +603,37 @@ describe("Scraping", () => {
     expect(notes).toBe(1);
     const last = async () => (await rowsOf(a)).at(-1);
     expect(await last()).toMatchObject({ ip_prefix: "10.0.1.0/24", objects: 201 });
+    // The busiest client of the network, not the last one.
+    await got(a, [
+      ...reads(3, { network: 1, host: 9 }),
+      ...reads(30, { network: 1 }),
+      ...reads(1, { network: 1, host: 9 }),
+    ]);
+    await got(a, reads(1, { network: 2 }), MINUTE);
+    expect(await last()).toMatchObject({ ip_prefix: "10.0.1.0/24", objects: 231 });
     // Less within the same hour takes nothing away: another process may have counted more.
     startDetector();
     await got(a, reads(5, { network: 1 }), MINUTE);
     await got(a, reads(5, { network: 1 }), MINUTE);
-    expect(await last()).toMatchObject({ ip_prefix: "10.0.1.0/24", objects: 201 });
+    expect(await last()).toMatchObject({ ip_prefix: "10.0.1.0/24", objects: 231 });
     // Many together are not kept until the minute is over.
     notes = 0;
     await got(a, visitors(5_100, 1));
     expect(notes).toBe(1);
   }, 60_000);
+
+  it("writes nothing more of an Organization that is purged", async () => {
+    const a = await shop();
+    await got(a, reads(1));
+    await got(a, reads(5, { network: 1 }));
+    const before = notes;
+    detector.forget(await organizationOf(a));
+    const stopped = detector;
+    startDetector();
+    await stopped.flush();
+    expect(notes).toBe(before);
+    expect((await rowsOf(a)).some(({ ip_prefix }) => ip_prefix === "10.0.1.0/24")).toBe(false);
+  });
 
   it("goes on when a note cannot be written", async () => {
     const a = await shop();
@@ -717,13 +801,13 @@ describe("Scraping", () => {
     const before = transactions;
     await got(a, visitors(20, 200));
     expect(transactions).toBe(before);
-    readsOfUsual = 0;
+    [readsOfUsual, boundedReads] = [0, 0];
     await got(a, visitors(30, 300, {}, 150));
     expect(await rulesOf(a)).toHaveLength(10);
     await got(a, visitors(1, 300, {}, 190), 9 * MINUTE);
     expect(readsOfUsual).toBe(1);
     await got(a, visitors(1, 300, {}, 191), 2 * MINUTE);
-    expect(readsOfUsual).toBe(2);
+    expect([readsOfUsual, boundedReads]).toEqual([2, 2]);
   });
 
   it("holds one connection while that is read, however many wait for it, and asks nothing twice", async () => {

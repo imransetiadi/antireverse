@@ -63,6 +63,12 @@ describe("the Detector's windows", () => {
     windows.clear();
     windows.set("a", "1", 60);
     expect(windows.size()).toBe(1);
+    // The most is what they hold, not how many they are.
+    windows.clear();
+    for (const key of ["1", "2", "3"]) windows.set("a", key, 1);
+    windows.set("b", "1", 59);
+    windows.set("c", "1", 39);
+    expect([...kept("a", "1", "2", "3"), ...kept("b", "1"), ...kept("c", "1")]).toEqual([1, 1, 1, undefined, 39]);
   });
 
   it("over the bound for all, takes from the Organization that holds the most", () => {

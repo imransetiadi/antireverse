@@ -23,6 +23,7 @@ import {
   enoughToldOf,
   forgetReads,
   mayReadAll,
+  READ_MAX,
   type Reader,
   readWithinHour,
   SHARED_MS,
@@ -481,7 +482,8 @@ export function createDetector(deps: DetectorDeps): Detector {
     const read: SpanRead = readWithinHour(reader);
     if (read.count < reader.needed) return "wait";
     const recorded = await recordAndAlert(db, notifier, organizationId, async (q) => {
-      if ((await mayReadAll(q, reader.appId, reader.ipPrefix)) || (await enoughToldOf(q, reader, at))) return null;
+      if (await mayReadAll(q, reader.appId, reader.ipPrefix)) return null;
+      if (read.count < READ_MAX && (await enoughToldOf(q, reader, at))) return null;
       return recordDetection(q, {
         organizationId,
         appId: reader.appId,

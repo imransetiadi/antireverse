@@ -105,8 +105,9 @@ export const SHARED_MS = 600_000;
 /** What networks got is written this often for an Organization, or as soon as there are so many rows of it. */
 const NOTE_MS = 60_000;
 const NOTE_ROWS = 5_000;
-/** So many networks are told of for one route within an hour. */
+/** So many networks that were not told of in the last day are told of for one route within an hour. */
 const TOLD_NETWORKS = 10;
+const TOLD_MS = 24 * HOUR_MS;
 
 /** Writes rows of `route_reads`, in the order of their key: two processes that write the same ones wait in line. */
 export const NOTE_SQL = `INSERT INTO route_reads AS r
@@ -127,9 +128,9 @@ export const PLAN_SQL =
 
 /**
  * How many networks got something on a route between two times, and what the fifth of them got (the one at 5 % from the
- * top where there are more than a hundred): each stands for its busiest client in its busiest hour. Nobody is left out,
- * neither those told of nor crawlers: so a route where some read much goes quiet by itself, once five networks did or
- * 5 %. Parameters: App, Environment, route, from, to.
+ * top where there are more than a hundred): each stands for its busiest client in its busiest hour. Those told of
+ * are not left out: so a route where some read much goes quiet by itself, once five networks did or 5 %. Parameters: App,
+ * Environment, route, from, to.
  */
 export const USUAL_SQL = `WITH recent AS (
     SELECT ip_prefix, objects FROM route_reads
@@ -159,8 +160,9 @@ export async function mayReadAll(q: Queryable, appId: string, ipPrefix: string):
 }
 
 /**
- * Whether ten other networks were told of for the route within the hour, and this one was not: after a release that gets
- * more for everybody it takes an hour or two until that is known to be usual.
+ * Whether ten networks were told of for the route for the first time in a day within the last hour, and this one was not:
+ * after a release that gets more for everybody it takes hours until that is known to be usual. Those that go on are not
+ * counted, or ten that repeat themselves would hide everybody else.
  */
 export async function enoughToldOf(
   q: Queryable,
@@ -168,10 +170,21 @@ export async function enoughToldOf(
   at: Date,
 ): Promise<boolean> {
   const { rows } = await q.query<{ networks: number; own: boolean }>(
-    `SELECT count(DISTINCT ip_prefix)::int AS networks, coalesce(bool_or(ip_prefix = $3), false) AS own
-     FROM detections
-     WHERE app_id = $1 AND environment = $2 AND rule = 'scraping' AND route = $4 AND detected_at > $5::timestamptz`,
-    [appId, environment, ipPrefix, route, new Date(at.getTime() - HOUR_MS).toISOString()],
+    `SELECT count(*) FILTER (WHERE first > $6::timestamptz)::int AS networks,
+       coalesce(bool_or(ip_prefix = $3), false) AS own
+     FROM (
+       SELECT ip_prefix, min(detected_at) AS first FROM detections
+       WHERE app_id = $1 AND environment = $2 AND rule = 'scraping' AND route = $4 AND detected_at > $5::timestamptz
+       GROUP BY ip_prefix
+     ) AS told`,
+    [
+      appId,
+      environment,
+      ipPrefix,
+      route,
+      new Date(at.getTime() - TOLD_MS).toISOString(),
+      new Date(at.getTime() - HOUR_MS).toISOString(),
+    ],
   );
   const { networks = 0, own = false } = rows[0] ?? {};
   return networks >= TOLD_NETWORKS && !own;
@@ -215,7 +228,9 @@ export interface UsualReads {
 
 /**
  * `route_reads` holds one number for a network, route and hour: the most that one client of the network had got within an
- * hour. So it does not matter how often anybody asks: one address cannot push the others out of what is compared.
+ * hour. So it does not matter how often anybody asks: one address cannot push the others out of what is compared. It is
+ * written with the first object that comes a minute later. A write that fails loses those numbers: a network that goes on
+ * is noted again.
  *
  * Compared with the hours of the clock before the last full one, one to two hours ago: those who read side by side do
  * not hide each other, and an attack does not become what is usual while it runs. What is usual is read once for all
