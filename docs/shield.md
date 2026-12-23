@@ -155,7 +155,7 @@ Without it Shield sends no hash: Incidents show no Actors and only network block
 - Counters of limit Rules are per Shield instance; several instances multiply the limit.
 - Replay protection of signed requests is per Shield instance, and so is the count of copies behind a **Replayed request** Incident.
 - Shield records the route template, never the concrete URL. A regular-expression mount is recorded as `(unmatched)`.
-- A Rule holds against every spelling of its path that the server may read: percent-encoded, with `..` or empty segments, with a backslash, in capitals. On Windows also against the other names that NTFS gives a file, seen with `express.static`: `private::$INDEX_ALLOCATION`, `secret.txt::$DATA`, and short names such as `CONFID~1` (from the version after 0.2.0). A virtual patch that names a path compares the path as it is written and once decoded.
+- A Rule holds against every spelling of its path that the server may read: percent-encoded, with `..` or empty segments, with a backslash, in capitals. On Windows also against the other names that NTFS gives a file, seen with `express.static`: `private::$INDEX_ALLOCATION`, `secret.txt::$DATA`, and short names such as `CONFID~1` (from the version after 0.2.0). On a Windows server a Rule on `/v1/things/a` therefore also matches `/v1/things/a:run`; elsewhere those are two paths. A virtual patch that names a path compares the path as it is written and once decoded.
 - Policies and blocks arrive by polling; there is no push channel yet.
 
 See also: [Getting started](getting-started.md), [Guard](guard.md).

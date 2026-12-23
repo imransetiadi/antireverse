@@ -100,9 +100,21 @@ describe("--map", () => {
     expect(JSON.parse(json.out).map_unmatched).toEqual(["assets/app-1f3a.js", "assets\\old.js"]);
     const human = await run(args, work);
     expect(human.code).toBe(0);
-    expect(human.out).toContain('! --map: no file of the bundle is named "assets/app-1f3a.js"');
-    expect(human.out).toContain('! --map: no file of the bundle is named "assets\\\\old.js"');
-    expect(human.out).not.toContain("logo.svg");
+    for (const r of [json, human]) {
+      expect(r.err).toBe(
+        'harden: --map: no file of the bundle is named "assets/app-1f3a.js"\n' +
+          'harden: --map: no file of the bundle is named "assets\\\\old.js"\n',
+      );
+    }
+  });
+
+  it("is told also when the run fails, which such an entry may be the reason for", async () => {
+    const d = folder({ "main.js": MODULE, "assets/broken.js": "var = ;" });
+    const work = folder({ "map.json": JSON.stringify({ "asset/broken.js": "skip" }) });
+    const r = await run(["harden", d, "--seed", "1", "--map", join(work, "map.json")], work);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('harden: --map: no file of the bundle is named "asset/broken.js"\n');
+    expect(r.err).toContain("assets/broken.js: parse error");
   });
 
   it("without --map the report has no such list", async () => {
@@ -164,6 +176,34 @@ describe("the leak scan", () => {
     expect(leak_scan.not_scanned).toEqual([]);
     expect(leak_scan.decoded_as_latin1).toEqual([]);
   });
+
+  it.each([
+    ["notes.txt", [0xff, 0xfe]],
+    ["notes.txt", [0xfe, 0xff]],
+    ["notes.js", [0xff, 0xfe]],
+  ])("reads %s, which begins with %j and goes on in single bytes, as it is written", async (name, mark) => {
+    const text = Buffer.concat([Buffer.from(mark), Buffer.from(`\nkey = "${AWS_EXAMPLE}";\n`)]);
+    const d = folder({ "main.js": MODULE, [name]: text });
+    const r = await run(["harden", d, "--seed", "1", "--json"], d);
+    expect(r.code).toBe(3);
+    expect(JSON.parse(r.out).leak_scan.findings).toMatchObject([{ rule: "aws-access-key", path: name, line: 2 }]);
+  });
+
+  it("lists a UTF-32 file as not scanned", async () => {
+    const wide = Buffer.concat([...`\ufeff${AWS_EXAMPLE}`].map((c) => Buffer.from([c.charCodeAt(0) & 255, 0, 0, 0])));
+    wide.set([0xff, 0xfe]);
+    const d = folder({ "main.js": MODULE, "wide.txt": wide });
+    const r = await run(["harden", d, "--seed", "1", "--json"], d);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out).leak_scan.not_scanned).toEqual(["wide.txt"]);
+  });
+
+  it("reads a file whose name is that of a property of every object", async () => {
+    const d = folder({ "main.js": MODULE, constructor: `key=${AWS_EXAMPLE}\n` });
+    const r = await run(["harden", d, "--seed", "1", "--json"], d);
+    expect(r.code).toBe(3);
+    expect(JSON.parse(r.out).leak_scan.findings).toMatchObject([{ path: "constructor" }]);
+  });
 });
 
 describe("a source that is not UTF-8", () => {
@@ -213,12 +253,18 @@ describe("a source that is not UTF-8", () => {
     expect(r.code, r.err).toBe(0);
   });
 
-  it("is still scanned for leaks", async () => {
-    const leaky = Buffer.concat([LEGACY, Buffer.from(`export const id = "${AWS_EXAMPLE}";\n`)]);
-    const d = folder({ "main.js": MODULE, "legacy.js": leaky });
+  it.each([
+    ["legacy.js", ""],
+    ["legacy.js", "\0"], // a NUL may stand in a string: a script is never taken for a binary file
+    ["legacy.d.ts", "\0"],
+  ])("is still scanned for leaks: %s, with %j in it", async (name, extra) => {
+    const leaky = Buffer.concat([LEGACY, Buffer.from(`export const id = "${extra}"; // ${AWS_EXAMPLE}\n`)]);
+    const d = folder({ "main.js": MODULE, [name]: leaky });
     const r = await run(["harden", d, "--seed", "1", "--json"], d);
     expect(r.code).toBe(3);
-    expect(JSON.parse(r.out).leak_scan.findings).toMatchObject([{ rule: "aws-access-key", path: "legacy.js" }]);
+    const { leak_scan } = JSON.parse(r.out);
+    expect(leak_scan.findings).toMatchObject([{ rule: "aws-access-key", path: name }]);
+    expect(leak_scan).toMatchObject({ not_scanned: [], decoded_as_latin1: [name] });
   });
 
   it("alone in a bundle leaves nothing to protect: exit 2, and the message says why", async () => {

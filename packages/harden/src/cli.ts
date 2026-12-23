@@ -171,7 +171,7 @@ Options:
   --profile <p>        Protection profile (default: balanced). light = mangle; balanced/maximum = mangle + string encryption.
   --seed <n>           Integer seed for reproducible output (default: derived from the Build id).
   --map <file.json>    JSON map of "relative/path": "skip" to emit a file unchanged. An entry that names no file of
-                       the bundle is told in the report.
+                       the bundle is told, and stops nothing.
   --integrity          Wrap already-bundled (non-ESM) output in a tamper self-check. Refused on ESM input.
   --out <dir>          Write the protected files to <dir> (default: report only, nothing written).
   --test <command>     Run this command against the protected copy as the equivalence gate; a failure fails the run.
@@ -399,7 +399,7 @@ function readSources(dir: string): { sources: Record<string, string>; notUtf8: M
   const notUtf8 = new Map<string, Buffer>();
   for (const entry of entries) {
     if (!entry.isFile()) continue;
-    if (!SOURCE_EXTENSIONS.some((ext) => entry.name.endsWith(ext))) continue;
+    if (!isSource(entry.name)) continue;
     const full = join(entry.parentPath, entry.name);
     const rel = relative(dir, full).split(sep).join("/");
     // The skip list applies to directories INSIDE the bundle, so it is checked on the relative path: a bundle
@@ -420,6 +420,7 @@ function readSources(dir: string): { sources: Record<string, string>; notUtf8: M
   return { sources: Object.fromEntries(files), notUtf8 };
 }
 
+const isSource = (name: string) => SOURCE_EXTENSIONS.some((ext) => name.endsWith(ext));
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
@@ -460,15 +461,16 @@ function readBundleFiles(dir: string, sources: Record<string, string>): BundleFi
     const rel = relative(dir, full).split(sep).join("/");
     if (rel.split("/").some((part) => SCAN_SKIP_DIRS.has(part))) continue;
     fileNames.push(rel);
-    if (rel in sources) continue;
+    if (Object.hasOwn(sources, rel)) continue;
     const bytes = readFileSync(full);
     const text = utf16OrNull(bytes) ?? utf8OrNull(bytes)?.replace(/^\ufeff/, "") ?? null;
     if (text !== null) {
       extraFiles.push({ path: rel, text });
     } else {
-      // Not UTF-8. A file with a NUL byte is treated as binary and skipped (but listed); anything else is
-      // scanned decoded as latin1, which maps every byte to one character, so ASCII secrets are still found.
-      if (bytes.includes(0)) {
+      // Not UTF-8. A file with a NUL byte is treated as binary and skipped (but listed), unless its name says that it
+      // is a script, which is written to --out; anything else is scanned decoded as latin1, which maps every byte to
+      // one character, so ASCII secrets are still found.
+      if (bytes.includes(0) && !isSource(entry.name)) {
         notScanned.push(rel);
       } else {
         extraFiles.push({ path: rel, text: bytes.toString("latin1") });
@@ -729,7 +731,10 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     const entries = mapEntries.map((entry) => ({ entry, ...mapEntry(entry, names) }));
     protectionMap = Object.fromEntries(entries.map(({ path }) => [path, "skip"]));
     // Told, not refused (Jev warn, 0.72): bundlers put a hash in a name, so an entry goes stale with the next build.
+    // At once, because the run may fail for the very file that the entry was meant for.
     mapUnmatched = entries.filter(({ named }) => !named).map(({ entry }) => entry);
+    for (const entry of mapUnmatched)
+      io.stderr(`harden: --map: no file of the bundle is named ${JSON.stringify(entry)}\n`);
   }
 
   const result = hardenBundle(
@@ -1420,8 +1425,6 @@ function emitReport(io: CliIo, input: ReportInput): void {
     if (f.mangle_only) lines.push(`  - ${f.path}: ${f.mangle_only}`);
     if (f.not_utf8) lines.push(`  - ${f.path}: not UTF-8, emitted unchanged`);
   }
-  for (const entry of input.mapUnmatched ?? [])
-    lines.push(`! --map: no file of the bundle is named ${JSON.stringify(entry)}`);
   lines.push(...leakScanLines(input.leakScan, input.coverage));
   const watched = input.flags.register ? "" : " (not watched: pass --register)";
   lines.push(`✓ ${input.canaries.length} Canaries planted in ${input.plantedIn}${watched}`);

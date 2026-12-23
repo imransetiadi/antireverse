@@ -13,8 +13,13 @@ export function utf8OrNull(bytes: Uint8Array): string | null {
   }
 }
 
-/** The text of `bytes` when they begin with the byte order mark of UTF-16, without the mark; else null. */
+/**
+ * The text of `bytes` when they are UTF-16 with a byte order mark, without the mark; else null. The mark alone does not
+ * tell: single-byte text may begin with the same two letters (`ÿþ`), and UTF-32 begins with them too. In UTF-16 a line
+ * end or any ASCII letter brings a NUL.
+ */
 export function utf16OrNull(bytes: Uint8Array): string | null {
+  if (!bytes.includes(0) || (bytes[2] === 0 && bytes[3] === 0)) return null;
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
   return null;

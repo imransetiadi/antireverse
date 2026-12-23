@@ -221,6 +221,27 @@ describe("the second names of files on Windows, in front of express.static", () 
   /** Only some drives keep short names: drive C usually does. */
   const kept = (): boolean => existsSync(join(dir, "CONFID~1"));
 
+  /** Tried because lists of Windows tricks name them, or because they fold to an ASCII letter: no file anywhere. */
+  const nothing = [
+    "/files/::$INDEX_ALLOCATION/private/secret.txt",
+    "/files/:$I30:$INDEX_ALLOCATION/private/secret.txt",
+    "/files/private/::$INDEX_ALLOCATION/secret.txt",
+    "/files/private./secret.txt",
+    "/files/private%20/secret.txt",
+    "/files/public/salary-overview.txt.",
+    "/files/public/salary-overview.txt%20",
+    "/files/confidential%C2%A0/secret.txt",
+    "/files/public/%C5%BFalary-overview.txt", // LATIN SMALL LETTER LONG S
+    "/files/public/salary-overv%C4%B1ew.txt", // LATIN SMALL LETTER DOTLESS I
+  ];
+
+  it("without Shield, the other spellings that are said to work serve nothing", async () => {
+    const { port } = await serveFiles();
+    const answers: Record<string, number> = {};
+    for (const target of nothing) answers[target] = (await raw(port, target)).status;
+    expect(answers).toEqual(Object.fromEntries(nothing.map((target) => [target, 404])));
+  });
+
   it("without Shield, each name serves the file on Windows and nothing elsewhere", async () => {
     const { port } = await serveFiles();
     for (const [targets, serves] of [

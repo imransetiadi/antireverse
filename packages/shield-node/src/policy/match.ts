@@ -193,26 +193,32 @@ function sameText(text: string, start: number, size: number, literal: string): b
   return true;
 }
 
-/** `CONFID~1`, `SALARY~2.TXT`: up to six characters, a tilde, a number, and up to three characters of an ending. */
-const SHORT_NAME_MAX = 17;
-const SHORT_NAME = /^([^.]{1,6})~\d{1,6}(?:\.([^.]{1,3}))?$/;
-const HASH = /^[0-9a-f]{1,4}$/;
+/** `CONFID~1`, `SALARY~2.TXT`: eight characters at most with the number, and up to three of an ending. */
+const SHORT_NAME = /^([^.]{1,6})~(\d{1,6})(?:\.([^.]{1,3}))?$/;
+const SHORT_NAME_MAX = 12;
+/** A name that is short enough as it is: NTFS makes no second one for it. */
+const SHORT_ENOUGH = /^[^.]{1,8}(?:\.[^.]{1,3})?$/;
+const HASH = /^[0-9a-f]+$/;
 
 /**
- * Whether NTFS can have made the short name `segment` for the file `literal` (in lower case): the ending is cut to
- * three characters, the dots of the rest are left out, and of that remain up to six characters, or, where several
- * names begin alike, two and a hash that cannot be told from here.
+ * Whether `segment` is a short name that NTFS makes for the file `literal` (in lower case). The ending is cut to three
+ * characters and the dots of the rest are left out; of that remain the first six characters, or, where several names
+ * begin alike, two and four of a hash that cannot be told from here; fewer when the number needs the room.
  */
 function isShortNameOf(segment: string, literal: string): boolean {
   const parts = SHORT_NAME.exec(segment.toLowerCase());
-  if (parts === null) return false;
-  const [, short = "", ending = ""] = parts;
+  if (parts === null || SHORT_ENOUGH.test(literal)) return false;
+  const [, short = "", digits = "", ending = ""] = parts;
   const name = literal.replace(/^\.+/, "");
   const dot = name.lastIndexOf(".");
   if (ending !== (dot === -1 ? "" : name.slice(dot + 1, dot + 4))) return false;
   const base = (dot === -1 ? name : name.slice(0, dot)).replaceAll(".", "");
+  const room = 7 - digits.length;
+  if (short === base.slice(0, room)) return true;
   const head = base.slice(0, 2);
-  return base.startsWith(short) || (short.startsWith(head) && HASH.test(short.slice(head.length)));
+  return (
+    short.startsWith(head) && short.length === Math.min(head.length + 4, room) && HASH.test(short.slice(head.length))
+  );
 }
 
 /** Whether `path` — already through `normalisePath` — matches the pattern, read as text. */

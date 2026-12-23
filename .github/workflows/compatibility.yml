@@ -5,7 +5,7 @@
 #   own shell (tools/sdk/compat/installed.mjs), on Linux and Windows with each Node line.
 # - "Tests": the packages' own tests on the other Node lines, on Windows, and with Express 4.
 #
-# Every night, by hand, and on a pull request that touches the packages or their build tools (Jev
+# Every night, by hand, and on a pull request that touches the packages or what they are built from (Jev
 # night_and_sdk_changes, 0.91). The Node lines are in tools/sdk/compat/node-lines.json; the night run says when that
 # list is out of date. What to do when a job is red: OPERATION.md §5.3.
 name: Compatibility
@@ -22,7 +22,13 @@ on:
       - "packages/protocol/**"
       - "packages/shield-node/**"
       - "tools/sdk/**"
+      - "docs/guard.md"
+      - "docs/harden.md"
+      - "docs/shield.md"
+      - "package.json"
       - "package-lock.json"
+      - "vitest.config.ts"
+      - "vitest.timing.ts"
 
 permissions:
   contents: read
@@ -117,14 +123,16 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/express4" --ignore-scripts --no-audit --no-fund express@4
           mkdir -p packages/shield-node/node_modules
+          rm -rf packages/shield-node/node_modules/express
           ln -s "$RUNNER_TEMP/express4/node_modules/express" packages/shield-node/node_modules/express
+          (cd packages/shield-node && node -p 'require("express/package.json").version' | tee /dev/stderr | grep -q '^4\.')
+      # With the files that measure time, which are in projects of their own (shield-node-timing and so on).
       - name: Vitest (the packages)
         run: >-
           node node_modules/vitest/vitest.mjs run
-          --project protocol --project shield-node --project shield-node-timing --project guard --project harden
+          --project "protocol*" --project "shield-node*" --project "guard*" --project "harden*"
 
-  # The guide for Harden offers a tarball that you build yourself. One made on Windows has the bytes of one made on
-  # Linux, but for the mark that dist/cli.js is a program, which Windows does not keep and npm sets at install.
+  # The guide for Harden offers a tarball that you build yourself.
   packed-on-windows:
     name: Packed on Windows
     runs-on: windows-latest

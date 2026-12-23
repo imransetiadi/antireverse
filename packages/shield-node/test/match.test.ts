@@ -410,6 +410,7 @@ describe("the second names of files on Windows", () => {
     ["/files/confidential/**", "/files/confid~1::$INDEX_ALLOCATION/secret.txt"],
     ["/files/confidential/**", "/files/CO1A2B~1/secret.txt"], // from the fifth name alike on, NTFS writes a hash
     ["/files/confidential/**", "/files/CONFI~10/secret.txt"],
+    ["/files/confidential/**", "/files/CO1A2~10/secret.txt"],
     ["/files/salary-overview.txt", "/files/salary~1.txt"],
     ["/files/index.html", "/files/INDEX~1.HTM"],
     ["/files/a.html", "/files/A~1.HTM"],
@@ -431,6 +432,13 @@ describe("the second names of files on Windows", () => {
     ["/files/confidential/**", "/files/confid~1.txt/secret.txt"],
     ["/files/confidential/**", "/files/confidential~1/secret.txt"],
     ["/files/confidential/**", "/files/COXYZW~1/secret.txt"],
+    ["/files/confidential/**", "/files/c~1/secret.txt"], // shorter than NTFS makes it
+    ["/files/confidential/**", "/files/confi~1/secret.txt"],
+    ["/files/confidential/**", "/files/confid~10/secret.txt"], // longer than eight characters
+    ["/files/confidential/**", "/files/CO1A~1/secret.txt"],
+    ["/files/private/**", "/files/PRIVAT~1/secret.txt"], // short enough to have no second name
+    ["/files/admin/**", "/files/admin~1/x"],
+    ["/v1/notes.txt", "/v1/NOTES~1.TXT"],
     ["/files/salary-overview.txt", "/files/salary~1.pdf"],
     ["/files/salary-overview.txt", "/files/salary~1"],
     ["/files/private/**", "/files/:private/secret.txt"],

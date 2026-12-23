@@ -151,7 +151,7 @@ A red night is a finding, not a flaky test. The log says which property failed, 
 
 ### 5.3 Compatibility (slice 44)
 
-`.github/workflows/compatibility.yml` uses the SDK packages where customers run them: every night at 19:23 UTC, by hand, and on a pull request that touches the packages, `tools/sdk` or the lockfile.
+`.github/workflows/compatibility.yml` uses the SDK packages where customers run them: every night at 19:23 UTC, by hand, and on a pull request that touches the packages or what they are built from.
 
 - **"Installed" is red:** a customer on that system and Node meets the same. Run the step there: `npm run sdk:pack`, then `node tools/sdk/compat/installed.mjs dist/sdk` (with `--express 4` where the job says so). When it became red without a change of ours, look at what npm installed: the script asks the registry for the newest Express of that major version.
 - **"Tests" is red:** the test names the difference. It is a defect of the package, or a test that expects what only one system does. Such a test says what it expects on each system; it is not skipped, because the comparison with the compiled packages refuses skipped tests.

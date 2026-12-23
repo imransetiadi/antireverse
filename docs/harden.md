@@ -47,12 +47,12 @@ In order, Harden:
 | `--out <dir>` | Writes the protected files. Without it Harden only reports and writes nothing. Use a folder other than `<bundle-dir>`: the same folder is overwritten. |
 | `--test <command>` | Runs this command against the protected copy as the equivalence gate. The command runs inside a temporary copy of `<bundle-dir>` that holds the protected files, not in your project root: give a command that tests the files in its current directory (name your test script by absolute path), and do not `cd` back into the project, which would test the unprotected build. |
 | `--seed <n>` | An integer seed for reproducible output (with `--register`, apart from the integrity marker's line, see below). |
-| `--map <file.json>` | A JSON map of `"relative/path": "skip"` to emit a file unchanged. A path may be written with `\`, as on Windows. An entry that names no file of the bundle is told in the report and stops nothing. |
+| `--map <file.json>` | A JSON map of `"relative/path": "skip"` to emit a file unchanged. A path may be written with `\`, as on Windows. An entry that names no file of the bundle is told on the error output (and as `map_unmatched` with `--json`) and stops nothing. |
 | `--integrity` | Wraps already-bundled (non-ESM) output in a tamper self-check. Refused on ESM input. |
 | `--leak-allow <file>` | The leak allowlist. Default: `.antireverse/leak-allow.json` in the working directory. |
 | `--json` | Prints a machine-readable report. |
 
-A script that is not UTF-8 (windows-1252, for example) is emitted byte for byte, and the report names it: Harden cannot know which letters a browser would read in it. The leak scan still reads it. The JSON files you give to Harden may be UTF-8 or, as Windows PowerShell writes them, UTF-16.
+A script that is not UTF-8 (windows-1252, for example) is emitted byte for byte, and the report names it: Harden cannot know which letters a browser would read in it. The leak scan still reads it. A bundle in which no script is UTF-8 leaves nothing to protect: the run ends with exit code 2. The JSON files you give to Harden may be UTF-8 or, as Windows PowerShell writes them, UTF-16.
 
 A module is never shipped more than 35 % larger (gzip). If a transform would exceed that, the file falls back to mangle-only or is emitted unchanged, with the reason in the report.
 
@@ -209,7 +209,7 @@ When 4 and 5 or 6 both apply, 4 wins and both gates are reported.
 - Mangling and string encryption are obfuscation, not secrecy: the decoder ships in the bundle. Never put real secrets in client code.
 - `--integrity` is a tamper signal for already-bundled code, not tamper-proofing.
 - A file that calls `eval` is left unmangled. Public export names, imports and property keys are preserved by design.
-- The leak scan matches patterns; multi-line or computed secrets and symlinked files are not caught.
+- The leak scan matches patterns; multi-line or computed secrets and symlinked files are not caught, nor is what stands in UTF-16 text without a byte order mark.
 - Canaries are only seen where Shield runs. A cloner who edits the bundle can remove the Clone Beacon.
 - The integrity marker catches tampering that does not adapt to it. Someone who changes the files can also remove the marker, remove Guard, or report the registered hashes. An origin that was changed before it ever served the registered files is never seen matching, so it is never watched. A page of an older Build that is neither among the newest 20 Builds of its App Environment nor registered in the last 30 days, and is still served somewhere (a long-lived cache, a forgotten host), is reported as tampered when it loads a file of a newer Build: register Builds for what you serve, and take old deployments down. Anyone who knows the public App ID can report a false mismatch for a watched Build, and can also use up the limits so that real reports of the same hour are not recorded. The limits are per Build: 20 new file-and-hash pairs an hour and 50 in any 24 hours, one Detection per file and hash per hour, and 600 reports an hour that carry a mismatch. When a limit hid something, the Incident says so ("More distinct hashes were reported than are recorded."). Guard hashes only files the page loads from its own origin; see [Guard](guard.md#tamper-detection) for what it sends and its limits.
 
