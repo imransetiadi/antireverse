@@ -325,6 +325,7 @@ describe("data directory", () => {
         { version: "0070_enumeration.sql" },
         { version: "0071_scraping.sql" },
         { version: "0072_event_actor_columns.sql" },
+        { version: "0073_setup_first_event.sql" },
       ]);
     } finally {
       await second.close();

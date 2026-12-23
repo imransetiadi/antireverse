@@ -4,6 +4,7 @@ import { newId } from "@antireverse/protocol/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createRetentionJob } from "../src/data/retention.ts";
 import type { Queryable } from "../src/db/db.ts";
+import { insertEvents } from "../src/stores/events.ts";
 import { lockedRetention, sweepRetention } from "../src/stores/retention.ts";
 import { artifactFor, fakeAssessor } from "./fake-assessor.ts";
 import {
@@ -433,6 +434,20 @@ describe("retention fairness and the set-up record", () => {
     return ids;
   }
 
+  /** One Event with Guard's word, stored as ingest stores it: with the set-up record (slice 39). */
+  async function stored(
+    { organizationId, appId }: { organizationId: string; appId: string },
+    ms: number,
+    ipHash: string | null = null,
+  ) {
+    const origin = { organizationId, appId, environment: "development" as const, receivedAt: new Date(ms) };
+    const event = shieldEvent(ms, {
+      actor: { ip_prefix: "203.0.113.0/24", ip_hash: ipHash },
+      attestation: { status: "valid", verdict: "suspect", risk: 70 },
+    });
+    expect((await api.db.tx({ organizationId }, (q) => insertEvents(q, origin, [event]))).size).toBe(1);
+  }
+
   it("serves every Organization even when one has more backlog than a run can take", async () => {
     const big = await organization("Big", 7);
     orgs.big = big;
@@ -465,7 +480,7 @@ describe("retention fairness and the set-up record", () => {
 
   it("keeps the set-up steps done after the sweep removes the Events that did them", async () => {
     const org = await organization("Setup", 30);
-    await events(org, new Date(clock.ms - 40 * DAY), 1, true);
+    await stored(org, clock.ms - 40 * DAY);
     const setup = async () => {
       const res = await api.app.request(`/v1/apps/${org.appId}/setup?environment=development`, {
         headers: bearer(org.admin),
@@ -490,27 +505,7 @@ describe("retention fairness and the set-up record", () => {
   it("keeps the set-up steps done after a subject erasure removes the Events that did them", async () => {
     const org = await organization("Erased", 30);
     const ipHash = "iph_0123456789abcdef0123456789abcdef";
-    const ms = clock.ms - DAY;
-    const id = uuidv7(ms);
-    await api.db.owner((q) =>
-      q.query(
-        `INSERT INTO events (organization_id, event_id, app_id, environment, ts, received_at, type, payload)
-         VALUES ($1, $2, $3, 'development', $4, $4, 'request.decision', $5)`,
-        [
-          org.organizationId,
-          id,
-          org.appId,
-          new Date(ms),
-          JSON.stringify(
-            shieldEvent(ms, {
-              event_id: id,
-              actor: { ip_prefix: "203.0.113.0/24", ip_hash: ipHash },
-              attestation: { status: "valid", verdict: "suspect", risk: 70 },
-            }),
-          ),
-        ],
-      ),
-    );
+    await stored(org, clock.ms - DAY, ipHash);
     const setup = async () => {
       const res = await api.app.request(`/v1/apps/${org.appId}/setup?environment=development`, {
         headers: bearer(org.admin),
