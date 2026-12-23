@@ -213,10 +213,6 @@ describe("subject requests", () => {
       );
       return rows.map((row) => row.indexdef);
     });
-    expect(
-      indexes.some((definition) =>
-        /\(organization_id, \(\(\(payload -> 'actor'::text\) ->> 'ip_hash'::text\)\)\)/.test(definition),
-      ),
-    ).toBe(true);
+    expect(indexes.some((definition) => /\(organization_id, ip_hash\b/.test(definition))).toBe(true);
   });
 });

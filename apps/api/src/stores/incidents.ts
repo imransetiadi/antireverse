@@ -414,8 +414,9 @@ async function evidenceScope(
   }
   if (incident.rule === "distributed-stuffing") {
     return {
-      where: `app_id = $1 AND environment = $2 AND ts BETWEEN $3::timestamptz AND $4::timestamptz
-       AND ${ruleConditionSql(incident.rule, "$5")}`,
+      // Every Event has this type. Named, because the index that begins with the time holds those of it (`events_replay`).
+      where: `app_id = $1 AND environment = $2 AND type = 'request.decision'
+       AND ts BETWEEN $3::timestamptz AND $4::timestamptz AND ${ruleConditionSql(incident.rule, "$5")}`,
       params: [incident.app_id, incident.environment, incident.first_seen, incident.last_seen, incident.route],
     };
   }
@@ -448,7 +449,7 @@ async function evidenceScope(
     condition = ruleConditionSql(incident.rule);
   }
   return {
-    where: `app_id = $1 AND environment = $2 AND payload->'actor'->>'ip_prefix' = $3
+    where: `app_id = $1 AND environment = $2 AND ip_prefix = $3
        AND ts BETWEEN $4::timestamptz AND $5::timestamptz
        AND ${condition}`,
     params,
@@ -461,7 +462,7 @@ async function evidenceScope(
  * have renewed the time without a Detection; then the evidence shows more of the network's logins than were counted.
  */
 const LOGIN_SCOPE: LoginScope = {
-  events: `app_id = $1 AND environment = $2 AND payload->'actor'->>'ip_prefix' = $3
+  events: `app_id = $1 AND environment = $2 AND ip_prefix = $3
       AND ts BETWEEN $4::timestamptz - interval '${STUFFING_WINDOW_S} seconds' AND $5::timestamptz`,
   waves: `(SELECT range_agg(tstzrange(detected_at - interval '1 second', detected_at + interval '${WAVE_COVERS_MS} milliseconds'))
       FROM detections WHERE incident_id IN (SELECT id FROM incidents
@@ -484,7 +485,7 @@ async function coveredBy(q: Queryable, scope: unknown[]): Promise<CoverageEntry[
     `SELECT version, rules FROM policy_versions
      WHERE app_id = $1 AND environment = $2 AND version::text IN (
        SELECT DISTINCT payload->'decision'->>'policy_version' FROM events
-       WHERE app_id = $1 AND environment = $2 AND payload->'actor'->>'ip_prefix' = $3
+       WHERE app_id = $1 AND environment = $2 AND ip_prefix = $3
          AND ts BETWEEN $4::timestamptz AND $5::timestamptz
          AND ${NEEDS_COVERAGE_SQL})
      ORDER BY version DESC
@@ -517,8 +518,8 @@ export async function listActors(
   const scope = await evidenceScope(q, incident, catalog);
   if (scope === null) return [];
   const { rows } = await q.query<{ ip_hash: string; events: number }>(
-    `SELECT payload->'actor'->>'ip_hash' AS ip_hash, count(*)::int AS events FROM events
-     WHERE ${scope.where} AND payload->'actor'->>'ip_hash' IS NOT NULL
+    `SELECT ip_hash, count(*)::int AS events FROM events
+     WHERE ${scope.where} AND ip_hash IS NOT NULL
      GROUP BY 1
      ORDER BY 2 DESC, 1
      LIMIT ${nextParam(scope.params)}`,
@@ -537,10 +538,34 @@ export async function hasActor(
   const scope = await evidenceScope(q, incident, catalog);
   if (scope === null) return false;
   const { rows } = await q.query(
-    `SELECT 1 FROM events WHERE ${scope.where} AND payload->'actor'->>'ip_hash' = ${nextParam(scope.params)} LIMIT 1`,
+    `SELECT 1 FROM events WHERE ${scope.where} AND ip_hash = ${nextParam(scope.params)} LIMIT 1`,
     [...scope.params, ipHash],
   );
   return rows.length > 0;
+}
+
+/**
+ * Ways of reading that are quicker where all of a span is needed, and slower where its newest few are: PostgreSQL takes
+ * them when it expects to find fewer than that few. `jit` compiles the query, which takes longer than to run it.
+ */
+const WHOLE_SPAN = ["enable_bitmapscan", "enable_seqscan", "jit"];
+
+/** Runs `read` with PostgreSQL kept to an index that gives the newest first, and puts its settings back. */
+async function newestFirst<T>(q: Queryable, read: () => Promise<T>): Promise<T> {
+  const { rows } = await q.query<{ was: string[] }>(
+    "SELECT array_agg(current_setting(name) ORDER BY n) AS was FROM unnest($1::text[]) WITH ORDINALITY AS s(name, n)",
+    [WHOLE_SPAN],
+  );
+  const set = (values: readonly string[]) =>
+    q.query("SELECT set_config(name, value, true) FROM unnest($1::text[], $2::text[]) AS s(name, value)", [
+      WHOLE_SPAN,
+      values,
+    ]);
+  await set(WHOLE_SPAN.map(() => "off"));
+  const found = await read();
+  // A read that fails ends the transaction, and the settings with it.
+  await set(rows[0]?.was ?? []);
+  return found;
 }
 
 /**
@@ -556,16 +581,19 @@ export async function listEvidence(
 ): Promise<StoredEvent[]> {
   const scope = await evidenceScope(q, incident, catalog);
   if (scope === null) return [];
-  const { rows } = await q.query<EvidenceRow>(
-    `SELECT e.organization_id, e.app_id, e.environment, e.received_at, e.payload,
+  const read = () =>
+    q.query<EvidenceRow>(
+      `SELECT e.organization_id, e.app_id, e.environment, e.received_at, e.payload,
        ${RECORDED_IN_SAFE_MODE_SQL} AS safe_mode
      FROM (SELECT organization_id, app_id, environment, ts, received_at, event_id, payload FROM events
        WHERE ${scope.where}
        ORDER BY ts DESC, event_id DESC
        LIMIT ${nextParam(scope.params)}) e
      ORDER BY e.ts DESC, e.event_id DESC`,
-    [...scope.params, limit],
-  );
+      [...scope.params, limit],
+    );
+  // The Events of a route are those of all networks: the span holds all that the App answered.
+  const { rows } = await (incident.rule === "distributed-stuffing" ? newestFirst(q, read) : read());
   return rows.map((row) => ({
     ...row.payload,
     organization_id: row.organization_id,

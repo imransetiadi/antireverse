@@ -54,6 +54,10 @@ export async function findWave(
   rule: Pick<DetectionRule, "threshold" | "window_s">,
 ): Promise<Wave | null> {
   const { answered, accepted, refused } = signInSql("$3");
+  // The times are worked out here. From 16.16 on PostgreSQL uses no index for a time that a query works out for each span:
+  // under row-level security it takes only what a leakproof operator compares, and its arithmetic is not leakproof.
+  const hours = [0, ...RECENT_HOURS, ...SAME_TIME_HOURS];
+  const before = (ms: number) => hours.map((n) => new Date(at.getTime() - n * 3_600_000 + ms).toISOString());
   const { rows } = await q.query<{
     hours: number;
     tried: number;
@@ -63,11 +67,9 @@ export async function findWave(
     from: Date | null;
     to: Date | null;
   }>(
-    `WITH spans AS (
-       SELECT hours, until, until - $5::int * interval '1 millisecond' AS since
-       FROM (SELECT hours, $4::timestamptz - hours * interval '1 hour' AS until FROM unnest($6::int[]) AS hours) AS s
-     )
-     SELECT spans.hours, seen.* FROM spans CROSS JOIN LATERAL (
+    `SELECT spans.hours, seen.*
+     FROM unnest($4::int[], $5::timestamptz[], $6::timestamptz[], $7::timestamptz[]) AS spans(hours, since, until, told)
+     CROSS JOIN LATERAL (
        SELECT count(*)::int AS tried,
          count(*) FILTER (WHERE refused > accepted)::int AS kept_out,
          count(*) FILTER (WHERE refused > 0)::int AS networks,
@@ -87,8 +89,8 @@ export async function findWave(
      WHERE spans.hours = 0 OR NOT EXISTS (
        SELECT 1 FROM detections
        WHERE app_id = $1 AND environment = $2 AND rule = 'distributed-stuffing' AND route = $3
-         AND detected_at BETWEEN spans.since AND spans.until + $7::int * interval '1 second')`,
-    [appId, environment, route, at.toISOString(), spanMs, [0, ...RECENT_HOURS, ...SAME_TIME_HOURS], rule.window_s],
+         AND detected_at BETWEEN spans.since AND spans.told)`,
+    [appId, environment, route, hours, before(-spanMs), before(0), before(rule.window_s * 1_000)],
   );
   const current = rows.find((row) => row.hours === 0);
   // The Detector counted the bus. What counts is what is stored: a batch may not be there yet.
