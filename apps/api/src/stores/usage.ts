@@ -20,17 +20,17 @@ import type { SweepCounts } from "./retention.ts";
 const dayOf = (at: Date): string => at.toISOString().slice(0, 10);
 
 /**
- * Adds `n` newly stored Events to the origin's App, Environment and UTC day of receipt. Call it in the transaction of
- * the insert, with the number of rows the insert returned. Tenant transaction (the origin's Organization).
+ * Adds `n` newly stored Events to the origin's App, Environment and UTC day of receipt, and records the first receipt of
+ * the App Environment for its set-up (slice 39). Call it in the transaction of the insert, with the number of rows the
+ * insert returned. Tenant transaction (the origin's Organization).
  */
 export async function addRequests(q: Queryable, origin: EventOrigin, n: number): Promise<void> {
   if (n === 0) return;
-  await q.query("SELECT usage_add_requests($1::text, $2::text, $3::date, $4::bigint)", [
-    origin.appId,
-    origin.environment,
-    dayOf(origin.receivedAt),
-    n,
-  ]);
+  await q.query(
+    `SELECT usage_add_requests($1::text, $2::text, $3::date, $4::bigint),
+       setup_first_event($1::text, $2::text, $5::timestamptz)`,
+    [origin.appId, origin.environment, dayOf(origin.receivedAt), n, origin.receivedAt.toISOString()],
+  );
 }
 
 /**

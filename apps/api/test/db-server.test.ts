@@ -1,7 +1,7 @@
 import { newId } from "@antireverse/protocol/server";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { type Db, openDb } from "../src/db/db.ts";
+import { type OwnedDb, openDb } from "../src/db/db.ts";
 
 // The PostgreSQL server backend (slice 28a). Runs only where a server is given: AR_TEST_DATABASE_URL names an
 // administrator connection (CI starts a service container; locally a throwaway server). Each run uses a database
@@ -12,7 +12,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 describe.skipIf(!ADMIN_URL)("PostgreSQL server backend", () => {
   const name = `ar_test_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
   let url = "";
-  let db: Db;
+  let db: OwnedDb;
 
   beforeAll(async () => {
     const admin = new pg.Client({ connectionString: ADMIN_URL });
@@ -74,6 +74,41 @@ describe.skipIf(!ADMIN_URL)("PostgreSQL server backend", () => {
         q.query("INSERT INTO organizations (id, name) VALUES ($1, 'x')", [orgs[1]]),
       ),
     ).rejects.toThrow();
+  });
+
+  it("keeps the earlier receipt when two first batches of an App Environment race (slice 39)", async () => {
+    const [organizationId, appId] = [newId("org"), newId("app")];
+    const scope = { organizationId };
+    await db.tx(scope, async (q) => {
+      await q.query("INSERT INTO organizations (id, name) VALUES ($1, 'Racing')", [organizationId]);
+      await q.query("INSERT INTO apps (id, organization_id, name) VALUES ($1, $2, 'Shop')", [appId, organizationId]);
+    });
+    // On connections of its own: `db.tx` lets the transactions of one Organization take turns.
+    const batch = async () => {
+      const client = new pg.Client({ connectionString: url });
+      await client.connect();
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [organizationId]);
+      return {
+        record: (at: string) => client.query("SELECT setup_first_event($1, 'staging', $2::timestamptz)", [appId, at]),
+        end: () => client.query("COMMIT").finally(() => client.end()),
+      };
+    };
+    const [first, second] = [await batch(), await batch()];
+    await first.record("2026-12-23T10:00:00Z");
+    const later = second.record("2026-12-23T10:00:02Z");
+    // It waits for the first, whose row it cannot see yet.
+    await vi.waitFor(async () => {
+      const { rows } = await db.owner((q) =>
+        q.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"),
+      );
+      expect(rows).toHaveLength(1);
+    }, 10_000);
+    await first.end();
+    await later;
+    await second.end();
+    const { rows } = await db.tx(scope, (q) => q.query("SELECT shield_first_at FROM setup_milestones"));
+    expect(rows).toEqual([{ shield_first_at: new Date("2026-12-23T10:00:00Z") }]);
   });
 
   it("rolls back a failed transaction and stays usable", async () => {

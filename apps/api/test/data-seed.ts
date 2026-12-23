@@ -411,12 +411,7 @@ export async function seedOrganization(api: TestApi, name: string, options: Seed
        VALUES ($1, $2, date_trunc('month', $3::timestamptz AT TIME ZONE 'UTC')::date - interval '1 month', 4)`,
       [organizationId, appId, now()],
     );
-    // The set-up record (slice 18c): written by the owner-only sweep.
-    await q.query(
-      `INSERT INTO setup_milestones (organization_id, app_id, environment, shield_first_at, guard_first_at)
-       VALUES ($1, $2, $3, $4, NULL)`,
-      [organizationId, appId, environment, now()],
-    );
+    // The set-up record (slices 18c and 39) was written by the ingest above.
     // What a network got on a route (slice 37): the Detector writes it a minute later.
     await q.query(
       `INSERT INTO route_reads (organization_id, app_id, environment, route, hour, ip_prefix, objects)
