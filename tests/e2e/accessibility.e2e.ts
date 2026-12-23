@@ -1,7 +1,7 @@
 // Slice 42: the accessibility scan of the journeys (support/accessibility.ts) sees what it is there to see. Each page
 // below has one defect; a scan that lets one through would let the Console's through too.
 import { defectsOf } from "./support/accessibility.ts";
-import { expect, test } from "./support/test.ts";
+import { expect, scanned, test } from "./support/test.ts";
 
 const page = (body: string, { title = "Apps · Airverse Console", style = "" } = {}): string =>
   `<!doctype html><html lang="en"><head><title>${title}</title><style>
@@ -30,7 +30,20 @@ const DEFECTS: ReadonlyArray<{ name: string; html: string; says: string }> = [
   {
     name: "the title that every page had",
     html: page("<p>Nothing yet</p>", { title: "Airverse Console" }),
-    says: "no title of its own",
+    says: 'the title says "Airverse Console"',
+  },
+  {
+    name: "the title of the page that was asked for, over another",
+    html: page("<p>Nothing here</p>", { title: "Incident · Airverse Console" }).replace(
+      "<h1>Apps",
+      "<h1>Page not found",
+    ),
+    says: 'the title says "Incident',
+  },
+  {
+    name: "a focus ring in no colour",
+    html: page("<button>Add</button>", { style: "button:focus-visible { outline-color: transparent; }" }),
+    says: "no focus ring",
   },
   {
     name: "a control without a focus ring",
@@ -40,14 +53,14 @@ const DEFECTS: ReadonlyArray<{ name: string; html: string; says: string }> = [
   {
     name: "a page wider than a phone",
     html: page("<p style='width:400px'>Nothing yet</p>"),
-    says: "scrolls sideways at 320 px",
+    says: "at 320 px the page scrolls sideways",
   },
   {
     name: "a page that large text makes too wide",
     html: page("<p style='width:60rem'>Nothing yet</p>", {
       style: "@media (max-width: 400px) { p { width: auto !important } }",
     }),
-    says: "scrolls sideways with text at 200 %",
+    says: "with text at 200 % the page scrolls sideways",
   },
   {
     name: "an order of the Tab key that is not the order of the page",
@@ -64,11 +77,23 @@ const DEFECTS: ReadonlyArray<{ name: string; html: string; says: string }> = [
     html: page("<div style='position:fixed;inset:0;background:#000'></div><button>One</button>"),
     says: "cannot be seen",
   },
+  {
+    name: "a control beyond the edge of a table that scrolls",
+    html: page(
+      "<div style='width:200px;overflow-x:clip'><div style='width:600px;padding-left:300px'><button>One</button></div></div>",
+    ),
+    says: "cannot be seen",
+  },
 ];
 
 test("the accessibility scan names each kind of defect, and none on a page without one", async ({ page: tab }) => {
   const date = "<label>From <input type='date' style='height:24px'></label>";
-  await tab.setContent(page(`<p>Nothing yet</p><a href='/apps/new'>New App</a>${date}<button>Apply</button>`));
+  const radios =
+    "<label><input type='radio' name='a'>One</label><p><label><input type='radio' name='a'>Two</label></p>";
+  const tall = "<section aria-label='List' tabindex='0' style='height:2000px'><p>Long</p></section>";
+  await tab.setContent(
+    page(`<p>Nothing yet</p><a href='/apps/new'>New App</a>${date}${radios}<button>Apply</button>${tall}`),
+  );
   expect(await defectsOf(tab, { keyboard: true })).toEqual([]);
   for (const { name, html, says } of DEFECTS) {
     await tab.setContent(html);
@@ -78,7 +103,10 @@ test("the accessibility scan names each kind of defect, and none on a page witho
 });
 
 test("the scan leaves the page as it was: its size, its focus, its text size", async ({ page: tab }) => {
-  await tab.setContent(page("<button>One</button><button>Two</button><p style='height:3000px'>Long</p>"));
+  const table =
+    "<section aria-label='Table' tabindex='0' style='overflow-x:auto'><p style='width:2000px'>Wide</p></section>";
+  await tab.setContent(page(`<button>One</button><button>Two</button>${table}<p style='height:3000px'>Long</p>`));
+  await tab.evaluate(() => document.querySelector("section")?.scrollTo(300, 0));
   await tab.getByRole("button", { name: "Two" }).focus();
   await tab.evaluate(() => scrollTo(0, 500));
   const state = () =>
@@ -86,9 +114,21 @@ test("the scan leaves the page as it was: its size, its focus, its text size", a
       focused: document.activeElement?.textContent,
       scrolled: scrollY,
       size: [innerWidth, innerHeight],
+      table: document.querySelector("section")?.scrollLeft,
       text: document.documentElement.style.fontSize,
     }));
   const before = await state();
   await defectsOf(tab, { keyboard: true });
   expect(await state()).toEqual(before);
+});
+
+test("a page that moves on in the middle of a scan is scanned where it arrives", async ({ page: tab }) => {
+  // It loads itself again, once, while it is looked at; the second time it is the very same page.
+  const again = "if (!sessionStorage.again) { sessionStorage.again = 1; setTimeout(() => location.reload(), 60); }";
+  const html = page(`<script>${again}</script><p>One</p><button></button>`);
+  await tab.route("**/apps", (route) => route.fulfill({ contentType: "text/html", body: html }));
+  await tab.goto("/apps");
+  const found = await scanned(() => tab.getByText("One").click());
+  expect(found.join("\n")).toContain("button-name");
+  expect(await tab.evaluate(() => innerWidth)).toBe(1280);
 });

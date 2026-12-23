@@ -8,7 +8,7 @@ import { formatCount, formatDateTime } from "@/lib/format.ts";
 import { t } from "@/lib/t.ts";
 import { clientsText, notSimulatedText, requestsText, unknownClientsText, wouldRefuse } from "./simulation.ts";
 import { useSimulation } from "./simulation-context.tsx";
-import { CELL, DATA, HEAD, STICKY } from "./table.ts";
+import { CELL, DATA, HEAD, STICKY, STICKY_NAME } from "./table.ts";
 
 const COLUMNS = [
   "policy.simulate.col.rule",
@@ -35,7 +35,7 @@ function kinds(row: SimulationRuleResult): string[] {
 function ResultRow({ row, draft }: { row: SimulationRuleResult; draft: boolean }) {
   return (
     <tr data-testid="simulation-row" data-index={row.index} className="border-border border-b">
-      <th scope="row" className={`${CELL} ${STICKY} min-w-32 break-words text-start body-4`}>
+      <th scope="row" className={`${CELL} ${STICKY_NAME} text-start body-4`}>
         <div className="flex flex-col items-start gap-1">
           {row.name}
           {draft ? (

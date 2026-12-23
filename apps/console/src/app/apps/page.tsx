@@ -65,7 +65,7 @@ export default async function AppsPage() {
             <tbody>
               {apps.map((app, index) => (
                 <tr key={app.id} data-testid="app-row" className="border-border border-b">
-                  <th scope="row" className="h-10 break-words px-3 py-2 text-start body-4">
+                  <th scope="row" className="h-10 px-3 py-2 text-start body-4">
                     {app.name}
                   </th>
                   <td className="px-3 py-2 code-3 text-fg-muted">{app.id}</td>

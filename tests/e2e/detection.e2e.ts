@@ -2,13 +2,13 @@
 // analyst opens it, acknowledges and resolves it. Alert settings: add a webhook channel (signing secret shown
 // once), send a test alert to a local receiver, remove the channel.
 // The API of playwright.config.ts runs with AR_ALLOW_PRIVATE_ALERT_URLS=1 so that a loopback http receiver is allowed.
-import { randomBytes } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { verifyWebhookSignature } from "@antireverse/protocol/server";
 import { SDK_NAME, SDK_VERSION } from "@antireverse/shield-node";
 import type { Page } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
+import { uuidv7 } from "./support/api.ts";
 import { signIn, stepUpHere } from "./support/sign-in.ts";
 import { expect, test } from "./support/test.ts";
 
@@ -31,13 +31,6 @@ async function createOrganizationAndApp(page: Page): Promise<{ shieldKey: string
   const shieldKey = (await page.getByTestId("shield-key").textContent()) ?? "";
   expect(shieldKey).toMatch(/^ark_dev_[A-Za-z0-9_-]{43}$/);
   return { shieldKey };
-}
-
-/** A UUID version 7 (RFC 9562) for `ms`, as Shield stamps its Events. */
-function uuidv7(ms: number): string {
-  const hex = ms.toString(16).padStart(12, "0") + randomBytes(10).toString("hex");
-  const variant = ((Number.parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-7${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
 /** Posts `count` enforced blocks from one network prefix with the Shield key, as Shield would after a burst. */

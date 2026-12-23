@@ -166,7 +166,7 @@ export function SubjectRequest({ query }: { query: DataQuery }) {
             data-testid="subject-report"
             className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3"
           >
-            <h3 className="break-words heading-6">{t("data.subject.report.title", { hash: report.ip_hash })}</h3>
+            <h3 className="heading-6">{t("data.subject.report.title", { hash: report.ip_hash })}</h3>
             <ul className="flex list-none flex-col gap-1 body-4">
               <li data-testid="subject-events-erased">
                 {report.events_erased === 1

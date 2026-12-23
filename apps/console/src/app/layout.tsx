@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { FocusInView } from "@/components/focus-in-view.tsx";
 import { VitalsBeacon } from "@/features/vitals/beacon.tsx";
 import { t } from "@/lib/t.ts";
 import "./globals.css";
@@ -40,6 +41,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           {t("nav.skip")}
         </a>
         {children}
+        <FocusInView />
         <VitalsBeacon enabled={Boolean(process.env.AR_VITALS_TOKEN?.trim())} />
       </body>
     </html>

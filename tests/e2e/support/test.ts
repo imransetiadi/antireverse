@@ -7,7 +7,7 @@
 // once for each worker. A journey calls them as ever.
 import { type BrowserContext, test as base, type Locator, type Page } from "@playwright/test";
 import { CONSOLE_URL } from "../playwright.config.ts";
-import { defectsOf } from "./accessibility.ts";
+import { controlsOf, defectsOf } from "./accessibility.ts";
 import { consoleRoutes, routeOf, SCANNED } from "./routes.ts";
 
 export { expect } from "@playwright/test";
@@ -32,7 +32,7 @@ const APPEAR_MS = 5_000;
 const routes = consoleRoutes();
 /** The states this worker has scanned: a state seen again is not scanned again. */
 const states = new Set<string>();
-/** The routes this worker has walked through with the Tab key. */
+/** The routes this worker has walked through with the Tab key, each with the kinds of controls it had. */
 const walked = new Set<string>();
 /** Contexts without client-side script: axe cannot run there. */
 const unscanned = new WeakSet<BrowserContext>();
@@ -46,23 +46,35 @@ export function withoutScan(context: BrowserContext): BrowserContext {
   return context;
 }
 
+/** The defects that `steps` meet, taken out of the journey: for the test of this very scan. */
+export async function scanned(steps: () => Promise<void>): Promise<string[]> {
+  const kept = journey;
+  journey = { defects: new Map(), scanned: new Set() };
+  await steps();
+  const found = [...journey.defects.values()];
+  journey = kept;
+  return found;
+}
+
 async function scan(page: Page): Promise<void> {
   if (journey === null || page.isClosed() || unscanned.has(page.context())) return;
   const url = new URL(page.url());
   if (!ORIGINS.includes(url.origin)) return;
   const route = routeOf(url.pathname, routes) ?? "not found";
-  // Ids and times differ in every run; what is on the page and how it is built does not.
+  // Ids and times differ in every run; what is on the page and how it is built does not. A long number is a name.
   const html = await page.evaluate(() => document.body.outerHTML);
-  const state = `${route} ${html.replace(/[0-9a-f]{12,}|\d+/g, "")}`;
+  const state = `${route} ${html.replace(/[0-9a-f]{12,}/g, "").replace(/\d+/g, (digits) => (digits.length > 8 ? digits : ""))}`;
   if (states.has(state)) return;
+  // The walk with the Tab key takes longer: once for each set of controls that a route shows.
+  const controls = `${route} ${await controlsOf(page)}`;
+  const defects = await defectsOf(page, { keyboard: !walked.has(controls) });
+  // Only now: a page that moved on in the middle is looked at again.
   states.add(state);
-  // The walk with the Tab key takes longer: once for each route.
-  const defects = await defectsOf(page, { keyboard: !walked.has(route) });
-  walked.add(route);
-  journey.scanned.add(route);
+  walked.add(controls);
+  journey?.scanned.add(route);
   for (const defect of defects) {
     // One line for each defect of a route, however many states show it.
-    journey.defects.set(`${route} ${defect.split("\n")[0]}`, `${url.pathname}: ${defect}`);
+    journey?.defects.set(`${route} ${defect.split("\n")[0]}`, `${url.pathname}: ${defect}`);
   }
 }
 
@@ -115,7 +127,10 @@ export const test = base.extend<{ accessibility: undefined }>({
       journey = { defects: new Map(), scanned: new Set() };
       await use(undefined);
       // A journey that failed says why by itself; the state it stopped in is nobody's.
-      if (info.status === info.expectedStatus) for (const each of page.context().pages()) await scanSettled(each);
+      if (info.status === info.expectedStatus) {
+        const contexts = page.context().browser()?.contexts() ?? [page.context()];
+        for (const context of contexts) for (const each of context.pages()) await scanSettled(each);
+      }
       const { defects, scanned } = journey;
       journey = null;
       for (const route of scanned) info.annotations.push({ type: SCANNED, description: route });

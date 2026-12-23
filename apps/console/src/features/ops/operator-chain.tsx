@@ -35,12 +35,7 @@ export function OperatorChain({
         <ol className="flex list-none flex-col gap-1">
           {entries.map((entry) => (
             // The summary and the reason are the API's and the operator's text: shown as text only.
-            <li
-              key={entry.id}
-              data-testid="ops-chain-entry"
-              data-action={entry.action}
-              className="break-words body-5 text-fg"
-            >
+            <li key={entry.id} data-testid="ops-chain-entry" data-action={entry.action} className="body-5 text-fg">
               <span className="code-3 text-fg-muted">#{entry.seq} </span>
               {t("ops.chain.row", {
                 time: formatDateTime(entry.at).text,

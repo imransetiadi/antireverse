@@ -57,7 +57,7 @@ export function GuardCard({ appId, own, global, now = Date.now() }: GuardCardPro
             {t(`switches.level.${level}`)}
           </dd>
           {/* The reason is a person's text: shown as text only. */}
-          {own ? <dd className="break-words body-5 text-fg-muted">{sinceText(own, now)}</dd> : null}
+          {own ? <dd className="body-5 text-fg-muted">{sinceText(own, now)}</dd> : null}
         </div>
         {global ? (
           <div className={FACT}>
@@ -65,7 +65,7 @@ export function GuardCard({ appId, own, global, now = Date.now() }: GuardCardPro
             <dd data-testid="guard-global" className="body-4 text-fg">
               {t(global.level === "off" ? "guard.global.off" : "guard.global.integrity_off")}
             </dd>
-            <dd className="break-words body-5 text-fg-muted">{sinceText(global, now)}</dd>
+            <dd className="body-5 text-fg-muted">{sinceText(global, now)}</dd>
           </div>
         ) : null}
       </dl>

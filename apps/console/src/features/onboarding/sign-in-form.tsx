@@ -28,9 +28,7 @@ export function SignInForm() {
   if (atCode) {
     return (
       <form action={formAction} noValidate className="flex flex-col gap-4" data-testid="signin-code-step">
-        <p data-testid="signin-code-sent" className="break-words">
-          {t("signin.code.sent", { email: state.email })}
-        </p>
+        <p data-testid="signin-code-sent">{t("signin.code.sent", { email: state.email })}</p>
         <input type="hidden" name="email" value={state.email} />
         <Input
           ref={field}

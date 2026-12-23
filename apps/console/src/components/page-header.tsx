@@ -14,9 +14,9 @@ export function PageHeader({ title, eyebrow, tags, actions }: PageHeaderProps) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
-        {eyebrow ? <p className="break-words caption-1 text-fg-muted">{eyebrow}</p> : null}
+        {eyebrow ? <p className="caption-1 text-fg-muted">{eyebrow}</p> : null}
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="break-words heading-2">{title}</h1>
+          <h1 className="heading-2">{title}</h1>
           {tags}
         </div>
       </div>

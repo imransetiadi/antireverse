@@ -291,6 +291,17 @@
     }
   }
 
+  /* A name that a customer chose may be one long word: it is broken where it would stick out, also in a flex or grid
+     item (`anywhere` counts when the browser asks how narrow one can be; `break-word` does not). In a table it is not:
+     its columns would shrink to single letters, and a table scrolls in a region of its own (§13). */
+  body {
+    overflow-wrap: anywhere;
+  }
+
+  table {
+    overflow-wrap: break-word;
+  }
+
   h1,
   h2,
   h3 {
@@ -313,6 +324,19 @@
      would else stand beside it and make the whole page scroll sideways (§13). */
   :where(.overflow-x-auto) {
     position: relative;
+  }
+
+  /* What a row of a table opens below it, a confirmation or the details of an entry, is as wide as the region and not
+     as the table, and stays in view while the table scrolls. */
+  :where(section.overflow-x-auto) {
+    container-type: inline-size;
+  }
+
+  :where(section.overflow-x-auto td[colspan]) > * {
+    position: sticky;
+    inset-inline-start: 0.75rem;
+    inline-size: calc(100cqi - 1.5rem);
+    overflow-wrap: anywhere;
   }
 
   /* One focus ring for every interactive element: 2 px --ring with a 2 px offset (§4.1, §12). */

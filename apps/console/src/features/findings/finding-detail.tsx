@@ -60,11 +60,7 @@ function Time({ iso, testId }: { iso: string; testId?: string }) {
 /** Where the component was found: the Build (by version when it was read, else by id), or a running server. */
 function WhereFound({ finding, build }: { finding: Finding; build: Build | null }) {
   if (finding.build_id === null) {
-    return (
-      <dd data-testid="fact-where" className="break-words">
-        {t("finding.source.runtime.in", { environment: finding.environment })}
-      </dd>
-    );
+    return <dd data-testid="fact-where">{t("finding.source.runtime.in", { environment: finding.environment })}</dd>;
   }
   const known = build !== null && build.build_id === finding.build_id ? build : null;
   return (
@@ -72,7 +68,7 @@ function WhereFound({ finding, build }: { finding: Finding; build: Build | null 
       <Link
         href={ROUTES.build(finding.app_id, finding.build_id)}
         data-testid="fact-build-link"
-        className={known === null ? `${DATA} break-all` : "break-words"}
+        className={known === null ? `${DATA} break-all` : ""}
       >
         {known === null ? finding.build_id : t("builds.for", { version: known.version })}
       </Link>
@@ -94,9 +90,7 @@ function IgnoreFacts({ finding }: { finding: Finding }) {
       className="grid grid-cols-1 gap-x-6 gap-y-3 rounded-card border border-border border-dashed bg-surface p-3 sm:grid-cols-3"
     >
       <Fact term={t("finding.ignored.reason")}>
-        <dd data-testid="finding-ignore-reason" className="break-words">
-          {finding.ignore.reason}
-        </dd>
+        <dd data-testid="finding-ignore-reason">{finding.ignore.reason}</dd>
       </Fact>
       <Fact term={t("finding.ignored.until")}>
         <dd>
@@ -149,7 +143,7 @@ export function FindingDetail({
       />
       <div className="flex flex-col gap-2">
         {finding.summary === "" ? null : (
-          <p data-testid="finding-summary" className="break-words body-3">
+          <p data-testid="finding-summary" className="body-3">
             {finding.summary}
           </p>
         )}
@@ -212,9 +206,7 @@ export function FindingDetail({
             <dd data-testid="fact-dev">{t(finding.dev ? "finding.fact.dev.yes" : "finding.fact.dev.no")}</dd>
           </Fact>
           <Fact term={t("finding.fact.app")}>
-            <dd data-testid="fact-app" className="break-words">
-              {appName}
-            </dd>
+            <dd data-testid="fact-app">{appName}</dd>
           </Fact>
           <Fact term={t("finding.fact.environment")}>
             <dd>
@@ -262,7 +254,7 @@ export function FindingDetail({
               </li>
             ))}
             {versions.length === 0 ? null : (
-              <li data-testid="finding-listed-versions" className="break-words border-border border-b py-2 code-3">
+              <li data-testid="finding-listed-versions" className="border-border border-b py-2 code-3">
                 {t("finding.affected.versions", { versions: versions.join(", ") })}
               </li>
             )}

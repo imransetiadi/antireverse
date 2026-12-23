@@ -139,9 +139,7 @@ export function AddChannelForm({
   if (state?.ok && state !== dismissed) {
     return (
       <div className="flex flex-col gap-4">
-        <p data-testid="channel-created" className="break-words">
-          {t("alerts.added", { name: state.channel.name })}
-        </p>
+        <p data-testid="channel-created">{t("alerts.added", { name: state.channel.name })}</p>
         {state.signingSecret ? (
           <KeyReveal
             title={t("alerts.secret.title")}

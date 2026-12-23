@@ -224,7 +224,7 @@ function ModelSpending({
                 <ul className="flex list-none flex-col gap-1">
                   {spend.events.map((event) => (
                     // The reason is an operator's or the ledger's text: shown as text only.
-                    <li key={`${event.at}:${event.kind}:${event.reason}`} className="break-words body-5 text-fg">
+                    <li key={`${event.at}:${event.kind}:${event.reason}`} className="body-5 text-fg">
                       {t("ops.model.events.row", {
                         time: formatDateTime(event.at).text,
                         what: t(EVENT_LABEL[event.kind]),

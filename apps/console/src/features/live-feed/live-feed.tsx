@@ -65,9 +65,7 @@ export function LiveFeed({ appId, appName, initialEvents, patchTitles, onSession
                 <td colSpan={COLUMNS.length} className="px-3 py-6 body-4 text-fg-muted">
                   <span className="inline-flex items-center gap-2">
                     <Icon name="circle-dashed" className="size-4 text-fg-subtle" />
-                    <span data-testid="feed-waiting" className="break-words">
-                      {t("live.waiting", { app: appName })}
-                    </span>
+                    <span data-testid="feed-waiting">{t("live.waiting", { app: appName })}</span>
                   </span>
                 </td>
               </tr>

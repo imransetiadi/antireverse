@@ -8,7 +8,8 @@ import { describe, expect, it } from "vitest";
 import { type MessageKey, t } from "@/lib/t.ts";
 
 const APP = fileURLToPath(new URL("../src/app", import.meta.url));
-const TITLE = /export const metadata: Metadata = \{ title: (?:\{ absolute: `\$\{)?t\("([^"]+)"\)/;
+const TITLE =
+  /(?:export const metadata: Metadata = \{ title: (?:\{ absolute: `\$\{)?|const TITLE = `\$\{)t\("([^"]+)"\)/;
 
 const pages = readdirSync(APP, { recursive: true, encoding: "utf8" })
   .filter((file) => file.endsWith("page.tsx") || file === "not-found.tsx")

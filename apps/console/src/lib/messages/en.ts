@@ -549,6 +549,7 @@ export const en = {
   "build.transform.on": "On",
   "build.transform.off": "Off",
   "build.artifacts": "Artifacts",
+  "build.artifacts.table": "Table of artifacts",
   "build.col.canaries": "Canaries",
   "build.markers": "Markers",
   "build.leakScan": "Leak scan",

@@ -102,7 +102,7 @@ export function IncidentList({
                   <td className={`${CELL} ${STICKY} whitespace-nowrap`}>
                     <SeverityBadge severity={incident.severity} />
                   </td>
-                  <th scope="row" className={`${CELL} min-w-40 break-words text-start body-4`}>
+                  <th scope="row" className={`${CELL} min-w-40 text-start body-4`}>
                     <span className="flex flex-wrap items-center gap-2">
                       <Link href={ROUTES.incident(incident.id)} data-testid="incident-link">
                         {incident.title}
@@ -128,7 +128,7 @@ export function IncidentList({
                       </span>
                     )}
                   </th>
-                  <td data-testid="incident-app" className={`${CELL} min-w-32 break-words`}>
+                  <td data-testid="incident-app" className={`${CELL} min-w-32`}>
                     {appNames.get(incident.app_id) ?? <span className="code-3">{incident.app_id}</span>}
                   </td>
                   <td className={`${CELL} whitespace-nowrap`}>

@@ -13,7 +13,7 @@ const BASE =
 
 const ONE_LINE = "shrink-0 whitespace-nowrap";
 /** For a label with a name that a customer chose: it may be longer than a phone is wide (UIUX.md §13). */
-const LINES = "max-w-full wrap-anywhere";
+const LINES = "max-w-full";
 
 const VARIANTS: Record<ButtonVariant, string> = {
   primary: "border-transparent bg-primary text-on-primary hover:opacity-85 disabled:hover:opacity-60",
@@ -22,7 +22,7 @@ const VARIANTS: Record<ButtonVariant, string> = {
   quiet: "border-transparent bg-transparent text-fg-muted hover:bg-muted hover:text-fg active:bg-surface-raised",
   // The button that confirms a destructive or wide-impact change: always black text on the destructive
   // colour — white fails contrast (UIUX.md §4.1, §8).
-  destructive: "border-transparent bg-destructive text-on-destructive hover:opacity-85 disabled:hover:opacity-60",
+  destructive: "border-transparent bg-destructive text-on-destructive hover:opacity-90 disabled:hover:opacity-60",
 };
 
 export function buttonClass(variant: ButtonVariant = "primary", extra = "", wraps = false): string {

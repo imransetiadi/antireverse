@@ -134,7 +134,7 @@ export function FindingList({ findings, appNames, query, clearHref, caption = t(
                     </Link>
                   </th>
                   {appNames === undefined ? null : (
-                    <td data-testid="finding-app" className={`${CELL} min-w-32 break-words`}>
+                    <td data-testid="finding-app" className={`${CELL} min-w-32`}>
                       {appNames.get(finding.app_id) ?? <span className="code-3">{finding.app_id}</span>}
                     </td>
                   )}

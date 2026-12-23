@@ -123,7 +123,7 @@ function Facts({ campaign }: { campaign: Campaign }) {
           <When iso={campaign.finished_at} none={t("campaign.fact.notYet")} testId="campaign-finished" />
         </Fact>
         <Fact term={t("campaign.fact.staging")} span="md:col-span-2 lg:col-span-3">
-          <span data-testid="campaign-staging" className="body-5 break-words text-fg">
+          <span data-testid="campaign-staging" className="body-5 text-fg">
             {t(campaign.staging_declared ? "campaign.fact.staging.value" : "campaign.fact.production.value", {
               key: campaign.created_by,
             })}
@@ -131,7 +131,7 @@ function Facts({ campaign }: { campaign: Campaign }) {
         </Fact>
         {stop === null ? null : (
           <Fact term={t("campaign.fact.stop")} span="md:col-span-2 lg:col-span-3">
-            <span data-testid="campaign-stop-request" className="body-5 break-words text-fg">
+            <span data-testid="campaign-stop-request" className="body-5 text-fg">
               {t("campaign.fact.stop.value", {
                 key: stop.requested_by,
                 time: formatDateTime(stop.requested_at).text,
@@ -297,7 +297,7 @@ function Findings({ findings, active }: { findings: readonly CampaignFinding[]; 
                     })}
                   </span>
                 </div>
-                <h3 className="break-words heading-6">{finding.title}</h3>
+                <h3 className="heading-6">{finding.title}</h3>
                 {finding.description === undefined ? null : (
                   <p data-testid="finding-description" className="max-w-3xl body-4 text-fg">
                     {finding.description}

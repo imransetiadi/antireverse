@@ -54,7 +54,7 @@ export default async function OnboardingPage({ searchParams }: HomeProps) {
           {t("onboarding.closed.deletion")}
         </p>
       ) : null}
-      <p data-testid="signed-in-as" className="break-words text-fg-muted">
+      <p data-testid="signed-in-as" className="text-fg-muted">
         {t("onboarding.signed_in", { email: me.user.email })}
       </p>
       {me.invitations.length > 0 ? (
@@ -66,7 +66,7 @@ export default async function OnboardingPage({ searchParams }: HomeProps) {
           <ul className="flex flex-col gap-2" data-testid="invitation-list">
             {me.invitations.map((invitation) => (
               <li key={invitation.id} className="flex flex-wrap items-center justify-between gap-3">
-                <span className="min-w-0 break-words">
+                <span className="min-w-0">
                   {invitation.organization.name}{" "}
                   <span className="body-5 text-fg-muted">{t(`members.role.${invitation.role}` as const)}</span>
                 </span>
@@ -103,7 +103,7 @@ export default async function OnboardingPage({ searchParams }: HomeProps) {
           <ul className="flex flex-col gap-2" data-testid="organization-list">
             {me.organizations.map((organization) => (
               <li key={organization.id} className="flex flex-wrap items-center justify-between gap-3">
-                <span className="min-w-0 break-words">
+                <span className="min-w-0">
                   {organization.name}{" "}
                   <span className="body-5 text-fg-muted">{t(`members.role.${organization.role}` as const)}</span>
                 </span>

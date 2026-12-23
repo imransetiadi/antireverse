@@ -7,6 +7,10 @@ import axe, { type CheckResult } from "axe-core";
 
 /** The product name, which ends every title (apps/console/src/lib/messages/en.ts, `meta.title`). */
 const PRODUCT = "Airverse Console";
+/** The headings that stand in place of a page that was asked for (the Console's not-found.tsx and error.tsx). */
+const SHOWN_INSTEAD = ["Page not found", "This page could not be loaded"];
+/** What a person operates. */
+const CONTROLS = "a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, summary";
 /** The narrowest page of WCAG 1.4.10: 1280 px at 400 % zoom. */
 const NARROW = { width: 320, height: 640 };
 /** A transition (a button that was just enabled again) ends well before this. */
@@ -19,27 +23,51 @@ const RULES = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"
 
 /**
  * One sentence for each defect of the page as it is now; empty when it has none. With `keyboard` the page is walked
- * through with the Tab key as well. The page is left as it was: its size, its scroll position and its focus.
+ * through with the Tab key as well, before anything else: a control that had the focus changes where Tab goes next.
+ * The page is left as it was: its size, its scroll position and its focus.
  */
 export async function defectsOf(page: Page, { keyboard = false } = {}): Promise<string[]> {
   await settle(page);
+  const before = await page.evaluateHandle(() => ({
+    focus: document.activeElement,
+    at: [scrollX, scrollY] as const,
+    scrolled: [...document.querySelectorAll("body *")]
+      .filter((region) => region.scrollLeft !== 0)
+      .map((region) => ({ region, left: region.scrollLeft })),
+  }));
+  const defects = keyboard ? await byKeyboard(page) : [];
   const size = page.viewportSize();
-  const before = await page.evaluateHandle(() => ({ focus: document.activeElement, at: [scrollX, scrollY] as const }));
-  const defects = [...(await readByAxe(page)), ...(await withoutTitle(page)), ...(await withoutRing(page))];
-  defects.push(...(await sideways(page, "with text at 200 %", { textSize: "200%" })));
-  if (keyboard) defects.push(...(await byKeyboard(page)));
   if (size !== null) {
-    await page.setViewportSize(NARROW);
-    defects.push(...(await sideways(page, `at ${NARROW.width} px`)));
-    if (keyboard) defects.push(...(await byKeyboard(page)).map((defect) => `at ${NARROW.width} px ${defect}`));
-    await page.setViewportSize(size);
+    try {
+      await page.setViewportSize(NARROW);
+      const narrow = [...(keyboard ? await byKeyboard(page) : []), ...(await sideways(page))];
+      defects.push(...narrow.map((defect) => `at ${NARROW.width} px ${defect}`));
+    } finally {
+      if (!page.isClosed()) await page.setViewportSize(size);
+    }
   }
-  await before.evaluate(({ focus, at }) => {
+  defects.push(...(await readByAxe(page)), ...(await withoutTitle(page)), ...(await withoutRing(page)));
+  defects.push(...(await sideways(page, "200%")).map((defect) => `with text at 200 % ${defect}`));
+  await before.evaluate(({ focus, at, scrolled }) => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (focus instanceof HTMLElement && focus !== document.body) focus.focus({ preventScroll: true });
+    for (const { region, left } of scrolled) region.scrollLeft = left;
     scrollTo(...at);
   });
   return defects;
+}
+
+/** The controls of the page, each kind once: what a walk with the Tab key depends on, whatever the names and numbers. */
+export async function controlsOf(page: Page): Promise<string> {
+  const kinds = await page.evaluate((selector) => {
+    const names = [...document.querySelectorAll<HTMLElement>(selector)].map((control) => {
+      const { type = "", name = "" } = control as HTMLInputElement;
+      const region = control.parentElement?.closest(".overflow-x-auto") ? "in a table" : "";
+      return [control.tagName, type, name, control.dataset.testid ?? "", control.className, region].join(" ");
+    });
+    return [...new Set(names)].join("\n");
+  }, CONTROLS);
+  return kinds.replace(/[0-9a-f]{12,}/g, "");
 }
 
 /** Waits for the transitions under way: a colour between two others is no colour of the page. */
@@ -76,7 +104,9 @@ async function readByAxe(page: Page): Promise<string[]> {
     ...results.violations.map((found) => ({ found, how: found.help })),
     ...undecided.map((found) => ({ found, how: `cannot be decided: ${found.help}` })),
   ].map(({ found, how }) => {
-    const places = found.nodes.map((node) => `${node.target.join(" ")} ${node.html.slice(0, 160)}`);
+    const places = found.nodes.map(
+      (node) => `${node.target.join(" ")} ${node.html.slice(0, 160)} ${node.any[0]?.message ?? ""}`,
+    );
     return `${found.id} (${found.impact ?? "unknown"}): ${how}\n    ${places.join("\n    ")}`;
   });
 }
@@ -87,101 +117,108 @@ function isCutOff(check: CheckResult): boolean {
 
 async function withoutTitle(page: Page): Promise<string[]> {
   const title = await page.title();
+  const heading = (await page.locator("h1").allTextContents())[0] ?? "";
+  if (title === `${heading} · ${PRODUCT}`) return [];
+  // The page of one thing says what kind of thing it is, but not when something else is shown in its place.
   const own = title.endsWith(` · ${PRODUCT}`) && title.length > ` · ${PRODUCT}`.length;
-  return own ? [] : [`the page has no title of its own (WCAG 2.4.2): "${title}"`];
+  if (own && !SHOWN_INSTEAD.includes(heading)) return [];
+  return [`the title says "${title}" where the page says "${heading}" (WCAG 2.4.2)`];
 }
 
 /** Gives the focus to each control in turn, as the Tab key does. */
 async function withoutRing(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
+  return page.evaluate((selector) => {
     const defects: string[] = [];
-    const controls = document.querySelectorAll<HTMLElement>(
-      "a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, summary, [tabindex]",
-    );
-    for (const control of controls) {
+    for (const control of document.querySelectorAll<HTMLElement>(`${selector}, [tabindex]`)) {
       if (!control.checkVisibility({ visibilityProperty: true })) continue;
       control.focus({ focusVisible: true, preventScroll: true } as FocusOptions);
-      const { outlineStyle, outlineWidth } = getComputedStyle(control);
-      if (document.activeElement === control && outlineStyle !== "none" && Number.parseFloat(outlineWidth) >= 2)
-        continue;
+      const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(control);
+      const drawn = outlineStyle !== "none" && Number.parseFloat(outlineWidth) >= 2 && !/, 0\)$/.test(outlineColor);
+      if (document.activeElement === control && drawn) continue;
       defects.push(`no focus ring (WCAG 2.4.7): ${control.outerHTML.slice(0, 160)}`);
     }
     return defects;
-  });
+  }, CONTROLS);
 }
 
 /**
  * Tabs through the page once, as a person without a mouse does: each control gets the focus, in the order of the page,
- * nothing holds it, and it is not under something else (WCAG 2.1.1, 2.1.2, 2.4.3, 2.4.11).
+ * nothing holds it, and a part of it at least can be seen (WCAG 2.1.1, 2.1.2, 2.4.3, 2.4.11).
  */
 async function byKeyboard(page: Page): Promise<string[]> {
-  const wanted = await page.evaluate(() => {
+  const wanted = await page.evaluate((selector) => {
     // The tools of `next dev` are not the Console.
     for (const tools of document.querySelectorAll<HTMLElement>("nextjs-portal")) tools.inert = true;
-    const names = new Set<string>();
-    const controls = [
-      ...document.querySelectorAll<HTMLElement>(
-        "a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, summary, [tabindex='0']",
-      ),
-    ].filter((control) => {
+    const groups = new Set<string>();
+    const stops = [...document.querySelectorAll<HTMLElement>(`${selector}, [tabindex="0"]`)].filter((control) => {
       if (!control.checkVisibility({ visibilityProperty: true })) return false;
       // The arrow keys move within a group of radio buttons: Tab reaches the chosen one, or the first.
       if (!(control instanceof HTMLInputElement) || control.type !== "radio") return true;
-      const group = [
-        ...document.querySelectorAll<HTMLInputElement>(`input[type=radio][name="${control.name}"]`),
-      ].filter((each) => each.form === control.form);
-      const stop = group.find((each) => each.checked) ?? group[0];
+      const group = [...document.querySelectorAll<HTMLInputElement>("input[type=radio]:enabled")].filter(
+        (each) => each.name === control.name && each.form === control.form,
+      );
       const key = `${control.name} ${[...document.forms].indexOf(control.form as HTMLFormElement)}`;
-      if (stop !== control || names.has(key)) return false;
-      names.add(key);
+      if (groups.has(key) || control !== (group.find((each) => each.checked) ?? group[0])) return false;
+      groups.add(key);
       return true;
     });
-    controls.forEach((control, index) => {
+    stops.forEach((control, index) => {
       control.dataset.tabStop = String(index);
     });
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    getSelection()?.removeAllRanges();
+    // From the top of the page.
     document.body.tabIndex = -1;
     document.body.focus({ preventScroll: true });
     document.body.removeAttribute("tabindex");
-    return controls.map((control) => control.outerHTML.slice(0, 160));
-  });
+    return stops.map((control) => control.outerHTML.slice(0, 160));
+  }, CONTROLS);
   const defects: string[] = [];
   let parts = 0;
   for (let index = 0; index < wanted.length; index += 1) {
     await page.keyboard.press("Tab");
-    const at = await page.evaluate(() => {
-      const control = document.activeElement as HTMLElement;
-      const box = control.getClientRects()[0] ?? control.getBoundingClientRect();
-      const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-      return {
-        stop: control.dataset.tabStop,
-        // A date has a day, a month, a year and a calendar to stop at.
-        inParts: control instanceof HTMLInputElement && /^(date|time|month|week)/.test(control.type),
-        html: control.outerHTML.slice(0, 160),
-        hidden: !(top !== null && (control.contains(top) || top.contains(control))),
-      };
-    });
+    const at = await page.evaluate(lookAtFocus);
     if (at.inParts && at.stop === String(index - 1) && parts < MOST_PARTS) {
       parts += 1;
       index -= 1;
       continue;
     }
     parts = 0;
-    if (at.hidden) defects.push(`has the focus where it cannot be seen (WCAG 2.4.11): ${at.html}`);
     if (at.stop !== String(index)) {
       defects.push(`Tab ${index + 1} went to ${at.html} and not to ${wanted[index]} (WCAG 2.1.1, 2.1.2, 2.4.3)`);
       break;
     }
+    if (!at.seen) defects.push(`the focus cannot be seen (WCAG 2.4.11) on ${at.html}`);
   }
   await page.evaluate(() => {
     for (const control of document.querySelectorAll<HTMLElement>("[data-tab-stop]")) delete control.dataset.tabStop;
+    // The focus moved the tables along.
+    for (const region of document.querySelectorAll("body *")) if (region.scrollLeft !== 0) region.scrollLeft = 0;
   });
   return defects;
 }
 
+/** Runs in the page: which control has the focus, and whether any of 9 by 9 points of it is on top of what is there. */
+function lookAtFocus(): { stop: string | undefined; inParts: boolean; seen: boolean; html: string } {
+  const control = document.activeElement as HTMLElement;
+  const STEPS = [0.02, 0.14, 0.26, 0.38, 0.5, 0.62, 0.74, 0.86, 0.98];
+  const seen = [...control.getClientRects()].some((box) =>
+    STEPS.some((down) =>
+      STEPS.some((right) => {
+        const top = document.elementFromPoint(box.x + box.width * right, box.y + box.height * down);
+        return top !== null && control.contains(top);
+      }),
+    ),
+  );
+  return {
+    stop: control.dataset.tabStop,
+    // A date has a day, a month, a year and a calendar to stop at.
+    inParts: control instanceof HTMLInputElement && /^(date|time|month|week)/.test(control.type),
+    seen,
+    html: control.outerHTML.slice(0, 160),
+  };
+}
+
 /** The page scrolls to the side (WCAG 1.4.10 and 1.4.4). A table may, inside a region of its own. */
-async function sideways(page: Page, when: string, { textSize = "" } = {}): Promise<string[]> {
+async function sideways(page: Page, textSize = ""): Promise<string[]> {
   const { width, room } = await page.evaluate((size) => {
     const root = document.documentElement;
     const before = root.style.fontSize;
@@ -190,5 +227,5 @@ async function sideways(page: Page, when: string, { textSize = "" } = {}): Promi
     root.style.fontSize = before;
     return measured;
   }, textSize);
-  return width > room ? [`the page scrolls sideways ${when}: ${width} px wide in ${room} px`] : [];
+  return width > room ? [`the page scrolls sideways: ${width} px wide in ${room} px`] : [];
 }

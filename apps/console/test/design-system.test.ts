@@ -187,6 +187,17 @@ describe("colour tokens", () => {
     expect(contrast(token("bg"), token("fg"))).toBeGreaterThanOrEqual(4.5);
   });
 
+  it("keeps text on fills at 4.5 : 1 or more while the pointer is on the button, when both let the surface through", () => {
+    const button = SOURCES.find(({ path }) => path === "components/button.tsx")?.text ?? "";
+    for (const fill of ["primary", "destructive"]) {
+      const opacity = Number(new RegExp(`bg-${fill} text-on-${fill} hover:opacity-(\\d+)`).exec(button)?.[1]) / 100;
+      for (const surface of SURFACES) {
+        const seen = (name: string) => over(token(name), token(surface), opacity);
+        expect(contrast(seen(`on-${fill}`), seen(fill)), `${fill} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
   it("uses only colours that exist: a class of any other name draws nothing and says nothing", () => {
     const COLOUR =
       /(?<![\w-])(?:[a-z-]+:)*(text|bg|border|accent|decoration)-([a-z][a-z-]*[a-z])(?:\/\d+)?(?=[\s"`'])/g;
