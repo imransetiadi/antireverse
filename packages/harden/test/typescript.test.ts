@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { harden } from "../src/index.ts";
+import { AFTER_REVIEW_SHAPES, HELPER, REVIEW_SHAPES } from "./typescript-shapes.ts";
 
 interface Shape {
   code: string;
@@ -397,7 +398,32 @@ const SHAPES: Record<string, Shape> = {
     gone: ["seen"],
     stays: ["outsideValue"],
   },
+  // A name that is read as a type still changes where an import or an alias is all that the file has under it (D-348).
+  typeOnlyImportAlias: {
+    code: `import type { Shape as Outline } from "./helper.js"; const held: Outline = { area: 3 }; export const out = held.area;`,
+    gone: ["Outline", "held"],
+    stays: ["Shape"],
+  },
+  interfaceBesideFunction: {
+    code: `function Options(): number { return 1; } interface Options { depth: number } function read(given: Options): number { return given.depth + Options(); } export const out = read({ depth: 2 });`,
+    gone: ["Options", "read", "given"],
+  },
+  namespaceBesideFunction: {
+    code: `function helper(): number { return 1; } namespace helper { export interface Version { deep: number } } const held: helper.Version = { deep: helper() }; export const out = held.deep;`,
+    gone: ["helper", "held"],
+    stays: ["Version"],
+  },
+  importEqualsAsType: {
+    code: `namespace Shop { export interface Size { deep: number } } import Measure = Shop.Size; const held: Measure = { deep: 1 }; export const out = held.deep;`,
+    gone: ["Measure", "held"],
+    stays: ["Shop", "Size"],
+  },
 };
+
+for (const [name, code] of Object.entries({ ...REVIEW_SHAPES, ...AFTER_REVIEW_SHAPES })) {
+  if (name in SHAPES) throw new Error(`two shapes are named ${name}`);
+  SHAPES[name] = { code };
+}
 
 const NAMES = Object.keys(SHAPES);
 const SEEDS = [7, 21, 1977];
@@ -414,8 +440,13 @@ const CONFIG = {
     rootDir: ".",
     outDir: "out",
   },
-  include: ["input", "strings", ...SEEDS.map((seed) => `seed${seed}`)],
+  include: ["listens", "input", ...SEEDS.map((seed) => `seed${seed}`)],
 };
+// The files with encrypted strings are compiled apart: they do not pass the compiler (the decoder is plain
+// JavaScript), and while one file has an error of syntax the compiler says nothing about the types of any other.
+const CONFIG_OF_STRINGS = { ...CONFIG, include: ["strings"] };
+/** With strings, Harden stops at these and says so: `typeof import("name")` and the like are for slice 48b (D-346). */
+const STOPS_WITH_STRINGS = ["importTypeQualifier", "importTypeDeepQualifier"];
 // Imports every compiled file and prints what each one exports as `out`.
 const RUN = `import { readdirSync } from "node:fs";
 Object.assign(globalThis, { buildVersion: "1.2.3", outsideCount: 4, outsideFlag: true, sharedSetting: "shared" });
@@ -447,12 +478,18 @@ describe("TypeScript", () => {
   beforeAll(() => {
     folder = mkdtempSync(join(tmpdir(), "harden-typescript-"));
     writeFileSync(join(folder, "tsconfig.json"), JSON.stringify(CONFIG));
+    writeFileSync(join(folder, "tsconfig.strings.json"), JSON.stringify(CONFIG_OF_STRINGS));
+    // One file that the compiler must refuse: no complaint about it, and its silence about the others means nothing.
+    mkdirSync(join(folder, "listens"));
+    writeFileSync(join(folder, "listens", "wrong.ts"), `export const out: number = "text";`);
     writeFileSync(join(folder, "package.json"), JSON.stringify({ type: "module" }));
     writeFileSync(join(folder, "run.mjs"), RUN);
     mkdirSync(join(folder, "input"));
+    writeFileSync(join(folder, "input", "helper.ts"), HELPER);
     for (const name of NAMES) writeFileSync(join(folder, "input", `${name}.ts`), SHAPES[name]?.code ?? "");
     for (const seed of SEEDS) {
       mkdirSync(join(folder, `seed${seed}`));
+      writeFileSync(join(folder, `seed${seed}`, "helper.ts"), HELPER);
       for (const name of NAMES) {
         const result = harden({ "a.ts": SHAPES[name]?.code ?? "" }, { profile: "light", seed });
         const file = result.files[0];
@@ -463,20 +500,23 @@ describe("TypeScript", () => {
     }
     // With its strings encrypted a file does not pass the compiler (the decoder is plain JavaScript); it still runs.
     mkdirSync(join(folder, "strings"));
+    writeFileSync(join(folder, "strings", "helper.ts"), HELPER);
     for (const name of NAMES) {
       const options = { profile: "balanced", seed: 7, budget: { sizePct: 1e6, runPct: 1e6 } } as const;
       const file = harden({ "a.ts": SHAPES[name]?.code ?? "" }, options).files[0];
       const code = file?.error === undefined ? (file?.code ?? "") : `harden: ${file.error}`;
       hardened.set(`strings/${name}`, code);
-      writeFileSync(join(folder, "strings", `${name}.ts`), code);
+      if (file?.error === undefined) writeFileSync(join(folder, "strings", `${name}.ts`), code);
     }
-    let printed = "";
-    try {
-      printed = execFileSync(process.execPath, [TSC, "-p", "."], { cwd: folder, encoding: "utf8", stdio: "pipe" });
-    } catch (error) {
-      printed = String((error as { stdout?: unknown }).stdout ?? error);
-    }
-    for (const line of printed.split("\n")) {
+    const compile = (project: string): string => {
+      try {
+        return execFileSync(process.execPath, [TSC, "-p", project], { cwd: folder, encoding: "utf8", stdio: "pipe" });
+      } catch (error) {
+        return String((error as { stdout?: unknown }).stdout ?? error);
+      }
+    };
+    compile("tsconfig.strings.json");
+    for (const line of compile("tsconfig.json").split("\n")) {
       const at = /^(\w+\/\w+)\.ts\(/.exec(line);
       if (at?.[1] !== undefined) complaints.set(at[1], [...(complaints.get(at[1]) ?? []), line]);
     }
@@ -491,6 +531,7 @@ describe("TypeScript", () => {
   });
 
   it("every shape passes the compiler and runs before Harden", () => {
+    expect(complaints.get("listens/wrong")?.join("\n")).toMatch(/error TS2322/);
     expect(NAMES.flatMap((name) => complaints.get(`input/${name}`) ?? [])).toEqual([]);
     expect(NAMES.filter((name) => said[`input/${name}.js`] === undefined)).toEqual([]);
     expect(NAMES.filter((name) => said[`input/${name}.js`]?.startsWith("threw"))).toEqual([]);
@@ -515,7 +556,10 @@ describe("TypeScript", () => {
   });
 
   it("every shape says the same with its strings encrypted", () => {
-    expect(NAMES.filter((name) => said[`strings/${name}.js`] !== said[`input/${name}.js`])).toEqual([]);
+    const stops = NAMES.filter((name) => hardened.get(`strings/${name}`)?.startsWith("harden: "));
+    expect(stops).toEqual(STOPS_WITH_STRINGS);
+    const differs = NAMES.filter((name) => said[`strings/${name}.js`] !== said[`input/${name}.js`]);
+    expect(differs.filter((name) => !stops.includes(name))).toEqual([]);
     expect(NAMES.filter((name) => hardened.get(`strings/${name}`)?.includes("__ar_d(")).length).toBeGreaterThan(20);
   });
 

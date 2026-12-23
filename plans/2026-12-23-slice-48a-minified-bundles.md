@@ -15,3 +15,4 @@ Ticket: `tickets/48-minified-bundles.md`.
 6. Documents; the pre-push list; journeys and bundlers locally.
    - Added before the push: a TypeScript file with types in it came out wrong. `typescript.test.ts`: a bank of shapes, each through the compiler before and after Harden, compiled and run; seen failing, then the pass reads type annotations and keeps what is only declared.
 7. Independent review that reproduces what it reports, corrections test first, Jev on the diff, pull request.
+   - Done: 12 findings. The review's 116 TypeScript shapes and 57 more join the bank first (48 tests seen failing), then the corrections (D-347 to D-350), then each new rule is broken on purpose to see a test turn red, then the review's scripts once more.

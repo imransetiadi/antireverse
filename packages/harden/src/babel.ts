@@ -70,8 +70,9 @@ export function sharesItsNames(ast: File, path: string): boolean {
 }
 
 /**
- * Generates code from an AST. Comments are dropped so the output carries no original identifiers or notes, and so is
- * all white space that the script does not need (slice 48a, Jev compact_always, 0.72): indentation and new lines made
+ * Generates code from an AST. Comments are dropped so the output carries no original identifiers or notes, except one
+ * that holds `@license` or `@preserve`, which Babel's printer keeps whatever it is told; and so is all white space
+ * that the script does not need (slice 48a, Jev compact_always, 0.72): indentation and new lines made
  * a minified file 17 % larger before anything was protected.
  */
 export function generateCode(ast: File): string {

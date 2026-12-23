@@ -1,6 +1,6 @@
 # 48. A minified bundle is accepted, and fast
 
-**Status:** 48a built 2026-12-23, D-334 to D-346 (and D-313, decided with slice 47). 48b (strings) follows.
+**Status:** 48a built 2026-12-23, D-334 to D-350 (and D-313, decided with slice 47), reviewed and corrected. 48b (strings) follows.
 
 **Goal:** what customers ship is minified, and Harden refused it. Ticket 47 left this as its first limit. Measured on a minified chunk of Webpack (217 KB, gzip 67.9 KB) and one of Next.js (113 KB) before this slice:
 
@@ -54,6 +54,42 @@ So of the 66 shapes that both versions were given, 0.3.0 fails the compiler in f
 
 With strings encrypted a TypeScript file has never passed a strict check: the decoder that Harden adds is plain JavaScript. What the 89 shapes do when compiled and run is the same with strings encrypted. Three older defects of the string pass on TypeScript are written down for 48b (D-346): `declare module "name"` loses its string and becomes a namespace; `import x = require("name")` and `typeof import("name")` stop the file with a loud parse error; a string key in a signature (`interface W { "a-key": number }`) becomes the decoder's variable. None changes what a file does.
 
+**The review of 48a, and what was done**
+
+An independent review read the slice at its second commit and kept its scripts (a bank of 116 more TypeScript shapes, 171 JavaScript shapes, 300 generated programs with short names, JSX, two classic scripts that share names, the retry for the Canaries). It reproduced 12 findings; each was reproduced again before it was touched. Found right: the JavaScript shapes but one, the five shapes of this ticket, short names (50,384 names given, no script differs), compact printing, strings in backticks, the numbers above.
+
+| # | Found | Since | What is done |
+|---|---|---|---|
+| 1 | `import alias = helper` keeps the old name of `helper`: the crawl passes over it | this slice | It is read like a name in an annotation |
+| 2 | A parameter that is a property, `constructor(public items)`, is renamed with a local `items`: the property has another name, and uses in the body read the local | 0.3.0 | Such names stay. D-347 |
+| 3 | A member of an enum, what a namespace exports, and an enum or namespace exported from a namespace are read by their bare name inside, and Babel ties that name to a local outside: `enum Size { Small = 1, Large = Small * 2 }` with a `const Small` | 0.3.0 | Such names stay. D-347 |
+| 4 | A rest parameter that is a pattern, `(...[first = outer])`: what it reads is tied to a `var outer` of the body, and the script ends with `… is not defined` | 0.3.0 | The names in such a parameter stay. D-349 |
+| 5 | A new name can be that of a global which a loop makes by writing it in its head, `for ([d8] of list)`: the crawl lists it nowhere | 0.3.0 | The namer gives no name that the file has anywhere. D-349 |
+| 6 | An interface or type exported from a namespace, named like a local outside: the declaration is renamed, `Shop.Size` is not | this slice | By D-347 |
+| 7 | A pattern in a function type inside an annotation is renamed, which the compiler refuses (`({ first }: Pair) => number`) | this slice | The annotation takes what the crawl would take as a use, no more |
+| 8 | A name in the signature of a function is tied to what the body declares: `make(): Basket` with a `class Basket` in the body | 0.3.0 | The compiler's own rule, measured. D-348, D-350 |
+| 9 | `Config` in `import("./x").Config` is renamed with a local `Config` | 0.3.0 | It names a member of that module, like the right of `Shop.Size` |
+| 10 | A file that calls `eval` and gives up its strings for the Canaries says only the first | this slice | The report says both |
+| 11 | Tests that a wrong change did not turn red: the order of the files that give way, a computed key of a signature, the right of a qualified name; two cases of `written()` that nothing needs | this slice | Tests for each; the two cases are gone |
+| 12 | `docs/harden.md` said more of TypeScript than holds; a comment in `babel.ts` said that all comments are dropped (one with `@license` or `@preserve` stays) | this slice | Corrected |
+
+While correcting, two more were found by probing what the compiler does. A type and a value may share a name, and Babel knows values only: `interface Point { … }` with a `const Point` inside a function, or the type `Date` of the language with a parameter `Date`, came out with the type renamed to the value (0.3.0 too). And the first wording of the rule for signatures (D-348: outside unless a parameter) was itself wrong for a `const` of the body named in the return type, which works today; 34 small files given to the compiler say what it sees from a signature (D-350):
+
+| From the signature of a function | A type name | `typeof name` |
+|---|---|---|
+| a parameter | no type | seen, but not from a type parameter |
+| the function's own name, a function declared in the body | no type | seen |
+| a `const` or `let` of the body | no type | seen from the return type and from a type parameter, not from a parameter |
+| a `var` of the body, a class of the body | not seen | not seen |
+
+The rule for a name that is read as a type (D-348, as built): it changes with its value where every value of that name in the file is a type as well (a class, an import, `import x = …`) or has a type of that name beside it in its own scope (`const Tier = …; type Tier = …`). Anywhere else the name stays, wherever the file has it.
+
+Each correction had its failing test first: the review's 116 shapes and 57 written after it joined the bank of the test (262 shapes now, each compiled strictly after Harden with three seeds, and run). 48 tests failed on the code as it was. One thing about the test itself: when one file of a project does not parse, the compiler reports that and checks no types in any other file. A file with a known loud stop (D-346) had made the check blind; such files are now left out by name, and the test holds one file that the compiler must refuse.
+
+Then each new rule was broken on purpose, one change at a time, 55 in all, and the tests run: 39 turned red at once. Of the 16 that did not, 10 got a shape that catches them, 5 were code that nothing needs and are gone, and one stays without a test: the names that stay are also kept out of the namer's reach, which matters for `eval`, the one such name short enough to be given.
+
+The review's own scripts, run again on the corrected code: of its 116 TypeScript shapes none fails (26 did; 0.3.0 fails 35), the rest as before. The output for JavaScript is the same byte for byte as before the correction on 26 files of real bundles (1 MB, both profiles), and as fast.
+
 **What is built**
 
 1. `packages/harden/src/passes/mangle.ts`: short names stay; one pass sets all names from the lists; the names of a catch pattern stay; a variable exported where it is declared keeps its name; the names in type annotations follow; a declared variable, a `this` parameter and the key of a signature stay.
@@ -91,6 +127,16 @@ With strings encrypted a TypeScript file has never passed a strict check: the de
 - The `this` parameter and the keys of signatures: `fix_both_now` 1.00 (1.00). D-345.
 - The older defects of the string pass on TypeScript: `into_48b_written_down` 0.97 (0.96), over fixing them in 48a (0.02). D-346.
 
+After the review:
+
+- Parameter properties, enum members, what a namespace exports: `such_names_stay` 0.99 (0.99), over resolving each construct as the compiler does (0.01) and fixing only what this slice broke (0.00). D-347.
+- A type and a value of one name, and a name in a signature: `two_small_rules_now` 0.97 (0.96), over a resolver for types (0.00) and written limits (0.03). D-348. Built as said above; the scope comparison of the first wording became "a type beside it in its own scope", which is the same rule seen from the value and keeps `const Tier`/`type Tier` renamed as before.
+- A rest parameter that is a pattern, and the global of a loop's head: `fix_both_now` 1.00 (1.00). D-349.
+- The signature rule, once the compiler had been asked: `visibility_table_from_compiler` 0.98 (0.98), over keeping a name that stands in `typeof` in a signature (0.02), keeping it for every `typeof` (0.00) and the first wording (0.00). D-350.
+- Who reads the correction: `merge_and_review_with_the_unread` 0.82 (0.78), over a second review before the merge (0.18) and none at all (0.00). D-351.
+
+Jev on the diff of the correction: review `review` twice (composite 0.83 and 0.81, safe to apply 0.79 and 0.80; the rubric that limits is the test gap, at a confidence of 0.56 to 0.72); gate `escalate` (composite 0.73, safe to apply 0.45): 9 of 9 claims verified and none contradicted, 8 of them below the confidence at which Jev accepts alone, and the correctness of `mangle.ts` at a confidence of 0.17. On the diff before the review it had said `review` (0.78) and `escalate` (0.77). So Jev does not vouch for the renamer; the tests, the compiler and the review's scripts do, and an independent reading of the correction is still owed (D-351).
+
 Requirements contradicted: only the one named under D-339.
 
 **Honest limits**
@@ -98,7 +144,10 @@ Requirements contradicted: only the one named under D-339.
 - **In a minified build Harden renames next to nothing**: the names are the minifier's and stay. With the `light` profile such a build gets only what is planted. The report shows `0 names`; it does not warn.
 - A string in backticks with an expression or a tag stays plain (48b). So does every string of a file whose encrypted strings do not fit the budget: all or none, until 48b.
 - A file nested some thousand deep still ends the run with `parse error: Maximum call stack size exceeded` (48b, D-337).
-- Babel's crawl is taken as the truth of which identifier stands for which binding. Where it is wrong the renaming is wrong; one such place was found and its names stay (a catch pattern). The generated scripts are 55 shapes that I thought of, not all of JavaScript.
+- Babel's crawl is taken as the truth of which identifier stands for which binding. Where it is wrong the renaming is wrong; two such places were found and their names stay (a catch pattern, a rest parameter that is a pattern). The generated scripts are 55 shapes that I thought of, not all of JavaScript.
+- TypeScript: the rules for types hold for type annotations and for the names that stay. A type written elsewhere (a type parameter's constraint, `as`, a type argument) is read by Babel in the scope it stands in; in the signature of a function that can differ from what the compiler sees (`<T extends typeof config>` with a `var config` in the body). `.tsx`, decorators and `accessor` fields were not tried; an `accessor` field does not parse. The table of D-350 was measured with the compiler 7.0.2 and is not taken from its specification.
+- **The correction has not been read by an independent reviewer** (D-351). It is in the scope of the review before 0.3.1.
+- What the review did not do: the job "Bundled" and the browser journeys were not run by it (CI runs both), and the `maximum` profile was not tried.
 - TypeScript: the 89 shapes are what I thought of. A `.tsx` file is not among them (the compiler would need the types of a JSX library), nor are decorators. With strings encrypted a TypeScript file does not pass a strict type check, as before.
 - Next.js is tried by hand, not in the job.
 - The names that Harden gives are as before, two to five letters: a file that is not minified comes out with longer names than a minifier would give it.

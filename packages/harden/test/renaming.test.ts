@@ -93,6 +93,41 @@ describe("shapes that the Harden of 0.3.0 renamed wrongly", () => {
   });
 });
 
+describe("found by the review of slice 48a, wrong in 0.3.0 too", () => {
+  it("a rest parameter that is a pattern: what it reads is tied by Babel to the body's names, so its names stay", () => {
+    // `function take(...[first = outer]) { var outer }`: the default reads the outer name, the crawl says the body's.
+    for (const code of [
+      `var outer = 1; function take(...[first = outer]) { var outer = 2; return first + outer; } say(take());`,
+      `var outer = "length"; function take(...{ [outer]: size }) { var outer = 2; return size + outer; } say(take(1, 2));`,
+      `var outer = 1; function take(...[{ deep = outer } = {}]) { var outer = 2; return deep + outer; } say(take());`,
+      `var outer = 1; var take = (...[first = outer]) => { var outer = 2; return first + outer; }; say(take());`,
+      `var outer = 1; function take(...[read = () => outer]) { var outer = 2; return read() + outer; } say(take());`,
+      `var outer = 1; var tools = { take(...[first = outer]) { var outer = 2; return first + outer; } }; say(tools.take());`,
+      `var outer = 1; function take(...[first = outer]) { function outer() {} return first + typeof outer; } say(take());`,
+    ]) {
+      same(code);
+    }
+  });
+
+  it("a new name is never that of a global which a loop makes by writing it in its head", () => {
+    // Babel lists such a write neither as a global nor as a reference. Seed 7 gives `d8` first. The script may not
+    // name `d8` in any other way: that would be a reference, which the namer has always known.
+    for (const code of [
+      `function take(ab) { var longName = 5; for ([d8] of ab) {} return longName; } say(take([[1]])); say(typeof globalThis["d8"]);`,
+      `function take(ab) { var longName = 5; for ([d8] in ab) {} return longName; } say(take({ xy: 1 })); say(typeof globalThis["d8"]);`,
+      `function take(ab) { var longName = 5; for ({ d8 } of ab) {} return longName; } say(take([{ d8: 1 }])); say(typeof globalThis["d8"]);`,
+    ]) {
+      const before = run(code, false);
+      expect(before[0], code).toBe("5");
+      expect(before[1], code).not.toBe('"undefined"');
+      for (const path of ["a.cjs", "a.js"]) {
+        const out = hardened(path, code);
+        expect(run(out, false), `${path}\n${code}\n${out}`).toEqual(before);
+      }
+    }
+  });
+});
+
 describe("what a renaming must keep right", () => {
   it("a second declaration, a class in its two scopes, a function and its parameter of one name", () => {
     same(

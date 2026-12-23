@@ -135,9 +135,14 @@ function hardenOne(
       code: primary.code,
       renamed: primary.renamed,
       stringsEncrypted: primary.stringsEncrypted,
-      reason: primary.notMangled
-        ? (MANGLING_SKIPPED[primary.notMangled] as string)
-        : (plain ?? (primary.notEncrypted ? NOT_ENCRYPTED[primary.notEncrypted] : undefined)),
+      // Both where both hold: a file that calls eval and gives up its strings says the two.
+      reason:
+        [
+          primary.notMangled ? MANGLING_SKIPPED[primary.notMangled] : undefined,
+          plain ?? (primary.notEncrypted ? NOT_ENCRYPTED[primary.notEncrypted] : undefined),
+        ]
+          .filter((part) => part !== undefined)
+          .join("; ") || undefined,
     };
 
     // Budget guard 1: if string encryption pushed gzip size over budget, fall back to mangle-only.
