@@ -170,7 +170,8 @@ Usage:
 Options:
   --profile <p>        Protection profile (default: balanced). light = mangle; balanced/maximum = mangle + string encryption.
   --seed <n>           Integer seed for reproducible output (default: derived from the Build id).
-  --map <file.json>    JSON map of "relative/path": "skip" to emit a file unchanged.
+  --map <file.json>    JSON map of "relative/path": "skip" to emit a file unchanged. An entry that names no file of
+                       the bundle is told in the report.
   --integrity          Wrap already-bundled (non-ESM) output in a tamper self-check. Refused on ESM input.
   --out <dir>          Write the protected files to <dir> (default: report only, nothing written).
   --test <command>     Run this command against the protected copy as the equivalence gate; a failure fails the run.

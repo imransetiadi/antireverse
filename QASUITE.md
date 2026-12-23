@@ -299,6 +299,8 @@ Every new requirement or threat adds a row here in the same pull request.
 | Operating systems for the CLI | Linux, macOS, Windows |
 | SDK ↔ cloud | Current and previous protocol major; every supported SDK minor |
 
+As run today (slice 44, `.github/workflows/compatibility.yml`, every night and on a pull request that touches the SDK packages): the four packed packages, installed with npm in an empty project and used as the guides say, on Linux and Windows with Node 22.12, 22, 24 and 26 and with Express 4 and 5 (`tools/sdk/compat/installed.mjs`); and the packages' own tests on each of these Node lines, on Windows and with Express 4. The night run says when the list of Node lines is out of date. Not yet: bundlers (Harden and Guard with what Vite, Webpack, Rollup, esbuild and Next.js make), browsers other than Chromium, and macOS, whose job the owner dropped. Fastify, Next.js and Hono are not supported by Shield yet.
+
 ## 13. Accessibility, localisation and UX quality
 
 - WCAG 2.2 AA: automated checks on every route; keyboard-only and screen-reader passes on the five key journeys; contrast verified for every token pair in [UIUX.md](UIUX.md).

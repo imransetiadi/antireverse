@@ -28,6 +28,12 @@ Two alternatives to npm:
 npx --no-install antireverse harden <bundle-dir> --profile balanced --out <out-dir> --test "node /absolute/path/to/test-bundle.mjs"
 ```
 
+The commands here are written for a Unix shell. On Windows they are the same but for this:
+
+- `--test` takes the path as Windows writes it, in quotation marks when it holds a space. In `cmd.exe`: `--test "node \"C:\my shop\test-bundle.mjs\""`.
+- A command that ends in `\` goes on in the next line. Write it on one line, or end the line with a backtick in PowerShell and with `^` in `cmd.exe`.
+- A variable is set with `$env:AR_ADMIN_KEY = "<the admin key>"` in PowerShell and `set AR_ADMIN_KEY=<the admin key>` in `cmd.exe`, there without quotation marks: they would become part of the key.
+
 In order, Harden:
 
 1. **Scans for leaks** before it changes anything: source maps, private keys, known secret-key formats, random-looking values assigned to secret-like names, internal URLs. A finding fails the run with exit 3; nothing is written or registered.
@@ -41,10 +47,12 @@ In order, Harden:
 | `--out <dir>` | Writes the protected files. Without it Harden only reports and writes nothing. Use a folder other than `<bundle-dir>`: the same folder is overwritten. |
 | `--test <command>` | Runs this command against the protected copy as the equivalence gate. The command runs inside a temporary copy of `<bundle-dir>` that holds the protected files, not in your project root: give a command that tests the files in its current directory (name your test script by absolute path), and do not `cd` back into the project, which would test the unprotected build. |
 | `--seed <n>` | An integer seed for reproducible output (with `--register`, apart from the integrity marker's line, see below). |
-| `--map <file.json>` | A JSON map of `"relative/path": "skip"` to emit a file unchanged. |
+| `--map <file.json>` | A JSON map of `"relative/path": "skip"` to emit a file unchanged. A path may be written with `\`, as on Windows. An entry that names no file of the bundle is told in the report and stops nothing. |
 | `--integrity` | Wraps already-bundled (non-ESM) output in a tamper self-check. Refused on ESM input. |
 | `--leak-allow <file>` | The leak allowlist. Default: `.antireverse/leak-allow.json` in the working directory. |
 | `--json` | Prints a machine-readable report. |
+
+A script that is not UTF-8 (windows-1252, for example) is emitted byte for byte, and the report names it: Harden cannot know which letters a browser would read in it. The leak scan still reads it. The JSON files you give to Harden may be UTF-8 or, as Windows PowerShell writes them, UTF-16.
 
 A module is never shipped more than 35 % larger (gzip). If a transform would exceed that, the file falls back to mangle-only or is emitted unchanged, with the reason in the report.
 

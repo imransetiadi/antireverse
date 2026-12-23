@@ -197,7 +197,11 @@ export const MATRICES: readonly Matrix[] = [
     files: ["tools/sdk/test/safe.test.ts", "tools/sdk/test/build.test.ts", "tools/sdk/test/reproducible.test.ts"],
   },
   // A real npm install of the tarballs in an empty project, against a loopback registry, then plain Node.
-  { id: "sdk-install-smoke", projects: ["sdk"], files: ["tools/sdk/test/install-smoke.test.ts"] },
+  {
+    id: "sdk-install-smoke",
+    projects: ["sdk"],
+    files: ["tools/sdk/test/install-smoke.test.ts", "tools/sdk/test/node-lines.test.ts"],
+  },
   // The suites of protocol, shield-node and harden again on the compiled output, compared with the source run.
   { id: "sdk-equivalence", projects: ["sdk"], files: ["tools/sdk/test/equivalence.test.ts"] },
   // The runtime closure, the CycloneDX documents and the dependency allowlist.

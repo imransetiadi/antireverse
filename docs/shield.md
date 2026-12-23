@@ -2,7 +2,7 @@
 
 Shield is a middleware for your Node server. It records every request as an Event in the Console and applies your App's Policy. It has no runtime dependencies and never sends the concrete URL: only the method, the route template, the status, the latency and the network prefix of the client.
 
-Supported today: **Express** and a plain **Node `http`** server. Next.js, Fastify, Koa and other frameworks are not supported yet.
+Supported today: **Express** 4 and 5 and a plain **Node `http`** server. Next.js, Fastify, Koa and other frameworks are not supported yet.
 
 `@antireverse/shield-node` is on npm: `npm install --save-exact @antireverse/shield-node@0.2.0`. It is plain JavaScript with no dependency and runs on plain Node 22.12. Two alternatives: `npm run sdk:pack` in the Airverse repository writes a tarball (`npm install --ignore-scripts <path>/antireverse-shield-node-<version>.tgz`), or depend on the clone's `packages/shield-node` folder, whose entry point is TypeScript: the server then needs a Node that strips types, or `tsx`. Shield reports to an Airverse API, which is not on a registry: you run it from the repository ([Getting started](getting-started.md)).
 
@@ -155,7 +155,7 @@ Without it Shield sends no hash: Incidents show no Actors and only network block
 - Counters of limit Rules are per Shield instance; several instances multiply the limit.
 - Replay protection of signed requests is per Shield instance, and so is the count of copies behind a **Replayed request** Incident.
 - Shield records the route template, never the concrete URL. A regular-expression mount is recorded as `(unmatched)`.
-- HEAD against a Rule limited to GET is not blocked.
+- A Rule holds against every spelling of its path that the server may read: percent-encoded, with `..` or empty segments, with a backslash, in capitals. On Windows also against the other names that NTFS gives a file, seen with `express.static`: `private::$INDEX_ALLOCATION`, `secret.txt::$DATA`, and short names such as `CONFID~1` (from the version after 0.2.0). A virtual patch that names a path compares the path as it is written and once decoded.
 - Policies and blocks arrive by polling; there is no push channel yet.
 
 See also: [Getting started](getting-started.md), [Guard](guard.md).
