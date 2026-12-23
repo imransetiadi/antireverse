@@ -13,4 +13,5 @@ Ticket: `tickets/48-minified-bundles.md`.
 4. `bundled.mjs`: the minified builds; the job must stay inside its 15 minutes.
 5. By hand: the static export of Next.js through the tool with the default budget, in Chromium before and after.
 6. Documents; the pre-push list; journeys and bundlers locally.
+   - Added before the push: a TypeScript file with types in it came out wrong. `typescript.test.ts`: a bank of shapes, each through the compiler before and after Harden, compiled and run; seen failing, then the pass reads type annotations and keeps what is only declared.
 7. Independent review that reproduces what it reports, corrections test first, Jev on the diff, pull request.

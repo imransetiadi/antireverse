@@ -76,6 +76,11 @@ export const DIST_OUTSIDE_THE_GUARD: ReadonlyArray<{
     runs: "compiled",
     how: "the words `new Worker` stand in scripts that the tests hand to Harden as text (slice 47): no test starts a worker or a process, and each imports through the plugin, so it runs on the compiled files",
   },
+  {
+    file: "packages/harden/test/typescript.test.ts",
+    runs: "compiled",
+    how: "starts the TypeScript compiler on files that Harden wrote, then Node on what the compiler made of them (slice 48a): neither child loads a file of a package, and the test itself imports Harden through the plugin, so it runs on the compiled files",
+  },
 ];
 
 interface PluginContext {

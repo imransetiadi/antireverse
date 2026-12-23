@@ -1,6 +1,6 @@
 # 48. A minified bundle is accepted, and fast
 
-**Status:** 48a built 2026-12-23, D-334 to D-342 (and D-313, decided with slice 47). 48b (strings) follows.
+**Status:** 48a built 2026-12-23, D-334 to D-346 (and D-313, decided with slice 47). 48b (strings) follows.
 
 **Goal:** what customers ship is minified, and Harden refused it. Ticket 47 left this as its first limit. Measured on a minified chunk of Webpack (217 KB, gzip 67.9 KB) and one of Next.js (113 KB) before this slice:
 
@@ -38,12 +38,28 @@ The first three are right in the lists of the crawl, so the new way of renaming 
 | **One build in fifty of a small bundle ended with exit 1.** Printed without white space, the strings of the tool's own test module fit the budget for some seeds, narrowly, and the Canaries then did not. The trap is older than this slice (any file with strings between about 25 and 35 %), but the slice moves real files into it. | a test of the tool that tries fifty seeds | Strings give way to the Canaries in one file, which says so (D-341) |
 | `export const SKUS = …` came out as `export const d8 = …` in the first version of the new pass: `scope.rename` had split such a statement on the side. | a test of this slice | A variable exported where it is declared keeps its name, as an exported function does (D-340) |
 
+**Found before the push: TypeScript input**
+
+Harden takes `.ts` files and writes TypeScript again. No test of the slice gave it one with types in it, and the first hand check did: the class `Basket` became `d8`, and `basket: Basket` kept its name. Babel's crawl does not look into a type annotation, so its lists hold none of the names in one. A bank of TypeScript shapes was written (89 by the end), each hardened, handed to the compiler with `strict`, compiled and run:
+
+| Found | Harden 0.3.0 | The new pass, first version | What is done |
+|---|---|---|---|
+| A name inside a type annotation: `basket: Basket`, `value is string`, `typeof defaults` | follows | **keeps the old name: 18 of the first 42 shapes fail the compiler** (`Cannot find name 'Basket'`). Nothing changes at run time when a compiler only strips types | The annotation is read in the same traversal, by the rule that `scope.rename` had (what Babel counts as referenced or binding, found through its scope). D-343 |
+| A declared variable: `declare const buildVersion: string`, also `let`, `var`, and what stands in `declare global { }` or `declare namespace X { }` | **renamed: the code reads `d8`, which nobody sets.** With `typeof` it takes the other branch, without it throws | the same | It keeps its name. D-344 |
+| `function read(this: Line, extra: number)` | **`this` is renamed and becomes a real first parameter: `read.call(line, 1)` gives `NaN` after compiling** | the same | A binding named `this` keeps its name. D-345 |
+| `interface Calc { add(…): number }` with a local `add` in scope; also `abstract area(): number` and the overload signatures of a class method | the member is renamed, the object that has it is not: the compiler refuses | the same | The key of a signature is no use of a local. D-345 |
+| `namespace Shop { export const size = 2; }` | **`Shop.size` is `undefined` after compiling**: the statement was split into `const x = 2; export { x as size };`, which a namespace may not hold | right | Already right by D-340; now it has a test |
+
+So of the 66 shapes that both versions were given, 0.3.0 fails the compiler in five and changes what three of them do; the new pass fails none.
+
+With strings encrypted a TypeScript file has never passed a strict check: the decoder that Harden adds is plain JavaScript. What the 89 shapes do when compiled and run is the same with strings encrypted. Three older defects of the string pass on TypeScript are written down for 48b (D-346): `declare module "name"` loses its string and becomes a namespace; `import x = require("name")` and `typeof import("name")` stop the file with a loud parse error; a string key in a signature (`interface W { "a-key": number }`) becomes the decoder's variable. None changes what a file does.
+
 **What is built**
 
-1. `packages/harden/src/passes/mangle.ts`: short names stay; one pass sets all names from the lists; the names of a catch pattern stay; a variable exported where it is declared keeps its name.
+1. `packages/harden/src/passes/mangle.ts`: short names stay; one pass sets all names from the lists; the names of a catch pattern stay; a variable exported where it is declared keeps its name; the names in type annotations follow; a declared variable, a `this` parameter and the key of a signature stay.
 2. `packages/harden/src/babel.ts`: `compact` for every file.
 3. `packages/harden/src/passes/strings.ts`: a string in backticks. `packages/harden/src/engine.ts`: strings give way to the Canaries.
-4. Tests, each seen failing first (`renaming.test.ts`, `printing.test.ts`, `mangle-slow.test.ts`, and in `strings.test.ts` and `cli.test.ts`): the five shapes; a minified file is accepted with the default budget, with names only and with strings, and carries Canaries; 20,000 names in under ten seconds (364 s before, 0.7 s now, in `harden-timing`); and 360 generated scripts of 55 shapes that nest in each other (shadowing, patterns, loops, classes, closures in parameters, catch), run before and after in `node:vm` as a module, as a CommonJS file and as a script of a page. The test of truth is what a script does, not another renamer (D-336). Four older tests compared printed text with spaces and were rewritten to what they mean; one had a budget fitted to the old size.
+4. Tests, each seen failing first (`renaming.test.ts`, `printing.test.ts`, `mangle-slow.test.ts`, and in `strings.test.ts` and `cli.test.ts`): the five shapes; a minified file is accepted with the default budget, with names only and with strings, and carries Canaries; 20,000 names in under ten seconds (364 s before, 0.7 s now, in `harden-timing`); and 360 generated scripts of 55 shapes that nest in each other (shadowing, patterns, loops, classes, closures in parameters, catch), run before and after in `node:vm` as a module, as a CommonJS file and as a script of a page. The test of truth is what a script does, not another renamer (D-336). `typescript.test.ts`: 89 TypeScript shapes, three seeds each, pass the compiler after Harden as before it, and say the same when compiled and run, with names only and with strings encrypted (51 tests seen failing first). Four older tests compared printed text with spaces and were rewritten to what they mean; one had a budget fitted to the old size.
 5. `tools/sdk/compat/bundled.mjs`: each bundler build twice, minified and not: 17 pages (D-338). A minified file may not be refused for its size, and its strings must be encrypted.
 6. `docs/harden.md`, `CHANGELOG.md` (0.3.1), QASUITE.md §12, OPERATION.md §5.3, MEMORY.md.
 
@@ -70,6 +86,11 @@ The first three are right in the lists of the crawl, so the new way of renaming 
 - No room for the Canaries: `strings_give_way_in_one_file` 0.86 (0.84), over reserving room in every file (0.12). D-341.
 - Strings in backticks: `plain_templates_into_48a` 0.97 (0.96). This changes the cut of D-334, which rested on a measurement without Vite. D-342.
 
+- Names in type annotations: `annotations_follow_the_old_rule` 1.00 (1.00), over keeping every name that an annotation names (0.00). D-343.
+- A declared variable: `ambient_keeps_its_name_now` 1.00 (1.00), over a later slice. D-344.
+- The `this` parameter and the keys of signatures: `fix_both_now` 1.00 (1.00). D-345.
+- The older defects of the string pass on TypeScript: `into_48b_written_down` 0.97 (0.96), over fixing them in 48a (0.02). D-346.
+
 Requirements contradicted: only the one named under D-339.
 
 **Honest limits**
@@ -78,5 +99,6 @@ Requirements contradicted: only the one named under D-339.
 - A string in backticks with an expression or a tag stays plain (48b). So does every string of a file whose encrypted strings do not fit the budget: all or none, until 48b.
 - A file nested some thousand deep still ends the run with `parse error: Maximum call stack size exceeded` (48b, D-337).
 - Babel's crawl is taken as the truth of which identifier stands for which binding. Where it is wrong the renaming is wrong; one such place was found and its names stay (a catch pattern). The generated scripts are 55 shapes that I thought of, not all of JavaScript.
+- TypeScript: the 89 shapes are what I thought of. A `.tsx` file is not among them (the compiler would need the types of a JSX library), nor are decorators. With strings encrypted a TypeScript file does not pass a strict type check, as before.
 - Next.js is tried by hand, not in the job.
 - The names that Harden gives are as before, two to five letters: a file that is not minified comes out with longer names than a minifier would give it.

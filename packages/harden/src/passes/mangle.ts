@@ -25,6 +25,12 @@
 // walks the whole scope of the name again (20,000 names: six minutes) and is wrong where the head of a for-of writes a
 // name through a pattern, where one pattern writes a name twice, and where a closure of a parameter reads an outer
 // name that the body declares too. The crawl is right in all three, so its lists are what is used here.
+//
+// TypeScript (slice 48a, D-343 to D-345). The crawl does not look into a type annotation, so the names in one are read
+// here and follow what they stand for: `basket: Basket`, `value is string`, `typeof defaults`. A declared variable
+// (`declare const buildVersion: string`) and what stands in a declared block is the name of something outside the
+// file and stays, as does `this` where it is written as the first parameter: the compiler takes that one away. The
+// name of a method in a signature (`interface Calc { add(): number }`) is no use of a local `add`.
 
 import type { Binding, NodePath, Scope } from "@babel/traverse";
 import _traverse from "@babel/traverse";
@@ -49,6 +55,27 @@ function isProtectedBinding(path: NodePath): boolean {
     return true;
   }
   return path.isVariableDeclarator() && parent?.parentPath?.isExportNamedDeclaration() === true;
+}
+
+const isDeclared = (node: Node): boolean => (node as { declare?: boolean | null }).declare === true;
+
+/**
+ * True when the binding is the name of something outside the file: it is declared with `declare`, or it stands in a
+ * block that is, such as `declare global { … }` (slice 48a, Jev ambient_keeps_its_name_now, 1.00). Until 0.3.0 such a
+ * variable got a new name, and the code then read a global that nobody sets.
+ */
+function isAmbient(path: NodePath): boolean {
+  if (isDeclared(path.node) || (path.isVariableDeclarator() && isDeclared(path.parent))) return true;
+  return path.findParent((up) => up.isTSModuleDeclaration() && isDeclared(up.node)) !== null;
+}
+
+/**
+ * True for the name of a method in a signature: of an interface or a type, of an abstract method, of an overload.
+ * Babel counts it as a use of a local of that name; it names a member (slice 48a, Jev fix_both_now, 1.00).
+ */
+function isSignatureKey(node: Node, parent: Node | null | undefined): boolean {
+  if (parent?.type !== "TSMethodSignature" && parent?.type !== "TSDeclareMethod") return false;
+  return parent.key === node && !parent.computed;
 }
 
 /** What in the file reaches a local by its name: a direct call to the global `eval`, or `with`. */
@@ -124,8 +151,9 @@ function identifiersOf(binding: Binding): (Identifier | JSXIdentifier)[] {
   const name = binding.identifier.name;
   const all: (Identifier | JSXIdentifier)[] = [binding.identifier];
   // A reference of an export declaration is the declaration itself, no identifier.
-  for (const { node } of binding.referencePaths) {
-    if ((node.type === "Identifier" || node.type === "JSXIdentifier") && node.name === name) all.push(node);
+  for (const { node, parent } of binding.referencePaths) {
+    if (node.type !== "Identifier" && node.type !== "JSXIdentifier") continue;
+    if (node.name === name && !isSignatureKey(node, parent)) all.push(node);
   }
   for (const { node } of binding.constantViolations) written(node, name, all as Identifier[]);
   return all;
@@ -187,6 +215,8 @@ export function createManglePass(reserved?: ReadonlySet<string>): Pass {
       // must be renamed to the same name; without this they would get two names and desync (review finding F1).
       const assigned = new Map<Node, string>();
       const renamed: [Binding, string][] = [];
+      // The names inside type annotations, each with the scope it is read in: the crawl has none of them.
+      const annotated: [Identifier, Scope][] = [];
       // The block of a function has the scope of the function: each scope once.
       const seen = new Set<Scope>();
       traverse(ast, {
@@ -202,6 +232,7 @@ export function createManglePass(reserved?: ReadonlySet<string>): Pass {
             if (top.has(binding.identifier) || kept.has(name) || name.length <= SHORT) continue;
             if (binding.kind === "module") continue; // import bindings
             if (isProtectedBinding(binding.path)) continue; // exported names stay public
+            if (name === "this" || isAmbient(binding.path)) continue; // no name of the file's own
             const idNode: Node = binding.identifier;
             let next = assigned.get(idNode);
             if (next === undefined) {
@@ -213,11 +244,29 @@ export function createManglePass(reserved?: ReadonlySet<string>): Pass {
             renamed.push([binding, next]);
           }
         },
+        TSTypeAnnotation(path) {
+          path.traverse({
+            Identifier(inner) {
+              const { node, parent } = inner;
+              const grandparent = inner.parentPath?.parent;
+              // What `scope.rename` took for a name until 0.3.0, less the two that are none.
+              if (!t.isReferenced(node, parent, grandparent) && !t.isBinding(node, parent, grandparent)) return;
+              if (parent.type === "TSQualifiedName" && parent.right === node) return;
+              if (!isSignatureKey(node, parent)) annotated.push([node, inner.scope]);
+            },
+          });
+          path.skip();
+        },
       });
       // No name is set before every list is read: the lists are found by the old names. A new name is none that the
       // file has anywhere (the namer sees to it), so no scope needs to learn of it. A property written short,
       // `{ price }`, is printed as `{ price: xy }` once its two names differ.
       const plan = renamed.map(([binding, next]) => [identifiersOf(binding), next] as const);
+      for (const [identifier, scope] of annotated) {
+        const binding = scope.getBinding(identifier.name);
+        const next = binding === undefined ? undefined : assigned.get(binding.identifier);
+        if (next !== undefined) plan.push([[identifier], next]);
+      }
       for (const [identifiers, next] of plan) for (const identifier of identifiers) identifier.name = next;
       return { count: assigned.size };
     },
