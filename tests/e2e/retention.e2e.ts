@@ -3,9 +3,9 @@
 // in place (focused, reason required) that says what goes, then the outcome is announced with the date the API gave,
 // the API holds the new period, and the audit log has the change with its reason.
 import { ListAuditResponseSchema, RetentionResponseSchema, UpdateRetentionResponseSchema } from "@antireverse/protocol";
-import { expect, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
 import { signIn, stepUpHere } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 const REASON = "Storage policy: keep request metadata one week";
 

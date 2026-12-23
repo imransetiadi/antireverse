@@ -1,4 +1,5 @@
 import type { PasskeysResponse, SessionsResponse } from "@antireverse/protocol";
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
@@ -10,6 +11,8 @@ import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { readSessionToken } from "@/lib/session.ts";
 import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("security.title") };
 
 const NOTICES = ["removed", "ended", "endedOthers", "failed"] as const;
 

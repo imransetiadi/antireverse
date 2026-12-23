@@ -64,7 +64,7 @@ export function PolicyPatches({ environment, patches }: PolicyPatchesProps) {
             >
               <th scope="row" className={`${CELL} ${STICKY} min-w-48 text-start`}>
                 <span className="flex min-w-0 flex-col gap-0.5">
-                  <span data-testid="patch-title" className="break-words body-4">
+                  <span data-testid="patch-title" className="body-4">
                     {patch.title}
                   </span>
                   <span className="break-all code-3 text-fg-muted">{patch.id}</span>

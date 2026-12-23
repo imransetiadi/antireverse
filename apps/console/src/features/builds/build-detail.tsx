@@ -190,7 +190,12 @@ function BuildMarkers({ build }: { build: Build }) {
             {t("build.canaries.empty")}
           </p>
         ) : (
-          <div className="overflow-x-auto">
+          <section
+            aria-label={caption}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be reachable by keyboard
+            tabIndex={0}
+            className="overflow-x-auto"
+          >
             <table className="w-full border-collapse text-start body-5">
               <caption className="sr-only">{caption}</caption>
               <thead>
@@ -224,7 +229,7 @@ function BuildMarkers({ build }: { build: Build }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </section>
         )}
       </div>
     </section>
@@ -329,7 +334,12 @@ export function BuildDetail({
         <h2 id="build-artifacts-title" className={SECTION_TITLE}>
           {t("build.artifacts")}
         </h2>
-        <div className="overflow-x-auto">
+        <section
+          aria-label={t("build.artifacts.table")}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be reachable by keyboard
+          tabIndex={0}
+          className="overflow-x-auto"
+        >
           <table className="w-full border-collapse text-start body-5">
             <thead>
               <tr className="border-border border-b">
@@ -362,7 +372,7 @@ export function BuildDetail({
               ))}
             </tbody>
           </table>
-        </div>
+        </section>
       </section>
     </>
   );

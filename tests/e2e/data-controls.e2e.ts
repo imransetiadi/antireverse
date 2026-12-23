@@ -4,9 +4,9 @@
 // message, and the API refuses the key — and cancel it, after which everything works again.
 import { readFile } from "node:fs/promises";
 import { ExportLineSchema, ListAuditResponseSchema, ProblemSchema } from "@antireverse/protocol";
-import { expect, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
 import { signIn, stepUp } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 const IP_HASH = "iph_0123456789abcdef0123456789abcdef";
 // A name with every character a pattern could misread (review 18b): the typed confirmation must still accept it.

@@ -38,7 +38,7 @@ describe("PasskeyList", () => {
 
   it("shows each passkey's name and times in a captioned table, with a remove button each", () => {
     render(<PasskeyList passkeys={passkeys} />);
-    const table = screen.getByRole("table", { name: "Your passkeys" });
+    const table = screen.getByRole("table", { name: "Table of your passkeys" });
     const rows = within(table).getAllByTestId("passkey-row");
     expect(rows).toHaveLength(2);
     expect(rows[0]?.textContent).toContain("Work laptop");

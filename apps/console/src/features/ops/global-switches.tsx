@@ -96,11 +96,7 @@ export function GlobalSwitches({ safeMode, guard }: { safeMode: OpsSafeModeState
           {t("ops.safeMode.title")}
         </h3>
         {/* The reason is the operator's text: shown as text only. */}
-        <p
-          data-testid="ops-safe-mode-state"
-          data-on={on}
-          className={`break-words body-4 ${on ? "text-sev-medium" : "text-fg"}`}
-        >
+        <p data-testid="ops-safe-mode-state" data-on={on} className={`body-4 ${on ? "text-sev-medium" : "text-fg"}`}>
           {safeMode.safe_mode
             ? t("ops.safeMode.on", {
                 time: formatDateTime(safeMode.safe_mode.since).text,
@@ -135,7 +131,7 @@ export function GlobalSwitches({ safeMode, guard }: { safeMode: OpsSafeModeState
           {t(`switches.level.${current}`)}
         </p>
         {guard.guard ? (
-          <p className="break-words body-5 text-fg-muted">
+          <p className="body-5 text-fg-muted">
             {t("ops.guard.on", { time: formatDateTime(guard.guard.since).text, reason: guard.guard.reason })}
           </p>
         ) : null}

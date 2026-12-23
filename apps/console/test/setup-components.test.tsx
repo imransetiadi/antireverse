@@ -400,7 +400,7 @@ describe("SetupGuide — waiting for the first event", () => {
 describe("Set up progress", () => {
   it("shows Set up: n of 3 as a link to the Set up page until all three are done", () => {
     const { rerender } = render(<SetupProgressLink appId={APP_ID} appName="shop-web" done={1} />);
-    const link = screen.getByRole("link", { name: "Set up of shop-web: 1 of 3" });
+    const link = screen.getByRole("link", { name: "Set up: 1 of 3 for shop-web" });
     expect(link.getAttribute("href")).toBe(`/apps/${APP_ID}/setup`);
     expect(link.textContent).toBe("Set up: 1 of 3");
     rerender(<SetupProgressLink appId={APP_ID} appName="shop-web" done={3} />);

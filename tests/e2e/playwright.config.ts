@@ -41,7 +41,8 @@ export default defineConfig({
   retries: 0,
   timeout: 60_000,
   expect: { timeout: 10_000 },
-  reporter: [["list"]],
+  // The second one fails a run of all journeys that left out a page of the Console (slice 42).
+  reporter: [["list"], ["./support/scanned-routes.ts"]],
   outputDir: "./test-results",
   use: { baseURL: CONSOLE_URL, trace: "retain-on-failure" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],

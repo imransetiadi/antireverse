@@ -55,7 +55,6 @@ describe("IncidentDetail: an Enumeration Incident", () => {
       "30 different objects refused on GET /api/orders/:id between 11:00:00 and 11:03:20 UTC",
     );
     expect(items[1]?.textContent).toContain("100 different objects refused on GET /api/invoices/:id");
-    expect(within(items[0] as HTMLElement).getByTestId("detection-window").className).toContain("break-words");
   });
 
   it("is about a network: its clients and the network can be blocked", () => {

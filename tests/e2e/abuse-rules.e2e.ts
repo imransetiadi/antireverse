@@ -6,10 +6,11 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { RATE_LIMITED_RESPONSE_BODY } from "@antireverse/protocol";
 import { createShield, type Shield } from "@antireverse/shield-node";
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import express from "express";
 import { API_URL } from "./playwright.config.ts";
 import { signIn, stepUpHere } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 /** What the preset fills in. */
 const FAILURES = 10;

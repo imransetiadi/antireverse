@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
@@ -9,6 +10,8 @@ import { listTargets, UnauthorizedError } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("roe.form.title") };
 
 // `/prove/rules-of-engagement/new` — writes and signs a new version. Every host is listed; only verified ones can be
 // chosen. Without a verified host there is nothing to sign, and the page says how to get one.

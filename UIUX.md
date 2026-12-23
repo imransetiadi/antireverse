@@ -413,17 +413,18 @@ Rules for every chart: a title that states the finding or the question; direct l
 
 ## 12. Accessibility
 
-- **Target:** WCAG 2.2 AA.
+- **Target:** WCAG 2.2 AA. The browser journeys check every page for what a program can see of it (QASUITE.md §13).
+- **Titles:** every page has a title of its own, then the name of the product. A page of one thing says what kind of thing it is.
 - **Contrast:** text ≥ 4.5 : 1, large text and control boundaries ≥ 3 : 1 — verified per token pair in §4.
 - **Colour independence:** severity, decision, posture and block status always carry an icon and a word.
-- **Keyboard:** every action reachable; visible focus ring on every control; logical order; no traps; focus is never hidden under sticky bars; shortcuts are discoverable and remappable.
+- **Keyboard:** every action reachable; visible focus ring on every control; logical order; no traps; focus is never hidden under sticky bars or columns, nor outside a table that scrolls (`FocusInView`); shortcuts are discoverable and remappable.
 - **Targets:** at least 24 × 24 px; 44 px or more on touch layouts (controls are 48 px there).
 - **Dragging:** always has a button alternative.
 - **Live content:** new Incidents are announced politely and batched ("3 new high-severity incidents"); the event stream itself is not a live region.
 - **Motion:** honours reduced-motion; no information depends on animation.
 - **Forms:** visible labels, errors below the field and linked to it, error summary that receives focus after a failed submit.
 - **Charts:** table alternative and text summary (§9).
-- **Zoom and reflow:** usable at 200 % text size and 320 px width without two-dimensional scrolling, tables excepted.
+- **Zoom and reflow:** usable at 200 % text size and 320 px width without two-dimensional scrolling, tables excepted. A name breaks anywhere when it does not fit.
 - **Icons:** Phosphor vector icons (bold weight); an icon-only control has an accessible name; icons next to a word are hidden from assistive technology; no emoji as icons.
 
 ## 13. Responsive behaviour
@@ -435,7 +436,7 @@ Rules for every chart: a title that states the finding or the question; direct l
 | 768–1023 px | Icon sidebar; single column with stacked cards | Everything; editors simplified |
 | 375–767 px | Bottom navigation with five items: Overview, Live, Incidents, Prove, More | Triage complete: Overview, Incidents, Incident detail, containment, safe mode. Policy editing is view-only with a prompt to continue on a larger screen |
 
-No horizontal page scroll at any width. Tables scroll inside their container with a sticky first column.
+No horizontal page scroll at any width. Tables scroll inside their container with a sticky first column. What a row opens below it is as wide as the container and stays in view.
 
 **Themes.** Dark is the default and the only interactive theme in MVP. Reports, exports and print use a light print stylesheet. A high-contrast variant follows the system preference.
 

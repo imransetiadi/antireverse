@@ -109,7 +109,7 @@ describe("MemberList", () => {
     render(<MemberList organization="Acme" members={members} canManage />);
     expect(screen.getByRole("button", { name: "Remove ana@example.com from this Organization" })).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: "Reset the passkeys of ana@example.com and end their sessions" }),
+      screen.getByRole("button", { name: "Reset passkeys of ana@example.com and end their sessions" }),
     ).toBeTruthy();
     const select = screen.getByRole("combobox", { name: "Change role of bo@example.com" }) as HTMLSelectElement;
     expect([...select.options].map((option) => option.value)).toEqual(["owner", "admin", "viewer", "member"]);

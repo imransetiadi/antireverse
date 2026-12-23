@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
 import { buttonClass } from "@/components/button.tsx";
@@ -14,6 +15,8 @@ import { ApiError, getAuditPublicKey, listApps, UnauthorizedError } from "@/lib/
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("audit.title") };
 
 const SECTION = "flex flex-col gap-3";
 const SECTION_TITLE = "heading-4";

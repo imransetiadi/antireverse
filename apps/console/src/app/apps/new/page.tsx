@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { AppShell } from "@/components/app-shell.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
 import { CreateAppForm } from "@/features/apps/create-app-form.tsx";
@@ -5,6 +6,8 @@ import { policyPublicKey } from "@/features/policy/signing-key.ts";
 import { apiBaseUrl } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("app.new.title") };
 
 // `/apps/new` — create an App; its Shield key is shown once, with the set-up for Express and the policy
 // public key Shield needs before it accepts a Policy.

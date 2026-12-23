@@ -148,7 +148,12 @@ function ObjectiveRows({ results }: { results: readonly ObjectiveResult[] }) {
     return result ? [{ objective, result }] : [];
   });
   return (
-    <div className="overflow-x-auto">
+    <section
+      aria-label={t("assessment.objectives.caption")}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be reachable by keyboard
+      tabIndex={0}
+      className="overflow-x-auto"
+    >
       <table className="w-full border-collapse text-start body-5">
         <caption className="sr-only">{t("assessment.objectives.caption")}</caption>
         <thead>
@@ -222,7 +227,7 @@ function ObjectiveRows({ results }: { results: readonly ObjectiveResult[] }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </section>
   );
 }
 
@@ -303,7 +308,12 @@ function History({ assessments }: { assessments: readonly Assessment[] }) {
   return (
     <div className="flex flex-col gap-2">
       <h3 className="heading-5">{t("assessment.history")}</h3>
-      <div className="overflow-x-auto">
+      <section
+        aria-label={t("assessment.history.caption")}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be reachable by keyboard
+        tabIndex={0}
+        className="overflow-x-auto"
+      >
         <table className="w-full border-collapse text-start body-5">
           <caption className="sr-only">{t("assessment.history.caption")}</caption>
           <thead>
@@ -358,7 +368,7 @@ function History({ assessments }: { assessments: readonly Assessment[] }) {
             })}
           </tbody>
         </table>
-      </div>
+      </section>
     </div>
   );
 }

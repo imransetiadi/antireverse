@@ -4,9 +4,9 @@
 // sees the current version, and uses "Check a test" for one allowed and one refused case.
 import { readFileSync, writeFileSync } from "node:fs";
 import { CurrentRulesOfEngagementResponseSchema } from "@antireverse/protocol";
-import { expect, test } from "@playwright/test";
 import { API_URL, FAKE_DNS_FILE } from "./playwright.config.ts";
 import { signIn } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 const HOST = "www.acme-shop.io";
 

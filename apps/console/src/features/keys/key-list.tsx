@@ -85,7 +85,7 @@ export function KeyList({
             const name = key.name ?? t("keys.unnamed");
             return (
               <tr key={key.id} data-testid="key-row" data-status={status} className="border-border border-b">
-                <th scope="row" className={`${CELL} break-all text-start title-5 text-fg`}>
+                <th scope="row" className={`${CELL} text-start title-5 text-fg`}>
                   {name}
                 </th>
                 <td className={CELL}>

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { FocusInView } from "@/components/focus-in-view.tsx";
 import { VitalsBeacon } from "@/features/vitals/beacon.tsx";
 import { t } from "@/lib/t.ts";
 import "./globals.css";
@@ -21,7 +22,11 @@ const geistMono = Geist_Mono({
   display: "swap",
 });
 
-export const metadata: Metadata = { title: t("meta.title") };
+// Every page names itself (WCAG 2.4.2; test/titles.test.ts); the product comes after it. The name alone is left for what
+// has no page.
+export const metadata: Metadata = {
+  title: { default: t("meta.title"), template: `%s · ${t("meta.title")}` },
+};
 
 // No Suspense boundary and no loading.tsx anywhere above the pages: a session guard must be able to
 // answer with a real 307.
@@ -36,6 +41,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           {t("nav.skip")}
         </a>
         {children}
+        <FocusInView />
         <VitalsBeacon enabled={Boolean(process.env.AR_VITALS_TOKEN?.trim())} />
       </body>
     </html>

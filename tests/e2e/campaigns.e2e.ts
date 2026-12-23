@@ -34,9 +34,10 @@ import {
   TargetResponseSchema,
   VerifyTargetResponseSchema,
 } from "@antireverse/protocol";
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { API_URL, FAKE_DNS_FILE, OPS_TOKEN } from "./playwright.config.ts";
 import { signIn, stepUpHere } from "./support/sign-in.ts";
+import { expect, test, withoutScan } from "./support/test.ts";
 
 const HOST = "staging.campaign-e2e.io";
 const SLOW_HOST = "slow-staging.campaign-e2e.io";
@@ -198,10 +199,12 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
 
   // The same without client-side script: the field follows the choice, every target's phrase is there to read, and a
   // wrong phrase is refused at it.
-  const plain = await browser.newContext({
-    javaScriptEnabled: false,
-    storageState: await page.context().storageState(),
-  });
+  const plain = withoutScan(
+    await browser.newContext({
+      javaScriptEnabled: false,
+      storageState: await page.context().storageState(),
+    }),
+  );
   try {
     const still = await plain.newPage();
     await still.goto("/prove/campaigns/new");

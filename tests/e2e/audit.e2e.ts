@@ -8,9 +8,9 @@ import {
   AuditExportHeadLineSchema,
   ListAuditResponseSchema,
 } from "@antireverse/protocol";
-import { expect, test } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
 import { signIn, stepUpHere } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 const REASON = "Credential stuffing on /login since 08:40 — 100 % of it from one network";
 

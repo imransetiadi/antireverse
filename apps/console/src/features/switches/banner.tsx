@@ -128,7 +128,7 @@ export function SwitchesBanner({
             >
               <p className="body-4 text-fg">{item.text}</p>
               {/* The reason is a person's text: shown as text only. */}
-              {item.detail ? <p className="break-words body-5 text-fg-muted">{item.detail}</p> : null}
+              {item.detail ? <p className="body-5 text-fg-muted">{item.detail}</p> : null}
               {item.links.length > 0 ? (
                 <p className="flex flex-wrap gap-x-4">
                   {item.links.map(

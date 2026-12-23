@@ -3,8 +3,9 @@
 // order. Policy-distribution fetches made meanwhile move SLO-03's totals after Refresh, once the API's read cache
 // (up to 15 s) has expired. Sign-out ends the session.
 import { SLO_CATALOG } from "@antireverse/protocol";
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { API_URL, OPS_TOKEN } from "./playwright.config.ts";
+import { expect, test } from "./support/test.ts";
 
 /** The `good` and `total` of an SLO panel, read from its "N good of M" line. */
 async function countsOf(page: Page, id: string): Promise<{ good: number; total: number }> {

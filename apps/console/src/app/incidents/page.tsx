@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
 import { noAppAccessPage } from "@/components/no-app-access.tsx";
@@ -9,6 +10,8 @@ import { ApiError, listApps, listContainments, listIncidents, UnauthorizedError 
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("incidents.title") };
 
 // `/incidents?status=` — SCR-04: the Organization's Incidents, most recently seen first, filtered by the
 // status in the address (All when it names none). App names come from the App list. The Contained marker

@@ -21,9 +21,7 @@ export function CreateOrganizationForm() {
   if (state?.ok) {
     return (
       <div className="flex flex-col gap-4">
-        <p data-testid="organization-created" className="break-words">
-          {t("onboarding.created", { organization: state.organization.name })}
-        </p>
+        <p data-testid="organization-created">{t("onboarding.created", { organization: state.organization.name })}</p>
         <KeyReveal title={t("key.admin.title")} help={t("key.admin.help")} value={state.adminKey} testId="admin-key" />
         <div>
           <ButtonLink href={ROUTES.apps}>{t("key.continue")}</ButtonLink>

@@ -6,9 +6,9 @@
 import { readFileSync } from "node:fs";
 import { decodeQuotedPrintable } from "@antireverse/api";
 import { ListAlertChannelsResponseSchema } from "@antireverse/protocol";
-import { expect, test } from "@playwright/test";
 import { API_URL, CONSOLE_URL, FAKE_MAIL_FILE } from "./playwright.config.ts";
 import { signIn, stepUpHere } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 const MAIL_BUDGET_MS = 15_000;
 const RECIPIENT = "ivy@example.com";

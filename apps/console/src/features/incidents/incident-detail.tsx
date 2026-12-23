@@ -89,7 +89,7 @@ function BuildFact({ appId, buildId, build }: { appId: string; buildId: string |
         <Link
           href={ROUTES.build(appId, buildId)}
           data-testid="fact-build-link"
-          className={known === null ? `${DATA} break-all` : "break-words"}
+          className={known === null ? `${DATA} break-all` : ""}
         >
           {known === null ? buildId : t("builds.for", { version: known.version })}
         </Link>
@@ -379,9 +379,7 @@ export function IncidentDetail({
         >
           <div className="flex min-w-0 flex-col gap-1">
             <dt className={TERM}>{t("incident.fact.app")}</dt>
-            <dd data-testid="fact-app" className="break-words">
-              {appName}
-            </dd>
+            <dd data-testid="fact-app">{appName}</dd>
           </div>
           <div className="flex min-w-0 flex-col items-start gap-1">
             <dt className={TERM}>{t("incident.fact.environment")}</dt>
@@ -554,7 +552,7 @@ export function IncidentDetail({
                     </span>
                   </span>
                 ) : (
-                  <span data-testid="detection-window" className="break-words body-5 text-fg-muted">
+                  <span data-testid="detection-window" className="body-5 text-fg-muted">
                     {t(countText(detection), {
                       count: detection.count,
                       networks: detection.networks ?? 0,

@@ -10,10 +10,11 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { SIMULATION_NOT_SIMULATED } from "@antireverse/protocol";
 import { createShield, type Shield } from "@antireverse/shield-node";
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import express from "express";
 import { API_URL } from "./playwright.config.ts";
 import { signIn } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 /** The traffic: admin reads the Rule would block, and searches over the limit of the Rule being typed. */
 const ADMIN_READS = 5;

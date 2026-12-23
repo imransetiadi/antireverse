@@ -54,7 +54,7 @@ export function PasskeySignIn() {
   return (
     <div className="flex flex-col gap-2" data-testid="signin-passkey">
       {message === null ? null : (
-        <p role="alert" data-testid="signin-passkey-message" className="text-danger">
+        <p role="alert" data-testid="signin-passkey-message" className="text-sev-critical-text">
           {message}
         </p>
       )}

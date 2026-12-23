@@ -162,9 +162,7 @@ export function FindingPatch(props: FindingPatchProps) {
       >
         <Fact term={t("patch.fact.patch")}>
           <dd className="flex min-w-0 flex-col gap-0.5">
-            <span data-testid="patch-title" className="break-words">
-              {patch.title}
-            </span>
+            <span data-testid="patch-title">{patch.title}</span>
             <span data-testid="patch-id" className={`${DATA} break-all text-fg-muted`}>
               {patch.id}
             </span>

@@ -185,7 +185,7 @@ export function AuditLog({ entries: first, nextCursor: firstCursor, query, apps,
   return (
     <div className="flex flex-col gap-3">
       <section
-        aria-label={t("audit.caption")}
+        aria-label={t("audit.table")}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be reachable by keyboard
         tabIndex={0}
         className="overflow-x-auto"
@@ -248,7 +248,7 @@ export function AuditLog({ entries: first, nextCursor: firstCursor, query, apps,
                     </td>
                     <td
                       data-testid="audit-app"
-                      className={`${CELL} min-w-24 ${names.has(entry.app_id ?? "") || entry.app_id === undefined ? "break-words" : MONO}`}
+                      className={`${CELL} min-w-24 ${names.has(entry.app_id ?? "") || entry.app_id === undefined ? "" : MONO}`}
                     >
                       {app}
                     </td>
@@ -263,11 +263,11 @@ export function AuditLog({ entries: first, nextCursor: firstCursor, query, apps,
                     </td>
                     <td
                       data-testid="audit-reason"
-                      className={`${CELL} min-w-40 break-words ${entry.reason === undefined ? "text-fg-muted" : ""}`}
+                      className={`${CELL} min-w-40 ${entry.reason === undefined ? "text-fg-muted" : ""}`}
                     >
                       {entry.reason ?? t("audit.reason.none")}
                     </td>
-                    <td data-testid="audit-summary" className={`${CELL} min-w-48 break-words`}>
+                    <td data-testid="audit-summary" className={`${CELL} min-w-48`}>
                       {entry.summary}
                     </td>
                   </tr>

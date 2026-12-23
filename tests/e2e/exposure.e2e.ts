@@ -8,9 +8,10 @@ import { fileURLToPath } from "node:url";
 import { buildManifest, harden } from "@antireverse/harden";
 import { type Component, FindingResponseSchema } from "@antireverse/protocol";
 import { componentsDigest, newId } from "@antireverse/protocol/server";
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { API_URL } from "./playwright.config.ts";
 import { signIn, stepUpHere } from "./support/sign-in.ts";
+import { expect, test } from "./support/test.ts";
 
 const webDir = fileURLToPath(new URL("../../apps/range/web", import.meta.url));
 const read = (rel: string) => readFileSync(`${webDir}/${rel}`, "utf8");

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell.tsx";
 import { noAppAccessPage } from "@/components/no-app-access.tsx";
@@ -9,6 +10,8 @@ import { listApps, listFindings, UnauthorizedError } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
+
+export const metadata: Metadata = { title: t("findings.title") };
 
 // `/findings?severity=&status=&source=&advisory=&build=` — the Organization's Findings, newest first, every
 // filter applied by the API. App names come from the App list.
