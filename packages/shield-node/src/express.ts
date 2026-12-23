@@ -155,7 +155,7 @@ function signatureOf(
     status: state.status,
     body: state.body,
     ...(hasBody ? { body_listed: types?.has(mediaTypeOf(request)) === true } : {}),
-    ...(state.copy === null ? {} : closeCopy(state, wasAnswered(targetOf(request), response))),
+    ...(state.copy === null ? {} : closeCopy(state, wasAnswered(request.method, targetOf(request), response))),
   };
 }
 

@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   EXAMPLE_SHIELD_EVENT,
   type Incident,
@@ -133,6 +134,7 @@ describe("Replayed request", () => {
   let detector: Detector;
   let stop: () => void;
   let admin: string;
+  let organizationId: string;
   const alerts: string[] = [];
   const notifier = { incidentOpened: (incident: Incident) => void alerts.push(incident.id) };
 
@@ -140,7 +142,8 @@ describe("Replayed request", () => {
     api = await makeTestApi({ now });
     detector = createDetector({ db: api.db, bus: api.bus, notifier, now });
     stop = detector.start();
-    admin = (await createOrganization(api, "Organization")).admin_key.key;
+    const created = await createOrganization(api, "Organization");
+    [admin, organizationId] = [created.admin_key.key, created.organization.id];
   });
   afterAll(async () => {
     stop();
@@ -316,16 +319,34 @@ describe("Replayed request", () => {
     ]);
   });
 
+  async function resolve(a: App) {
+    const [incident] = await incidentsOf(a);
+    const init = { ...json({ status: "resolved" }, bearer(admin)), method: "PATCH" };
+    expect((await api.app.request(`/v1/incidents/${incident?.id}`, init)).status).toBe(200);
+  }
+
+  it("does not open again what was resolved: neither for earlier copies, nor for one more", async () => {
+    const a = await app();
+    await send(a, after(1, 40), 200);
+    await resolve(a);
+    const before = alerts.length;
+    await rested();
+    await send(a, after(1, 2), 3 * MINUTE);
+    await rested();
+    expect(await incidentsOf(a)).toMatchObject([{ status: "resolved" }]);
+    expect(alerts.length).toBe(before);
+    // Whoever goes on is told of again.
+    await send(a, [...after(1, 2), ...after(1, 2)]);
+    await rested();
+    expect(await incidentsOf(a)).toMatchObject([{ status: "open" }, { status: "resolved" }]);
+    expect(alerts.length).toBe(before + 1);
+  });
+
   it("begins anew after an Incident was resolved: one copy opens nothing", async () => {
     const a = await app();
     await send(a, after(1, 200), 250);
     await rested();
-    const [incident] = await incidentsOf(a);
-    const resolve = await api.app.request(`/v1/incidents/${incident?.id}`, {
-      ...json({ status: "resolved" }, bearer(admin)),
-      method: "PATCH",
-    });
-    expect(resolve.status).toBe(200);
+    await resolve(a);
     await send(a, after(1, 2), 40 * MINUTE);
     await rested();
     expect(await incidentsOf(a)).toMatchObject([{ status: "resolved" }]);
@@ -337,6 +358,18 @@ describe("Replayed request", () => {
     const b = await app();
     for (let i = 0; i < 60; i++) await send(b, after(1, 2, { decision: REFUSED }));
     for (const one of [a, b]) expect(await told(one)).toMatchObject([{ rule: "replayed-request" }]);
+  });
+
+  it("takes the first copies of a client out of the burst when it is told of", async () => {
+    const a = await app();
+    for (let host = 1; host <= 10; host++) {
+      for (let i = 0; i < 3; i++) await send(a, after(1, 2, { host, decision: REFUSED }));
+    }
+    const b = await app();
+    for (let n = 0; n < 20; n++) await send(b, after(1, 3, { route: `/api/r${n}`, decision: REFUSED }));
+    for (const one of [a, b]) {
+      expect([...new Set((await incidentsOf(one)).map(({ rule }) => rule))]).toEqual(["replayed-request"]);
+    }
   });
 
   it("counts refused copies toward the burst of a network where they are too few for a client or a route", async () => {
@@ -389,6 +422,87 @@ describe("Replayed request", () => {
     } finally {
       stopSmall();
     }
+  });
+
+  describe("what a route holds while it rests", () => {
+    const ordered = async (a: App) => (await told(a)).flatMap(({ counts }) => counts);
+    /** A Detector of its own beside the one of all tests; that one hears of nothing. */
+    async function alone(
+      deps: Partial<Parameters<typeof createDetector>[0]>,
+      act: (own: Detector, stop: () => void) => Promise<void>,
+    ) {
+      stop();
+      const own = createDetector({ db: api.db, bus: api.bus, notifier, now, ...deps });
+      const stopOwn = own.start();
+      try {
+        await act(own, stopOwn);
+      } finally {
+        stopOwn();
+        await own.flush();
+        stop = detector.start();
+      }
+    }
+    const until = async (a: App, counts: number[]) => {
+      for (let i = 0; i < 200 && (await ordered(a)).length < counts.length; i++) await sleep(10);
+      expect(await ordered(a)).toEqual(counts);
+    };
+
+    it("is told by the clock of the Detector, though nobody asks", async () => {
+      await alone({ askEveryMs: 10 }, async (own) => {
+        const a = await app();
+        await send(a, after(1, 20), 10);
+        await until(a, [2]);
+        expect(own.trackedKeys()).toBe(2);
+        clock.ms += MINUTE;
+        await until(a, [17, 2]);
+      });
+    });
+
+    it("is told when the Detector stops, and dropped with the Organization", async () => {
+      await alone({}, async (own, stopOwn) => {
+        const a = await app();
+        await send(a, after(1, 20), 10);
+        stopOwn();
+        await own.flush();
+        expect(await ordered(a)).toEqual([17, 2]);
+      });
+      await alone({}, async (own) => {
+        const a = await app();
+        await send(a, after(1, 20), 10);
+        await own.flush();
+        own.forget(organizationId);
+        expect(own.trackedKeys()).toBe(0);
+        clock.ms += MINUTE;
+        await own.flush();
+        expect(await ordered(a)).toEqual([2]);
+      });
+    });
+
+    it("counts for the SLO from the end of the rest, and a write that failed against it", async () => {
+      const seen: [good: boolean, ms: number][] = [];
+      const slo = { record: (_slo: unknown, good: boolean, ms: number) => void seen.push([good, ms]) };
+      let failing = false;
+      const db: TestApi["db"] = Object.create(api.db, {
+        tx: {
+          value: (...args: Parameters<TestApi["db"]["tx"]>) =>
+            failing ? Promise.reject(new Error("no connection")) : api.db.tx(...args),
+        },
+      });
+      await alone({ db, slo, logger: { info() {}, warn() {} } }, async (own) => {
+        const a = await app();
+        await send(a, after(1, 20), 10);
+        await own.flush();
+        clock.ms += MINUTE + 3_000;
+        failing = true;
+        await own.flush();
+        failing = false;
+        clock.ms += MINUTE;
+        await own.flush();
+        expect(await ordered(a)).toEqual([17, 2]);
+      });
+      expect(seen.map(([good]) => good)).toEqual([true, false, true]);
+      expect(seen[1]?.[1]).toBeLessThan(4_000);
+    });
   });
 
   it("an Admin can block an Actor of the evidence, and no network", async () => {

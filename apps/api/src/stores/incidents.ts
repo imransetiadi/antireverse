@@ -331,6 +331,22 @@ export async function recordDetection(
   return { incident, detection: toDetection(detectionRow), opened };
 }
 
+/**
+ * When the last Incident about copies on the route was resolved (slice 41); null when one is open or acknowledged, or none
+ * ever was. A resolved Incident is final: its `updated_at` is that time.
+ */
+export async function replaysResolvedAt(
+  q: Queryable,
+  { appId, environment, route }: { appId: string; environment: StoredEvent["environment"]; route: string },
+): Promise<Date | null> {
+  const { rows } = await q.query<{ at: Date | null }>(
+    `SELECT CASE WHEN bool_and(status = 'resolved') THEN max(updated_at) END AS at FROM incidents
+     WHERE app_id = $1 AND environment = $2 AND rule = 'replayed-request' AND route = $3`,
+    [appId, environment, route],
+  );
+  return rows[0]?.at ?? null;
+}
+
 /** The Incidents of the transaction's Organization, newest first by `last_seen`, then by id; optionally filtered. */
 export async function listIncidents(
   q: Queryable,

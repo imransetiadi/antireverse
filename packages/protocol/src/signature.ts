@@ -120,10 +120,10 @@ export const EventSignatureSchema = z
      */
     copy: z.number().int().min(2).max(SIGNATURE_LIMITS.copiesMax).optional(),
     /**
-     * How many of the other requests with this signature had been answered with a status below 500, or were still being
-     * answered, when this one ended. A browser or a proxy sends a request again by itself when the connection breaks or
-     * the answer is a 5xx, a browser once for each connection it has open: those have none before them. Whoever sends a
-     * copy of a request that was answered is no such client.
+     * How many of the other requests with this signature had been answered, or were still being answered, when this one
+     * ended. A browser or a proxy sends a request again by itself when the connection breaks, when the answer is a 5xx, or
+     * when it asks for the same request once more (401, 407, 408, 421, a redirect to the same address): that is no answer.
+     * Whoever sends a copy of a request that was answered is hardly such a client.
      */
     others_answered: z.number().int().min(0).max(SIGNATURE_LIMITS.copiesMax).optional(),
   })

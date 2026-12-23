@@ -13,7 +13,7 @@ import { exploitAdvisory } from "../patches/activation.ts";
 import { PATCH_CATALOG, type PatchCatalog } from "../patches/catalog.ts";
 import type { SloSink } from "../slo/recorder.ts";
 import { findCanaryBuild } from "../stores/canaries.ts";
-import { recordDetection } from "../stores/incidents.ts";
+import { recordDetection, replaysResolvedAt } from "../stores/incidents.ts";
 import { currentVersion, findPolicyRules } from "../stores/policies.ts";
 import { type CopyRoute, createCopyCounts, type Tally } from "./copies.ts";
 import { type Coverage, covers, limitCoverage, namesRule } from "./coverage.ts";
@@ -234,6 +234,8 @@ interface Entry {
   once?: string | undefined;
   /** The actor hash. */
   by: string | null;
+  /** For `blocked-burst`: a copy of a signed request that no Detection tells of yet; its route and client. */
+  copyOf?: string | undefined;
   /** For `failed-signin-burst`: a throttled login of a client that a login protection holds back (`heldBack`). */
   held?: boolean | undefined;
   /** An object that was new to the client and refused (`enumeration`): the route, as `walkedRoute` gives it. */
@@ -561,34 +563,44 @@ export function createDetector(deps: DetectorDeps): Detector {
     }
   }
 
-  /** Records what `copies` tells of one route. */
+  /**
+   * Records what `copies` tells of one route. After an Incident was resolved, copies from before open no other one, nor does
+   * a client that only went on: one of them has to reach the threshold anew.
+   */
   function recordCopies(
     organizationId: string,
     { appId, environment, route }: CopyRoute,
     told: readonly Tally[],
     detectedAt: Date,
     due: number,
-  ): void {
+  ): Promise<boolean> {
     const detection = { organizationId, appId, environment, rule: REPLAYED, detectedAt, replay: { route } };
     const written = recordAllAndAlert(db, notifier, organizationId, async (q) => {
+      const resolved = (await replaysResolvedAt(q, { appId, environment, route }))?.getTime() ?? null;
+      const later = resolved === null ? told : told.filter(({ lastAt }) => lastAt > resolved);
+      const anew = later.some(
+        ({ reachedFrom }) => resolved === null || (reachedFrom !== null && reachedFrom > resolved),
+      );
       const all: Recorded[] = [];
-      for (const { ipPrefix, count, from, to } of told) {
+      if (!anew) return all;
+      for (const { ipPrefix, count, from, to } of later) {
         const span = { windowStart: new Date(from).toISOString(), windowEnd: new Date(to).toISOString() };
         all.push(await recordDetection(q, { ...detection, ...span, ipPrefix, count }));
       }
       return all;
-    });
-    waitFor(
-      written.then(
-        (recorded) => {
-          for (const _ of recorded) observe(true, due);
-        },
-        (error: unknown) => {
-          for (const _ of told) observe(false, due);
-          failed(error);
-        },
-      ),
+    }).then(
+      (recorded) => {
+        for (const _ of recorded) observe(true, due);
+        return true;
+      },
+      (error: unknown) => {
+        observe(false, due);
+        failed(error);
+        return false;
+      },
     );
+    waitFor(written.then(() => {}));
+    return written;
   }
 
   async function record(window: Window, entries: readonly Entry[], detectedAt: Date): Promise<Recorded | null> {
@@ -828,7 +840,7 @@ export function createDetector(deps: DetectorDeps): Detector {
         !(copied && rule.key === "blocked-burst") &&
         (ipPrefix !== null || rule.key === "exploit-attempt"),
     );
-    if (rules.length === 0) return;
+    if (rules.length === 0 && !copied) return;
     const walked = rules.includes(ENUMERATION) ? walkedRoute(event) : undefined;
     const ms = at.getTime();
     const by = event.actor.ip_hash ?? null;
@@ -853,6 +865,12 @@ export function createDetector(deps: DetectorDeps): Detector {
         group.client,
       ]);
     const organizationId = event.organization_id;
+    const copyOf = matching.includes(REPLAYED) ? JSON.stringify([walkedRoute(event), by]) : undefined;
+    if (copied) {
+      // The first copies of its client counted there, as long as nothing was told of them.
+      const burst = windows.get(organizationId, keyOf("blocked-burst", none));
+      if (burst !== undefined) burst.entries = burst.entries.filter((entry) => entry.copyOf !== copyOf);
+    }
     // What `credential-stuffing` knows of the network, before it counts this Event.
     const stuffing = windows.get(organizationId, keyOf("credential-stuffing", none));
     const client = stuffingKind(event, legacy) === "throttle" ? onceKey(event, STUFFING_WINDOW_S) : undefined;
@@ -896,7 +914,7 @@ export function createDetector(deps: DetectorDeps): Detector {
         const [ts, received] = [Date.parse(event.ts), Date.parse(event.received_at)];
         // The window's own text: each Event brings another copy.
         const from = rule === ENUMERATION ? { by: window.client, walked: window.route ?? undefined } : { by, walked };
-        window.entries.push({ at: ms, ts, received, once, held, ...from, status: event.request.status });
+        window.entries.push({ at: ms, ts, received, once, held, ...from, status: event.request.status, copyOf });
       }
       if (rule === ENUMERATION) {
         window.entries = window.entries.slice(-WALK_ENTRIES_MAX);

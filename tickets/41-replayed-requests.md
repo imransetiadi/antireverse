@@ -18,10 +18,10 @@ A proxy (nginx, Envoy) does the same after a broken connection or a timeout, and
 
 **What to build**
 
-1. **Shield** remembers with each number how many requests came with it, and how many of them it had answered or was still answering. No answer is a 5xx, a 401, 407, 408 or 421, a redirect to the same address, and one that broke off. The Event of a replayed request says both: `signature.copy` (2 is the first copy) and `signature.others_answered`. It is counted when the response of the copy closes: by then the end of an older connection has been noticed too, and of ten copies sent at once each sees the nine others.
+1. **Shield** remembers with each number how many requests came with it, and how many of them it had answered or was still answering. No answer is a 5xx, a 401, 407, 408 or 421, a redirect after which the browser sends the same request again (to the same address with the same method: after a POST only 307 and 308), and one that broke off. The Event of a replayed request says both: `signature.copy` (2 is the first copy) and `signature.others_answered`. It is counted when the response of the copy closes: by then the end of an older connection has been noticed too, and of ten copies sent at once each sees the nine others.
 2. **A managed rule `replayed-request`**, "Replayed request", High. An Event counts when at least one other was answered, or from the tenth copy on whatever became of the others: whoever drops each connection before the answer looks like a browser, but no browser sends ten. A Detection is recorded when two others were answered (the third request with one signature), at the tenth copy, or when one client sent three such copies of any requests on one route within an hour.
 3. **One Incident for each route**, with the network in each Detection. When the app's own code sends Guard's headers again (a retry library, a page that asks every ten seconds), nearly every visitor sends copies: that is one Incident and not thousands. The first Detection of a route is recorded at once; what comes in the minute afterwards is told when it is over, by the clock of the Detector: one Detection for each of the ten networks that sent the most, and one without a network for all others.
-4. A copy that is told of here does not count toward `blocked-burst` as well: one attack, one Incident. One that is not, because the client sent too few on one route, does. What a Containment refused or a Virtual patch decided does not count here.
+4. A copy that is told of here does not count toward `blocked-burst` as well: one attack, one Incident. One that is not, because the client sent too few on one route, does, until the client is told of. What a Containment refused or a Virtual patch decided does not count here.
 5. **Console:** the Incident names the route. An Admin can block an Actor, as in an exploit Incident. A note says what helps: a Rule that requires a signed request, under enforce; and that copies from many networks mean that the app sends signed headers again.
 6. The replay gets browsers and proxies that send again, and attackers who copy (corpus version 9).
 
@@ -50,6 +50,11 @@ After the independent review:
 - One copy of a request opens nothing. It is in the list of requests as Replayed.
 - When the answer left the server and got lost on the way, a browser on a connection that it used before sends the request again, and that copy counts. One is not told; three of one client on one route within an hour are, or a third request with one signature: a filter that breaks three connections of a visitor just when the answers arrive opens an Incident. In the replay one visit does.
 - Whoever drops each connection before the answer can send nine requests with one signature, and the App may carry out all of them: the tenth is told.
+- Without an actor key Shield sends no hash, and a whole network counts as one client: three visitors with one lost answer each within an hour on one route open an Incident.
+- An Incident is not opened again for copies from before it was resolved, nor for one more copy of the same client; the count of those is lost.
+- Copies toward `blocked-burst` are taken back when their client is told of. Where twenty of a network were refused before that, both Incidents open.
+- A redirect that the App writes with `writeHead` alone, on a response without any header set, cannot be read by Shield: a GET, or a POST with 307 or 308, then counts as not answered.
+- Over a hundred networks a minute on one route, the ten that are named are roughly those that sent the most.
 - An Incident for each route: whoever sends copies to forty routes sets off forty alerts.
 - An App that answers past `ServerResponse`, on the socket itself, counts as not having answered: its copies are told from the tenth on.
 - Where a signature is required, a 401 with a challenge and a redirect to the same address do not work, because the browser's second request is a replay. That was so before; now README and the guide of Guard say it.
@@ -76,6 +81,25 @@ No other pack changed.
 - [x] The third request with one signature opens an Incident, under monitor and enforce; so do three copies of one client on one route, and the tenth copy that was never answered.
 - [x] One Incident for each route; its Actors can be blocked, a network cannot.
 - [x] An attack of 500 copies in a minute is shown as 500, though none comes later; thousands of clients that send copies take a dozen Detections a minute.
-- [x] A copy that is told of does not open `blocked-burst` as well; those that are not, and an Event of an older Shield, count there as before.
+- [x] A copy that is told of does not count toward `blocked-burst` as well; those that are not, and an Event of an older Shield, count there as before.
+- [x] What was resolved does not open again for copies from before.
 - [x] The evidence comes through an index that holds only such copies.
-- [ ] Independent review.
+- [x] Independent review, twice.
+
+**Independent review** (2026-12-23), by somebody who had not written the code, each finding with a script that was run again after the corrections. Three high findings, three medium and three low:
+
+1. High: refused copies left `blocked-burst` though nothing else told of them: 24 captured requests to 24 routes, or 40 orders from twenty addresses, opened nothing.
+2. High: 500 copies in 55 seconds were shown as 2, because the rest was told with the next copy and none came. The 498 opened a new Incident with one copy 40 minutes later.
+3. High: in Chromium a 401 with a challenge, a 408, a 421 and a redirect to the same address make an honest visit send copies that counted. One NTLM sign-in opened a High Incident.
+4. After an Admin blocked the attacker, the block itself opened another Incident. A copy that a Virtual patch refused opened two.
+5. From a thousand clients on one route on 9,000 Detections a minute were stored.
+6. Three changes to the code that no test noticed: evidence of other routes, an answer that broke off, the limit of the numbers.
+7. Low: tests that the ticket named and that were not there; an alert for each route; a limit that was not written down.
+
+Then somebody else looked at the corrections. No high finding, three medium and four low:
+
+1. After a POST, a 301, 302 or 303 to its own address is an answer: the browser goes on with a GET. Nine copies of such an order opened nothing.
+2. Whoever resolved the Incident within the minute got it again for the copies from before, and once more for a single copy.
+3. The clock itself had no test: without it all were green. Nor had the end of the Detector, the erasure of an Organization, and the SLO.
+4. A client's first refused copies stayed in `blocked-burst` when it was told of: two alerts for one attack.
+5. Low, all corrected or written down above: the heaviest network was not named when a hundred came before it, a write that failed lost a minute, a clock that was set back, networks without an actor key.

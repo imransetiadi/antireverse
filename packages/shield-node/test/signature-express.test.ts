@@ -327,6 +327,7 @@ describe("the signature on every Event", () => {
       ["a redirect to another page", (res) => void res.redirect(303, "/thanks")],
       ["a redirect to another query", (res) => void res.redirect("/held?page=3")],
       ["what has not changed", (res) => void res.status(304).end()],
+      ["a choice of pages", (res) => void res.status(300).end()],
       ["a refusal", (res) => void res.sendStatus(403)],
     ])("%s is an answer", async (_name, answer) => {
       const s = await withRoute((app) => void app.get("/held", (_req, res) => answer(res)));
@@ -334,6 +335,24 @@ describe("the signature on every Event", () => {
       for (let i = 0; i < 3; i++) await exchange(`${s.base}/held?page=2`, { headers, redirect: "manual" });
       expect(await signatures(s, 3)).toEqual([VALID, replayed(2, 1), replayed(3, 2)]);
     });
+
+    // Chromium asks for the target with a GET then, and Shield says `invalid` of that.
+    it.each([301, 302, 303])("a POST sent on with a %i to its own address is answered", async (status) => {
+      const s = await withRoute((app) => void app.post("/held", (_req, res) => res.redirect(status, "/held")));
+      const headers = signedHeaders({ method: "POST", target: "/held" });
+      for (let i = 0; i < 3; i++) await exchange(`${s.base}/held`, { method: "POST", headers, redirect: "manual" });
+      expect(await signatures(s, 3)).toEqual([VALID, replayed(2, 1), replayed(3, 2)]);
+    });
+
+    it.each([307, 308])(
+      "a POST sent on with a %i to its own address is not: the browser sends it again",
+      async (status) => {
+        const s = await withRoute((app) => void app.post("/held", (_req, res) => res.redirect(status, "/held")));
+        const headers = signedHeaders({ method: "POST", target: "/held" });
+        for (let i = 0; i < 2; i++) await exchange(`${s.base}/held`, { method: "POST", headers, redirect: "manual" });
+        expect(await signatures(s, 2)).toEqual([VALID, replayed(2, 0)]);
+      },
+    );
 
     it("an answer that the App breaks off is none", async () => {
       let count = 0;

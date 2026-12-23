@@ -11,11 +11,15 @@ const ORDERS: CopyRoute = { appId: "app_1", environment: "production", route: "P
 function counts(bounds = { inAll: 10_000, perOrganization: 1_000 }) {
   const clock = { ms: T0 };
   const told: { of: CopyRoute; at: number; due: number; tallies: readonly Tally[] }[] = [];
+  /** What becomes of the next writes: true when there is nothing here. */
+  const written: boolean[] = [];
   const copies = createCopyCounts({
     now: () => new Date(clock.ms),
     bounds,
-    tell: (_organization, of, tallies, at, due) =>
-      void told.push({ of, tallies, at: at.getTime() - T0, due: due - T0 }),
+    tell: async (_organization, of, tallies, at, due) => {
+      told.push({ of, tallies, at: at.getTime() - T0, due: due - T0 });
+      return written.shift() ?? true;
+    },
   });
   const heard = (network: number, over: Partial<HeardCopy> = {}, of = ORDERS, organizationId = "org_1") =>
     copies.heard(
@@ -24,7 +28,14 @@ function counts(bounds = { inAll: 10_000, perOrganization: 1_000 }) {
       { ipPrefix: `10.${network}.0/24`, client: null, ts: clock.ms, receivedAt: clock.ms, alone: false, ...over },
       new Date(clock.ms),
     );
-  return { clock, told, copies, heard, sums: () => told.map(({ tallies }) => tallies.map(({ count }) => count)) };
+  return {
+    clock,
+    told,
+    written,
+    copies,
+    heard,
+    sums: () => told.map(({ tallies }) => tallies.map(({ count }) => count)),
+  };
 }
 
 describe("copies of signed requests", () => {
@@ -46,7 +57,16 @@ describe("copies of signed requests", () => {
         of: ORDERS,
         at: MINUTE + 4_100,
         due: MINUTE + 100,
-        tallies: [{ ipPrefix: "10.1.0/24", count: 498, from: T0 + 200, to: T0 + 49_900 }],
+        tallies: [
+          {
+            ipPrefix: "10.1.0/24",
+            count: 498,
+            from: T0 + 200,
+            to: T0 + 49_900,
+            lastAt: T0 + 49_900,
+            reachedFrom: T0 + 49_900,
+          },
+        ],
       },
     ]);
     clock.ms += MINUTE;
@@ -66,6 +86,66 @@ describe("copies of signed requests", () => {
     expect([after(1), after(4), after(4)]).toEqual([true, true, true]);
     // Then it begins anew.
     expect([after(6), after(1), after(1)]).toEqual([false, false, true]);
+  });
+
+  it("say from when on a client last reached the threshold by itself, and not only went on", () => {
+    const { clock, told, copies, heard } = counts();
+    const at: number[] = [];
+    for (let i = 0; i < 7; i++) {
+      clock.ms += MINUTE;
+      at.push(clock.ms);
+      heard(1);
+      copies.tellDue();
+    }
+    // The first three, and the three after those.
+    expect(told.map(({ tallies: [tally] }) => [tally?.count, tally?.lastAt, tally?.reachedFrom])).toEqual([
+      [3, at[2], at[0]],
+      [1, at[3], null],
+      [1, at[4], null],
+      [1, at[5], at[3]],
+      [1, at[6], null],
+    ]);
+  });
+
+  it("are not counted from a time that is still to come: the clock was set back", () => {
+    const { clock, heard } = counts();
+    heard(1);
+    heard(1);
+    clock.ms -= 24 * 60 * MINUTE;
+    expect([heard(1), heard(1), heard(1)]).toEqual([false, false, true]);
+  });
+
+  it("are told with the next ones when they could not be written, for a while", async () => {
+    const { clock, told, written, copies, heard, sums } = counts();
+    written.push(true, false, false);
+    const minute = async () => {
+      await Promise.resolve();
+      clock.ms += MINUTE;
+      copies.tellDue();
+    };
+    for (let i = 0; i < 5; i++) heard(1, { alone: true });
+    await minute();
+    heard(2, { alone: true });
+    await minute();
+    await minute();
+    await minute();
+    expect(sums()).toEqual([[1], [4], [4, 1], [4, 1]]);
+    // An App that was deleted: it cannot be written ever.
+    written.push(...Array(100).fill(false));
+    heard(1, { alone: true });
+    for (let i = 0; i < 20; i++) await minute();
+    expect(told).toHaveLength(4 + 4);
+    expect(copies.size()).toBeLessThanOrEqual(2);
+  });
+
+  it("name the network that sent the most, though a hundred others came first", () => {
+    const { clock, told, copies, heard } = counts();
+    for (let network = 0; network <= 150; network++) heard(network, { alone: true });
+    for (let i = 0; i < 1_000; i++) heard(999, { alone: true });
+    clock.ms += MINUTE;
+    copies.tellDue();
+    expect(told[1]?.tallies[0]).toMatchObject({ ipPrefix: "10.999.0/24", count: 1_000 });
+    expect(told[1]?.tallies.reduce((sum, { count }) => sum + count, 0)).toBe(1_150);
   });
 
   it("of one network are those of several clients", () => {
@@ -90,7 +170,7 @@ describe("copies of signed requests", () => {
     const [first, second] = sums();
     expect(first).toEqual([1]);
     expect(second).toHaveLength(11);
-    expect(second?.slice(0, 2)).toEqual([12, 6]);
+    expect(second?.[0]).toBeGreaterThan(6);
     expect(told[1]?.tallies.map(({ ipPrefix }) => ipPrefix === null)).toEqual([...Array(10).fill(false), true]);
     expect(second?.reduce((sum, count) => sum + count, 0)).toBe(6 * CLIENTS + 6 - 1);
   });

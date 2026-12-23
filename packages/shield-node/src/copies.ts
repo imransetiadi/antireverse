@@ -26,6 +26,13 @@ export interface Copy {
 /** Answers after which a browser sends the very request again: who are you, too late, another connection. */
 const ASKS_AGAIN: ReadonlySet<number> = new Set([401, 407, 408, 421]);
 
+/** Whether a browser follows a redirect with the method of the request. Else it asks with a GET: that is no copy. */
+function keepsMethod(method: string | undefined, status: number): boolean {
+  if (status === 307 || status === 308) return true;
+  if (status === 303) return method === "GET" || method === "HEAD";
+  return (status === 301 || status === 302) && method !== "POST";
+}
+
 /** Whether a redirect leads to the target of its own request: with a cookie set, the browser is to ask once more. */
 function leadsBack(target: unknown, response: ServerResponse): boolean {
   try {
@@ -43,10 +50,10 @@ function leadsBack(target: unknown, response: ServerResponse): boolean {
  * again by itself: the App handed over its end, and it neither failed (5xx) nor asked for the same request once more. Asked
  * when the response closed.
  */
-export function wasAnswered(target: unknown, response: ServerResponse): boolean {
+export function wasAnswered(method: string | undefined, target: unknown, response: ServerResponse): boolean {
   const { statusCode } = response;
   if (!response.writableFinished || statusCode >= 500 || ASKS_AGAIN.has(statusCode)) return false;
-  return statusCode < 300 || statusCode === 304 || statusCode >= 400 || !leadsBack(target, response);
+  return !keepsMethod(method, statusCode) || !leadsBack(target, response);
 }
 
 /**
