@@ -830,6 +830,7 @@ Next step for whoever continues:
 - **Rule:** a journey imports `test` and `expect` from `./support/test.ts`. A new route needs a journey that opens it and a title that no other page has.
 - **Rule:** no `break-words`, and `break-all` only for keys, hashes and addresses: `globals.css` breaks a text anywhere, in a table only where a word does not fit. A region that scrolls is a `<section>` with a name, and `tabIndex={0}` where it holds no control.
 - Run journeys without `npm`: `cd tests/e2e && npx playwright test --trace off <file>`. `npm run e2e -- --trace off` without a file takes "off" for a file name and finds no tests.
+- Two independent reviews; all findings corrected. Jev on the diff: gate *escalate* and review *review*, for low confidence (composite 0.67 and 0.76); of six claims none contradicted, three not supported by what fitted into the request. No defect named.
 - **Lesson:** a check that runs once for each page depends on the order of the journeys: what the page showed the first time is what was checked. Key it by what is on the page.
 - **Lesson:** what counts as "seen before" decides what a check can miss. The first key left out the title, sizes and what covers the page, and an address that showed "Page not found" counted as its page.
 - **Lesson:** Next.js gives the tab the title of the page asked for after a link, later than the components appear. Try a title by load, link, back and `router.push`, each.
