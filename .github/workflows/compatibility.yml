@@ -1,5 +1,4 @@
-# Exploration for slice 44: what fails on Windows. Replaced before the pull request.
-name: Compatibility
+name: Compatibility (exploration)
 
 on:
   push:
@@ -9,28 +8,33 @@ permissions:
   contents: read
 
 jobs:
-  suites:
-    name: Windows
-    runs-on: windows-latest
-    timeout-minutes: 40
+  pack:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version-file: .nvmrc
+          node-version: 22
           cache: npm
-      - run: npm ci --no-audit --no-fund
-      - name: Harden
-        if: always()
-        run: node node_modules/vitest/vitest.mjs run --project harden --project harden-timing
-      - name: Shield
-        if: always()
-        run: node node_modules/vitest/vitest.mjs run --project shield-node --project shield-node-timing
-      - name: Guard and protocol
-        if: always()
-        run: node node_modules/vitest/vitest.mjs run --project guard --project guard-timing --project protocol
-      - name: SDK tools
-        if: always()
-        run: node node_modules/vitest/vitest.mjs run --project sdk install-smoke build
+      - run: npm ci
+      - run: npm run sdk:pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tarballs
+          path: dist/sdk/*.tgz
+          retention-days: 1
+  installed:
+    needs: pack
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.12.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: tarballs
+          path: tarballs
+      - run: node tools/sdk/compat/installed.mjs tarballs
+      - if: always()
+        run: node tools/sdk/compat/probe.mjs
