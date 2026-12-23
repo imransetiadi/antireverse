@@ -123,9 +123,10 @@ jobs:
           node node_modules/vitest/vitest.mjs run
           --project protocol --project shield-node --project shield-node-timing --project guard --project harden
 
-  same-bytes:
-    name: The same tarballs from Windows
-    needs: pack
+  # The guide for Harden offers a tarball that you build yourself. One made on Windows has the bytes of one made on
+  # Linux, but for the mark that dist/cli.js is a program, which Windows does not keep and npm sets at install.
+  packed-on-windows:
+    name: Packed on Windows
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -138,15 +139,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run sdk:pack
-      - uses: actions/download-artifact@v4
-        with:
-          name: tarballs
-          path: tarballs
-      - shell: bash
-        run: |
-          (cd tarballs && sha256sum *.tgz) | tee /tmp/linux
-          (cd dist/sdk && sha256sum *.tgz) | tee /tmp/windows
-          diff /tmp/linux /tmp/windows
+      - run: node tools/sdk/compat/installed.mjs dist/sdk
 
   node-lines:
     name: The list of Node lines

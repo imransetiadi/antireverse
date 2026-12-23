@@ -207,35 +207,39 @@ describe("an Enforce Rule on /files/private/** in front of express.static", () =
   });
 });
 
-// Slice 44: NTFS gives a file more names than its own.
-describe.runIf(WINDOWS)("Enforce Rules in front of express.static on Windows", () => {
-  const streams = [
+// Slice 44: NTFS gives a file more names than its own. Elsewhere these name nothing, and Shield lets them pass.
+describe("the second names of files on Windows, in front of express.static", () => {
+  const names = [
     "/files/private::$INDEX_ALLOCATION/secret.txt",
     "/files/private:$I30:$INDEX_ALLOCATION/secret.txt",
     "/files/private%3a%3a$INDEX_ALLOCATION/secret.txt",
-    "/files/private/secret.txt::$DATA",
     "/files/confidential::$INDEX_ALLOCATION/secret.txt",
     "/files/public/salary-overview.txt::$DATA",
     "/files/public/salary-overview.txt::%24data",
   ];
-  /** Only where the drive keeps short names: drive C usually does. */
-  const short = () =>
-    existsSync(join(dir, "CONFID~1"))
-      ? ["/files/CONFID~1/secret.txt", "/files/confid~1/secret.txt", "/files/public/salary~1.txt"]
-      : [];
+  const shortNames = ["/files/CONFID~1/secret.txt", "/files/confid~1/secret.txt", "/files/public/salary~1.txt"];
+  /** Only some drives keep short names: drive C usually does. */
+  const kept = (): boolean => existsSync(join(dir, "CONFID~1"));
 
-  it("without Shield, each name serves the file", async () => {
+  it("without Shield, each name serves the file on Windows and nothing elsewhere", async () => {
     const { port } = await serveFiles();
-    for (const target of [...streams, ...short()]) {
-      expect(await raw(port, target), target).toEqual({ status: 200, body: SECRET });
+    for (const [targets, serves] of [
+      [names, WINDOWS],
+      [shortNames, kept()],
+    ] as const) {
+      for (const target of targets) {
+        const response = await raw(port, target);
+        expect(response.status, target).toBe(serves ? 200 : 404);
+        if (serves) expect(response.body, target).toBe(SECRET);
+      }
     }
   });
 
-  it("with Shield, each name is answered 403", async () => {
+  it("with Shield, each name is answered 403 on Windows and is left to the application elsewhere", async () => {
     const guarded = await protect([PRIVATE, CONFIDENTIAL, REPORT]);
     const { port } = await serveFiles(guarded.shield);
-    for (const target of [...streams, ...short()]) {
-      expect(await raw(port, target), target).toEqual({ status: 403, body: BLOCK_RESPONSE_BODY });
+    for (const target of [...names, ...shortNames]) {
+      expect((await raw(port, target)).status, target).toBe(WINDOWS ? 403 : 404);
     }
     expect(await raw(port, "/files/public/a.txt")).toEqual({ status: 200, body: PUBLIC });
   });

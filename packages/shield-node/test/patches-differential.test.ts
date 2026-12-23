@@ -579,7 +579,10 @@ describe("the body matcher's cost", () => {
     const bytes = new Uint8Array(Buffer.from(text, "utf8"));
     const request = { method: "POST", path: "/", rawPath: "/", query: "", headers: {} };
     let best = Number.POSITIVE_INFINITY;
-    for (let run = 0; run < 5; run++) {
+    // For 30 ms at least: five runs of a cheap shape take 2 ms together, and one pause of the machine covers them all
+    // (slice 44: 13 times for 4 times the body, once, on Node 26 in CI; 2.4 to 2.9 times here).
+    const begun = performance.now();
+    for (let run = 0; run < 5 || performance.now() - begun < 30; run++) {
       const started = performance.now();
       const view = new RequestView(request);
       for (const patch of patches) matchBody(patch, view, bytes);
