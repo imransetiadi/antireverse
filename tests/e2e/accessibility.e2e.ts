@@ -168,6 +168,20 @@ test("a page seen before is looked at again when what a person meets has changed
   expect(await seen(page(good + covered))).toContain("cannot be seen");
 });
 
+test("a title that comes a moment after its page is waited for, and one that never comes is a defect", async ({
+  page: tab,
+}) => {
+  // Next.js takes the title of the last page away before it gives the next one its own.
+  const late = `<script>setTimeout(() => { document.title = "Apps · Airverse Console"; }, 700)</script>`;
+  let html = page(`${late}<p>Shown</p>`, { title: "" });
+  await tab.route("**/apps", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: html }));
+  await tab.goto("/apps");
+  expect((await scanned(() => tab.getByText("Shown").click())).defects).toEqual([]);
+  html = page("<p>Shown</p>", { title: "" });
+  await tab.goto("/apps");
+  expect((await scanned(() => tab.getByText("Shown").click())).defects.join("\n")).toContain('the title says ""');
+});
+
 test("a page that shows another in its place is not counted as opened", async ({ page: tab }) => {
   const title = "Page not found · Airverse Console";
   const html = page("<p>Nothing here</p>", { title }).replace("<h1>Apps", "<h1>Page not found");

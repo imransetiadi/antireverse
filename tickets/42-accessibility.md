@@ -63,6 +63,8 @@ The corrected scan then found two more. The confirmation that a table opens belo
 | Low: on a phone the steps of Set up and the names of keys and passkeys broke inside words | The step wraps, the names break between words; looked at, no test |
 | Low: no test held the title of "Page not found" on the server, nor the place of what a row opens | `titles.test.ts` and `long-names` do |
 
+The first run in CI failed once: after a link, Next.js takes the title of the last page away before it gives the next one its own, and the scan looked in between. It now waits up to 5 seconds for a title; one that stays away is still a defect (test).
+
 **Honest limits**
 
 - A program finds a part of what makes a page hard to use. Whether a name makes sense, whether an announcement comes at the right time, what a screen reader really says: the five key journeys with a screen reader (QASUITE.md §13) are still to be done by a person.

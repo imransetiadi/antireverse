@@ -26,7 +26,7 @@ const LOCATOR_ACTIONS = [
   "tap",
 ] as const;
 const PAGE_ACTIONS = ["goto", "reload", "goBack", "goForward", "close"] as const;
-/** An action waits for its element by itself; the scan waits no longer than this for it to appear. */
+/** An action waits for its element by itself; the scan waits no longer than this for it, or for a title, to appear. */
 const APPEAR_MS = 5_000;
 
 const routes = consoleRoutes();
@@ -70,6 +70,8 @@ async function scan(page: Page): Promise<void> {
   if (journey === null || page.isClosed() || unscanned.has(page.context())) return;
   const url = new URL(page.url());
   if (!ORIGINS.includes(url.origin)) return;
+  // Next.js takes the title of the last page away before it gives the next one its own. One that stays away is a defect.
+  await page.waitForFunction(() => document.title !== "", undefined, { timeout: APPEAR_MS }).catch(() => undefined);
   // The address of an Incident that shows "Page not found" is not the page of an Incident.
   const route = (await shownInstead(page)) ?? routeOf(url.pathname, routes) ?? "not found";
   const state = `${route} ${await page.title()} ${withoutNumbers(await page.evaluate(() => document.body.outerHTML))}`;
