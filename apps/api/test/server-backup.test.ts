@@ -425,7 +425,7 @@ describe.skipIf(!ADMIN_URL)("backup and restore of a server database (slice 28c)
   it("names pg_restore when a dump breaks off in the middle of a row, and not what psql says of half a row", async () => {
     const { live, restore } = await twoWithBackup("half");
     const before = await stateOf(live);
-    const half = `REAL "$@" | sed "/^COPY public.schema_migrations /q"; printf 0001_ha; echo "end of file" >&2; exit 1`;
+    const half = `REAL "$@" 2>/dev/null | sed "/^COPY public.schema_migrations /q"; printf 0001_ha; echo "end of file" >&2; exit 1`;
     await withTool("pg_restore", `${LOADING} ${half}`, async () => {
       for (let i = 0; i < 4; i++) await expect(restore()).rejects.toThrow(/^pg_restore failed: end of file/);
     });
