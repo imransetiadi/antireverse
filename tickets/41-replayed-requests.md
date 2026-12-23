@@ -1,6 +1,6 @@
 # 41. A copy of a signed request is told
 
-**Status:** in work, D-295.
+**Status:** built 2026-12-23, D-295.
 
 **Goal:** a customer hears that somebody sends a signed request again. Guard signs each request with a number that is used once. Shield recognises a second request with the same signature, and where a Rule requires a signature under enforce it refuses it. But nobody is told: 20 refusals of one network in 5 minutes open an Incident (`blocked-burst`), and in monitor, the default, the app carries the order out again and nothing opens at all. In the detection replay (ticket 33) the same order sent three times more is found 0 times of 6.
 
@@ -103,3 +103,5 @@ Then somebody else looked at the corrections. No high finding, three medium and 
 3. The clock itself had no test: without it all were green. Nor had the end of the Detector, the erasure of an Organization, and the SLO.
 4. A client's first refused copies stayed in `blocked-burst` when it was told of: two alerts for one attack.
 5. Low, all corrected or written down above: the heaviest network was not named when a hundred came before it, a write that failed lost a minute, a clock that was set back, networks without an actor key.
+
+**Jev on the final diff:** five of five claims verified (confidence 0.18 to 0.56), nothing contradicted; gate and review say *escalate* for low confidence (composite 0.67 and 0.73, lowest for `detector.ts`, 0.31 safe to apply), and name no defect. The diff was longer than what it takes at once.
