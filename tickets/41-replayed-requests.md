@@ -47,7 +47,7 @@ A proxy (nginx, Envoy) does the same after a broken connection or a timeout, and
 
 | Replayed requests | Before | Now |
 |---|---|---|
-| Found | 75 % (18 of 24), all through `blocked-burst` | 85.7 % (36 of 42): one captured order three times more, many captured orders, copies of one request whose connection is dropped each time, from one address and from several, under monitor and enforce |
+| Found | 75 % (18 of 24), all through `blocked-burst` | 85.7 % (36 of 42): one captured order sent three times more, 60 times, from data centres, or an hour later (`stale`, through `blocked-burst`); three captured orders once each; a cart sent 30 times whose connection is dropped each time |
 | Missed | the same order three times more (0 of 6) | one captured order sent once more (0 of 6), by decision |
 | Benign flagged | 0 | 0 of 1,800, 300 of them browsers and proxies that send again after a dropped connection or a 5xx |
 
