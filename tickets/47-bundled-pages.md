@@ -1,6 +1,6 @@
 # 47. A page that a bundler made still works after Harden
 
-**Status:** built 2026-12-23, D-309 to D-313; corrected after its independent review the same day, D-315 to D-319; corrected again after a second review of those corrections, D-320 to D-325; and after a third, D-326 to D-330.
+**Status:** built 2026-12-23, D-309 to D-313; corrected after its independent review the same day, D-315 to D-319; corrected again after a second review of those corrections, D-320 to D-325; after a third, D-326 to D-330; and after a narrow fourth, D-331 to D-333.
 
 **Goal:** what Harden writes runs in the browser as what it read. Slice 44 tried the packages on the systems and Node lines of customers and left the bundlers out. Tried now, with one small shop built by Vite, Webpack, Rspack, Rollup, esbuild and Parcel and opened in Chromium: with the Harden of 0.3.0 **none of the nine pages was right afterwards**. Every test of Harden until now imported one module into Node.
 
@@ -49,7 +49,8 @@ No requirement contradicted.
 - Which importer a scope of an import map is for is not weighed: every table counts, so a file may be taken for part of a circle that a browser would not close. That costs string encryption for the file, not the page.
 - Two scripts of a page that give one name to different things are not compared across files. A script that declares `function atob` at its top changes it for the whole page; only its own strings stay plain.
 - The reader was compared with Chromium only. Where the standard and Chromium differ, the side that keeps names or stops loudly was taken: a type `" module "` is no sign of a module, a hash `SHA384-…` stops the run.
-- HTML inside a picture (`<foreignObject>`, the `<title>` of an `<svg>`) is read by the rules of the picture, so a module tag there is not seen; a classic tag is, by the second reading. For hashes such a page is read both ways: a hash in a comment behind such a picture can stop the run although a browser does not read it.
+- HTML inside a picture (`<foreignObject>`, the `<title>` of an `<svg>`) is read by the rules of the picture, so a module tag there is not seen; a classic tag is, by the second reading. A hash in a comment of a page stops the run although a browser does not read it there (D-331).
+- A hash is not found when a letter of it is written by a name (`&fjlig;`), when it is percent-escaped twice, or when the name of the algorithm is broken over two lines of a string.
 - A script that calls a function named `await` which another script declares is refused by `--integrity`.
 - Two costs are a product: the folders of the pages times the worker addresses of one script, and the import maps of one page times its imports. Seconds in the thousands.
 - A hash that a script puts together while it runs is not seen, and one in a `<textarea>` stops the run although no browser reads it.
@@ -126,9 +127,32 @@ Noticed by the reviewer without a page to show it, corrected as well: `{ type: "
 
 Two costs stay a product and are written down as limits with a test that holds them where they are: the folders of the pages times the addresses that one script gives to workers (2,000 of each: 5.4 s), and the import maps of one page times its imports (20,000 of each: 6.8 s).
 
-One expectation changed with correction 8: a hash in a comment behind `<svg><title/>` now stops the run, because the two readings part there. The stop is loud and names the file; the guide says so.
+One expectation changed with correction 8: a hash in a comment behind `<svg><title/>` now stops the run, because the two readings part there. (The fourth review went further: a comment hides no hash at all, see below.)
 
 **Decisions after the third review (Jev).** `undeclared_await_refused` 0.55 at confidence **0.48**, close to letting a script that a page is seen to load as a classic one through (0.41). `no_boundary_exact_length` 0.98 (0.98). `cap_with_filename_fallback` 0.84 (0.81). `hidden_only_when_both_readings_hide` 0.55 at confidence **0.48** ("none of these" 0.21); Jev marked two requirements as contradicted by it (the three inputs stop; one pass per reading): both are held by tests (`cli-files.test.ts`, `loading-slow.test.ts`). Whether a fourth review runs before the merge: `narrow_review_now` 0.46 at confidence **0.37**, over merging when green and reviewing before the release (0.42). Followed: a short review of the two corrections that Jev picked at low confidence; everything else of this round is reviewed before 0.3.1 is proposed for publishing, and the pull request says which corrections no reviewer has read.
+
+**The narrow fourth review (2026-12-23), of two corrections of the third round**
+
+Jev chose a short review of the corrections that it had picked at low confidence (D-330): the `await` rule of `--integrity`, the two readings of a page for hashes, and the label rule of the string pass. Eight findings, none high; seven corrected test first, one written down as a limit. Each of the reviewer's scripts was run again afterwards.
+
+| # | Finding | Weight | Correction |
+|---|---|---|---|
+| B1 | A live hash was hidden from both readings: marked text (`<![CDATA[`) with a `<!--` that is never closed, in a picture that also holds HTML. Nine pages, each with exit 0 and a script that Chromium blocks. | medium | A comment hides no hash any more (Jev `comments_hide_nothing` 0.88): what a browser takes for a comment cannot be told without building its tree, and three rounds each found a page that showed it. `withoutComments` and the second reading are gone |
+| B2 | The dash of `sha384-` written as an escape was not found: `\u002D` (Django's `escapejs`), `\x2D`, `\-`, `\55`, `%2D`. | medium | Every escape is read, not a list of characters (Jev `decode_every_escape` 0.91) |
+| C1 | A function named `TextDecoder` or `atob` in a block of a `.cjs` file is a `var` of the whole file, and nothing until the block has run: the decoder at the top found `undefined`. | medium | The decoder asks `globalThis` whenever the name may be the file's |
+| B3 | `<!-->` inside the part of a script that `<!--` opened: the reader stayed in it. | low | The dashes of `<!--` are those of `-->` too. (The hash behind it stops by B1.) |
+| B4 | A page of XML (`.xhtml`), where marked text may stand anywhere. | low | By B1 |
+| B5 | References written twice (a page inside `srcdoc`). And a letter of the hash written by a name, `&fjlig;` for `fj`. | low | References are read twice. The name stays a limit: nobody writes it, and it would take the table of 2,231 names |
+| A1 | A classic script whose `await` is a function declared in a block was refused by `--integrity`. | low | A module cannot declare the name at all: a file that does, anywhere, is a script |
+| A2 | A text too deep to walk (3,000 `+` in a row) was taken for a module, at the level of the function. | low | Such a text is judged by its words |
+
+Noticed by the reviewer outside its three subjects, not corrected here: a classic script with 2,000 strings joined by `+` cannot be read at all (`parse error: Maximum call stack size exceeded`, exit 1, also before this slice): a loud stop, for slice 48, which is about large generated files.
+
+**Decisions after the fourth review (Jev).** `comments_hide_nothing` 0.88 (0.86): it replaces the two readings of D-329, which were picked at 0.48 and shown to miss. `decode_every_escape` 0.91 (0.89). What follows: `merge_when_green_review_before_release` 0.97 (0.96): the merge does not wait for a fifth round; everything that no reviewer has read (the third round except its two reviewed parts, and these corrections) gets one independent review before 0.3.1 is proposed for publishing.
+
+**Jev on the corrections of the fourth review.** `jev_review`: *review* (composite 0.82, safe to apply 0.78), for confidence below the bar for accepting without a person. Gate: *escalate* (composite 0.76), for low confidence; six claims verified (0.43 to 0.83), and the seventh, that the search stays linear, called unsupported because its test is older than this diff and was not sent: it is held by `loading-slow.test.ts` and by 42 inputs of up to 1 MB that take 139 ms at most. No defect named.
+
+**Checks after the fourth review.** Harden with its timing project: 688 tests in 30 files. `bundled.mjs` nine of nine with the same numbers, `installed.mjs`, the two journeys, sdk 176, gate 94, e2e 28, types and Biome: clean. The reviewer's scripts: its 21 pages with a hash all stop except the one with `&fjlig;`; of 31 spellings 28 are found, and the three others are a sign that is not the ASCII dash and the two limits above; 317 forms of `await`: none that only a module can run is let through; the twelve shapes of a function behind a label or in a block run the same before and after.
 
 **Jev on the corrections of the third review.** `jev_review` on the source diff: *review* (composite 0.79, safe to apply 0.80), the only reason being confidence below the bar for accepting without a person. Gate, in two halves: *escalate* twice (composite 0.57 for `scripts.ts`, 0.75 for the other files), for low confidence and because each half lacks the files of the other half's claims; all ten claims verified in the half that holds their file (0.31 to 0.92), none contradicted, no defect named.
 

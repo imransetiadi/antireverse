@@ -27,22 +27,35 @@ function tinyHash(s: string): string {
 }
 
 /**
- * True when the script uses the name `await` without declaring it. `await (x)`, `await [x]` and `await +x` read as a
- * script too, as a call, an index or a sum of that name: such a file is a module that awaits at its top (the third
- * review of slice 47: it was wrapped, and its page stopped with "await is not defined"). A classic script that means
- * a name of another script by it is refused as well, which is loud and costs a rename (Jev undeclared_await_refused,
- * 0.55 at confidence 0.48, over letting a script that a page is seen to load as a classic one through, 0.41).
+ * True when the script uses the name `await` and declares it nowhere. `await (x)`, `await [x]` and `await +x` read as
+ * a script too, as a call, an index or a sum of that name: such a file is a module that awaits at its top (the third
+ * review of slice 47: it was wrapped, and its page stopped with "await is not defined"). A module cannot declare the
+ * name at all, so a file that does, anywhere, is a script (the fourth review: asked scope by scope, a function in a
+ * block was not seen). A classic script that means a name of another script by it is refused as well, which is loud
+ * and costs a rename (Jev undeclared_await_refused, 0.55 at confidence 0.48, over letting a script that a page is
+ * seen to load as a classic one through, 0.41).
  */
 function awaitsAsAName(ast: File): boolean {
-  let found = false;
+  let used = false;
+  let declared = false;
   traverse(ast, {
+    noScope: true,
     Identifier(path) {
-      if (path.node.name !== "await" || !path.isReferencedIdentifier() || path.scope.hasBinding("await", true)) return;
-      found = true;
-      path.stop();
+      if (path.node.name !== "await") return;
+      const { parent } = path;
+      const isLabel =
+        (parent.type === "LabeledStatement" ||
+          parent.type === "BreakStatement" ||
+          parent.type === "ContinueStatement") &&
+        parent.label === path.node;
+      const declares: boolean = isLabel || path.isBindingIdentifier();
+      if (declares) {
+        declared = true;
+        path.stop();
+      } else if (path.isReferencedIdentifier()) used = true;
     },
   });
-  return found;
+  return used && !declared;
 }
 
 /**
@@ -50,17 +63,28 @@ function awaitsAsAName(ast: File): boolean {
  * `eval` runs none of these (the second review of slice 47: such a file was wrapped, and its page stopped).
  */
 export function containsEsm(code: string): boolean {
+  const words = /(^|[\s;}])(import|export)\b/;
   try {
-    // What a script may hold, a wrapper can run: `with`, `010`, `import()`.
-    return awaitsAsAName(parse(code, { sourceType: "script" }));
-  } catch {
+    let script: File;
     try {
-      parse(code, { sourceType: "module" });
-      return true;
-    } catch {
-      // It will not parse either way: fall back to a conservative textual check.
-      return /(^|[\s;}])(import|export)\b/.test(code);
+      // What a script may hold, a wrapper can run: `with`, `010`, `import()`.
+      script = parse(code, { sourceType: "script" });
+    } catch (error) {
+      if (error instanceof RangeError) throw error;
+      try {
+        parse(code, { sourceType: "module" });
+        return true;
+      } catch (again) {
+        if (again instanceof RangeError) throw again;
+        // It will not parse either way: fall back to a conservative textual check.
+        return words.test(code);
+      }
     }
+    return awaitsAsAName(script);
+  } catch {
+    // A text too deep to read or to walk (thousands of `+` in a row; the fourth review: it was taken for a module):
+    // what its words say.
+    return words.test(code) || /\bawait\b/.test(code);
   }
 }
 

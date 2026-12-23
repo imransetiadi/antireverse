@@ -169,8 +169,12 @@ function scriptEnd(text: string, from: number): number {
   for (let found = mark.exec(text); found !== null; found = mark.exec(text)) {
     const what = found[0].toLowerCase();
     if (what === "<!--") {
-      const after = text.slice(found.index + 4, found.index + 6);
-      if (state === 0 && !after.startsWith(">") && after !== "->") state = 1;
+      // `<!-->` and `<!--->` open nothing, and close what an earlier `<!--` opened: the dashes are those of `-->` too
+      // (the fourth review of slice 47).
+      let after = found.index + 4;
+      while (text[after] === "-") after += 1;
+      if (text[after] === ">") state = 0;
+      else if (state === 0) state = 1;
     } else if (what === "-->") state = 0;
     else if (what === "<script") {
       if (state === 1) state = 2;
@@ -190,16 +194,8 @@ function commentEnd(text: string, from: number): number {
   return found === null ? text.length : found.index + found[0].length;
 }
 
-/**
- * Walks the page: `tag` for each `script`, `link` and `base`, `comment` for each comment (from, to). `flat`: as if the
- * page held no picture and no formula, which is how a browser reads the HTML inside the title or the foreignObject
- * of one.
- */
-function walk(
-  text: string,
-  on: { tag?: (tag: Tag) => void; comment?: (from: number, to: number) => void },
-  flat = false,
-): void {
+/** Walks the page: `tag` for each `script`, `link` and `base`. What a browser takes for a comment holds none. */
+function walk(text: string, on: { tag: (tag: Tag) => void }): void {
   const length = text.length;
   let at = 0;
   // How deep in pictures and formulas, and in templates.
@@ -212,7 +208,6 @@ function walk(
     const next = text[open + 1];
     if (text.startsWith("!--", open + 1)) {
       at = commentEnd(text, open);
-      on.comment?.(open, at);
     } else if (picture > 0 && text.startsWith("![CDATA[", open + 1)) {
       // Text of the picture, whatever it holds.
       const close = text.indexOf("]]>", open + 9);
@@ -221,13 +216,11 @@ function walk(
     } else if (next === "/" && text[open + 2] === ">") {
       // `</>` is nothing at all.
       at = open + 3;
-      on.comment?.(open, at);
     } else if (next === "!" || next === "?" || (next === "/" && !isLetter(text[open + 2]))) {
       // `<!doctype>`, `<?xml?>`, `</ >`: what a browser takes for a comment, to the next `>`.
       const close = text.indexOf(">", open + 1);
       if (close === -1) return;
       at = close + 1;
-      on.comment?.(open, at);
     } else if (next === "/") {
       const tag = readTag(text, open + 2);
       if (tag === null) return;
@@ -248,30 +241,30 @@ function walk(
           (name === "font" && ["color", "face", "size"].some((attribute) => attributes.has(attribute)));
         if (!ofHtml) {
           if ((name === "svg" || name === "math") && !tag.closed) picture += 1;
-          else if (name === "script" && tag.closed) on.tag?.(marked({ name, attributes }));
+          else if (name === "script" && tag.closed) on.tag(marked({ name, attributes }));
           else if (name === "script") {
             // Its text is read by the rules of the picture; that it ends at its end tag is near enough.
             const close = /<\/script(?=[\t\n\f\r />])/gi;
             close.lastIndex = at;
             const end = close.exec(text)?.index ?? -1;
-            on.tag?.(marked({ name, attributes, body: text.slice(at, end === -1 ? length : end) }));
+            on.tag(marked({ name, attributes, body: text.slice(at, end === -1 ? length : end) }));
             if (end === -1) return;
             at = end;
-          } else if (name === "link" || name === "base") on.tag?.(marked({ name, attributes }));
+          } else if (name === "link" || name === "base") on.tag(marked({ name, attributes }));
           continue;
         }
         picture = 0;
       }
       if (name === "plaintext") return;
-      if ((name === "svg" || name === "math") && !tag.closed && !flat) picture = 1;
+      if ((name === "svg" || name === "math") && !tag.closed) picture = 1;
       else if (name === "template") template += 1;
       else if (name === "script") {
         const end = scriptEnd(text, at);
         if (end === -1) {
-          on.tag?.(marked({ name, attributes, body: text.slice(at), open: true }));
+          on.tag(marked({ name, attributes, body: text.slice(at), open: true }));
           return;
         }
-        on.tag?.(marked({ name, attributes, body: text.slice(at, end) }));
+        on.tag(marked({ name, attributes, body: text.slice(at, end) }));
         at = end;
       } else if (RAW_TEXT.has(name)) {
         const close = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, "gi");
@@ -279,7 +272,7 @@ function walk(
         const found = close.exec(text);
         if (found === null) return;
         at = found.index;
-      } else if (name === "link" || name === "base") on.tag?.(marked({ name, attributes }));
+      } else if (name === "link" || name === "base") on.tag(marked({ name, attributes }));
     }
   }
 }
@@ -306,22 +299,4 @@ export function anywhere(text: string): Tag[] {
     tags.push({ name: (found[1] as string).toLowerCase() as "script" | "base", attributes: tag.attributes });
   }
   return tags;
-}
-
-/** The page without its comments: what a browser does not read is no hash and no address. */
-export function withoutComments(text: string, flat = false): string {
-  const kept: string[] = [];
-  let from = 0;
-  walk(
-    text,
-    {
-      comment: (start, end) => {
-        kept.push(text.slice(from, start));
-        from = end;
-      },
-    },
-    flat,
-  );
-  kept.push(text.slice(from));
-  return kept.join("");
 }

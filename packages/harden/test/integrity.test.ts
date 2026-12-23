@@ -104,9 +104,18 @@ it("refuses an await at the top that could be read as a call, an index, a templa
     `await: for (;;) { break await; } var done = true;`,
     `var settings = { await: 1 }; var ready = settings.await;`,
     `function later() { var await = Number; return await (1); }`,
+    // The fourth review: a module cannot declare the name at all, so a file that does, anywhere, is a script. A
+    // function in a block of a script that is not strict is such a declaration, for the whole function around it.
+    `function start() { if (true) { function await(value) { return value; } } return await ("pro"); } var said = start();`,
+    `{ function await(value) { return value; } } var said = await ("pro");`,
+    `switch (1) { case 1: function await(value) { return value; } } var said = await ("pro");`,
+    `function first() { return await (1); } function second() { var await = Number; return await; }`,
   ]) {
     expect(() => applyIntegrity(code), code).not.toThrow();
   }
+  // A text too deep to walk is no module for that: it holds no `await` at all.
+  const deep = `var text = 'x'${" + 'x'".repeat(6000)};`;
+  expect(() => applyIntegrity(deep)).not.toThrow();
 });
 
 it("`this` at the top of a module's payload is undefined, as it is in a module", () => {

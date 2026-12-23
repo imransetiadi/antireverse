@@ -7,7 +7,7 @@
 ### Upgrading
 
 - **Upgrade if a page of yours loads more than one script that is no module**, as Webpack makes them, or if a string in your bundle begins with a byte order mark. Harden could break such a page. `--test` shows it only when your test opens the page.
-- The build step may stop where it did not before: Harden ends with exit code 1 when a file of the bundle holds the hash of a script that it changes, as for `integrity="sha384-…"`. A browser would have refused to run that script. Write the hashes after Harden.
+- The build step may stop where it did not before: Harden ends with exit code 1 when a file of the bundle holds the hash of a script that it changes, as for `integrity="sha384-…"`. A browser would have refused to run that script. Write the hashes after Harden. A hash in a comment of a page stops the run as well: take the comment out.
 
 ### @antireverse/shield-node
 

@@ -211,22 +211,61 @@ describe("a bundle that holds the hash of a script (slice 47)", () => {
     }
   });
 
-  it("is no problem in a comment of the page: a browser does not read it there", async () => {
-    const commented = `<!-- <script src="/main.js" integrity="${hash("sha384", MODULE)}"></script> --><script type="module" src="/main.js"></script>`;
-    expect((await refused({ "main.js": MODULE, "index.html": commented })).code).toBe(0);
-    // Nor in what a browser takes for a comment, also after a picture whose title closes itself.
-    const bogus = `<svg><title></title></svg><! ${hash("sha384", MODULE)} ><!-- ${hash("sha384", MODULE)} --><script type="module" src="/main.js"></script>`;
-    expect((await refused({ "main.js": MODULE, "index.html": bogus })).code).toBe(0);
-    // Where the two ways to read a picture part (a title that closes itself is text to the end of an HTML page), the
-    // comment hides nothing: the stop is the cheap mistake.
-    const parted = bogus.replace("<title></title>", "<title/>");
-    expect((await refused({ "main.js": MODULE, "index.html": parted })).err).toContain("index.html holds the hash");
-    // Marked text of a picture is text: a `<!--` in it starts no comment that would hide a real hash.
-    const marked = `<svg><text><![CDATA[ a > b <!-- ]]></text></svg>${html(hash("sha384", MODULE))}`;
-    expect((await refused({ "main.js": MODULE, "index.html": marked })).code).toBe(1);
-    // In a script of the page it is no comment, whatever it looks like.
-    const inScript = `<script>var hashes = "<!-- ${hash("sha384", MODULE)} -->";</script><script type="module" src="/main.js"></script>`;
-    expect((await refused({ "main.js": MODULE, "index.html": inScript })).code).toBe(1);
+  // The fourth review: three rounds each found a page where Harden took live markup for a comment and so missed a
+  // live hash. What a browser takes for a comment cannot be told without building its tree, so a comment hides no
+  // hash (Jev comments_hide_nothing, 0.88): a stop for a hash that a browser would not read is loud and names the file.
+  it("in a comment of the page too, and wherever Harden could take live markup for one", async () => {
+    const tag = html(hash("sha384", MODULE));
+    for (const [page, file] of [
+      [`<!-- ${tag} --><script type="module" src="/main.js"></script>`, "index.html"],
+      [`<! ${hash("sha384", MODULE)} ><script type="module" src="/main.js"></script>`, "index.html"],
+      // Marked text of a picture that also holds HTML, with a `<!--` that is never closed.
+      [
+        `<svg><foreignObject><div>a label</div></foreignObject><text><![CDATA[a > b <!-- c]]></text></svg>${tag}`,
+        "index.html",
+      ],
+      [`<svg><title><b>bold</b></title><text><![CDATA[a > b <!-- c]]></text></svg>${tag}`, "index.html"],
+      [`<math><mi><b>x</b></mi><![CDATA[a > b <!-- c]]></math>${tag}`, "index.html"],
+      // `<!-->` inside the part of a script that `<!--` opened.
+      [`<script>var a = 1; <!-- <!--> <script> </script><textarea></script><!--</textarea>${tag}`, "index.html"],
+      // A page of XML, where marked text may stand anywhere.
+      [`<p><![CDATA[a > b <!-- c]]></p>${tag}`, "index.xhtml"],
+      [`<svg><title/></svg><!-- ${hash("sha384", MODULE)} -->`, "index.html"],
+    ] as const) {
+      const r = await refused({ "main.js": MODULE, [file]: page });
+      expect(r.err, page).toContain(`${file} holds the hash of main.js`);
+    }
+  });
+
+  // The fourth review: the dash of the name is a sign that escapers write by its number too (`\\u002D` is what
+  // Django's escapejs writes). Every escape is read, not a list of characters (Jev decode_every_escape, 0.91).
+  it("with any of its signs written as an escape, the dash of the name too", async () => {
+    let rich = MODULE;
+    const both = (text: string) => /\+.*\/|\/.*\+/.test(hash("sha384", text));
+    while (!both(rich)) rich += "\n";
+    const long = hash("sha384", rich);
+    const short = hash("sha256", rich);
+    const forAddress = long.replaceAll("+", "-").replaceAll("/", "_");
+    for (const written of [
+      long.replace("-", "\\u002D"),
+      long.replace("-", "\\u002d").replaceAll("+", "\\u002b"),
+      short.replace("-", "\\x2D").replaceAll("+", "\\x2B").replaceAll("/", "\\x2F").replaceAll("=", "\\x3D"),
+      long.replace("-", "\\-"),
+      long.replace("-", "\\55"),
+      long.replace("-", "\\u{2d}"),
+      `?i=${long.replace("-", "%2D").replaceAll("+", "%2B").replaceAll("/", "%2F")}`,
+      forAddress.replaceAll("-", "\\u002D").replaceAll("_", "\\x5F"),
+      long.replaceAll("+", "\\\\\\\\u002b"),
+    ]) {
+      const r = await refused({ "main.js": rich, "loader.js": `var held = "${written}";\n` });
+      expect(r.err, written).toContain("loader.js holds the hash of main.js");
+    }
+    // A page inside an attribute of a page: its references are written twice.
+    const inner = html(long).replaceAll("+", "&#43;");
+    const outer = `<iframe srcdoc="${inner.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")}"></iframe>`;
+    expect(outer).toContain("&amp;#43;");
+    const r = await refused({ "main.js": rich, "index.html": outer });
+    expect(r.err).toContain("index.html holds the hash of main.js");
   });
 
   it("is no problem when the hash is of something else, or of a script that stays as it is", async () => {

@@ -1,6 +1,6 @@
 // Slice 47: a page is read as a browser's tokenizer reads it, as far as Harden needs it.
 import { describe, expect, it } from "vitest";
-import { decodeReferences, tagsOf, withoutComments } from "../src/html.ts";
+import { decodeReferences, tagsOf } from "../src/html.ts";
 
 const seen = (html: string) =>
   tagsOf(html).map((tag) => `${tag.name} ${[...tag.attributes].map(([name, value]) => `${name}=${value}`).join(" ")}`);
@@ -83,14 +83,6 @@ describe("the tags of a page", () => {
   });
 });
 
-it("a page without its comments keeps what is not one", () => {
-  expect(withoutComments(`a<!-- b -->c<script>var s = "<!-- kept -->";</script><!--d-->e`)).toBe(
-    `ac<script>var s = "<!-- kept -->";</script>e`,
-  );
-  expect(withoutComments(`a<!-- never ended`)).toBe("a");
-  expect(withoutComments(`<textarea><!-- kept --></textarea>`)).toBe(`<textarea><!-- kept --></textarea>`);
-});
-
 it("references are decoded as far as an address or a hash is written with them", () => {
   expect(decodeReferences("sha384-a&#43;b&#x2F;c&#x2f;d&plus;e&sol;f&equals;&#61;")).toBe("sha384-a+b/c/d+e/f==");
   expect(decodeReferences("&#0;&#xD800;&#x110000;&bogus;&")).toBe("&#0;&#xD800;&#x110000;&bogus;&");
@@ -155,20 +147,25 @@ describe("a picture, a formula and a template", () => {
 });
 
 describe("what a browser takes for a comment", () => {
-  it("is left out of the page: <!-- -->, <! >, <? > and </ >", () => {
-    expect(withoutComments(`a<! one >b<? two ?>c</ three >d<!doctype html>e</>f</p>g`)).toBe("abcdef</p>g");
-    expect(withoutComments(`<svg><![CDATA[ kept ]]></svg><![CDATA[ gone ]]>.`)).toBe(`<svg><![CDATA[ kept ]]></svg>.`);
+  it("holds no tag: <!-- -->, <! >, <? > and </ >, each to where a browser ends it", () => {
+    const hidden = `<script src="a.js"></script>`;
+    expect(seen(`<!-- ${hidden} --><script src="b.js"></script>`)).toEqual(["script src=b.js"]);
+    // To the next `>`, which is the one of the tag inside.
+    expect(seen(`<! <script src="a.js"><script src="b.js"></script>`)).toEqual(["script src=b.js"]);
+    expect(seen(`<? <script src="a.js"><script src="b.js"></script>`)).toEqual(["script src=b.js"]);
+    expect(seen(`</ <script src="a.js"><script src="b.js"></script>`)).toEqual(["script src=b.js"]);
+    expect(seen(`</><script src="b.js"></script>`)).toEqual(["script src=b.js"]);
   });
-});
 
-it("a page can be read as if it held no picture: what is a comment only by the rules of a picture is kept then", () => {
-  // In a browser the title of a picture holds HTML, and `<!--` in a style or a text field of HTML is text.
-  const html = `<svg><title>icon<style><!--</style></title></svg><b>kept</b><!-- gone -->`;
-  expect(withoutComments(html)).toBe(`<svg><title>icon<style>`);
-  expect(withoutComments(html, true)).toBe(`<svg><title>icon<style><!--</style></title></svg><b>kept</b>`);
-  // Without a picture both readings are one.
-  const plain = `<p>a<!-- b -->c<title><!-- d --></title>`;
-  expect(withoutComments(plain, true)).toBe(withoutComments(plain));
+  // The fourth review: `<!-->` and `<!--->` end the part of a script that an earlier `<!--` opened.
+  it("in the text of a script, `<!-->` leaves what `<!--` opened", () => {
+    const after = `<textarea></script><!--</textarea><script src="b.js"></script>`;
+    expect(seen(`<script>var a = 1; <!-- <!--> <script> </script>${after}`)).toEqual(["script ", "script src=b.js"]);
+    expect(seen(`<script>var a = 1; <!-- <!---> <script> </script>${after}`)).toEqual(["script ", "script src=b.js"]);
+    expect(seen(`<script><!-- <script> <!--> </script>${after}`)).toEqual(["script ", "script src=b.js"]);
+    // Without it, `<script>` after `<!--` hides the first end tag, as before.
+    expect(seen(`<script><!-- <script> </script><script src="a.js"></script> --></script>`)).toEqual(["script "]);
+  });
 });
 
 describe("a name or a number for a character", () => {

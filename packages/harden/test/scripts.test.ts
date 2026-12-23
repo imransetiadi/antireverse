@@ -291,6 +291,28 @@ describe("a file that declares what the decoder needs", () => {
     vm.runInNewContext(`(function (module, exports) {${out}\n})`, { atob, TextDecoder })(module, module.exports);
     expect(module.exports.word).toBe("a word of the file");
   });
+
+  // The fourth review: a function in a block of a file that is not strict is a `var` of the whole file, and nothing
+  // until its block has run. The decoder at the top asks `globalThis` then too.
+  it("as a function in a block of a file of CommonJS, where the name is the file's from its first line", () => {
+    for (const own of [
+      `if (typeof TextDecoder === "undefined") { function TextDecoder() { this.decode = function () { return "not the word"; }; } }`,
+      `{ function atob() { return "not the word"; } }`,
+      `try { function atob() { return "not the word"; } } catch (error) {}`,
+      `polyfill: { function Uint8Array() {} }`,
+      `switch (1) { case 2: function atob() { return "not the word"; } }`,
+    ]) {
+      const code = `${own}\nexports.word = "a word of the file";`;
+      const out = hardened({ "a.cjs": code })["a.cjs"] as string;
+      expect(out, own).not.toContain("a word of the file");
+      const module = { exports: {} as Record<string, unknown> };
+      vm.runInNewContext(`(function (module, exports) {${out}\n})`, { atob, TextDecoder, Uint8Array })(
+        module,
+        module.exports,
+      );
+      expect(module.exports.word, own).toBe("a word of the file");
+    }
+  });
 });
 
 it("a string inside `with` stays plain: there every name, the decoder's too, is asked of the object first", () => {

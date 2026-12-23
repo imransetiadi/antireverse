@@ -4,10 +4,12 @@
 // (slice 47, Jev stop, 1.0). Angular's service worker keeps such a list too, of SHA-1 in `ngsw.json`.
 //
 // A hash is found however it is written: with character references (`&#43;` for `+`), with the escapes of a script
-// or of JSON (`\u002b`, `\x2f`, `\/`), also escaped twice, and in the alphabet for addresses (`-` and `_`). In what a
-// browser takes for a comment of a page it is none: it does not read it there.
+// or of JSON (`\u002b`, `\x2f`, `\/`), also escaped twice, and in the alphabet for addresses (`-` and `_`). Also in a
+// comment of a page: three reviews each found a page where Harden took live markup for a comment, and what a browser
+// takes for one cannot be told without building its tree. A stop for a hash that no browser reads is loud and names
+// the file; a missed one is a page that loads nothing (Jev comments_hide_nothing, 0.88).
 import { createHash } from "node:crypto";
-import { decodeReferences, withoutComments } from "./html.ts";
+import { decodeReferences } from "./html.ts";
 
 export interface StaleHash {
   /** The script that Harden changes. */
@@ -29,29 +31,34 @@ const INTEGRITY = /sha-?(256|384|512)-/gi;
 const LENGTH: Readonly<Record<string, number>> = { "256": 43, "384": 64, "512": 86 };
 const ALGORITHM = /sha-?(?:256|384|512)/i;
 const SHA1 = /\b[\da-f]{40}\b/g;
-// One backslash or several: JSON inside a string of a script is escaped twice. Also the old way to write a character
-// by its number (`\53`), a string that goes on in the next line, and a hash in an address (`%2B`). A row of
-// backslashes is read once, from its start: read from each of them, 400,000 in a row took two minutes.
-const ESCAPE = /(?<!\\)\\+(?:u00(2b|2f|3d)|u\{0*(2b|2f|3d)\}|x(2b|2f|3d)|0?(53|57|75)|(\/)|\r?\n)|%(2b|2f|3d)/gi;
-const HTML_FILE = /\.x?html?$/i;
-const PICTURE = /<(?:svg|math)[\t\n\f\r />]/i;
+// Every escape is read, not a list of characters (the fourth review: Django writes the dash of `sha384-` as `\u002D`;
+// Jev decode_every_escape, 0.91): a character by its number in each way that a script has, a sign behind a backslash,
+// a string that goes on in the next line, and a character of an address (`%2B`). One backslash or several: JSON
+// inside a string of a script is escaped twice. A row of backslashes is read once, from its start: read from each of
+// them, 400,000 in a row took two minutes.
+const ESCAPE =
+  /(?<!\\)\\+(?:u([\da-f]{4})|u\{0*([\da-f]{1,6})\}|x([\da-f]{2})|([0-3][0-7]{2}|[0-7]{1,2})|([-+/=_])|\r?\n)|%([2-7][\da-f])/gi;
 
-/** The text with `+`, `/` and `=` written as themselves. */
+/** The text with every character that is written as an escape or as a reference written as itself. */
 function plainly(text: string): string {
   const unescaped =
     text.includes("\\") || text.includes("%")
       ? text.replace(
           ESCAPE,
-          (_all, a?: string, b?: string, c?: string, octal?: string, slash?: string, percent?: string) => {
-            if (slash !== undefined) return "/";
+          (all: string, a?: string, b?: string, c?: string, octal?: string, sign?: string, percent?: string) => {
+            if (sign !== undefined) return sign;
             if (octal !== undefined) return String.fromCharCode(Number.parseInt(octal, 8));
             const hex = a ?? b ?? c ?? percent;
             // Neither: the end of a line inside a string.
-            return hex === undefined ? "" : String.fromCharCode(Number.parseInt(hex, 16));
+            if (hex === undefined) return "";
+            const code = Number.parseInt(hex, 16);
+            return code > 0x10ffff ? all : String.fromCodePoint(code);
           },
         )
       : text;
-  return decodeReferences(unescaped);
+  // Twice: a page inside an attribute of a page (`srcdoc`) writes its references with references.
+  const once = decodeReferences(unescaped);
+  return once === unescaped ? once : decodeReferences(once);
 }
 
 /** The hashes in `texts` that are of a script in its form before (`originals`), where `written` has it in another. */
@@ -78,21 +85,11 @@ export function staleHashes(
       const script = scripts.get(hash);
       if (script !== undefined) stale.set(`${script}\0${namedIn}`, { script, namedIn });
     };
-    // A comment of a page hides a hash. Where the page holds a picture or a formula, Harden and a browser may not
-    // agree on what is a comment (a browser reads HTML in the title of a picture): the page is read both ways, and
-    // a hash is hidden only where both hide it (the third review; Jev hidden_only_when_both_readings_hide, 0.55).
-    const reads = !HTML_FILE.test(namedIn)
-      ? [text]
-      : PICTURE.test(text)
-        ? [withoutComments(text), withoutComments(text, true)]
-        : [withoutComments(text)];
-    for (const read of reads) {
-      const plain = plainly(read);
-      for (const name of plain.matchAll(INTEGRITY)) {
-        const from = name.index + name[0].length;
-        const hash = plain.slice(from, from + (LENGTH[name[1] as string] as number));
-        found(hash.replaceAll("-", "+").replaceAll("_", "/"));
-      }
+    const plain = plainly(text);
+    for (const name of plain.matchAll(INTEGRITY)) {
+      const from = name.index + name[0].length;
+      const hash = plain.slice(from, from + (LENGTH[name[1] as string] as number));
+      found(hash.replaceAll("-", "+").replaceAll("_", "/"));
     }
     // One by one: a list of 130,000 hashes, spread into one call, was more than the stack holds.
     if (isList) for (const [hash] of text.matchAll(SHA1)) found(hash);

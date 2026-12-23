@@ -107,7 +107,23 @@ export function createStringsPass(): Pass {
             const declared = behindLabels(statement);
             return t.isFunctionDeclaration(declared) && NEEDED.some((name) => name === declared.id?.name);
           });
-          own ||= asFunction;
+          // A function in a block of a file that is not strict is a `var` of the whole file, and nothing until its
+          // block has run (the fourth review: the decoder of a `.cjs` file found `undefined` under the name). The
+          // browser's own is asked of `globalThis` then; asking there is right whenever the name may be the file's.
+          let inBlock = false;
+          path.traverse({
+            Function(inner) {
+              const { node, parentPath } = inner;
+              if (
+                t.isFunctionDeclaration(node) &&
+                !parentPath.isProgram() &&
+                NEEDED.some((name) => name === node.id?.name)
+              )
+                inBlock = true;
+              inner.skip();
+            },
+          });
+          own ||= asFunction || inBlock;
           ownGlobal = path.scope.hasOwnBinding("globalThis") || (ctx.shared !== undefined && asFunction);
           path.stop();
         },
