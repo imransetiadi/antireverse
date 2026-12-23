@@ -246,6 +246,7 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
             name="confirm"
             label={t("campaign.new.confirm")}
             error={error("confirm")}
+            data-ask-again=""
             required
             aria-required="true"
             maxLength={300}
@@ -268,6 +269,7 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
                 type="radio"
                 name="declaration"
                 value="staging"
+                data-ask-again=""
                 required
                 checked={declaration === "staging"}
                 onChange={() => setDeclaration("staging")}
@@ -280,6 +282,7 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
                 type="radio"
                 name="declaration"
                 value="production"
+                data-ask-again=""
                 required
                 checked={declaration === "production"}
                 onChange={() => setDeclaration("production")}
@@ -314,6 +317,7 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
             label={t("campaign.new.production.confirm")}
             help={t("campaign.new.production.confirm.help")}
             error={error("production_confirm")}
+            data-ask-again=""
             required={declaration === "production"}
             maxLength={300}
             autoComplete="off"
@@ -331,6 +335,7 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
                 type="checkbox"
                 name="model_processing"
                 value="on"
+                data-ask-again=""
                 required
                 aria-required="true"
                 aria-invalid={error("model_processing") ? true : undefined}

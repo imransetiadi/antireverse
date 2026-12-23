@@ -286,6 +286,7 @@ describe("launching a model Campaign", () => {
     );
     const box = screen.getByRole("checkbox", { name: "Send this target's responses to Anthropic" }) as HTMLInputElement;
     expect(box.name).toBe("model_processing");
+    expect(box.dataset.askAgain).toBe("");
     expect(box.required).toBe(true);
     expect(box.checked).toBe(false);
     expect(screen.getByTestId("campaign-model-processing-help").textContent).toBe(

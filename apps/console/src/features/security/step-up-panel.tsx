@@ -20,7 +20,7 @@ export function StepUpPanel({ next, hasPasskeys }: { next: string; hasPasskeys: 
   const [code, setCode] = useState("");
   const [working, setWorking] = useState(false);
 
-  const back = (to: string | undefined) => router.replace(confirmedChange() ?? to ?? next);
+  const back = (to: string | undefined) => router.replace(confirmedChange(to ?? next));
 
   async function withPasskey() {
     setMessage(null);

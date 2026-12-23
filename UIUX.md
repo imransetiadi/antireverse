@@ -422,7 +422,7 @@ Rules for every chart: a title that states the finding or the question; direct l
 - **Dragging:** always has a button alternative.
 - **Live content:** new Incidents are announced politely and batched ("3 new high-severity incidents"); the event stream itself is not a live region.
 - **Motion:** honours reduced-motion; no information depends on animation.
-- **Forms:** visible labels, errors below the field and linked to it, error summary that receives focus after a failed submit. A form that needed "Confirm it is you" first is filled in again afterwards, unsent; the sentence that says so receives the focus (slice 46). It names the button, so a button in a row has a name that says which row (`aria-label`).
+- **Forms:** visible labels, errors below the field and linked to it, error summary that receives focus after a failed submit. A form that needed "Confirm it is you" first is filled in again afterwards, unsent; the sentence that says so receives the focus (slice 46). It names the button, so a button in a row has a name that says which row (`aria-label`). A secret and what confirms the change itself are asked again (`data-ask-again`).
 - **Charts:** table alternative and text summary (§9).
 - **Zoom and reflow:** usable at 200 % text size and 320 px width without two-dimensional scrolling, tables excepted. A name breaks anywhere when it does not fit.
 - **Icons:** Phosphor vector icons (bold weight); an icon-only control has an accessible name; icons next to a word are hidden from assistive technology; no emoji as icons.

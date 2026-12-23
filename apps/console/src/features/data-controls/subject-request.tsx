@@ -7,6 +7,7 @@ import { Button } from "@/components/button.tsx";
 import { ConfirmPanel, REASON_FIELD_ID, reasonLabel } from "@/components/confirm-panel.tsx";
 import { ErrorSummary, fieldError, type SummaryError } from "@/components/error-summary.tsx";
 import { Input } from "@/components/input.tsx";
+import { useKeptStep } from "@/features/security/kept-change.tsx";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
 import { utcTime } from "./format.ts";
@@ -69,6 +70,12 @@ export function SubjectRequest({ query }: { query: DataQuery }) {
     setConfirming(null);
     reportRef.current?.focus();
   }, [report]);
+
+  useKeptStep(({ ip_hash: hash }) => {
+    if (hash === undefined) return;
+    setValue(hash);
+    setConfirming(hash);
+  });
 
   const openErase = () => {
     const hash = value.trim();

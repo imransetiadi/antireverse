@@ -247,7 +247,10 @@ export const en = {
   "stepup.title": "Confirm it is you",
   "stepup.lead":
     "Nothing has been changed yet: this change needs a fresh confirmation. It stays valid for ten minutes in this browser session. Then you come back to what you had filled in.",
-  "stepup.back": "Confirmed. Nothing has been changed yet: check what you had filled in, then press “{button}” again.",
+  "stepup.back":
+    "Confirmed. Nothing has been changed yet: check what you had filled in, then press “{button}” again{which}.",
+  "stepup.back.again":
+    "Confirmed. Nothing has been changed yet: fill in what is empty, check the rest, then press “{button}” again{which}.",
   "stepup.back.gone": "Confirmed. Nothing has been changed yet. Make the change again.",
   "stepup.passkey.title": "With a passkey",
   "stepup.passkey.submit": "Use my passkey",

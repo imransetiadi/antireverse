@@ -94,6 +94,7 @@ function ChannelFields({ errors, values, smtpConfigured, apps, scoped, pending }
           label={t("alerts.add.url")}
           help={t("alerts.add.url.help")}
           error={fieldError(errors, "url")}
+          data-ask-again=""
           autoComplete="off"
           autoCapitalize="none"
           autoCorrect="off"

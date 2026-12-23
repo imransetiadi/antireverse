@@ -103,14 +103,15 @@ describe("session guard while a deletion is pending", () => {
   });
 
   // Slice 26i: without the role, Data controls showed a Member the Owner's bar and controls.
-  it("requireSessionDuringDeletion adds the person's role, as requireSession does", async () => {
+  it("requireSessionDuringDeletion adds the person and their role, as requireSession does", async () => {
+    const person = newId("usr");
     vi.mocked(api.getOrganization).mockResolvedValueOnce({ organization });
     vi.mocked(api.getMe).mockResolvedValueOnce({
-      user: { id: newId("usr"), email: "m@example.com", created_at: organization.created_at },
+      user: { id: person, email: "m@example.com", created_at: organization.created_at },
       organizations: [{ id: organizationId, name: "Acme", role: "member" }],
       invitations: [],
     });
-    expect((await requireSessionDuringDeletion()).organization).toEqual({ ...organization, role: "member" });
+    expect((await requireSessionDuringDeletion()).organization).toEqual({ ...organization, role: "member", person });
   });
 
   it("requireSessionDuringDeletion sends a Member, who may not read the deletion, to choose again and says why", async () => {

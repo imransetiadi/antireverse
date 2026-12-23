@@ -115,6 +115,7 @@ export function GuardCard({ appId, own, global, now = Date.now() }: GuardCardPro
                 label={t("guard.typed", { appId })}
                 help={t("guard.typed.help")}
                 error={errorOf(state, "typedApp")}
+                data-ask-again=""
                 required
                 aria-required="true"
                 autoComplete="off"

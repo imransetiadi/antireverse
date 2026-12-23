@@ -1,5 +1,6 @@
 // Slice 46: a sensitive change that sent the person to "Confirm it is you" is there again when they come back: the same
 // form, filled in as it was, and a sentence that says that nothing has been changed yet. Nothing is sent by itself.
+import { RETENTION_FIXED_DAYS } from "@antireverse/protocol";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { type ReactNode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,21 +13,28 @@ vi.mock("@/app/actions.ts", () => ({
     code === "123456" ? { ok: true, next } : { ok: false, message: "That code is wrong." },
   startStepUpAction: async () => ({ ok: false, message: "" }),
   finishStepUpAction: async () => ({ ok: false, message: "" }),
+  updateRetentionAction: async () => null,
+  eraseSubjectAction: async () => null,
 }));
 
+import { RetentionSettings } from "@/features/data-controls/retention-settings.tsx";
+import { SubjectRequest } from "@/features/data-controls/subject-request.tsx";
 import { KeptChange } from "@/features/security/kept-change.tsx";
 import { StepUpPanel } from "@/features/security/step-up-panel.tsx";
 
 const NOTICE = /Nothing has been changed yet/;
+const AGAIN = /Make the change again/;
 const sent = vi.fn();
 
-/** The page `path` of the Console, inside the layout that stays when a link is followed. */
-function open(path: string, page: ReactNode): void {
+/** The page `path` of the Console, inside the layout that stays when a link is followed; `session` is who sees it. */
+function open(path: string, page: ReactNode, session = "org_1 usr_1"): void {
   router.path = path.replace(/\?.*/, "");
   window.history.replaceState(null, "", path);
   const tree = (
     <>
-      <main id="content">{page}</main>
+      <main id="content" data-session={session}>
+        {page}
+      </main>
       <KeptChange />
     </>
   );
@@ -113,7 +121,7 @@ describe("a change that needs a confirmation", () => {
     const notice = screen.getByText(NOTICE);
     expect(notice.textContent).toContain("press “Promote to enforce” again");
     expect(screen.getByTestId("one").contains(notice)).toBe(true);
-    expect(document.activeElement).toBe(notice);
+    await waitFor(() => expect(document.activeElement).toBe(notice));
     expect(sent).toHaveBeenCalledTimes(1);
 
     // The sentence is about the change that was not made: it goes with the next press.
@@ -196,7 +204,8 @@ describe("a change that needs a confirmation", () => {
     await confirm("/settings/members");
     open("/settings/members", page);
     const notice = await screen.findByText(NOTICE);
-    expect(notice.textContent).toContain("press “Remove bob” again");
+    // By the words on the button, which are the same in every row, and by the name that says which.
+    expect(notice.textContent).toContain("press “Remove” again (Remove bob)");
     expect(screen.getByTestId("region").contains(notice)).toBe(false);
     expect(screen.getByTestId("region").previousElementSibling?.contains(notice)).toBe(true);
   });
@@ -224,17 +233,19 @@ describe("a change that needs a confirmation", () => {
   it("opens what the form is folded into", async () => {
     const page = (
       <details>
-        <summary>Turn on safe mode…</summary>
-        <Change>{reason}</Change>
+        <summary>Switches</summary>
+        <details>
+          <summary>Turn on safe mode…</summary>
+          <Change>{reason}</Change>
+        </details>
       </details>
     );
     open("/policy", page);
-    (document.querySelector("details") as HTMLDetailsElement).open = true;
     press();
     await confirm();
     open("/policy", <div>{page}</div>);
     await screen.findByText(NOTICE);
-    expect((document.querySelector("details") as HTMLDetailsElement).open).toBe(true);
+    expect([...document.querySelectorAll("details")].map((each) => each.open)).toEqual([true, true]);
   });
 
   it("says that nothing was changed when the form is not there any more, or is about something else now", async () => {
@@ -279,19 +290,159 @@ describe("a change that needs a confirmation", () => {
     expect(await confirm("/settings/keys")).toBe("/settings/keys");
   });
 
-  it("never remembers a form that asks for a secret", async () => {
+  it("asks again for a secret and for what confirms the change itself, and says so", async () => {
     const page = (
       <Change>
+        {reason}
         <input type="password" aria-label="Admin key" name="key" />
+        <input type="file" aria-label="Signed rules" name="rules" />
+        <input data-ask-again="" aria-label="Type production to confirm" name="typed" />
+        <input data-ask-again="" type="checkbox" aria-label="I declare" name="declared" />
       </Change>
     );
-    open("/claim", page);
+    open("/policy", page);
+    const value = (name: string) => screen.getByLabelText<HTMLInputElement>(name).value;
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Seen" } });
     fireEvent.change(screen.getByLabelText("Admin key"), { target: { value: "ark_admin_x" } });
+    fireEvent.change(screen.getByLabelText("Type production to confirm"), { target: { value: "production" } });
+    fireEvent.click(screen.getByLabelText("I declare"));
     press();
-    expect(await confirm("/apps")).toBe("/apps");
-    open("/claim", page);
+    await confirm();
+    open("/policy", page);
+    const notice = await screen.findByText(NOTICE);
+    expect(notice.textContent).toContain(
+      "fill in what is empty, check the rest, then press “Promote to enforce” again",
+    );
+    expect([value("Reason"), value("Admin key"), value("Type production to confirm")]).toEqual(["Seen", "", ""]);
+    expect(screen.getByLabelText<HTMLInputElement>("I declare").checked).toBe(false);
+  });
+
+  it("goes back without the word about what was done before", async () => {
+    open("/settings/keys?confirm=one&notice=revoked", <Change>{reason}</Change>);
+    press();
+    expect(await confirm("/settings/keys")).toBe("/settings/keys?confirm=one");
+    open("/settings/data?done=cancelled", <Change>{reason}</Change>);
+    press();
+    expect(await confirm("/settings/data")).toBe("/settings/data");
+  });
+
+  it("does not bring back a change whose choice is not offered any more", async () => {
+    const page = (apps: string[]) => (
+      <Change key={apps.length}>
+        <input aria-label="Key name" name="name" />
+        <select aria-label="Reaches" name="app">
+          <option value="">The whole Organization</option>
+          {apps.map((app) => (
+            <option key={app}>{app}</option>
+          ))}
+        </select>
+      </Change>
+    );
+    open("/settings/keys", page(["shop-web"]));
+    fireEvent.change(screen.getByLabelText("Key name"), { target: { value: "ci" } });
+    fireEvent.change(screen.getByLabelText("Reaches"), { target: { value: "shop-web" } });
+    press();
+    await confirm("/settings/keys");
+    open("/settings/keys", page([]));
+    await screen.findByText(AGAIN);
+    expect(screen.getByLabelText<HTMLInputElement>("Key name").value).toBe("");
+    expect(screen.getByLabelText<HTMLSelectElement>("Reaches").selectedIndex).toBe(0);
+  });
+
+  it("shows nobody what another person typed, or the same person in another Organization", async () => {
+    const page = <Change>{reason}</Change>;
+    open("/policy", page, "org_1 usr_1");
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Between us" } });
+    press();
+    await confirm();
+    open("/policy", page, "org_1 usr_2");
+    await screen.findByText(AGAIN);
+    expect(screen.getByLabelText<HTMLInputElement>("Reason").value).toBe("");
+  });
+
+  it("says nothing on another page than the one it leads back to", async () => {
+    const page = <Change>{reason}</Change>;
+    open("/policy", page);
+    press();
+    await confirm();
+    open("/incidents", page);
+    await act(async () => {});
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it("takes the sentence away with the next press, of a button without a form as well", async () => {
+    const page = <button type="button">Add passkey</button>;
+    open("/settings/security", page);
+    press("Add passkey");
+    await confirm("/settings/security");
+    open("/settings/security", page);
+    await screen.findByText(AGAIN);
+    press("Add passkey");
+    await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull());
+  });
+
+  it("forgets the form when a link was followed since", async () => {
+    const page = (
+      <>
+        <Change>{reason}</Change>
+        <a href="#elsewhere">Elsewhere</a>
+      </>
+    );
+    open("/policy?promote=one", page);
+    press();
+    fireEvent.click(screen.getByRole("link"));
+    expect(await confirm("/policy")).toBe("/policy");
+  });
+
+  it("stands at the top of a confirmation, in a table too, so that the question is read after it", async () => {
+    const page = (
+      <div className="overflow-x-auto">
+        <table>
+          <tbody>
+            <tr>
+              <td>
+                <div role="alertdialog" aria-label="Promote?">
+                  <p>Promote to enforce in production?</p>
+                  <Change>{reason}</Change>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    );
+    open("/policy", page);
+    press();
+    await confirm();
+    open("/policy", page);
+    const notice = await screen.findByText(NOTICE);
+    expect(screen.getByRole("alertdialog").firstElementChild?.contains(notice)).toBe(true);
+  });
+
+  it("takes the form that has the most of the fields, and looks past the fields that Next.js adds", async () => {
+    const page = (round: string) => (
+      <>
+        <form>
+          <input aria-label="Old address" name="email" />
+          <button type="submit">Invite</button>
+        </form>
+        <form onSubmit={(event) => event.preventDefault()}>
+          <input type="hidden" name="$ACTION_KEY" value={round} />
+          <input aria-label="Address" name="email" />
+          <input aria-label="Note" name="note" />
+          <button type="submit">Invite</button>
+        </form>
+      </>
+    );
+    const button = () => screen.getAllByRole("button", { name: "Invite" })[1] as HTMLElement;
+    open("/settings/members", page("a"));
+    fireEvent.change(screen.getByLabelText("Address"), { target: { value: "ada@example.com" } });
+    fireEvent.click(button());
+    await confirm("/settings/members");
+    open("/settings/members", page("b"));
     await screen.findByText(NOTICE);
-    expect(screen.getByLabelText<HTMLInputElement>("Admin key").value).toBe("");
+    expect(screen.getByLabelText<HTMLInputElement>("Address").value).toBe("ada@example.com");
+    expect(screen.getByLabelText<HTMLInputElement>("Old address").value).toBe("");
   });
 
   it("is not confirmed by a wrong code", async () => {
@@ -306,5 +457,42 @@ describe("a change that needs a confirmation", () => {
     open("/policy", <Change>{reason}</Change>);
     await act(async () => {});
     expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+});
+
+// The two confirmations of the Console that a press opens in the page, without an address of their own.
+describe("a confirmation that the page itself had opened", () => {
+  const settings = (key: string) => (
+    <RetentionSettings key={key} retention={{ event_retention_days: 30, ...RETENTION_FIXED_DAYS }} lastRun={null} />
+  );
+
+  it("is open again for the same period, with the reason", async () => {
+    open("/settings/data", settings("before"));
+    fireEvent.change(screen.getByTestId("retention-select"), { target: { value: "7" } });
+    fireEvent.submit(screen.getByTestId("retention-select").closest("form") as HTMLFormElement);
+    fireEvent.change(await screen.findByTestId("confirm-reason"), { target: { value: "Less is kept" } });
+    press("Shorten retention");
+    await confirm("/settings/data");
+    open("/settings/data", settings("after"));
+    const notice = await screen.findByText(NOTICE);
+    expect(screen.getByTestId("retention-confirm").contains(notice)).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>("confirm-reason").value).toBe("Less is kept");
+    expect(screen.getByTestId<HTMLSelectElement>("retention-select").value).toBe("7");
+  });
+
+  const query = { step: undefined, done: undefined, blocked: false, subjectExport: undefined };
+  it("is open again for the same person's data, and the hash is in no address", async () => {
+    const hash = `iph_${"a".repeat(32)}`;
+    open("/settings/data", <SubjectRequest key="before" query={query} />);
+    fireEvent.change(screen.getByTestId("subject-field"), { target: { value: hash } });
+    fireEvent.click(screen.getByTestId("subject-erase"));
+    fireEvent.change(await screen.findByTestId("confirm-reason"), { target: { value: "They asked" } });
+    fireEvent.click(screen.getByTestId("confirm-submit"));
+    expect(await confirm("/settings/data")).toBe("/settings/data");
+    open("/settings/data", <SubjectRequest key="after" query={query} />);
+    const notice = await screen.findByText(NOTICE);
+    expect(screen.getByTestId("subject-confirm").contains(notice)).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>("confirm-reason").value).toBe("They asked");
+    expect(screen.getByTestId<HTMLInputElement>("subject-field").value).toBe(hash);
   });
 });

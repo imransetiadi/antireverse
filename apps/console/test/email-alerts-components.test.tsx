@@ -68,6 +68,8 @@ describe("AddChannelForm — email", () => {
       ["email", "Email", false],
     ]);
     expect(screen.queryByLabelText("Recipients")).toBeNull();
+    // A secret: never shown back, not after "Confirm it is you" either (slice 46).
+    expect(screen.getByLabelText("URL").dataset.askAgain).toBe("");
     fireEvent.change(kind, { target: { value: "email" } });
     expect(screen.queryByLabelText("URL")).toBeNull();
     const recipients = screen.getByLabelText("Recipients") as HTMLTextAreaElement;
