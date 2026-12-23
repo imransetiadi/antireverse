@@ -487,6 +487,13 @@ const KEYS = [
   "path[]",
   "path[1]",
   "__proto__.x",
+  "a",
+  "[a]",
+  "%5Bq%5D[0]",
+  "[a][b",
+  "a[b]",
+  "a[b][c]",
+  "q=[a]",
 ];
 const PATHS = ["__proto__[x]", "a.__proto__.x", "['__proto__'].x", "constructor.prototype.x", "see obj.__proto__. No"];
 const VALUES = [

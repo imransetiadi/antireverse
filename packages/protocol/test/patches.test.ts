@@ -413,6 +413,50 @@ describe("matchPatch: query (evasion)", () => {
     expect(matches([value], { query: "a[c]=x" })).toBe(false);
   });
 
+  it("matches a named value in bracket notation, whose name an application reads as the same (slice 43)", () => {
+    const value: Condition = { target: "query_value", name: "a", op: "contains", value: "x" };
+    for (const query of [
+      "a[]=x",
+      "a[0]=x",
+      "A%5B%5D=x",
+      "a[b][c]=x",
+      "[a]=x",
+      "%5Ba%5D[]=x",
+      "a[=x",
+      "%61[]=x",
+      "b=1&a[]=1&a[]=x",
+    ]) {
+      expect(matches([value], { query }), query).toBe(true);
+    }
+    for (const query of [
+      "ab[]=x",
+      "b[a]=x",
+      "[]a=x",
+      "[b]a=x",
+      "[b][a]=x",
+      "a]=x",
+      "[a=x",
+      "a[]=1&b=x",
+      "[]=x",
+      "=x",
+    ]) {
+      expect(matches([value], { query }), query).toBe(false);
+    }
+    const deeper: Condition = { target: "query_value", name: "a[b]", op: "contains", value: "x" };
+    for (const query of ["a[b][]=x", "[a][b]=x"]) expect(matches([deeper], { query }), query).toBe(true);
+    for (const query of ["a[b]c=x", "a[c][b]=x", "a[]=x"]) expect(matches([deeper], { query }), query).toBe(false);
+    expect(matches([{ target: "query_value", name: "a", op: "present" }], { query: "a[]" })).toBe(true);
+  });
+
+  it("reads the value behind the first = as well, as an application without brackets does (slice 43)", () => {
+    const named: Condition = { target: "query_value", name: "a", op: "contains", value: "x" };
+    const any: Condition = { target: "query_value", op: "contains", value: "x" };
+    for (const condition of [named, any]) {
+      expect(matches([condition], { query: "a=x]=1" })).toBe(true);
+      expect(matches([condition], { query: "a=1]=2" })).toBe(false);
+    }
+  });
+
   it("matches any value when no name is given", () => {
     const value: Condition = { target: "query_value", op: "contains", value: "<script" };
     expect(matches([value], { query: "a=1&b=%3Cscript%3E" })).toBe(true);

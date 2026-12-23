@@ -6,6 +6,7 @@ import {
   AttestationClaimsSchema,
   type BundleAttestationKey,
 } from "./attestation.ts";
+import { readWith } from "./read-with.ts";
 
 // Attestation Tokens (slice 03): compact JWS, header `{"alg":"EdDSA","typ":"JWT","kid":<16 hex>}`, the claims as
 // JSON, Ed25519 over the ASCII bytes of `<header>.<payload>` exactly as transmitted. Only EdDSA is accepted, and
@@ -76,7 +77,7 @@ export function signAttestationToken(privateKey: KeyObject, kid: string, claims:
   if (privateKey?.type !== "private" || privateKey.asymmetricKeyType !== "ed25519") {
     throw new TypeError("An Attestation Token is signed with a private Ed25519 key.");
   }
-  const parsed = AttestationClaimsSchema.safeParse(claims);
+  const parsed = readWith(AttestationClaimsSchema, claims);
   if (!parsed.success) throw new TypeError("The claims are not valid Attestation Token claims.");
   const signingInput = `${encode({ alg: HEADER_ALG, typ: HEADER_TYP, kid })}.${encode(parsed.data)}`;
   const token = `${signingInput}.${sign(null, Buffer.from(signingInput, "ascii"), privateKey).toString("base64url")}`;
@@ -163,7 +164,7 @@ export function verifyAttestationToken(
 
   const payload = decodeObject(payloadPart);
   if (payload === null) return INVALID;
-  const parsed = AttestationClaimsSchema.safeParse(payload);
+  const parsed = readWith(AttestationClaimsSchema, payload);
   if (!parsed.success) return INVALID;
   const claims = parsed.data;
   if (claims.aud !== opts.appId) return INVALID;

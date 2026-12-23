@@ -24,6 +24,7 @@ export * from "./patches.ts";
 export * from "./policy.ts";
 export * from "./problem.ts";
 export * from "./prove.ts";
+export * from "./read-with.ts";
 export * from "./retention.ts";
 export * from "./signature.ts";
 export * from "./slo.ts";

@@ -3,6 +3,7 @@ import {
   AuthorizeRequestSchema,
   type AuthorizeResult,
   authorizeTest,
+  readWith,
   TARGET_LIMITS,
   type Target,
 } from "@antireverse/protocol";
@@ -34,7 +35,7 @@ export async function evaluateAuthorization(
   request: AuthorizeRequest,
   freshAt: Date,
 ): Promise<AuthorizeResult> {
-  const parsed = AuthorizeRequestSchema.safeParse(request);
+  const parsed = readWith(AuthorizeRequestSchema, request);
   if (!parsed.success) throw new TypeError(MALFORMED);
   const state = await db.tx({ organizationId }, async (q) => ({
     targets: await listTargets(q),

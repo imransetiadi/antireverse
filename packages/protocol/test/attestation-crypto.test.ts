@@ -225,6 +225,8 @@ describe("verifyAttestationToken", () => {
     it("is invalid when the header or payload is not JSON, or not an object", () => {
       expect(statusOf(craft("not json"))).toBe("invalid");
       expect(statusOf(craft(HEADER, "not json"))).toBe("invalid");
+      // zod throws on a length that cannot be compared (slice 43).
+      expect(statusOf(withClaims({ sig: { length: { toString: null } } }))).toBe("invalid");
       expect(statusOf(craft([HEADER]))).toBe("invalid");
       expect(statusOf(craft(HEADER, [EXAMPLE_ATTESTATION_CLAIMS]))).toBe("invalid");
       expect(statusOf(craft("null"))).toBe("invalid");

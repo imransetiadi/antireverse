@@ -68,6 +68,8 @@ export type AppEnv = {
     now?: (() => Date) | undefined;
     /** Slice 24e: `AppDeps.requirePasskeys`, set for every request. */
     requirePasskeys?: boolean | undefined;
+    /** Slice 43: the kind of error that a schema threw at what the client sent; the request's log line names it. */
+    schemaThrew?: string | undefined;
     /**
      * Slice 18d: told by `limitBody` once the whole request body has been read, so that the SLIs time the server
      * from there (a slow client's upload is not server time). Set by the SLO middleware only.

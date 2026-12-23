@@ -107,6 +107,11 @@ export const allProjects = [
     // Slice 28e: with AR_TEST_ALL_ON_SERVER the tests' own databases are on a PostgreSQL server.
     setupFiles: [abs("./apps/api/test/server-mode.ts")],
   }),
+  // Slice 43: hostile input made up by the thousand. A fixed seed here; new ones at night (tests/e2e/fuzz/run.ts).
+  {
+    extends: true,
+    test: { name: "fuzz", root: "./tests/e2e", environment: "node", include: ["fuzz/**/*.test.ts"] },
+  },
   ...packageProjects({ name: "range", root: "./apps/range", environment: "node" }),
   {
     extends: true,

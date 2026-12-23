@@ -5,6 +5,7 @@ import {
   DETECTION_RULES,
   type DetectionRule,
   isLocalOrigin,
+  readWith,
 } from "@antireverse/protocol";
 import type { Db } from "../db/db.ts";
 import { consoleLogger, type Logger, redacting } from "../log.ts";
@@ -253,7 +254,7 @@ function judge(request: BeaconRequest): Judged {
   } catch {
     return "malformed";
   }
-  const parsed = BeaconReportSchema.safeParse(value);
+  const parsed = readWith(BeaconReportSchema, value);
   if (!parsed.success) return "malformed";
   const { a: appId, t: token, o: origin, g: google } = parsed.data;
   if (canonicalOrigin(origin) !== origin) return "not-canonical";

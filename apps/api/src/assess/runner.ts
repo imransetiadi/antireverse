@@ -7,6 +7,7 @@ import {
   type ObjectiveId,
   type ObjectiveResult,
   ObjectiveResultSchema,
+  readWith,
   ScopeStatementSchema,
   scoreAssessment,
   TIER_IDS,
@@ -124,7 +125,7 @@ export function referencedCalls(
   const referenced = new Set(results.flatMap((result) => result.evidence.calls));
   const byIndex = new Map<number, AssessmentCall>();
   for (const entry of outcome.calls) {
-    const parsed = AssessmentCallSchema.safeParse(entry);
+    const parsed = readWith(AssessmentCallSchema, entry);
     if (!parsed.success || !referenced.has(parsed.data.index) || byIndex.has(parsed.data.index)) continue;
     const call = parsed.data;
     const leaks = canaries.some((canary) => canary.value.length > 0 && call.summary.includes(canary.value));
@@ -267,7 +268,7 @@ export function createAssessmentRunner(options: AssessmentRunnerOptions): Assess
       budgets,
       signal: controller.signal,
       onResult: (result) => {
-        const parsed = ObjectiveResultSchema.safeParse(result);
+        const parsed = readWith(ObjectiveResultSchema, result);
         if (!parsed.success || partial.has(parsed.data.objective)) return;
         if (parsed.data.result === "achieved" && TIER_IDS.indexOf(parsed.data.tier) > TIER_IDS.indexOf(claimed.tier)) {
           return;
@@ -312,8 +313,8 @@ export function createAssessmentRunner(options: AssessmentRunnerOptions): Assess
       return;
     }
 
-    const results = ResultsSchema.safeParse(ended.outcome.results);
-    const scope = ScopeStatementSchema.safeParse(ended.outcome.scope);
+    const results = readWith(ResultsSchema, ended.outcome.results);
+    const scope = readWith(ScopeStatementSchema, ended.outcome.scope);
     if (!results.success || !scope.success || scope.data.tier !== claimed.tier) {
       await finish(organizationId, claimed, failWith(FAILURE_REASONS.invalid));
       return;

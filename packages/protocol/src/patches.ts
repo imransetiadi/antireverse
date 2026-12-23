@@ -19,8 +19,9 @@ import { deepFreeze, HttpMethodSchema, RULE_PATH_PATTERN, trimmedText } from "./
 //   that must see through a second encoding names the once-decoded form in its value.
 // - The query is split on `&` only, each pair as qs splits it (amendment A6, F3): at `]=` when the segment has one
 //   (the `=` after the `]`), else at its first `=`; empty segments are skipped; a key without `=` has the value "".
-//   The key before the first `=` (older qs versions) is a `query_key` candidate as well. Every value of a duplicated
-//   key is seen.
+//   The key before the first `=` (older qs versions, `querystring`) and the value behind it are candidates as well.
+//   Every value of a duplicated key is seen. A `name` stands for the field as qs names it (slice 43): `a[]`, `a[b]`
+//   and `[a]` are in the field `a`.
 // - Header values lose surrounding spaces and tabs, and are compared raw and percent-decoded once (no `+`).
 // - The body's bytes are decoded by the `charset` parameter of `content-type`, read as content-type 2.x reads it
 //   (`charsetOfContentType`: quoted values, the first `charset` wins) and canonicalised as iconv-lite does (letters
@@ -631,6 +632,21 @@ function pairAt(segment: string, equals: number, first: QueryPair | null): Query
 const fieldsOf = (pairs: readonly QueryPair[]): readonly QueryPair[] =>
   pairs.flatMap((pair) => (pair.first === null ? [pair] : [pair, pair.first]));
 
+/**
+ * Whether an application that reads the field `name` (in lower case) finds the one with this key there (slice 43):
+ * `a[]`, `a[0]` and `a[b]` are in the field `a`, and so is `[a]`, as qs reads them.
+ */
+function isNamed(key: string, name: string): boolean {
+  if (startsNamed(key, name)) return true;
+  const close = key.startsWith("[") ? key.indexOf("]") : -1;
+  if (close === -1) return false;
+  const next = key.indexOf("[", close);
+  return startsNamed(key.slice(1, close) + (next === -1 ? "" : key.slice(next)), name);
+}
+
+const startsNamed = (key: string, name: string): boolean =>
+  readsAt(key, 0, name) && (key.length === name.length || key.charAt(name.length) === "[");
+
 /** Every form of the keys of `fields` (`fieldsOf`), folded. */
 function keysOf(fields: readonly QueryPair[]): string[] {
   const texts: string[] = [];
@@ -694,8 +710,8 @@ class RequestView {
         let found = this.#values.get(name);
         if (found === undefined) {
           const texts: string[] = [];
-          for (const pair of this.pairs) {
-            if (name !== null && !equalsFolded(pair.rawKey, name) && !equalsFolded(pair.key, name)) continue;
+          for (const pair of fieldsOf(this.pairs)) {
+            if (name !== null && !isNamed(pair.rawKey, name) && !isNamed(pair.key, name)) continue;
             pushDistinct(texts, pair.rawValue, pair.value);
           }
           found = { texts, lengths: texts.map((text) => text.length) };

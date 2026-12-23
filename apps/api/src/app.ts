@@ -249,8 +249,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     const method = KNOWN_METHOD.test(c.req.method) ? c.req.method : "OTHER";
     const elapsed = Math.round(performance.now() - started);
     const organization = principal === undefined ? "" : ` organization=${principal.organizationId}`;
+    const schemaThrew = c.get("schemaThrew");
+    const schema = schemaThrew === undefined ? "" : ` schema=${schemaThrew}`;
     logger.info(
-      `request method=${method} route=${routeTemplate(c)} status=${c.res.status} ms=${elapsed}${organization}`,
+      `request method=${method} route=${routeTemplate(c)} status=${c.res.status} ms=${elapsed}${schema}${organization}`,
     );
   });
   // Slice 24a: the clock that judges session expiry, the app's own.
