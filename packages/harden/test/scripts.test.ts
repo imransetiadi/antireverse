@@ -113,6 +113,18 @@ describe("classic scripts of one page", () => {
     expect(out["a.js"]).toMatch(/^var __ar_k_/);
   });
 
+  it("may hold `<!--`, which is a comment in a script and nothing in a module", () => {
+    const old = `var total = 3 <!-- legacy\n; say("the total is " + total);`;
+    expect(page([old]).said).toEqual(["the total is 3"]);
+    expect(page([hardened({ "a.js": old })["a.js"] as string]).said).toEqual(["the total is 3"]);
+  });
+
+  it("may declare `arguments`, which stays what was passed", () => {
+    const code = `(function () { var arguments; say(arguments.length + " were passed"); })(1, 2, 3);`;
+    expect(page([code]).said).toEqual(["3 were passed"]);
+    expect(page([hardened({ "a.js": code })["a.js"] as string]).said).toEqual(["3 were passed"]);
+  });
+
   it("share what they declare with let, const and class as well", () => {
     const files = {
       "a.js": `"use strict"; const rate = "the rate"; let count = 1; class Basket { name() { return "basket"; } } function say2(x) { say(x); }`,
@@ -225,13 +237,114 @@ describe("strings", () => {
   });
 });
 
+describe("a file that declares what the decoder needs", () => {
+  const OWN = [
+    `var TextDecoder = function () { this.decode = function () { return "not the word"; }; };`,
+    `const atob = function () { return "not the word"; };`,
+    `let Uint8Array = { from: function () { return []; } };`,
+    `class TextDecoder { decode() { return "not the word"; } }`,
+  ];
+
+  it("at its top still gets its strings back: the decoder asks globalThis", () => {
+    for (const own of OWN) {
+      const code = `${own}\nsay("a word of the page");`;
+      const out = hardened({ "a.js": code })["a.js"] as string;
+      expect(out, own).not.toContain("a word of the page");
+      expect(page([out]).said, own).toEqual(["a word of the page"]);
+    }
+  });
+
+  it("in a module too, where its own name is an import or is exported", async () => {
+    const code = `export const TextDecoder = class { decode() { return "not the word"; } }; export const word = "a word of the module";`;
+    const out = hardened({ "a.mjs": code })["a.mjs"] as string;
+    expect(out).not.toContain("a word of the module");
+    expect((await importModule(out)).word).toBe("a word of the module");
+  });
+
+  it("out of the decoder's reach keeps its strings plain, and the report says why", () => {
+    for (const own of [
+      // With globalThis as well.
+      `var globalThis = {}; const atob = function () { return "not the word"; };`,
+      // As a function of a classic script: that is the page's own from the first statement on.
+      `function atob() { return "not the word"; }`,
+      `function TextDecoder() { this.decode = function () { return "not the word"; }; }`,
+    ]) {
+      const code = `${own}\nsay("a word of the page");`;
+      const { files } = harden({ "a.js": code }, { profile: "balanced", seed: 7, budget: ROOMY });
+      expect(files[0]?.stringsEncrypted, own).toBe(0);
+      expect(files[0]?.mangleOnly, own).toMatch(/out of reach/);
+      expect(page([files[0]?.code as string]).said, own).toEqual(["a word of the page"]);
+    }
+    // In a file of CommonJS such a function is the file's own, and the decoder reaches the browser's.
+    const own = `function atob() { return "not the word"; } exports.word = "a word of the file";`;
+    const out = hardened({ "a.cjs": own })["a.cjs"] as string;
+    expect(out).not.toContain("a word of the file");
+    const module = { exports: {} as Record<string, unknown> };
+    vm.runInNewContext(`(function (module, exports) {${out}\n})`, { atob, TextDecoder })(module, module.exports);
+    expect(module.exports.word).toBe("a word of the file");
+  });
+});
+
+it("a string inside `with` stays plain: there every name, the decoder's too, is asked of the object first", () => {
+  const code = `
+    var words = new Proxy({ say: say }, { has: function () { return true; } });
+    with (words) { say("a word inside"); }
+    say("a word outside");
+  `;
+  expect(page([code]).said).toEqual(["a word inside", "a word outside"]);
+  const out = hardened({ "a.js": code })["a.js"] as string;
+  expect(page([out]).said).toEqual(["a word inside", "a word outside"]);
+  expect(out).toContain("a word inside");
+  expect(out).not.toContain("a word outside");
+});
+
 describe("strings stay plain, and the report says why, in a file", () => {
-  const plain = (files: Record<string, string>) => {
-    const { files: out } = harden(files, { profile: "balanced", seed: 7, budget: ROOMY });
+  const plain = (files: Record<string, string>, extraFiles: Array<{ path: string; text: string }> = []) => {
+    const { files: out } = hardenBundle(
+      { sources: files, extraFiles },
+      { profile: "balanced", seed: 7, budget: ROOMY },
+    );
     return Object.fromEntries(
       out.map((file) => [file.path, file.stringsEncrypted === 0 ? file.mangleOnly : "encrypted"]),
     );
   };
+
+  it("that is in a circle which only the import map of the page closes, or a script that Harden leaves out", () => {
+    const files = {
+      "a.js": `import { b } from "shop/b.js"; export function a() { return "the word of a"; } export const both = a() + b;`,
+      "b.js": `import { a } from "shop/a.js"; export const b = a() + "the word of b";`,
+    };
+    const circle = expect.stringMatching(/circle of imports/);
+    expect(plain(files)).toEqual({ "a.js": "encrypted", "b.js": "encrypted" });
+    const map = { path: "index.html", text: `<script type="importmap">{ "imports": { "shop/": "./" } }</script>` };
+    expect(plain(files, [map])).toEqual({ "a.js": circle, "b.js": circle });
+    const outside = {
+      "a.js": `import { b } from "./dist/b.js"; export function a() { return "the word of a"; } export const both = a() + b;`,
+    };
+    const leftOut = { path: "dist/b.js", text: `import { a } from "../a.js"; export const b = a() + "of b";` };
+    expect(plain(outside, [leftOut])).toEqual({ "a.js": circle });
+  });
+
+  it("that exports, and imports a file of the site that is not in the bundle: that file may import it back", () => {
+    const files = {
+      "a.js": `import { config } from "/api/config.js"; export function a() { return "the word of a" + config; }`,
+      "b.js": `import { a } from "./a.js"; export const b = () => a() + "the word of b";`,
+      "c.js": `import { a } from "./a.js"; console.log(a() + "the word of c");`,
+      "d.js": `import cdn from "https://cdn.example/lib.js"; import pkg from "a-package"; export const d = "the word of d" + cdn + pkg;`,
+    };
+    const unseen = expect.stringMatching(/not in the bundle/);
+    expect(plain(files)).toEqual({ "a.js": unseen, "b.js": unseen, "c.js": "encrypted", "d.js": "encrypted" });
+  });
+
+  it("that runs in a worklet, where there is nothing to decode with", () => {
+    const files = {
+      "processor.js": `import { gain } from "./gain.js"; class P extends AudioWorkletProcessor { process() { return gain === "the gain"; } } registerProcessor("the processor", P);`,
+      "gain.js": `export const gain = "the gain";`,
+      "page.js": `export const start = (context) => context.audioWorklet.addModule("processor.js").then(() => "the page is ready");`,
+    };
+    const worklet = expect.stringMatching(/worklet/);
+    expect(plain(files)).toEqual({ "processor.js": worklet, "gain.js": worklet, "page.js": "encrypted" });
+  });
 
   it("that is part of a circle of imports: a function of it can run before its own top", () => {
     const files = {

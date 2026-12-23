@@ -107,6 +107,44 @@ describe("a bundle that holds the hash of a script (slice 47)", () => {
     );
   });
 
+  it("however it is written: with character references, with the escapes of a script, in the alphabet for addresses", async () => {
+    // A script whose hashes hold both `+` and `/`.
+    let rich = MODULE;
+    const both = (text: string) => ["sha256", "sha384"].every((kind) => /\+.*\/|\/.*\+/.test(hash(kind, text)));
+    while (!both(rich)) rich += "\n";
+    const [short, long] = [hash("sha256", rich), hash("sha384", rich)];
+    for (const written of [
+      long.replaceAll("+", "&#43;").replaceAll("/", "&#x2F;"),
+      long.replaceAll("+", "&#x2b;").replaceAll("/", "&#47;"),
+      long.replaceAll("+", "&plus;").replaceAll("/", "&sol;"),
+      short.replaceAll("=", "&#61;"),
+      short.replaceAll("=", "&equals;"),
+    ]) {
+      const r = await refused({ "main.js": rich, "index.html": html(written) });
+      expect(r.err, written).toContain("index.html holds the hash of main.js");
+    }
+    for (const written of [
+      long.replaceAll("+", "\\u002B").replaceAll("/", "\\u002f"),
+      long.replaceAll("+", "\\x2b").replaceAll("/", "\\x2F"),
+      long.replaceAll("+", "\\u{2b}").replaceAll("/", "\\/"),
+      long.replaceAll("+", "-").replaceAll("/", "_"),
+      short.replaceAll("+", "-").replaceAll("/", "_").replace("=", ""),
+      short.replace("=", "\\u003d"),
+    ]) {
+      const loader = `export const hashes = { main: "${written}" };\n`;
+      const r = await refused({ "main.js": rich, "loader.js": loader });
+      expect(r.err, written).toContain("loader.js holds the hash of main.js");
+    }
+  });
+
+  it("is no problem in a comment of the page: a browser does not read it there", async () => {
+    const commented = `<!-- <script src="/main.js" integrity="${hash("sha384", MODULE)}"></script> --><script type="module" src="/main.js"></script>`;
+    expect((await refused({ "main.js": MODULE, "index.html": commented })).code).toBe(0);
+    // In a script of the page it is no comment, whatever it looks like.
+    const inScript = `<script>var hashes = "<!-- ${hash("sha384", MODULE)} -->";</script><script type="module" src="/main.js"></script>`;
+    expect((await refused({ "main.js": MODULE, "index.html": inScript })).code).toBe(1);
+  });
+
   it("is no problem when the hash is of something else, or of a script that stays as it is", async () => {
     const files = { "main.js": MODULE, "other.js": MODULE.replace("free", "none") };
     expect((await refused({ ...files, "index.html": html(hash("sha384", "another")) })).code).toBe(0);
@@ -134,6 +172,42 @@ it("says which folders it leaves out because of their name, and how many scripts
   expect(JSON.parse(json.out).left_out).toEqual([{ folder: "static/build", scripts: 2 }]);
   const alone = await run(["harden", join(d, "static/build"), "--json"], d);
   expect(alone.err).not.toContain("left out");
+});
+
+it("counts in a folder that is left out only what is the bundle's, and says it when the leak scan stops the run too (slice 47)", async () => {
+  const d = folder({
+    "main.js": MODULE,
+    "static/build/a.js": SMALL,
+    "static/build/node_modules/x/index.js": SMALL,
+    "static/build/.git/hooks/x.js": SMALL,
+  });
+  const json = await run(["harden", d, "--seed", "1", "--json"], d);
+  expect(JSON.parse(json.out).left_out).toEqual([{ folder: "static/build", scripts: 1 }]);
+  const leaking = folder({
+    "main.js": `${MODULE}\nexport const key = "${AWS_EXAMPLE}";\n`,
+    "static/build/a.js": SMALL,
+  });
+  const stopped = await run(["harden", leaking, "--seed", "1", "--json"], leaking);
+  expect(stopped.code).toBe(3);
+  expect(JSON.parse(stopped.out).leak_scan.status).toBe("failed");
+  expect(JSON.parse(stopped.out).left_out).toEqual([{ folder: "static/build", scripts: 1 }]);
+});
+
+it("names a file that makes a worker out of text: what that worker takes from another file is not looked after (slice 47)", async () => {
+  const worker = `
+const work = function () { onmessage = function () { postMessage("done with the work of the worker"); }; };
+export const start = () => new Worker(URL.createObjectURL(new Blob(["(" + work.toString() + ")()"])));
+`;
+  const d = folder({ "main.js": MODULE, "lib/start.js": worker });
+  const human = await run(["harden", d, "--seed", "1"], d);
+  expect(human.code).toBe(0);
+  expect(human.err).toBe(
+    "harden: lib/start.js makes a worker out of text. Its own strings stay plain; a function that it takes from another file for that worker is protected there and will not run in the worker. Leave such a file as it is with --map.\n",
+  );
+  const json = await run(["harden", d, "--seed", "1", "--json"], d);
+  expect(JSON.parse(json.out).text_workers).toEqual(["lib/start.js"]);
+  const none = await run(["harden", folder({ "main.js": MODULE }), "--seed", "1", "--json"], d);
+  expect(JSON.parse(none.out)).not.toHaveProperty("text_workers");
 });
 
 describe("--map", () => {

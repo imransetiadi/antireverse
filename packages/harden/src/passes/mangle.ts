@@ -63,9 +63,10 @@ function reachesByName(ast: File): "eval" | "with" | undefined {
  * The names that stand for two things: the `var` of a catch block with the name of what is caught, `__proto__`, which
  * is a property in `{ __proto__ }` and the prototype in `{ __proto__: ab }`, and, where the file need not be strict, a
  * parameter that is there twice and a function declared in a block, which is a `var` of the function around it too.
+ * `var arguments` is what was passed to the function until it is given a value, and `eval` by that name reaches locals.
  */
 function namesOfTwo(ast: File): Set<string> {
-  const names = new Set(["__proto__"]);
+  const names = new Set(["__proto__", "arguments", "eval"]);
   const isStrict = ast.program.sourceType === "module";
   traverse(ast, {
     CatchClause(path) {

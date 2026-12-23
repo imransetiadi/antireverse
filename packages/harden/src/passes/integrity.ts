@@ -46,15 +46,20 @@ export function containsEsm(code: string): boolean {
 /**
  * Wraps bundled, non-ESM `code` in the integrity self-check. Throws on ESM input (the CLI turns this into a
  * message). The output is deterministic for a given input.
+ *
+ * `module` (slice 47): the page loads the file as a module, so its names are its own. The payload is then strict,
+ * which keeps what it declares inside the `eval`; without it they would be names of the whole page, and two such
+ * files, with the short names that Harden gives, would call each other's functions. (A module is strict anyway.)
  */
-export function applyIntegrity(code: string): string {
+export function applyIntegrity(code: string, options: { module?: boolean } = {}): string {
   if (containsEsm(code)) {
     throw new Error(
       "harden: --integrity needs already-bundled, non-ESM code (no import/export). Bundle the output first, then apply integrity.",
     );
   }
-  const expected = tinyHash(code);
-  const payload = JSON.stringify(code);
+  const run = options.module === true ? `"use strict";\n${code}` : code;
+  const expected = tinyHash(run);
+  const payload = JSON.stringify(run);
   return `(function(){
 function __h(s){let h=0x811c9dc5;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,0x01000193);h>>>=0;}return (h>>>0).toString(16);}
 var __payload=${payload};

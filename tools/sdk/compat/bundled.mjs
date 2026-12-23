@@ -235,9 +235,13 @@ const BUILDS = {
     ]),
 };
 
+const SCRIPT = /\.[cm]?js$/;
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css" };
 const server = http.createServer((req, res) => {
-  const path = join(project, decodeURIComponent(new URL(req.url, "http://localhost").pathname));
+  const asked = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
+  // A browser asks for it on its own; no page here has one, and a 404 would be an error of the page.
+  if (asked === "/favicon.ico") return res.writeHead(204).end();
+  const path = join(project, asked);
   if (!existsSync(path) || !extname(path)) return res.writeHead(404).end();
   res.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream" }).end(readFileSync(path));
 });
@@ -254,7 +258,7 @@ async function look(browser, dir) {
     .catch(() => errors.push("not ready"));
   const text = await tab.locator("#app").textContent();
   await tab.close();
-  return { text, errors: errors.filter((error) => !error.includes("404")) };
+  return { text, errors };
 }
 
 let failed = 0;
@@ -282,14 +286,25 @@ try {
       BUILDS[name]();
       const built = await look(browser, `out/${name}`);
       assert.deepEqual(built.errors, [], "the page as it was built");
-      cpSync(join(project, "out", name), join(project, "protected", name), { recursive: true });
+      // Everything but the scripts: those are Harden's to write. A page whose scripts Harden did not write loads
+      // none, and fails below.
+      cpSync(join(project, "out", name), join(project, "protected", name), {
+        recursive: true,
+        filter: (source) => !SCRIPT.test(source),
+      });
       const args = ["harden", `out/${name}`, "--seed", "7", "--json", "--out", `protected/${name}`];
       const { transform, files } = JSON.parse(run(bin("antireverse"), args));
+      for (const file of files) {
+        const [before, after] = ["out", "protected"].map((folder) => join(project, folder, name, file.path));
+        assert.ok(existsSync(after), `${file.path} was not written`);
+        if (!file.skipped) assert.notEqual(readFileSync(after, "utf8"), readFileSync(before, "utf8"), file.path);
+      }
       assert.deepEqual(await look(browser, `protected/${name}`), built);
       const whole = files.filter((file) => !file.skipped && !file.mangle_only).length;
       assert.ok(transform.mangled > 0 && transform.strings_encrypted > 0, JSON.stringify(files, null, 1));
       const did = `${transform.mangled} names and ${transform.strings_encrypted} strings in ${files.length} scripts, ${whole} of them in full`;
       console.log(`✓ ${name}: the page says the same (${did})`);
+      for (const file of files) if (file.mangle_only) console.log(`    ${file.path}: ${file.mangle_only}`);
     } catch (error) {
       failed += 1;
       console.log(`✗ ${name}\n${String(error?.message ?? error).replace(/^/gm, "    ")}`);

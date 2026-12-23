@@ -1,3 +1,4 @@
+import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import { applyIntegrity, containsEsm } from "../src/passes/integrity.ts";
 
@@ -45,4 +46,21 @@ describe("integrity pass", () => {
     expect(containsEsm(`var a = 1; console.log(a);`)).toBe(false);
     expect(() => applyIntegrity(`import x from "y";`)).toThrow(/ESM|module|import|export|bundl/i);
   });
+});
+
+// Slice 47: a file that the page loads as a module has its names to itself. Through the wrapper they would be names
+// of the whole page, and two such files, with the short names that Harden gives, would call each other's functions.
+it("a module's payload keeps its names to itself; a classic script's are the page's, as before", () => {
+  const context = vm.createContext({ said: [] as string[] });
+  const first = `function a() { return "of the first"; } said.push(a());`;
+  const second = `function a() { return "of the second"; } setTimeout(function () { said.push(a()); });`;
+  const timers: Array<() => void> = [];
+  (context as Record<string, unknown>).setTimeout = (run: () => void) => void timers.push(run);
+  new vm.Script(applyIntegrity(second, { module: true })).runInContext(context);
+  new vm.Script(applyIntegrity(first, { module: true })).runInContext(context);
+  for (const run of timers) run();
+  expect(context.said).toEqual(["of the first", "of the second"]);
+  expect(Object.keys(context)).not.toContain("a");
+  new vm.Script(applyIntegrity(first)).runInContext(context);
+  expect(typeof (context as Record<string, unknown>).a).toBe("function");
 });

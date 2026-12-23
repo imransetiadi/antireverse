@@ -27,6 +27,8 @@ interface Transformed {
   stringsEncrypted: number;
   /** Why the mangle pass skipped the whole file: it calls eval (review finding F4) or uses `with`. */
   notMangled: "eval" | "with" | undefined;
+  /** Why the strings pass skipped the whole file. */
+  notEncrypted: "globalThis" | undefined;
 }
 
 /** Parses `code` fresh and runs the given passes in order. A fresh parse keeps each attempt independent. */
@@ -40,16 +42,18 @@ function transform(code: string, path: string, passes: Pass[], seed: number, isM
   let renamed = 0;
   let stringsEncrypted = 0;
   let notMangled: Transformed["notMangled"];
+  let notEncrypted: Transformed["notEncrypted"];
   for (const pass of passes) {
     const { count, note } = pass.run(ast, ctx);
     if (pass.name === "mangle") {
       renamed = count;
-      notMangled = note;
+      if (note !== "globalThis") notMangled = note;
     } else {
       stringsEncrypted = count;
+      if (note === "globalThis") notEncrypted = note;
     }
   }
-  return { code: generateCode(ast), renamed, stringsEncrypted, notMangled };
+  return { code: generateCode(ast), renamed, stringsEncrypted, notMangled, notEncrypted };
 }
 
 /** gzip-size overhead of `out` over `original`, as a percentage. 0 when the original is empty. */
@@ -65,12 +69,27 @@ const MANGLING_SKIPPED = {
   with: "mangling skipped: the file uses `with`, in which a name can be a local or a property",
 } as const;
 
+const NOT_ENCRYPTED = {
+  globalThis:
+    "string encryption skipped: the file declares at its top what the decoder needs (atob, Uint8Array or TextDecoder) in a way that leaves the browser's own out of reach: as a function of a classic script, or together with globalThis",
+} as const;
+
+/** True when the file seems to make a worker out of the text of functions, where the decoded strings do not exist. */
+const makesTextWorker = (code: string): boolean =>
+  /\bcreateObjectURL\b/.test(code) && /\b(?:Shared)?Worker\b/.test(code);
+
 /** Why the strings of this file stay plain (Jev leave_plain_and_say, 0.91), or undefined when they need not. */
 function plainStrings(path: string, code: string, loading: Loading): string | undefined {
   if (loading.circles.has(path)) {
     return "string encryption skipped: the file is part of a circle of imports, so a function of it can run before the strings are decoded";
   }
-  if (/\bcreateObjectURL\b/.test(code) && /\b(?:Shared)?Worker\b/.test(code)) {
+  if (loading.unseen.has(path)) {
+    return "string encryption skipped: the file exports, and it imports a file of the site that is not in the bundle or cannot be read; that file may import this one back and run a function of it before the strings are decoded";
+  }
+  if (loading.worklets.has(path)) {
+    return "string encryption skipped: the file runs in a worklet, where there is nothing to decode strings with";
+  }
+  if (makesTextWorker(code)) {
     return "string encryption skipped: the file seems to make a worker out of the text of its own functions, where the decoded strings do not exist";
   }
   return undefined;
@@ -98,7 +117,9 @@ function hardenOne(path: string, code: string, options: HardenOptions, loading: 
       code: primary.code,
       renamed: primary.renamed,
       stringsEncrypted: primary.stringsEncrypted,
-      reason: primary.notMangled ? (MANGLING_SKIPPED[primary.notMangled] as string) : plain,
+      reason: primary.notMangled
+        ? (MANGLING_SKIPPED[primary.notMangled] as string)
+        : (plain ?? (primary.notEncrypted ? NOT_ENCRYPTED[primary.notEncrypted] : undefined)),
     };
 
     // Budget guard 1: if string encryption pushed gzip size over budget, fall back to mangle-only.
@@ -130,6 +151,8 @@ function hardenOne(path: string, code: string, options: HardenOptions, loading: 
       ...(candidate.reason ? { mangleOnly: candidate.reason } : {}),
       renamed: candidate.renamed,
       stringsEncrypted: candidate.stringsEncrypted,
+      ...(isModule ? { module: true as const } : {}),
+      ...(makesTextWorker(code) ? { textWorker: true as const } : {}),
     };
   } catch (error) {
     // A file that will not parse is reported and passed through unchanged; the engine never throws.

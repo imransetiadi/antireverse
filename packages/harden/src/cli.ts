@@ -419,6 +419,8 @@ function readSources(dir: string): {
     const folders = rel.split("/").slice(0, -1);
     const at = folders.findIndex((part) => SKIP_DIRS.has(part));
     if (at !== -1) {
+      // Dependencies and version control are nobody's bundle, wherever they lie: they are not counted.
+      if (folders.some((part) => SCAN_SKIP_DIRS.has(part))) continue;
       const folder = folders.slice(0, at + 1).join("/");
       skipped.set(folder, (skipped.get(folder) ?? 0) + 1);
       continue;
@@ -430,7 +432,6 @@ function readSources(dir: string): {
   }
   files.sort(([a], [b]) => byName(a, b));
   const leftOut = [...skipped]
-    .filter(([folder]) => !SCAN_SKIP_DIRS.has(folder.split("/").at(-1) as string))
     .map(([folder, scripts]) => ({ folder, scripts }))
     .sort((a, b) => byName(a.folder, b.folder));
   return { sources: Object.fromEntries(files), notUtf8, leftOut };
@@ -793,6 +794,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
       leakScan: result.leakScan,
       coverage: bundleFiles.coverage,
       json: flags.json,
+      leftOut,
     });
     io.stderr(
       `harden: leak scan found ${countFindings(result.leakScan.findings.length)}; nothing written or registered.\n`,
@@ -813,6 +815,15 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     return 1;
   }
 
+  // A worker made out of text runs functions where nothing of Harden exists. The file that makes it keeps its strings;
+  // which functions of other files it sends there cannot be told from here (Jev file_and_warn, 0.68).
+  const textWorkers = result.files.filter((f) => f.textWorker === true && !f.skipped).map((f) => f.path);
+  for (const path of textWorkers) {
+    io.stderr(
+      `harden: ${path} makes a worker out of text. Its own strings stay plain; a function that it takes from another file for that worker is protected there and will not run in the worker. Leave such a file as it is with --map.\n`,
+    );
+  }
+
   // Protected code per path (post-integrity if requested). The Canaries are already planted, so the integrity
   // wrapper hashes the planted code and its self-check passes.
   const codeByPath = new Map<string, string>(result.files.map((f) => [f.path, f.code]));
@@ -822,7 +833,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     for (const f of result.files) {
       if (f.skipped) continue;
       try {
-        codeByPath.set(f.path, applyIntegrity(f.code));
+        codeByPath.set(f.path, applyIntegrity(f.code, { module: f.module === true }));
       } catch (error) {
         io.stderr(`harden: ${f.path}: ${error instanceof Error ? error.message : String(error)}\n`);
         return 1;
@@ -1004,6 +1015,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     files: fileReports,
     mapUnmatched,
     leftOut,
+    textWorkers,
     registered,
     flags,
     leakScan: result.leakScan,
@@ -1339,12 +1351,20 @@ function leakScanLines(leakScan: BundleLeakScan, coverage: ScanCoverage): string
 
 function emitLeakFailure(
   io: CliIo,
-  input: { profile: Profile; seed: number; leakScan: BundleLeakScan; coverage: ScanCoverage; json: boolean },
+  input: {
+    profile: Profile;
+    seed: number;
+    leakScan: BundleLeakScan;
+    coverage: ScanCoverage;
+    json: boolean;
+    leftOut: LeftOut[];
+  },
 ): void {
   if (input.json) {
     const report = {
       profile: input.profile,
       seed_id: seedId(String(input.seed)),
+      ...(input.leftOut.length > 0 ? { left_out: input.leftOut } : {}),
       leak_scan: leakScanReport(input.leakScan, input.coverage),
     };
     io.stdout(`${JSON.stringify(report, null, 2)}\n`);
@@ -1375,6 +1395,8 @@ interface ReportInput {
   mapUnmatched: string[] | undefined;
   /** The folders that were not read because of their name. */
   leftOut: LeftOut[];
+  /** The files that make a worker out of text. */
+  textWorkers: string[];
   registered?: { build_id: string } | { error: string } | undefined;
   flags: Flags;
   leakScan: BundleLeakScan;
@@ -1409,6 +1431,7 @@ function emitReport(io: CliIo, input: ReportInput): void {
       files: input.files,
       ...(input.mapUnmatched ? { map_unmatched: input.mapUnmatched } : {}),
       ...(input.leftOut.length > 0 ? { left_out: input.leftOut } : {}),
+      ...(input.textWorkers.length > 0 ? { text_workers: input.textWorkers } : {}),
       leak_scan: leakScanReport(input.leakScan, input.coverage),
       // Decoy values are not secrets: the developer may want to test with them.
       canaries: input.canaries,

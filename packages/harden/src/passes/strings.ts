@@ -13,6 +13,12 @@
 // keys. Computed keys and string *values* ARE encrypted (a decoded string is byte-identical, so access and
 // comparison behave the same). A string with half of a surrogate pair stays too: UTF-8 has no bytes for it.
 //
+// A string inside the body of `with` stays: there every name is asked of the object first, the decoder's too. The
+// decoder needs `atob`, `Uint8Array` and `TextDecoder`. A file that declares one of them at its top (a polyfill, a
+// class of its own) would hand its own to the decoder, so the decoder then asks `globalThis` for them (Jev
+// globalthis_when_shadowed, 0.76). Where that cannot help, the file keeps its strings, with the note: it declares
+// `globalThis` as well, or it is a classic script with a function of such a name, which is the page's from then on.
+//
 // In a file that may be a classic script (slice 47) the names above would be seen by every script of the page, and a
 // second script with the same ones would not run at all. When the file declares nothing at the top but `var`, which a
 // block lets out, the prelude and the file are put in one block. Otherwise the names are `var`s with an ending of the
@@ -54,11 +60,7 @@ function mustKeep(path: NodePath<StringLiteral>): boolean {
     return true; // plain object key
   }
   if (!path.node.value.isWellFormed()) return true; // half of a surrogate pair
-  if (
-    (t.isClassProperty(parent) || t.isClassMethod(parent) || t.isClassAccessorProperty(parent)) &&
-    parent.key === path.node &&
-    !parent.computed
-  ) {
+  if ((t.isClassProperty(parent) || t.isClassMethod(parent)) && parent.key === path.node && !parent.computed) {
     return true; // plain class member key
   }
   if (t.isImportSpecifier(parent) || t.isExportSpecifier(parent) || t.isExportNamespaceSpecifier(parent)) {
@@ -67,8 +69,13 @@ function mustKeep(path: NodePath<StringLiteral>): boolean {
   if (t.isImportAttribute(parent)) return true; // `with { type: "json" }`
   if (t.isTSLiteralType(parent) || t.isTSEnumMember(parent)) return true; // a TS type-level string
   if (t.isJSXAttribute(parent)) return true; // a JSX attribute value needs to stay a literal
+  // In the body of `with` a name may be a property of the object: `with (proxy) { __ar_s0 }` asks the proxy.
+  if (path.findParent((above) => above.key === "body" && above.parentPath?.isWithStatement() === true)) return true;
   return false;
 }
+
+/** What the decoder asks the page for. */
+const NEEDED = ["atob", "Uint8Array", "TextDecoder"] as const;
 
 /** True when the statement declares a name at the top of a script that a block would keep to itself. */
 const declaresShared = (node: t.Statement): boolean =>
@@ -80,9 +87,26 @@ const declaresShared = (node: t.Statement): boolean =>
 export function createStringsPass(): Pass {
   return {
     name: "strings",
-    run(ast: File, ctx: PassContext): { count: number } {
+    run(ast: File, ctx: PassContext): { count: number; note?: "globalThis" } {
       const key = keyFromSeed(ctx.seed);
       const { body } = ast.program;
+      // Whether the file has a name of its own, at its top, for something that the decoder needs.
+      let own = false;
+      let ownGlobal = false;
+      traverse(ast, {
+        Program(path) {
+          path.scope.crawl();
+          own = NEEDED.some((name) => path.scope.hasOwnBinding(name));
+          // `globalThis` does not help when the file declares it too, nor when a classic script declares a function
+          // of the name: that replaces the page's own before the first statement runs (Jev plain_with_reason, 0.95).
+          ownGlobal =
+            path.scope.hasOwnBinding("globalThis") ||
+            (ctx.shared !== undefined && NEEDED.some((name) => path.scope.getOwnBinding(name)?.kind === "hoisted"));
+          path.stop();
+        },
+      });
+      if (own && ownGlobal) return { count: 0, note: "globalThis" };
+      const from = own ? "globalThis." : "";
       const inBlock = ctx.shared !== undefined && !body.some(declaresShared);
       const ending = ctx.shared === undefined || inBlock ? "" : `_${ctx.shared}`;
       const [KEY, DEC] = [`${KEY_ID}${ending}`, `${DEC_ID}${ending}`];
@@ -114,8 +138,8 @@ export function createStringsPass(): Pass {
       const decls = table.map((b64, i) => `${PREFIX}${i}${ending} = ${DEC}(${JSON.stringify(b64)})`).join(", ");
       const declare = ending === "" ? "const" : "var";
       // `ignoreBOM`: without it a mark at the start of a string would be taken for the mark of a file, and left out.
-      const prelude = `${declare} ${KEY} = Uint8Array.from(atob(${JSON.stringify(keyB64)}), (c) => c.charCodeAt(0));
-${declare} ${DEC} = (s) => { const b = Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); const o = new Uint8Array(b.length); for (let j = 0; j < b.length; j++) o[j] = b[j] ^ ${KEY}[j % ${KEY}.length]; return new TextDecoder("utf-8", { ignoreBOM: true }).decode(o); };
+      const prelude = `${declare} ${KEY} = ${from}Uint8Array.from(${from}atob(${JSON.stringify(keyB64)}), (c) => c.charCodeAt(0));
+${declare} ${DEC} = (s) => { const b = ${from}Uint8Array.from(${from}atob(s), (c) => c.charCodeAt(0)); const o = new ${from}Uint8Array(b.length); for (let j = 0; j < b.length; j++) o[j] = b[j] ^ ${KEY}[j % ${KEY}.length]; return new ${from}TextDecoder("utf-8", { ignoreBOM: true }).decode(o); };
 ${declare} ${decls};`;
 
       const preludeBody = parseSource(prelude, "prelude.mjs").program.body;

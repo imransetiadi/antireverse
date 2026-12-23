@@ -19,12 +19,14 @@
 
 ### @antireverse/harden
 
-- Scripts that are no modules share the names at their top with the other scripts of the page. Harden keeps those names now, unless it knows that the file is a module: by its `import` or `export`, by the HTML of the bundle, or because another file imports it. Before, the second script did not find them, or did not run at all because both held the decoder under the same name.
+- Scripts that are no modules share the names at their top with the other scripts of the page. Harden keeps those names now, unless it knows that the file is a module: by its `import` or `export`, by the HTML of the bundle, or because another file imports it. Before, the second script did not find them, or did not run at all because both held the decoder under the same name. A file counts as a module only when an address in the bundle leads to it and to no other file, as a browser would read the page: with `<base href>` and import maps, and without the tags in comments or in the text of a script.
 - A script that is no module may be written as the language allows it there (`with`, `010`), and a file named `.cjs` may `return` at its top. Before, the run ended with a parse error.
 - Some names stand for two things and stay as they are now: the `var` of a `catch` block with the name of what is caught, a parameter that is there twice, a function declared in a block of a script that is not strict, and `__proto__`. A component of JSX keeps a capital letter.
 - A string that begins with a byte order mark keeps it, and one that holds half of a surrogate pair stays as it is. Before, both came out changed. The literals that `import` and `export` ask for stay too.
-- The strings stay plain, and the report says why, in files that import each other in a circle and in a file that makes a worker out of the text of its own functions. Before, such a file could stop with an error.
-- A folder inside the bundle that is left out because of its name (`dist`, `build`, `.next`, `coverage`) is told on the error output, and as `left_out` with `--json`.
+- The strings stay plain, and the report says why, in files that import each other in a circle and in a file that makes a worker out of the text of its own functions. Before, such a file could stop with an error. The same holds for a file that runs in a worklet, for one that exports and imports a file of the site that is not in the bundle, and inside a `with` block. A file that makes a worker out of text is named on the error output, and as `text_workers` with `--json`.
+- A file that declares `atob`, `Uint8Array` or `TextDecoder` at its top keeps working: the decoder asks `globalThis` for the browser's own, or the strings of that file stay plain where that cannot help.
+- With `--integrity`, a file that the page loads as a module keeps its names to itself.
+- A folder inside the bundle that is left out because of its name (`dist`, `build`, `.next`, `coverage`) is told on the error output, and as `left_out` with `--json`, also when the leak scan stops the run.
 
 ## 0.3.0
 

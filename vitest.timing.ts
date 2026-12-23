@@ -73,6 +73,12 @@ export const TIMING_FILES: readonly TimingFile[] = [
   },
   {
     project: "harden",
+    file: "packages/harden/test/loading-slow.test.ts",
+    kind: "cpu",
+    why: "Slice 47: reading five hostile pages (300,000 comments that do not end and the like) under 5 s. Alone about 130 ms, 202 s with the quadratic reader that the review found: CPU work under a bound.",
+  },
+  {
+    project: "harden",
     file: "packages/harden/test/leaks.test.ts",
     kind: "ratio",
     why: "L4: ten times the findings cost under thirty times the scan time. A ratio of two measured times; it failed once under load in the equivalence run.",

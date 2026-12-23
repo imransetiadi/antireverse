@@ -35,7 +35,17 @@ export function parseAsLoaded(code: string, path: string, isModule: boolean): Fi
   if (isCommonJs(path)) return parse(code, { sourceType: "commonjs" });
   const plugins = pluginsFor(path);
   if (isModule || plugins.length > 0) return parseSource(code, path);
-  return parse(code, { sourceType: "unambiguous" });
+  // As a script first: a script may hold what a module may not (`<!--` as a comment, `with`, `010`), and a file with
+  // `import`, `export` or an `await` at its top is no script, so it fails here and is read as the module that it is.
+  try {
+    return parse(code, { sourceType: "script" });
+  } catch (asScript) {
+    try {
+      return parse(code, { sourceType: "module" });
+    } catch (asModule) {
+      throw /\b(?:import|export)\b/.test(code) ? asModule : asScript;
+    }
+  }
 }
 
 /** True when the names at the top of this file may be shared with the other scripts of a page. */
