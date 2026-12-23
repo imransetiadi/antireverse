@@ -4,9 +4,10 @@ Ticket: `tickets/38-indexed-reads.md`.
 
 | File | Holds |
 |---|---|
-| `apps/api/test/event-reads.test.ts` | Every statement that requests and the Detector send about `events`, explained as they send it |
+| `apps/api/test/event-reads.test.ts` | What requests and the Detector ask of `events` for Incidents, walks, data subjects, patches and safe mode, explained as they send it |
 | `apps/api/migrations/0072_event_actor_columns.sql` | Two generated columns, two indexes for three, `subject_erase` over the column |
-| `apps/api/src/stores/incidents.ts` | Evidence, Actors and Policy versions by the columns |
+| `apps/api/src/stores/incidents.ts` | Evidence, Actors and Policy versions by the columns; the evidence about a route, newest first |
+| `apps/api/src/stores/safe-mode.ts` | The last Event received, no further back than it matters |
 | `apps/api/src/detect/walk.ts` | A client's own Events by its hash |
 | `apps/api/src/routes/data-controls.ts` | A data subject by its hash |
 

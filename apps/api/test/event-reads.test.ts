@@ -3,12 +3,14 @@ import {
   type Incident,
   IncidentDetailResponseSchema,
   ListIncidentsResponseSchema,
+  ListPatchesResponseSchema,
   type ShieldEvent,
 } from "@antireverse/protocol";
 import { actorHash } from "@antireverse/protocol/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Queryable } from "../src/db/db.ts";
 import { createDetector, type Detector } from "../src/detect/detector.ts";
+import { FIXTURE_PATCH_CATALOG } from "./fixtures/patch-catalog.ts";
 import {
   batchOf,
   bearer,
@@ -43,8 +45,13 @@ const BOUNDED: Readonly<Record<string, RegExp>> = {
   events_first_attested: /^/,
 };
 
+/** The ways of reading that PostgreSQL may take besides an index in its order, and the compiling of a query. */
+const SETTINGS = "current_setting('enable_bitmapscan') || ' ' || current_setting('jit')";
+
 interface Seen {
   sql: string;
+  /** `SETTINGS` when it was sent. */
+  settings: string;
   /** Each scan of `events` with its condition. */
   scans: string[];
   plan: string;
@@ -78,8 +85,9 @@ describe("Reads of Events", () => {
   const seen: Seen[] = [];
 
   beforeAll(async () => {
-    api = await makeTestApi({ now });
-    detector = createDetector({ db: api.db, bus: api.bus, notifier: { incidentOpened: () => {} }, now });
+    const patches = FIXTURE_PATCH_CATALOG;
+    api = await makeTestApi({ now, patches });
+    detector = createDetector({ db: api.db, bus: api.bus, notifier: { incidentOpened: () => {} }, now, patches });
     stop = detector.start();
     const organization = await createOrganization(api, "Organization");
     admin = organization.admin_key.key;
@@ -109,10 +117,11 @@ describe("Reads of Events", () => {
 
   const explained = (q: Queryable): Queryable => ({
     query: async (sql, params) => {
-      if (/^\s*(SELECT|WITH)\b/i.test(sql) && /\b(FROM|JOIN) (events\b|"events")/.test(sql)) {
+      if (/\b(FROM|JOIN) (events\b|"events")/.test(sql)) {
         const { rows } = await q.query<Record<string, string>>(`EXPLAIN ${sql}`, params);
         const lines = rows.map((row) => Object.values(row)[0] ?? "");
-        seen.push({ sql, scans: scansOf(lines), plan: lines.join("\n") });
+        const settings = (await q.query<{ now: string }>(`SELECT ${SETTINGS} AS now`)).rows[0]?.now ?? "";
+        seen.push({ sql, settings, scans: scansOf(lines), plan: lines.join("\n") });
       }
       return q.query(sql, params);
     },
@@ -125,13 +134,26 @@ describe("Reads of Events", () => {
     route?: string;
     method?: ShieldEvent["request"]["method"];
     fresh?: boolean;
+    patch?: string;
   }
-  const event = ({ network = 0, host = 7, status = 403, route = ORDERS, method = "GET", fresh = true }: Answer) => ({
+  const event = ({
+    network = 0,
+    host = 7,
+    status = 403,
+    route = ORDERS,
+    method = "GET",
+    fresh = true,
+    patch,
+  }: Answer) => ({
     ...EXAMPLE_SHIELD_EVENT,
     event_id: uuidv7(clock.ms),
     ts: new Date(clock.ms - 1_000).toISOString(),
     request: { method, route, status, latency_ms: 1, ...(fresh ? { new_object: true } : {}) },
-    decision: { ...EXAMPLE_SHIELD_EVENT.decision, limit_rule_id: null },
+    decision: {
+      ...EXAMPLE_SHIELD_EVENT.decision,
+      limit_rule_id: null,
+      ...(patch === undefined ? {} : { action: "block" as const, patch_id: patch, patch_body: "checked" as const }),
+    },
     actor: {
       ip_prefix: `10.${network >> 8}.${network & 255}.0/24`,
       ip_hash: actorHash(key, `10.${network >> 8}.${network & 255}.${host}`),
@@ -164,6 +186,9 @@ describe("Reads of Events", () => {
         const condition = /Index Cond: .*?(?= Filter:|$)/.exec(scan)?.[0] ?? "";
         const index = /\bevents_\w+/.exec(scan)?.[0] ?? "";
         expect(BOUNDED[index]?.test(condition), `${sql}\n${plan}`).toBe(true);
+        // Of a network or a client it reads the time it is asked about, and not all there is.
+        const timed = /^events_by_(network|client)$/.test(index) && /\bts (BETWEEN|[<>])/.test(sql);
+        if (timed) expect(condition, `${sql}\n${plan}`).toMatch(/\(ts [<>]/);
       }
     }
   }
@@ -194,7 +219,46 @@ describe("Reads of Events", () => {
   it("shows an Incident about a route, whose evidence is of many networks", async () => {
     const login = { status: 401, method: "POST", route: "/login", fresh: false } as const;
     await bounded(() => ingest(Array.from({ length: 120 }, (_, n) => event({ ...login, network: 1_000 + n }))));
+    const usual = (await api.db.tx({ organizationId }, (q) => q.query<{ now: string }>(`SELECT ${SETTINGS} AS now`)))
+      .rows;
     await bounded(async () => expect((await detailOf("distributed-stuffing")).evidence).toHaveLength(20), 2);
+    // PostgreSQL expects fewer than the twenty and would fetch and sort the whole span. It is kept to the index that gives
+    // the newest first, for this one read.
+    const [evidence, actors] = seen;
+    expect(evidence?.plan).toMatch(/Index Scan using events_replay/);
+    expect(evidence?.settings).toBe("off off");
+    expect(actors?.sql).toMatch(/count\(\*\)/);
+    expect(actors?.settings).toBe(usual[0]?.now);
+  });
+
+  it("shows an Incident about an exploit, and the hits of the Virtual patches", async () => {
+    const hit = { patch: "vp_fixture_range_query", network: 3, fresh: false } as const;
+    await ingest(Array.from({ length: 5 }, () => event(hit)));
+    // PostgreSQL learns that few of the Events name a patch, as it does by itself on a server.
+    await api.db.owner((q) => q.query("ANALYZE events"));
+    await bounded(async () => expect((await detailOf("exploit-attempt")).evidence).toHaveLength(5), 2);
+    await bounded(async () => {
+      const res = await api.app.request(`/v1/apps/${appId}/patches?environment=development`, {
+        headers: bearer(admin),
+      });
+      const { patches } = ListPatchesResponseSchema.parse(await res.json());
+      expect(patches.find(({ id }) => id === hit.patch)?.hits_24h).toBe(5);
+    });
+  });
+
+  it("switches safe mode on and off, which begins after the last Event received", async () => {
+    for (const on of [true, false]) {
+      await bounded(async () => {
+        const res = await api.app.request(`/v1/apps/${appId}/environments/development/safe-mode`, {
+          ...json({ on }, withReason(bearer(admin))),
+          method: "PUT",
+        });
+        expect(res.status, await res.clone().text()).toBe(200);
+      });
+      // Not only since the period began, which may be a month ago.
+      expect(seen[0]?.plan).toMatch(/\(received_at >= \('/);
+      clock.ms += 60_000;
+    }
   });
 
   it("blocks an Actor of an Incident, which it looks for in the evidence", async () => {
@@ -216,6 +280,13 @@ describe("Reads of Events", () => {
     }, 2);
     const erased = await api.app.request("/v1/subjects/erase", subject);
     expect(await erased.json()).toMatchObject({ report: { events_erased: 24 } });
+    // A function's own statements are not seen here: it names the column.
+    const { rows } = await api.db.owner((q) =>
+      q.query<{ body: string }>("SELECT prosrc AS body FROM pg_proc WHERE proname = 'subject_erase'"),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.body.match(/ev\.ip_hash = p_ip_hash/g)).toHaveLength(2);
+    expect(rows[0]?.body).not.toContain("'ip_hash'");
   });
 
   it("holds network and client of every Event in columns, whoever writes it, and takes nothing else for them", async () => {
@@ -227,7 +298,7 @@ describe("Reads of Events", () => {
         [organizationId],
       ),
     );
-    expect(rows).toEqual([{ same: true, events: 1_200 + 40 + 40 + 30 + 120 - 24 }]);
+    expect(rows).toEqual([{ same: true, events: 1_200 + 40 + 40 + 30 + 120 + 5 - 24 }]);
     await expect(
       api.db.tx({ organizationId }, (q) =>
         q.query(

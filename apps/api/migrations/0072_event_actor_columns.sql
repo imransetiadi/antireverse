@@ -1,10 +1,10 @@
 -- Slice 38 (D-292): the network and the client of an Event in columns of their own. Runs once, as the owner of the
 -- database, inside one transaction; it rewrites `events` (6.6 seconds for 400,000 of them on PostgreSQL 16), and nobody
--- reads or writes the table meanwhile.
+-- reads or writes the table meanwhile. It needs free disk space of about what the table and its indexes hold.
 --
--- Until now three indexes stood over `payload->'actor'->>…`. Requests never used them: under row-level security PostgreSQL
--- uses no index for a condition whose operator is not leakproof, and `->>` is not. It read all Events of the App, or the
--- whole table, for the evidence of one Incident. A plan made as the owner showed the index all the same. The equality of
+-- Until now three indexes stood over `payload->'actor'->>…`. No request was served by that part of them: under row-level
+-- security PostgreSQL uses no index for a condition whose operator is not leakproof, and `->>` is not. It read all Events of
+-- the App, or the whole table, for the evidence of one Incident. A plan made as the owner showed the index all the same. The equality of
 -- text is leakproof, so a condition on a column finds its index.
 --
 -- PostgreSQL derives both from the payload, also for the Events stored before: no writer can forget them, or say another.

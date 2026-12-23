@@ -84,7 +84,8 @@ export async function listActiveSafeModes(q: Queryable, organizationId: string):
  * cannot leave the throw with nothing (review of step B).
  * `since` is `at`, or later when the clock has not moved past what the App Environment already holds: 1 ms after the
  * latest interval's start, its lift, and 1 ms after the latest receipt of a stored Event — what migration 0049's
- * insert trigger requires, so that a new interval never marks an Event already stored.
+ * insert trigger requires, so that a new interval never marks an Event already stored. An Event received earlier than
+ * 1 ms before `at` moves nothing, and is not looked for: the last one of a quiet Environment may be far back.
  */
 export async function enableSafeMode(
   q: Queryable,
@@ -99,7 +100,8 @@ export async function enableSafeMode(
          (SELECT GREATEST(max(p.since) + interval '1 millisecond', max(p.lifted_at)) FROM safe_modes p
            WHERE p.organization_id = $1 AND p.app_id = $2 AND p.environment = $3),
          (SELECT max(e.received_at) + interval '1 millisecond' FROM events e
-           WHERE e.organization_id = $1 AND e.app_id = $2 AND e.environment = $3)),
+           WHERE e.organization_id = $1 AND e.app_id = $2 AND e.environment = $3
+             AND e.received_at >= $4::timestamptz - interval '1 millisecond')),
        $5, $6, $7, $6
      ON CONFLICT (organization_id, app_id, environment) WHERE lifted_at IS NULL
        DO UPDATE SET held_by = safe_modes.held_by
@@ -151,7 +153,8 @@ export async function disableSafeMode(
     `UPDATE safe_modes
      SET lifted_at = GREATEST($4::timestamptz, since,
          (SELECT max(e.received_at) + interval '1 millisecond' FROM events e
-           WHERE e.organization_id = $1 AND e.app_id = $2 AND e.environment = $3 AND e.received_at >= safe_modes.since)),
+           WHERE e.organization_id = $1 AND e.app_id = $2 AND e.environment = $3 AND e.received_at >= safe_modes.since
+             AND e.received_at >= $4::timestamptz - interval '1 millisecond')),
        lifted_reason = $5, lifted_actor_kind = $6,
        lifted_actor_key_id = $7
      WHERE organization_id = $1 AND app_id = $2 AND environment = $3 AND lifted_at IS NULL

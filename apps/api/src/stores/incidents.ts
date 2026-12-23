@@ -545,6 +545,30 @@ export async function hasActor(
 }
 
 /**
+ * Ways of reading that are quicker where all of a span is needed, and slower where its newest few are: PostgreSQL takes
+ * them when it expects to find fewer than that few. `jit` compiles the query, which takes longer than to run it.
+ */
+const WHOLE_SPAN = ["enable_bitmapscan", "enable_seqscan", "jit"];
+
+/** Runs `read` with PostgreSQL kept to an index that gives the newest first, and puts its settings back. */
+async function newestFirst<T>(q: Queryable, read: () => Promise<T>): Promise<T> {
+  const { rows } = await q.query<{ was: string[] }>(
+    "SELECT array_agg(current_setting(name) ORDER BY n) AS was FROM unnest($1::text[]) WITH ORDINALITY AS s(name, n)",
+    [WHOLE_SPAN],
+  );
+  const set = (values: readonly string[]) =>
+    q.query("SELECT set_config(name, value, true) FROM unnest($1::text[], $2::text[]) AS s(name, value)", [
+      WHOLE_SPAN,
+      values,
+    ]);
+  await set(WHOLE_SPAN.map(() => "off"));
+  const found = await read();
+  // A read that fails ends the transaction, and the settings with it.
+  await set(rows[0]?.was ?? []);
+  return found;
+}
+
+/**
  * The stored Events behind an Incident (`evidenceScope`), newest first (by `ts`, then id), at most `limit`.
  * As stored: the Event allowlist. An Event recorded during safe mode carries `safe_mode: true` (slice 18i, D-212): the
  * same rule as `listEvents`.
@@ -557,16 +581,19 @@ export async function listEvidence(
 ): Promise<StoredEvent[]> {
   const scope = await evidenceScope(q, incident, catalog);
   if (scope === null) return [];
-  const { rows } = await q.query<EvidenceRow>(
-    `SELECT e.organization_id, e.app_id, e.environment, e.received_at, e.payload,
+  const read = () =>
+    q.query<EvidenceRow>(
+      `SELECT e.organization_id, e.app_id, e.environment, e.received_at, e.payload,
        ${RECORDED_IN_SAFE_MODE_SQL} AS safe_mode
      FROM (SELECT organization_id, app_id, environment, ts, received_at, event_id, payload FROM events
        WHERE ${scope.where}
        ORDER BY ts DESC, event_id DESC
        LIMIT ${nextParam(scope.params)}) e
      ORDER BY e.ts DESC, e.event_id DESC`,
-    [...scope.params, limit],
-  );
+      [...scope.params, limit],
+    );
+  // The Events of a route are those of all networks: the span holds all that the App answered.
+  const { rows } = await (incident.rule === "distributed-stuffing" ? newestFirst(q, read) : read());
   return rows.map((row) => ({
     ...row.payload,
     organization_id: row.organization_id,
