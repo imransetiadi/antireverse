@@ -9,7 +9,9 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ShieldEventSchema } from "@antireverse/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
 import { en } from "../../apps/console/src/lib/messages/en.ts";
 import { main } from "../../packages/harden/src/cli.ts";
 
@@ -152,6 +154,29 @@ describe("docs/", () => {
       expect(broken).toEqual([]);
     },
   );
+
+  it("the guide of Shield names every field of an Event, and no other", () => {
+    // People decide by this list what may leave their server. It had named five things; there were thirty.
+    type Node = { anyOf?: Node[]; properties?: Record<string, Node>; items?: Node; type?: string };
+    const leaves = (node: Node, part: string, name: string): string[] => {
+      if (node.anyOf) return node.anyOf.filter((one) => one.type !== "null").flatMap((one) => leaves(one, part, name));
+      if (node.items) return leaves(node.items, part, name);
+      if (!node.properties) return [`${part === "" ? "The Event" : part}: ${name}`];
+      return Object.entries(node.properties).flatMap(([key, one]) => leaves(one, name, key));
+    };
+    const event = z.toJSONSchema(ShieldEventSchema, { io: "input", unrepresentable: "any" }) as Node;
+    const fields = [...new Set(leaves(event, "", ""))];
+    expect(fields.length).toBeGreaterThan(25);
+
+    const guide = readFileSync(join(docsDir, "shield.md"), "utf8");
+    const section = /^## What Shield sends\n([\s\S]*?)^## /m.exec(guide)?.[1] ?? "";
+    let part = "";
+    const named = [...section.matchAll(/^\|([^|]*)\|([^|]+)\|/gm)].slice(2).flatMap(([, first = "", names = ""]) => {
+      part = first.trim().replaceAll("`", "") || part;
+      return [...names.matchAll(/`([^`]+)`/g)].map((match) => `${part}: ${match[1]}`);
+    });
+    expect(named.sort()).toEqual(fields.sort());
+  });
 
   it("Getting started names, in bold, only what the Console shows", () => {
     // The guide told people to sign in with an admin key for weeks after the Console had stopped offering it.

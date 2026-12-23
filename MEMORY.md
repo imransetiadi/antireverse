@@ -838,6 +838,7 @@ Next step for whoever continues:
 - Done: `CHANGELOG.md`, `tools/sdk/src/changes.ts`, version 0.3.0, `sdk-ahead.http.test.ts` with `fixtures/released-api.ts`, the npm page, README, Getting started. Ticket 45, D-303 to D-305.
 - **Rule:** what a user of Shield, Guard or Harden can notice gets a line in `CHANGELOG.md` in the pull request that changes it. After a release the first change raises the version of the four packages (`package.json`, `package-lock.json`, `SDK_VERSION`) and opens its section; `changes.test.ts` asks for it.
 - **Rule:** which version is on npm stands in the install lines, in `released-version.ts` and in the skill, and in no sentence: nobody goes back to change a sentence.
+- **Rule:** a new field of an Event goes into "What Shield sends" of `docs/shield.md`; `docs.test.ts` asks for it. That page is what customers decide by.
 - **Lesson:** a guide with commands and names of buttons is code without a test. Getting started had been impossible to follow since slice 24a, and nobody noticed for two weeks. What a guide names is held against the program now.
 - After publishing: run *Release record*, commit `releases/0.3.0/`, move the lines that the tests name.
 - Next: bundlers (Vite, Webpack, Rollup, esbuild, Next.js); the Console tells of an App on an outdated Shield.

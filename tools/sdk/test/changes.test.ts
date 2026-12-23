@@ -25,7 +25,7 @@ describe("the list of changes", () => {
   it("gives a package its own part of each version and what all have to do, and nothing about the others", () => {
     const text = changesFor(sdkPackage("guard"), "0.10.0", sample);
     expect(text).toBe(
-      "# What changed\n\nAn introduction.\n\n## 0.10.0\n\n### Upgrading\n\n- Do this.\n\n### @antireverse/guard\n\n- Ten.\n\n## 0.9.1\n\n### @antireverse/guard\n\n- One.\n",
+      "# What changed\n\nAn introduction.\n\nThis copy holds what concerns `@antireverse/guard`. The whole list: https://github.com/imransetiadi/antireverse/blob/main/CHANGELOG.md\n\n## 0.10.0\n\n### Upgrading\n\n- Do this.\n\n### @antireverse/guard\n\n- Ten.\n\n## 0.9.1\n\n### @antireverse/guard\n\n- One.\n",
     );
   });
 

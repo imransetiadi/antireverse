@@ -6,11 +6,11 @@
 
 ### Upgrading
 
-- **Upgrade soon if one of these is true for you.** Your server runs on Windows and a Rule in enforce protects a path. Or a virtual patch is in enforce. Both could be passed by on 0.2.0; see `@antireverse/shield-node` below.
-- Nothing in your code has to change: no function, option or command was removed or renamed.
+- **Upgrade soon if one of these is true for you.** Your server runs on Windows and a Rule in enforce protects a path. Or a virtual patch is in enforce. Both could be passed by on 0.2.0, as the notes on `@antireverse/shield-node` say.
+- Nothing in your code has to change: no function, option or command was removed or renamed. One build may stop that did not before: a bundle in which no script is UTF-8.
 - You may upgrade the packages or the Airverse API first. These packages were tried with the API as it was when 0.2.0 was published, and the packages of 0.1.0 and 0.2.0 with the API of today. The new Incidents need both.
 - Harden your bundle again with this version and register the Build. Only a bundle hardened with it says which page Google Translate shows.
-- With `actorKey` set, Shield now tells the API whether a client asked for an object that is new to it, with a 16-bit tag that names neither the client nor the object. The [guide](https://github.com/imransetiadi/antireverse/blob/main/docs/shield.md) says what an Event holds.
+- Shield now tells the API whether a client asked for an object that is new to it, and with `actorKey` a 16-bit tag that names neither the client nor the object. The [guide](https://github.com/imransetiadi/antireverse/blob/main/docs/shield.md#what-shield-sends) lists every field of an Event.
 
 ### @antireverse/shield-node
 
@@ -30,7 +30,7 @@
 
 - The Clone Beacon no longer reports your own page when somebody reads it through Google Translate. The planted statement is 79 bytes longer (64 with gzip).
 - `--map`: a path may be written with `\` or `./`. Before, such an entry was ignored without a word and the file was changed although you had asked to leave it alone. An entry that names no file of the bundle is now told on the error output, and as `map_unmatched` with `--json`.
-- A script that is not UTF-8 is written byte for byte, and the report names it (`not_utf8`). Before, its letters outside ASCII were lost for good. **A bundle in which no script is UTF-8 now ends with exit code 2.**
+- A script that is not UTF-8 is written byte for byte, and the report names it (`not_utf8`). Before, its letters outside ASCII were lost for good. A bundle in which no script is UTF-8 now ends with exit code 2.
 - JSON files with a byte order mark or in UTF-16, as Windows PowerShell writes them, are read: `--map`, `--leak-allow`, `--routes`, `--logic` and `--lockfile`.
 - The leak scan reads UTF-16 text that begins with a byte order mark, and a file named `constructor`. A key in either was shipped before.
 

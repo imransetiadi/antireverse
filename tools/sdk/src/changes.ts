@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { REPO_ROOT } from "../../gate/src/paths.ts";
-import { RELEASED_PACKAGES, type SdkPackage } from "./packages.ts";
+import { PUBLIC_REPOSITORY, RELEASED_PACKAGES, type SdkPackage } from "./packages.ts";
 
 export const CHANGES_FILE = "CHANGELOG.md";
 /** What concerns everybody who upgrades, whichever packages are installed. Optional; the packages' parts are not. */
@@ -65,7 +65,7 @@ export function readChanges(list: string): { head: string; versions: VersionChan
   return { head, versions };
 }
 
-/** What a tarball of `pkg` at `version` carries: the list cut to that package. */
+/** What a tarball of `pkg` at `version` carries: the list cut to that package, and where the whole is. */
 export function changesFor(
   pkg: SdkPackage,
   version: string,
@@ -82,5 +82,6 @@ export function changesFor(
       return text === undefined ? [] : [`### ${title}`, text];
     }),
   ]);
-  return `${[head, ...blocks].join("\n\n")}\n`;
+  const where = `This copy holds what concerns \`${pkg.name}\`. The whole list: ${PUBLIC_REPOSITORY}/blob/main/${CHANGES_FILE}`;
+  return `${[head, where, ...blocks].join("\n\n")}\n`;
 }
