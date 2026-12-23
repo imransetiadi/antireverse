@@ -190,6 +190,8 @@ async function byKeyboard(page: Page): Promise<string[]> {
   }
   await page.evaluate(() => {
     for (const control of document.querySelectorAll<HTMLElement>("[data-tab-stop]")) delete control.dataset.tabStop;
+    // On a page with no other control the link "Skip to content" would still stand over what it covers.
+    (document.activeElement as HTMLElement | null)?.blur();
     // The focus moved the tables along.
     for (const region of document.querySelectorAll("body *")) if (region.scrollLeft !== 0) region.scrollLeft = 0;
   });

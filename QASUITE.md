@@ -306,7 +306,7 @@ Every new requirement or threat adds a row here in the same pull request.
 - Pseudo-locale run catches hard-coded strings, truncation and concatenation.
 - The pre-delivery checklist in UIUX.md §14 is part of G2 for every new screen.
 
-As run today (slice 42): the automated checks run in every browser journey, on each state of a page that the journey reaches, and a full run fails when a route was in none (`tests/e2e/support/accessibility.ts`). They walk through each route with the Tab key. The passes with a screen reader, the greyscale snapshot and the pseudo-locale run are not done yet.
+As run today (slice 42): the automated checks run in every browser journey, on each state of a page that the journey reaches, and a full run fails when a route was in none (`tests/e2e/support/accessibility.ts`). They walk with the Tab key through each route, and again when it shows other controls. The five key journeys by keyboard alone, the passes with a screen reader, the greyscale snapshot and the pseudo-locale run are not done yet.
 
 ## 14. AI evaluation suite (TS-AI)
 

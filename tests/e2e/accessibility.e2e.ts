@@ -95,6 +95,15 @@ test("the accessibility scan names each kind of defect, and none on a page witho
     page(`<p>Nothing yet</p><a href='/apps/new'>New App</a>${date}${radios}<button>Apply</button>${tall}`),
   );
   expect(await defectsOf(tab, { keyboard: true })).toEqual([]);
+  // The walk ends on the only control, and this one covers the heading while it has the focus.
+  const skip = "main:focus { outline: none } a { position:absolute; top:-99px } a:focus { top:0; background:#000 }";
+  await tab.setContent(
+    page("<p>Nothing yet</p>", { style: skip }).replace(
+      "<main>",
+      "<a href='#main'>Skip to content</a><main id='main'>",
+    ),
+  );
+  expect(await defectsOf(tab, { keyboard: true })).toEqual([]);
   for (const { name, html, says } of DEFECTS) {
     await tab.setContent(html);
     const defects = await defectsOf(tab, { keyboard: true });

@@ -20,16 +20,36 @@ The component tests, the focus rings and the order of the Tab key showed nothing
 **What to build**
 
 1. `test` of `tests/e2e/support/test.ts` in place of Playwright's in all journeys. It looks at every distinct state of a Console page that a journey reaches: just before each action, which is what the person saw when they acted, and at the end. A defect fails that journey after its own steps, with the page, the rule and the element.
-2. What is looked at (`support/accessibility.ts`): axe-core with the rules for WCAG 2.0 to 2.2, A and AA, and its best practices, where "cannot be decided" counts as a defect; a title of the page's own; a focus ring on every control; no sideways scroll at 320 px and with text at 200 %. Once for each route a walk with the Tab key, wide and at 320 px: every control gets the focus, in the order of the page, nothing holds it, and it can be seen.
+2. What is looked at (`support/accessibility.ts`): axe-core with the rules for WCAG 2.0 to 2.2, A and AA, and its best practices, where "cannot be decided" counts as a defect; a title of the page's own; a focus ring on every control; no sideways scroll at 320 px and with text at 200 %. Once for each route and each set of controls on it, a walk with the Tab key, wide and at 320 px: every control gets the focus, in the order of the page, nothing holds it, and it can be seen.
 3. A run of all journeys fails when a route of the Console was in none of them (`support/scanned-routes.ts`). The routes are read from the source, so a new page cannot escape.
 4. A journey for the pages that none opened: admin keys, billing, and "not found". Its Organization has the longest name there can be, in one word.
-5. The defects above, corrected. `apps/console/test/titles.test.ts` keeps every page to a title that no other page has.
+5. A journey through 22 pages with the longest names that the API takes: App, host, Rule, alert channel, e-mail address, note, route of an Incident.
+6. The defects above and those of the review below, corrected. `apps/console/test/titles.test.ts` keeps every page to a title that no other page has.
 
 **Decisions (Jev)**
 
 - The slice: `accessibility` 0.82 (confidence 0.79), over a rule for probing (0.06) and a scan of the Dockerfile and the workflows (0.05).
 - How: `journeys_and_coverage` 0.87 (0.85), over a journey of its own (0.03).
 - The titles: `metadata_per_page` 0.76 (0.71), over a title element in the shared header (0.12) and titles with the name of the thing, which need a second read (0.05).
+
+- After the review, the focus in a table that scrolls: `listener` 0.88 (0.86), over `scroll-margin`, which changed nothing in Chromium.
+- Long names: `base_rule` 0.97 (0.96), one rule in `globals.css` in place of 52 classes.
+- The title of "Page not found" on an address of a real page: `generate_metadata` 0.30 (**0.16**, one requirement contradicted), `client_title` 0.26. Built is `client_title`, against Jev's weak pick: it was tried on load, by a link and back, it also corrects the page "This page could not be loaded", and the pick does not.
+
+**The independent review (2026-12-23)** reproduced these in the first version. All are corrected, each with a test.
+
+| Finding | Correction |
+|---|---|
+| High: three journeys failed, and which ones depended on their order, because a route was walked once whatever it showed | A walk for each set of controls |
+| High: at 320 px the focus went under the first column of a table that stays in place, or outside the region (alert channels, Members, Apps) | `FocusInView` scrolls the region until the control can be seen, for the keyboard only |
+| High: Data controls was wider than 320 px while a deletion was pending | Buttons with long texts wrap |
+| Medium: "Page not found" had the title of the page asked for | `TabTitle` |
+| Medium: the walk named defects that were none (date fields, radio groups, development tools) | The walk knows them |
+| Medium: long names made Set up, Target, Rules of Engagement, New Campaign, Containment and Members scroll sideways | Text breaks anywhere, in tables only where a word does not fit |
+| Medium: a page that loaded itself again during the scan was skipped, or stayed 320 px wide | The scan starts again, and the width comes back |
+| Low: other windows of a journey not scanned at its end, a transparent focus ring counted as one, states that differ only in a number scanned again, the error page without title and landmark | Corrected |
+
+The corrected scan then found two more. The confirmation that a table opens below a row was as wide as the table, so at 320 px its question and buttons stood outside the view: it is now as wide as the region and stays in place. And the red button had a contrast of 4.07 while the pointer was on it (opacity 85 %, 90 % now); the design-system test computes it.
 
 **Honest limits**
 
