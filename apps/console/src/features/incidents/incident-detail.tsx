@@ -210,9 +210,10 @@ function TamperFacts({ incident, build }: { incident: Incident; build: Build | n
   );
 }
 
-/** What a Detection counted: Events, or refused logins of many networks, or refused objects of one route. */
+/** What a Detection counted: Events, or refused logins of many networks, or objects of one route, refused or given. */
 function countText(detection: Detection) {
   if (detection.networks !== null) return "incident.detection.wave";
+  if (detection.rule === "scraping") return "incident.detection.reading";
   return detection.route === null ? "incident.detection.window" : "incident.detection.walk";
 }
 
@@ -227,7 +228,8 @@ function countText(detection: Detection) {
  * has no containment, Actors, blocks or Events either — a note says why. A Distributed credential stuffing Incident
  * (slice 33b) is about a sign-in route: its evidence is the sign-ins refused there, and as its attack uses each network
  * only a few times it has no containment, Actors or blocks; a note says what helps instead. The timeline of an
- * Enumeration Incident (slice 34) names the route of each Detection, and a note says to look at what the app gave.
+ * Enumeration Incident (slice 34) names the route of each Detection, and a note says to look at what the app gave. So
+ * does that of a Scraping Incident (slice 37), whose note says how to allow a reader that is known.
  */
 export function IncidentDetail({
   incident,
@@ -309,6 +311,14 @@ export function IncidentDetail({
         {incident.rule === "enumeration" ? (
           <p data-testid="incident-walk-note" className="max-w-3xl body-5 text-fg-muted">
             {t("incident.walk.note")}
+          </p>
+        ) : null}
+        {incident.rule === "scraping" ? (
+          <p data-testid="incident-reading-note" className="max-w-3xl body-5 text-fg-muted">
+            {t("incident.reading.note")}{" "}
+            <Link href={ROUTES.allowlist()} prefetch={false}>
+              {t("incident.reading.allowlist")}
+            </Link>
           </p>
         ) : null}
       </section>

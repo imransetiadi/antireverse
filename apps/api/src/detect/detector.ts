@@ -16,6 +16,19 @@ import { findCanaryBuild } from "../stores/canaries.ts";
 import { recordDetection } from "../stores/incidents.ts";
 import { currentVersion, findPolicyRules } from "../stores/policies.ts";
 import { type Coverage, covers, limitCoverage, namesRule } from "./coverage.ts";
+import { isCrawlerNetwork } from "./crawlers.ts";
+import {
+  addRead,
+  createUsualReads,
+  enoughToldOf,
+  forgetReads,
+  mayReadAll,
+  READ_MAX,
+  type Reader,
+  readWithinHour,
+  SHARED_MS,
+  type SpanRead,
+} from "./reading.ts";
 import { type Recorded, recordAndAlert } from "./record.ts";
 import {
   type LegacyCoverage,
@@ -51,6 +64,10 @@ import { createWindows } from "./windows.ts";
 // A 403 counts toward `failed-signin-burst` as well: when that is reached and at least half of it is one client's new
 // objects on one route, the same questions are asked first. A walk is recorded under the new name, unless a Detection
 // says so already, and the rest of the burst counts on; otherwise the burst is recorded as ever.
+// `scraping` (slice 37) counts what the app gave, per client and route, for an hour. Ordinary visitors do that all day: so
+// it keeps numbers and no Events (`reading.ts`), and has bounds of its own as well. Once a minute it writes how much each
+// network got. At its threshold it asks how much is usual on the route, and asks again when the client got as much as it
+// takes, or after ten minutes.
 // It runs on the bus, after the ingest transaction committed, and never on the ingest path: an error here is
 // logged without data and swallowed. Its memory is bounded: at most `maxKeysPerOrg` windows per Organization
 // (over it, that Organization's least recently updated window is evicted), at most `maxKeys` windows in all
@@ -235,6 +252,18 @@ interface Window {
 type Group = Pick<Window, "canaryId" | "patchId" | "route" | "client" | "ipPrefix">;
 
 const ENUMERATION = DETECTION_RULES.find((rule) => rule.key === "enumeration") as DetectionRule;
+const SCRAPING = DETECTION_RULES.find((rule) => rule.key === "scraping") as DetectionRule;
+/** Clients that `scraping` counts at once, all Organizations together and for one. Most take less than a kilobyte. */
+export const MAX_READERS = 50_000;
+export const MAX_READERS_PER_ORG = 10_000;
+/** Objects that it remembers of them, likewise. One takes about 30 bytes. */
+const MAX_OBJECTS = 3_000_000;
+const MAX_OBJECTS_PER_ORG = 1_000_000;
+const HOUR_MS = 3_600_000;
+/** After a Detection of `scraping`, or an answer that says none is due, how long its client is not asked about. */
+const READING_REST_MS = 600_000;
+/** The same after an error. */
+const READING_RETRY_MS = 60_000;
 
 /** Whether the counted Events reach the rule. */
 function reached(rule: DetectionRule, entries: readonly Entry[]): boolean {
@@ -274,9 +303,21 @@ export function createDetector(deps: DetectorDeps): Detector {
   const bounds = { inAll: maxKeys, perOrganization: maxKeysPerOrg };
   const windows = createWindows<Window>(bounds);
   /** Those of `enumeration`. */
-  const walks = createWindows<Window>(bounds, (window) => window.ipPrefix);
+  const walks = createWindows<Window>(bounds, { groupOf: (window) => window.ipPrefix });
+  /**
+   * The clients that `scraping` counts: ordinary visitors, so many. One that got little gives way before one that got
+   * much, and whoever got nothing for an hour before both.
+   */
+  const readers = createWindows<Reader>(
+    { inAll: deps.maxKeys ?? MAX_READERS, perOrganization: deps.maxKeysPerOrg ?? MAX_READERS_PER_ORG },
+    {
+      weigh: ({ objects, seenAt }) => (now().getTime() - seenAt > HOUR_MS ? 0 : objects.size),
+      size: { of: ({ objects }) => objects.size, inAll: MAX_OBJECTS, perOrganization: MAX_OBJECTS_PER_ORG },
+    },
+  );
   const writes = new Set<Promise<void>>();
   const isWalk = createWalkCheck();
+  const usual = createUsualReads(db);
   let unsubscribe: (() => void) | undefined;
 
   const coverage = new Map<string, OrgCoverage>();
@@ -294,19 +335,25 @@ export function createDetector(deps: DetectorDeps): Detector {
     logger.warn(`detector failed ${error instanceof Error ? error.name : "error"}`);
   };
 
-  /** Runs `record`, and notes for SLO-05 whether what it had to tell was written. */
-  function track(receivedAt: number, record: () => Promise<Recorded | null>): void {
-    const promise = record().then(
-      (recorded) => {
-        if (recorded !== null) observe(true, receivedAt);
-      },
-      (error: unknown) => {
-        observe(false, receivedAt);
-        failed(error);
-      },
-    );
+  /** `flush` waits for it. */
+  function waitFor(promise: Promise<void>): void {
     writes.add(promise);
     void promise.finally(() => writes.delete(promise));
+  }
+
+  /** Runs `record`, and notes for SLO-05 whether what it had to tell was written. */
+  function track(receivedAt: number, record: () => Promise<Recorded | null>): void {
+    waitFor(
+      record().then(
+        (recorded) => {
+          if (recorded !== null) observe(true, receivedAt);
+        },
+        (error: unknown) => {
+          observe(false, receivedAt);
+          failed(error);
+        },
+      ),
+    );
   }
 
   /**
@@ -382,6 +429,77 @@ export function createDetector(deps: DetectorDeps): Detector {
       window.entries = window.entries.filter((entry) => !counted.has(entry));
       return record(window, entries, detectedAt);
     });
+  }
+
+  /** Counts an object that the app gave, and asks about the client when it got enough of them. */
+  function countRead(event: StoredEvent, at: Date): void {
+    const { ip_prefix: ipPrefix, ip_hash: ipHash } = event.actor;
+    const { object_tag: tag } = event.request;
+    if (ipPrefix === null || typeof ipHash !== "string" || tag === undefined || isCrawlerNetwork(ipPrefix)) return;
+    const ms = at.getTime();
+    const organizationId = event.organization_id;
+    const reader = { appId: event.app_id, environment: event.environment, ipPrefix, ipHash, route: walkedRoute(event) };
+    const key = JSON.stringify(Object.values(reader));
+    const known: Reader = readers.get(organizationId, key) ?? {
+      ...reader,
+      objects: new Map(),
+      slots: new Map(),
+      newest: 0,
+      seenAt: ms,
+      needed: SCRAPING.threshold,
+      neededUntil: 0,
+      quietUntil: 0,
+    };
+    // By the time it happened: what a Shield could not send for hours arrives at once. A clock that runs ahead is not
+    // believed.
+    addRead(known, Math.min(Date.parse(event.ts), ms), tag);
+    known.seenAt = ms;
+    readers.set(organizationId, key, known);
+    const { count } = readWithinHour(known);
+    const written = usual.note(organizationId, known, count, at);
+    if (written !== undefined) waitFor(written.catch(failed));
+    const needed = ms < known.neededUntil ? known.needed : SCRAPING.threshold;
+    if (ms < known.quietUntil || count < needed) return;
+    // Nothing is asked while an answer is awaited.
+    known.quietUntil = Number.POSITIVE_INFINITY;
+    track(Date.parse(event.received_at), async () => {
+      try {
+        const recorded = await recordReading(organizationId, known, at);
+        known.quietUntil = recorded === "wait" ? 0 : ms + READING_REST_MS;
+        return recorded === "wait" ? null : recorded;
+      } catch (error) {
+        known.quietUntil = ms + READING_RETRY_MS;
+        throw error;
+      }
+    });
+  }
+
+  /** `"wait"` when the client has to get more than it did: `needed` says how much. Null when it is not to be told of. */
+  async function recordReading(organizationId: string, reader: Reader, at: Date): Promise<Recorded | "wait" | null> {
+    reader.needed = Math.max(SCRAPING.threshold, await usual.needed(organizationId, reader, at));
+    reader.neededUntil = at.getTime() + SHARED_MS;
+    // With what came in the meantime.
+    const read: SpanRead = readWithinHour(reader);
+    if (read.count < reader.needed) return "wait";
+    const recorded = await recordAndAlert(db, notifier, organizationId, async (q) => {
+      if (await mayReadAll(q, reader.appId, reader.ipPrefix)) return null;
+      if (read.count < READ_MAX && (await enoughToldOf(q, reader, at))) return null;
+      return recordDetection(q, {
+        organizationId,
+        appId: reader.appId,
+        environment: reader.environment,
+        rule: SCRAPING,
+        ipPrefix: reader.ipPrefix,
+        count: read.count,
+        windowStart: new Date(read.from).toISOString(),
+        windowEnd: new Date(read.to).toISOString(),
+        detectedAt: at,
+        walk: { route: reader.route },
+      });
+    });
+    // The next Detection is about what it gets from here on.
+    if (recorded !== null) forgetReads(reader);
+    return recorded;
   }
 
   async function record(window: Window, entries: readonly Entry[], detectedAt: Date): Promise<Recorded | null> {
@@ -593,8 +711,9 @@ export function createDetector(deps: DetectorDeps): Detector {
     legacy: LegacyCoverage = NOT_COVERED,
   ): void {
     const ipPrefix = event.actor.ip_prefix;
+    if (matching.includes(SCRAPING)) countRead(event, at);
     // Without a prefix only `exploit-attempt` counts: its Incident is grouped by advisory, not by network.
-    const rules = matching.filter((rule) => ipPrefix !== null || rule.key === "exploit-attempt");
+    const rules = matching.filter((rule) => rule !== SCRAPING && (ipPrefix !== null || rule.key === "exploit-attempt"));
     if (rules.length === 0) return;
     const walked = rules.includes(ENUMERATION) ? walkedRoute(event) : undefined;
     const ms = at.getTime();
@@ -708,6 +827,8 @@ export function createDetector(deps: DetectorDeps): Detector {
         unsubscribe = undefined;
         windows.clear();
         walks.clear();
+        readers.clear();
+        for (const written of usual.end()) waitFor(written.catch(failed));
         coverage.clear();
       };
     },
@@ -716,11 +837,13 @@ export function createDetector(deps: DetectorDeps): Detector {
       while (writes.size > 0) await Promise.allSettled([...writes]);
     },
 
-    trackedKeys: () => windows.size() + walks.size(),
+    trackedKeys: () => windows.size() + walks.size() + readers.size(),
 
     forget(organizationId) {
       windows.forget(organizationId);
       walks.forget(organizationId);
+      readers.forget(organizationId);
+      usual.forget(organizationId);
       if ((coverage.get(organizationId)?.waiting ?? 0) === 0) coverage.delete(organizationId);
     },
     waitingEvents: () => waiting,

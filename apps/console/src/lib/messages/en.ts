@@ -606,6 +606,9 @@ export const en = {
   "incident.wave.policy": "Open the Policy",
   "incident.walk.note":
     "The app refused these objects. Check what it gave to the same client on the same route: one of them may belong to somebody else.",
+  "incident.reading.note":
+    "The app gave this client far more than others usually get. If you know the reader, such as a partner or a job of your own, add its address to the never block list: then it opens no Scraping Incident, and containment and request limits leave it alone.",
+  "incident.reading.allowlist": "Open the never block list",
   "incident.time.utc": "{time} UTC",
   "incident.actions": "Status",
   "incident.acknowledge": "Acknowledge",
@@ -631,6 +634,7 @@ export const en = {
   "incident.detection.window": "{count} matching Events between {start} and {end} UTC",
   "incident.detection.wave": "{count} refused logins from {networks} networks between {start} and {end} UTC",
   "incident.detection.walk": "{count} different objects refused on {route} between {start} and {end} UTC",
+  "incident.detection.reading": "One client got {count} different objects on {route} between {start} and {end} UTC",
   "incident.detection.none": "No Detection is recorded for this Incident.",
   "incident.detection.reporter": "Reporter network",
   "incident.detection.reporter.unknown": "Unknown network",
@@ -788,7 +792,7 @@ export const en = {
     "Blocks could not be loaded, so Incidents are shown without the Contained marker. Reload the page to try again.",
   "allowlist.title": "Never block list",
   "allowlist.lead":
-    "Address ranges that containment never blocks — your office, monitoring or partners. Shields check this list before any block, and a network block that overlaps it is refused.",
+    "Address ranges that containment never blocks — your office, monitoring or partners. Shields check this list before any block, and a network block that overlaps it is refused. Such a range opens no Scraping Incident.",
   "allowlist.caption": "Never block ranges of the organization",
   "allowlist.count": "{count} of {max} ranges",
   "allowlist.col.cidr": "Range",
@@ -1700,6 +1704,7 @@ export const en = {
   "data.retention.table.detections": "Detections",
   "data.retention.table.alert_deliveries": "Alert deliveries",
   "data.retention.table.assessments": "Assessments",
+  "data.retention.table.route_reads": "Hourly counts per network and route",
   "incident.evidence.retention":
     "Events older than the Organization's Event retention are removed, and Events carrying a Guard report after at most 30 days, so the evidence of an older Incident may be empty. Retention is set in ",
   "incident.evidence.retention.link": "Settings → Data controls",

@@ -1,7 +1,7 @@
 {
-  "decision": "D-290",
+  "decision": "D-291",
   "recorded": "2026-12-22",
-  "corpusVersion": 6,
+  "corpusVersion": 7,
   "packs": {
     "credential-stuffing": {
       "variants": {
@@ -33,13 +33,18 @@
     },
     "scraping": {
       "variants": {
-        "every product, fast": "0/3",
-        "every product, slowly": "0/3",
+        "every product, fast": "3/3",
+        "every product, slowly": "3/3",
+        "every product, fast, on a shop with forty visitors": "0/3",
+        "every product, fast, where nobody was before": "0/3",
         "every page of the list, data centres": "0/3",
-        "every product, homes": "0/3"
+        "every product, homes": "0/3",
+        "19 hours, 500,000 homes: ten seconds of it": "0/3"
       },
-      "benign": 0,
-      "flagged": {}
+      "benign": 3307,
+      "flagged": {
+        "partner's export of an old list": 1
+      }
     },
     "enumeration": {
       "variants": {

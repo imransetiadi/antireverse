@@ -1,5 +1,6 @@
 import { USAGE_DEVICE_DAILY_CAP, usageMonthOf } from "@antireverse/protocol";
 import type { OwnedDb } from "../db/db.ts";
+import { sweepRouteReads } from "../detect/reading.ts";
 import { consoleLogger, type Logger, redacting } from "../log.ts";
 import { sweepCampaigns } from "../stores/campaigns.ts";
 import {
@@ -18,7 +19,7 @@ import type { UsageSalts } from "../usage/salts.ts";
 // run cut short continues at the next run and is logged as a warning. Then it expires the protected artifacts past
 // their keep date (counted per Organization), rolls up usage (slice 17a: closes the months that ended, deleting their
 // device references, and removes usage older than 13 months; called until done within a budget of its own, then the
-// closed months' salts are forgotten),
+// closed months' salts are forgotten), removes what networks got on a route more than seven days ago (slice 37),
 // and records one run row per Organization it swept (every Organization whose deletion is not pending, with its counts,
 // none included, so that each sees when the job last ran), keeping the 30 most recent. Runs in process on a timer:
 // first `firstRunMs` after the start, then every `everyMs`. It holds nothing per Organization in memory. Log lines
@@ -35,6 +36,7 @@ export const RETENTION_CLASSES: Readonly<Record<string, RetentionClass>> = Objec
   events: {
     rule: "received before the Organization's Event retention; Events carrying a Guard report after at most 30 days",
   },
+  route_reads: { rule: "seven days: what the networks of a route got in an hour (slice 37)" },
   containments: { rule: "ended (lifted, else expired) longer ago than the Organization's Event retention" },
   incidents: {
     rule: "last activity older than 395 days, with their Detections and alert deliveries first; kept while any containment still names them",
@@ -117,6 +119,9 @@ export const RETENTION_DEFAULTS = Object.freeze({
    * `USAGE_DEVICE_DAILY_CAP` new references) in one run.
    */
   usageMaxCallsPerRun: Math.ceil((USAGE_DEVICE_DAILY_CAP * 31) / 5_000),
+  /** Rows of `route_reads` per call, and calls per run: two days of 100,000 networks and routes an hour. */
+  readsBatch: 10_000,
+  readsMaxCallsPerRun: 500,
 });
 
 export interface RetentionResult {
@@ -143,6 +148,8 @@ export interface RetentionOptions {
   usageSalts?: UsageSalts | undefined;
   usageBatch?: number;
   usageMaxCallsPerRun?: number;
+  readsBatch?: number;
+  readsMaxCallsPerRun?: number;
   /** Default: `setTimeout`, unref'd so that the timer never keeps the process alive. */
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -192,6 +199,11 @@ export function createRetentionJob(options: RetentionOptions): RetentionJob {
   const usageMaxCallsPerRun = Math.max(
     1,
     Math.floor(options.usageMaxCallsPerRun ?? RETENTION_DEFAULTS.usageMaxCallsPerRun),
+  );
+  const readsBatch = Math.max(1, Math.floor(options.readsBatch ?? RETENTION_DEFAULTS.readsBatch));
+  const readsMaxCallsPerRun = Math.max(
+    1,
+    Math.floor(options.readsMaxCallsPerRun ?? RETENTION_DEFAULTS.readsMaxCallsPerRun),
   );
   const setTimer = options.setTimer ?? defaultSetTimer;
   const clearTimer = options.clearTimer ?? defaultClearTimer;
@@ -255,6 +267,23 @@ export function createRetentionJob(options: RetentionOptions): RetentionJob {
     } catch (error) {
       result.failed++;
       logger.warn(`retention usage rollup error ${errorName(error)}`);
+    }
+    try {
+      let more = true;
+      for (let call = 0; more && call < readsMaxCallsPerRun; call++) {
+        const removed = await db.owner((q) => sweepRouteReads(q, at, readsBatch));
+        addCounts(
+          counts,
+          Object.fromEntries(
+            Object.entries(removed).map(([organizationId, n]) => [organizationId, { route_reads: n }]),
+          ),
+        );
+        more = Object.values(removed).reduce((sum, n) => sum + n, 0) >= readsBatch;
+      }
+      if (more) result.complete = false;
+    } catch (error) {
+      result.failed++;
+      logger.warn(`retention route reads error ${errorName(error)}`);
     }
     try {
       await db.owner((q) => recordRetentionRun(q, at, counts, result.complete));

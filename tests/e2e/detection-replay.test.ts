@@ -75,6 +75,7 @@ describe("the corpus", () => {
       ["4 days, 18,300 addresses: ten minutes of it", 1.61, 600, 1.05],
       ["6 days, 2.2 million homes: a minute of it", 22.8, 60, 1.01],
       ["4 days, 91 million homes: ten seconds of it", 311.7, 10, 1.01],
+      ["19 hours, 500,000 homes: ten seconds of it", 226.6, 10, 1.01],
     ] as const) {
       const { steps } = of(variant);
       expect(steps.length / seconds, variant).toBeCloseTo(perSecond, 0);
@@ -115,7 +116,7 @@ describe("the corpus", () => {
     }
   });
 
-  it("marks what its source does not give: only two pieces of published attacks are wholly theirs", () => {
+  it("marks what its source does not give: only three pieces of published attacks are wholly theirs", () => {
     const paced = [
       "credential-stuffing",
       "scraping",
@@ -128,6 +129,7 @@ describe("the corpus", () => {
     expect([...new Set(published.map((session) => session.variant))]).toEqual([
       "6 days, 2.2 million homes: a minute of it",
       "4 days, 91 million homes: ten seconds of it",
+      "19 hours, 500,000 homes: ten seconds of it",
     ]);
   });
 
@@ -159,6 +161,7 @@ describe("the corpus", () => {
     expect(madeFor("credential-stuffing")).toBe(3_280);
     expect(madeFor("enumeration")).toBe(734);
     expect(madeFor("canary-use")).toBe(100);
+    expect(madeFor("scraping")).toBe(306);
     for (const pack of PACK_IDS) {
       // Without a rule nothing can be flagged, and no mistake can be ruled out.
       if (PACKS[pack].rules.length === 0) expect(packs[pack].benign, pack).toBe(0);
@@ -190,6 +193,10 @@ describe("the corpus", () => {
       "partner's export of an old list",
       "error report with a line of the bundle",
       "post that quotes the bundle",
+      "search engine's crawler",
+      "visitor of a map",
+      "viewer of a film",
+      "screen on a wall",
     ]) {
       expect(personas).toContain(persona);
     }
@@ -347,7 +354,7 @@ describe("the judge", () => {
     );
     expect(packs["credential-stuffing"]).toMatchObject({ benign: 4, flagged: { visitor: 2 } });
     expect(packs["api-probing"]).toMatchObject({ benign: 2, flagged: { visitor: 1 } });
-    expect(packs.scraping).toMatchObject({ benign: 0, flagged: {} });
+    expect(packs["fake-accounts"]).toMatchObject({ benign: 0, flagged: {} });
     expect(packs.clone).toMatchObject({ benign: 2, flagged: { translated: 1 } });
     expect(packs["tampered-client"]).toMatchObject({ benign: 2, flagged: {} });
     // A pack that flags what it "cannot" flag is defined wrongly: its rate would come out too low.

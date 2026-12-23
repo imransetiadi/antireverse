@@ -5,7 +5,7 @@ import type { Signal } from "./canary.ts";
 import { type Client, type ContainmentHit, subjectOf, UNKNOWN_CLIENT } from "./containment.ts";
 import { truncateIp } from "./ip.ts";
 import { type LimitInput, type LimitOutcome, RATE_LIMITED_BODY, type ThrottleDecision } from "./limits.ts";
-import { hasParameter } from "./objects.ts";
+import { hasParameter, type ObjectUse } from "./objects.ts";
 import { type PatchBody, type PatchState, recordedPatch } from "./patches.ts";
 import { trackRoute } from "./route.ts";
 import type { SignatureState } from "./signature.ts";
@@ -79,11 +79,11 @@ export interface AdapterDeps {
    */
   patches?(request: IncomingMessage, method: string, recordMonitor: boolean): PatchState | null;
   /**
-   * Whether the client asks for an object that is new to it (`ObjectMemory.isNew`, by Shield's clock). Synchronous, no
-   * I/O. Called when the response closes, for an answer the application gave on a route with a parameter. Left out: the
-   * Event does not say. A throw is counted, and the Event does not say.
+   * Whether an object is new to the client that asks for it, and its tag (`ObjectMemory.use`, by Shield's clock).
+   * Synchronous, no I/O. Called when the response closes, for an answer the application gave on a route
+   * with a parameter. Left out: the Event does not say. A throw is counted, and the Event does not say.
    */
-  newObject?(client: string, method: string, path: string, status: number): boolean;
+  newObject?(client: string, method: string, path: string, status: number): ObjectUse;
   /** The path pattern of the Rule behind a block Decision of `decide`, if it is one of Shield's own. */
   routeOf(decision: Decision): string | undefined;
   /**
@@ -343,7 +343,7 @@ export function createExpressMiddleware(deps: AdapterDeps): ShieldMiddleware {
         const template = routeOf?.() ?? UNMATCHED_ROUTE;
         const method = methodOf(request);
         const status = statusOf(response);
-        let newObject: boolean | undefined;
+        let newObject: ObjectUse | undefined;
         // Only what the application answered: a client that left before has no answer, and Node's status is no news.
         if (
           deps.newObject !== undefined &&
@@ -371,7 +371,11 @@ export function createExpressMiddleware(deps: AdapterDeps): ShieldMiddleware {
             route: route ?? template,
             status,
             latency_ms: latency > 0 ? Math.min(Math.round(latency * 1000) / 1000, LATENCY_MAX_MS) : 0,
-            ...(newObject === undefined ? {} : { new_object: newObject }),
+            ...(newObject === undefined ? {} : { new_object: newObject.isNew }),
+            // Only where the API counts it: what the application gave.
+            ...(newObject?.isNew && newObject.tag !== null && method === "GET" && status >= 200 && status < 300
+              ? { object_tag: newObject.tag }
+              : {}),
           },
           decision: {
             action: recorded.action,

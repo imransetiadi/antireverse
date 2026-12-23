@@ -156,6 +156,22 @@ describe("an object that is new to the client", () => {
     expect(event?.request.new_object).toBeUndefined();
   });
 
+  it("carries a tag where the application gave it: the same in every process that has the actor key", async () => {
+    const actorKey = "an-actor-key-of-the-customer-32-c";
+    const tags = async (config: Partial<ShieldConfig>) => {
+      const { marks, events } = await site(config);
+      await marks(["GET", "/orders/1"], ["GET", "/orders/2"], ["GET", "/orders/1"], ["GET", "/orders/55"]);
+      await marks(["DELETE", "/orders/1"], ["GET", "/session"]);
+      return (await events(6)).map((event) => event.request.object_tag);
+    };
+    const [one, two] = [await tags({ actorKey }), await tags({ actorKey })];
+    expect(one).toEqual([expect.any(Number), expect.any(Number), undefined, undefined, undefined, undefined]);
+    expect(one[0]).not.toBe(one[1]);
+    expect(two).toEqual(one);
+    // Without the key it says nothing that could tell one client of a network from another.
+    expect(await tags({})).toEqual(Array(6).fill(undefined));
+  });
+
   it("is named by nothing in the Event", async () => {
     const { marks } = await site();
     await marks(["GET", "/orders/771188"], ["GET", "/files/secret-name/x"]);

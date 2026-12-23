@@ -33,6 +33,7 @@ import {
   type BenignSession,
   FORM_TYPE,
   type HttpStep,
+  PARTNERS,
   type Step,
   type Target,
 } from "./corpus.ts";
@@ -210,6 +211,10 @@ export async function createWorld(): Promise<World> {
       key,
       body: { rules: RULES, expected_version: 0 },
     });
+
+    for (const cidr of PARTNERS) {
+      await call("POST", "/v1/allowlist", { key, body: { cidr, note: "Partner", app_id: sites.shop.appId } });
+    }
 
     const build = await registerBuild(temp, api.url, key, sites.shop.appId);
     const refresh = async () => {
@@ -440,7 +445,8 @@ export async function createWorld(): Promise<World> {
           }
           if (at > row.to.getTime()) return false;
           // A walk is over many paths of one template, and the rule accuses the network that walked.
-          if (row.route !== null && row.rule !== "enumeration")
+          // So is what somebody reads.
+          if (row.route !== null && row.rule !== "enumeration" && row.rule !== "scraping")
             return row.route === `${step.method} ${step.path.split("?")[0]}`;
           return row.ip_prefix !== null && cidrContains(row.ip_prefix, step.client);
         };

@@ -176,8 +176,8 @@ export interface DetectionInput {
    */
   wave?: { route: string; networks: number } | undefined;
   /**
-   * For `enumeration` only (slice 34): the route that was walked. Its Detection names it; the Incident is about the
-   * network, whichever routes the client walks.
+   * For `enumeration` (slice 34) and `scraping` (slice 37) only: the route that was walked or read. Its Detection names
+   * it; the Incident is about the network, whichever routes the client takes.
    */
   walk?: { route: string } | undefined;
 }
@@ -390,7 +390,8 @@ interface EvidenceRow {
  * whose `decision.patch_id` is a patch of `catalog` covering its advisory (the id or one of the advisory's aliases).
  * Without a catalog, or without such a patch, it has none.
  * A distributed-stuffing Incident (slice 33b) has no prefix either: its Events are the refused sign-ins of its route.
- * An enumeration Incident (slice 34) has the refused objects of its network on the routes that its Detections name.
+ * An enumeration Incident (slice 34) has the refused objects of its network on the routes that its Detections name, a
+ * scraping Incident (slice 37) those that the app gave.
  * A credential-stuffing Incident (slice 08) counts, beside throttle decisions, failed and refused responses on routes
  * a limit Rule covers: the condition takes the limit Rules of the Policy versions those Events name (`coveredBy`).
  */
@@ -440,7 +441,7 @@ async function evidenceScope(
     const entries = await coveredBy(q, params);
     params.push(JSON.stringify(entries));
     condition = ruleConditionSql(incident.rule, "$6", LOGIN_SCOPE);
-  } else if (incident.rule === "enumeration") {
+  } else if (incident.rule === "enumeration" || incident.rule === "scraping") {
     params.push(incident.id);
     condition = ruleConditionSql(incident.rule, "$6");
   } else {

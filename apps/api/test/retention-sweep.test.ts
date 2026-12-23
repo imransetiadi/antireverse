@@ -529,6 +529,36 @@ describe("retention fairness and the set-up record", () => {
     expect(await setup()).toEqual(before);
   });
 
+  it("removes what networks got on a route more than seven days ago, some at a time and within its budget", async () => {
+    const { big } = orgs;
+    await api.db.owner((q) =>
+      q.query(
+        `INSERT INTO route_reads (organization_id, app_id, environment, route, hour, ip_prefix, objects)
+         SELECT $1, $2, 'production', 'GET /api/products/:id', $3::timestamptz - n * interval '1 day',
+           '198.51.100.0/24', 3
+         FROM generate_series(1, 14) AS n`,
+        [big.organizationId, big.appId, now()],
+      ),
+    );
+    const left = async () => {
+      const { rows } = await api.db.owner((q) => q.query("SELECT 1 FROM route_reads"));
+      return rows.length;
+    };
+    const run = (readsMaxCallsPerRun: number) =>
+      createRetentionJob({
+        db: api.db,
+        now,
+        logger: captureLogger(),
+        readsBatch: 2,
+        readsMaxCallsPerRun,
+      }).runOnce();
+    // The one of exactly seven days ago stays.
+    expect(await run(2)).toMatchObject({ complete: false, failed: 0, rows: { route_reads: 4 } });
+    expect(await left()).toBe(10);
+    expect(await run(100)).toMatchObject({ complete: true, failed: 0, rows: { route_reads: 3 } });
+    expect(await left()).toBe(7);
+  });
+
   it("reads the retention for a change under a row lock", async () => {
     const seen: string[] = [];
     await lockedRetention(
