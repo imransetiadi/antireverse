@@ -1,3 +1,4 @@
+import { networkInterfaces } from "node:os";
 import { CLIENT_ADDRESS_HEADER, parseTrustedProxies, SessionResponseSchema } from "@antireverse/protocol";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodeSink } from "../src/auth/sign-in.ts";
@@ -10,11 +11,16 @@ import { bearer, captureLogger, createAppFor, createOrganization, json, makeTest
 // (AR_TRUSTED_PROXIES) names the machines whose word about the visitor is believed: every limit by network counts the
 // network where the request began.
 
+vi.mock("node:os", async (original) => {
+  const os = await original<typeof import("node:os")>();
+  return { ...os, networkInterfaces: vi.fn(os.networkInterfaces) };
+});
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const T0 = Date.parse("2026-12-24T09:00:00.000Z");
-/** The Compose network, and in it the Console and the host, through which the public's requests come. */
-const TRUSTED = parseTrustedProxies("172.18.0.0/16, 203.0.113.0/24", {});
+/** The Compose network as the package trusts it, and a CDN that the operator named. */
+const TRUSTED = parseTrustedProxies("attached, 203.0.113.0/24", { eth0: [{ cidr: "172.18.0.3/16" }] });
+/** In that network the Console, and the host, through which the public's requests come. */
 const CONSOLE = "172.18.0.4";
 const HOST = "172.18.0.1";
 const XFF = "x-forwarded-for";
@@ -86,10 +92,12 @@ describe("where a request began (slice 61)", () => {
     ).toEqual([202, 202, 429]);
   });
 
-  it("does not take a request that came through a proxy for the Console's, even from a trusted address", async () => {
-    // A visitor over IPv6, or with rootless Docker, can reach a proxy in a container as the Docker host.
-    const asHost = (named: string) => through(HOST, visitor(named));
-    expect(await counted(asHost("198.51.100.7"), asHost("192.0.2.1"), asHost("8.8.8.8"))).toEqual([202, 202, 429]);
+  it("believes nothing of a visitor that a proxy in a container sees as the Docker host", async () => {
+    // Over IPv6, or with rootless Docker, Docker's own proxy hands the connection on as the network's gateway. What
+    // stands before that entry the visitor wrote (the review of slice 61).
+    expect(
+      await counted(through(`1.1.1.1, ${HOST}`), through(`2.2.2.2, ${HOST}`), through(HOST, visitor("3.3.3.3"))),
+    ).toEqual([202, 202, 429]);
   });
 
   it("walks over a second trusted proxy, such as a CDN", async () => {
@@ -104,10 +112,10 @@ describe("where a request began (slice 61)", () => {
       await counted(
         through("198.51.100.7, unknown"),
         through("192.0.2.1, unix:", visitor("3.3.3.3")),
-        through("unix:, 172.18.0.1", visitor("4.4.4.4")),
+        through("unix:, 203.0.113.80", visitor("4.4.4.4")),
         {},
       ),
-    ).toEqual([202, 202, 429, 429]);
+    ).toEqual([202, 202, 202, 429]);
   });
 
   it("believes neither header from a machine that is not trusted", async () => {
@@ -204,15 +212,21 @@ describe("without the setting (slice 61)", () => {
         statuses.push((await api.app.request("/v1/auth/email/start", json({ email }, header))).status);
       }
       expect(statuses).toEqual([202, 202, 429]);
-      // On loopback the Console is believed also when something between wrote X-Forwarded-For, as before.
+      // On loopback the Console is believed, and a proxy that wrote X-Forwarded-For is not the Console: a visitor can
+      // send the Console's header through it (the review of slice 61).
       peer = "127.0.0.1";
-      for (const from of ["198.51.100.7", "192.0.2.1", "8.8.8.8"]) {
-        const res = await api.app.request(
-          "/v1/auth/email/start",
-          json({ email: `x${from}@example.com` }, { [CLIENT_ADDRESS_HEADER]: from, [XFF]: "127.0.0.1" }),
-        );
-        expect(res.status).toBe(202);
-      }
+      const ask = async (from: string, headers: Record<string, string> = {}) =>
+        (
+          await api.app.request(
+            "/v1/auth/email/start",
+            json({ email: `x${from}@example.com` }, { [CLIENT_ADDRESS_HEADER]: from, ...headers }),
+          )
+        ).status;
+      expect([await ask("198.51.100.7"), await ask("192.0.2.1"), await ask("8.8.8.8")]).toEqual([202, 202, 202]);
+      const proxied = { [XFF]: "203.0.113.9" };
+      expect([await ask("1.1.1.1", proxied), await ask("2.2.2.2", proxied), await ask("3.3.3.3", proxied)]).toEqual([
+        202, 202, 429,
+      ]);
     } finally {
       await api.close();
     }
@@ -255,6 +269,29 @@ describe("AR_TRUSTED_PROXIES at the start (slice 61)", () => {
     } finally {
       await api.close();
     }
+  });
+
+  it("warns when `attached` finds no network but loopback", async () => {
+    set("attached");
+    vi.mocked(networkInterfaces).mockReturnValueOnce({
+      lo: [{ cidr: "127.0.0.1/8" }],
+      eth0: [{ cidr: "100.64.3.4/10" }, { cidr: "10.1.2.3/32" }],
+    } as unknown as ReturnType<typeof networkInterfaces>);
+    const logger = captureLogger();
+    const api = await startApi({ logger, smtp: null, port: 0 });
+    await api.close();
+    expect(logger.lines.filter((line) => line.includes("AR_TRUSTED_PROXIES"))).toEqual([
+      expect.stringContaining("found no private network"),
+    ]);
+  });
+
+  it("does not warn when the proxy is named by its one address", async () => {
+    set("192.0.2.10");
+    const logger = captureLogger();
+    const api = await startApi({ logger, smtp: null, port: 0 });
+    await api.close();
+    expect(logger.lines.filter((line) => line.includes("AR_TRUSTED_PROXIES"))).toEqual([]);
+    expect(logger.lines.some((line) => line.includes("trusted proxies: 192.0.2.10/32"))).toBe(true);
   });
 
   it("says nothing without the setting", async () => {

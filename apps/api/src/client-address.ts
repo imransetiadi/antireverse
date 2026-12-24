@@ -1,11 +1,11 @@
 import {
   CLIENT_ADDRESS_HEADER,
-  cidrContains,
   forwardedAddress,
   isTrustedProxy,
   type ParsedCidr,
   parseAddress,
   parseCidr,
+  type TrustedProxies,
 } from "@antireverse/protocol";
 import type { Context } from "hono";
 
@@ -24,8 +24,8 @@ export interface ClientAddresses {
   /**
    * Whom the request is for: as `origin`, but for a request of the Console the visitor that it names in
    * `X-Airverse-Client-Address`. The Console is a peer on loopback (the API listens on localhost by default) or a
-   * trusted one whose request carries no X-Forwarded-For. With that header a trusted peer is a proxy, and the request
-   * is somebody else's, who could have written the Console's header. For the routes that a person signs in or confirms with.
+   * trusted one, whose request carries no X-Forwarded-For. With that header it came through a proxy: it is somebody
+   * else's, who could have written the Console's header. For the routes that a person signs in or confirms with.
    */
   visitor: ClientAddress;
 }
@@ -35,18 +35,16 @@ const LOOPBACK = ["127.0.0.0/8", "::1/128"].map((cidr) => parseCidr(cidr) as Par
 export function createClientAddresses(deps: {
   /** The socket's peer address of a request. */
   peer: ClientAddress;
-  /** `AR_TRUSTED_PROXIES`. Empty: no X-Forwarded-For is read. */
-  trusted: readonly ParsedCidr[];
+  /** `AR_TRUSTED_PROXIES`. Nobody: X-Forwarded-For names no visitor. */
+  trusted: TrustedProxies;
 }): ClientAddresses {
-  const { trusted } = deps;
+  const { peers, hops } = deps.trusted;
   const read = (c: Context): { origin: string | undefined; mayBeConsole: boolean } => {
     const peer = deps.peer(c);
-    if (!isTrustedProxy(trusted, peer)) {
-      return { origin: peer, mayBeConsole: LOOPBACK.some((range) => cidrContains(range, peer)) };
-    }
     const header = c.req.header("x-forwarded-for");
-    if (header === undefined) return { origin: peer, mayBeConsole: true };
-    return { origin: forwardedAddress(header, trusted) ?? peer, mayBeConsole: false };
+    const trusted = isTrustedProxy(peers, peer);
+    if (header === undefined) return { origin: peer, mayBeConsole: trusted || isTrustedProxy(LOOPBACK, peer) };
+    return { origin: (trusted ? forwardedAddress(header, hops) : undefined) ?? peer, mayBeConsole: false };
   };
   return {
     origin: (c) => read(c).origin,

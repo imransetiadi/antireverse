@@ -47,7 +47,7 @@ export const AUTH_LIMITS = Object.freeze({
 
 /**
  * The request header in which the Console names the address of the visitor that a call is for. The API reads it on the
- * routes that a person signs in or confirms an act with, and only from a peer on loopback, or from a trusted one
+ * routes that a person signs in or confirms an act with, and only from a peer on loopback or a trusted one
  * (`AR_TRUSTED_PROXIES`) whose request did not come through a proxy, so carries no X-Forwarded-For. Otherwise, and when
  * it is not one address, the place where the request began counts.
  */

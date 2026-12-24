@@ -1,6 +1,6 @@
 # Slice 61: the right addresses when Airverse is hosted
 
-Ticket: `tickets/61-hosted-addresses.md`. Decisions D-490 to D-495.
+Ticket: `tickets/61-hosted-addresses.md`. Decisions D-490 to D-498.
 
 ## Parts
 

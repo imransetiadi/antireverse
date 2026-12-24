@@ -47,10 +47,38 @@ describe("publicApiUrl", () => {
     "https://api.example.org/it's",
     "https://api.example.org/`id`",
     "https://api.example.org/$(id)",
+    "https://api.example.org/a!b",
+    "https://https://api.example.org",
+    "http:http://api.example.org",
+    "https:api.example.org",
+    "https:/api.example.org",
+    "https://a.example.org,https://b.example.org",
+    "https://*.example.org",
+    "http://0.0.0.0:8787",
+    "http://[::]:8787",
   ])("refuses %s, and names the setting without printing a password", (value) => {
     vi.stubEnv("AR_PUBLIC_API_URL", value);
     expect(() => publicApiUrl()).toThrow("AR_PUBLIC_API_URL");
     expect(() => publicApiUrl()).not.toThrow("secret");
+  });
+});
+
+describe("AR_PUBLIC_API_URL beside AR_API_URL", () => {
+  it("refuses the Console's own way to the API when only its network knows the name", () => {
+    for (const value of ["http://api:8787", "http://api:8787/", "https://API"]) {
+      vi.stubEnv("AR_PUBLIC_API_URL", value);
+      expect(() => publicApiUrl(), value).toThrow("AR_PUBLIC_API_URL");
+    }
+  });
+
+  it("allows a short name of a company's network, localhost and an address", () => {
+    vi.stubEnv("AR_PUBLIC_API_URL", "http://airverse:8787");
+    expect(publicApiUrl()).toBe("http://airverse:8787");
+    for (const same of ["http://localhost:8787", "http://127.0.0.1:8787", "http://[fd00::7]:8787"]) {
+      vi.stubEnv("AR_API_URL", same);
+      vi.stubEnv("AR_PUBLIC_API_URL", same);
+      expect(publicApiUrl()).toBe(same);
+    }
   });
 });
 
@@ -61,9 +89,9 @@ describe("trustedProxies", () => {
     expect(trustedProxies().map(({ cidr }) => cidr)).toEqual(["203.0.113.0/24"]);
   });
 
-  it("knows the networks of this machine", () => {
+  it("steps over none of the networks that `attached` stands for", () => {
     vi.stubEnv("AR_TRUSTED_PROXIES", "attached");
-    expect(trustedProxies().map(({ cidr }) => cidr)).toContain("127.0.0.0/8");
+    expect(trustedProxies()).toEqual([]);
   });
 });
 

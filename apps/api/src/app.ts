@@ -1,5 +1,5 @@
 import { setMaxListeners } from "node:events";
-import type { ParsedCidr } from "@antireverse/protocol";
+import type { TrustedProxies } from "@antireverse/protocol";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -124,7 +124,7 @@ export interface AppDeps {
    * Slice 61: the proxies whose word about the client's address is believed. Default: none (`startApi` reads
    * `AR_TRUSTED_PROXIES`). With `clientAddress` it decides whose network a request counts for.
    */
-  trustedProxies?: readonly ParsedCidr[] | undefined;
+  trustedProxies?: TrustedProxies | undefined;
   /**
    * The attestation key set: signs Attestation Tokens, and its public halves travel in the Policy Bundle. Default: a
    * new set in memory on `now` (`startApi` passes the one of `attestation-keys.json`).
@@ -310,7 +310,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   const attestation = deps.attestation ?? createAttestationKeys({ now: deps.now, logger });
   const client = createClientAddresses({
     peer: deps.clientAddress ?? socketAddress,
-    trusted: deps.trustedProxies ?? [],
+    trusted: deps.trustedProxies ?? { peers: [], hops: [] },
   });
   const exposureIncidents = deps.exposureIncidents ?? createIncidentQueue({ db: deps.db, notifier, logger });
   const patches = deps.patches ?? PATCH_CATALOG;

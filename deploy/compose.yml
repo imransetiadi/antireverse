@@ -36,7 +36,7 @@ services:
     environment:
       AR_DATABASE_URL: postgres://airverse:${POSTGRES_PASSWORD}@postgres:5432/airverse
       AR_CONSOLE_URL: ${AR_CONSOLE_URL:?set AR_CONSOLE_URL (the Console's public address)}
-      # Slice 61. `attached`: this network, on which the Console and the host with its reverse proxy are. Without it
+      # Slice 61. `attached`: this network, on which the Console and the last reverse proxy are. Without it
       # every visitor counts as one, and after 30 sign-in codes in a day nobody gets another.
       AR_TRUSTED_PROXIES: ${AR_TRUSTED_PROXIES:-attached}
       AR_WEBAUTHN_RP_ID: ${AR_WEBAUTHN_RP_ID:-}

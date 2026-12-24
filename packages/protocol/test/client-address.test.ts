@@ -9,7 +9,7 @@ const CONTAINER = {
   eth0: [{ cidr: "172.18.0.3/16" }, { cidr: "fd00:1:2:3::5/64" }, { cidr: "fe80::42:acff:fe12:3/64" }],
 };
 const cidrs = (text: string | undefined, interfaces = {}) =>
-  parseTrustedProxies(text, interfaces).map((range) => range.cidr);
+  parseTrustedProxies(text, interfaces).peers.map((range) => range.cidr);
 
 describe("parseTrustedProxies", () => {
   it("trusts nobody when it is not set, empty or `none`", () => {
@@ -60,6 +60,14 @@ describe("parseTrustedProxies", () => {
     ]);
   });
 
+  it("steps over the networks that are named, not over those of the word", () => {
+    const hops = (text: string) => parseTrustedProxies(text, CONTAINER).hops.map((range) => range.cidr);
+    expect(hops("attached")).toEqual([]);
+    expect(hops("attached, 203.0.113.0/24, 172.18.0.0/16")).toEqual(["203.0.113.0/24", "172.18.0.0/16"]);
+    expect(hops("203.0.113.0/24, 203.0.113.0/24")).toEqual(["203.0.113.0/24"]);
+    expect(hops("none")).toEqual([]);
+  });
+
   it("refuses anything else and says what it could not read", () => {
     for (const bad of ["10.0.0.5/8", "0.0.0.0/0", "::/0", "proxy.example.org", "Attached", "10.0.0.0/33", "1.2.3"]) {
       expect(() => parseTrustedProxies(`192.0.2.1,${bad}`, {}), bad).toThrow(`AR_TRUSTED_PROXIES`);
@@ -81,7 +89,7 @@ describe("parseTrustedProxies", () => {
 });
 
 describe("isTrustedProxy", () => {
-  const trusted = parseTrustedProxies("172.18.0.0/16, 2001:db8::/32", {});
+  const trusted = parseTrustedProxies("172.18.0.0/16, 2001:db8::/32", {}).peers;
 
   it("compares by network; an IPv4 address in IPv6 form is the IPv4 address", () => {
     expect(isTrustedProxy(trusted, "172.18.200.1")).toBe(true);
@@ -99,7 +107,7 @@ describe("isTrustedProxy", () => {
 });
 
 describe("forwardedAddress", () => {
-  const trusted = parseTrustedProxies("172.18.0.0/16, 203.0.113.0/24, 2001:db8::/32", {});
+  const trusted = parseTrustedProxies("172.18.0.0/16, 203.0.113.0/24, 2001:db8::/32", {}).hops;
   const walk = (header: string, list = trusted) => forwardedAddress(header, list);
 
   it("is the last entry when that is no trusted proxy, whatever stands before it", () => {
