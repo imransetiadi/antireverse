@@ -7,15 +7,25 @@ export type Advisories = ListFindingsResponse["advisories"];
 
 /**
  * When the list of known vulnerabilities was loaded (slice 65, D-534): one quiet line while it is fresh. When it was
- * never loaded, or not for three days, a warning: an empty page then does not mean that nothing is known.
+ * never loaded, or not for three days, a warning: an empty page then does not mean that nothing is known. Of one
+ * Build (`oneBuild`) no date is told while the list is fresh: a Build that is not the newest any more is not compared
+ * with later lists, and the page does not know whether it is.
  */
-export function AdvisoriesAge({ advisories, headingLevel = 2 }: { advisories: Advisories; headingLevel?: 2 | 3 }) {
+export function AdvisoriesAge({
+  advisories,
+  headingLevel = 2,
+  oneBuild = false,
+}: {
+  advisories: Advisories;
+  headingLevel?: 2 | 3;
+  oneBuild?: boolean;
+}) {
   if (advisories === undefined) return null;
   const loaded = advisories.loaded_at === null ? null : formatDateTime(advisories.loaded_at);
   if (!advisories.outdated && loaded !== null) {
     return (
-      <p data-testid="advisories-loaded" className="body-5 text-fg-muted">
-        {t("advisories.loaded", { at: loaded.text })}
+      <p data-testid={oneBuild ? "advisories-newest-build" : "advisories-loaded"} className="body-5 text-fg-muted">
+        {oneBuild ? t("advisories.newestBuild") : t("advisories.loaded", { at: loaded.text })}
       </p>
     );
   }

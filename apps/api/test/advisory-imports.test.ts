@@ -8,8 +8,9 @@ import {
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnedDb } from "../src/db/db.ts";
 import { type ComparisonJob, createComparisonJob } from "../src/exposure/comparison.ts";
-import { matchInventory } from "../src/exposure/match.ts";
+import { matchInventory, rematchAll } from "../src/exposure/match.ts";
 import { type RunningApi, startApi } from "../src/server.ts";
+import { advisoriesLoadedAt, lastImportAt } from "../src/stores/advisory-imports.ts";
 import { fixtureSource, type SourceStats, type VulnerabilitySource } from "../src/vulns/source.ts";
 import { syncAdvisories } from "../src/vulns/sync.ts";
 import {
@@ -45,6 +46,10 @@ function advisory(id: string, name: string, over: Partial<AdvisoryInput> = {}): 
     ...over,
   };
 }
+
+const affecting = (name: string): AdvisoryInput["affected"] => [
+  { package: { ecosystem: "npm", name }, ranges: [{ type: "SEMVER", events: [{ introduced: "0" }] }] },
+];
 
 /** As OSV publishes a stolen release: a list of versions, no range, no severity. */
 const stolen = {
@@ -146,6 +151,11 @@ describe("imports of the advisories", () => {
   const load = (records: AdvisoryInput[]) => syncAdvisories(api.db, fixtureSource(records), { now });
   const job = (over: { db?: OwnedDb; logger?: CapturedLogger; notifier?: typeof notifier } = {}): ComparisonJob =>
     createComparisonJob({ db: api.db, notifier, now, logger: captureLogger(), ...over });
+  /** What `GET /v1/findings` says of the list to one Organization. */
+  async function told(index = 0): Promise<unknown> {
+    const response = await api.app.request("/v1/findings", { headers: bearer(org(index).key) });
+    return ListFindingsResponseSchema.parse(await response.json()).advisories;
+  }
   const item = (name: string, version = "1.0.0"): Component => ({ name, version, dev: false });
 
   describe("what an import records", () => {
@@ -191,6 +201,58 @@ describe("imports of the advisories", () => {
     it("records nothing when the source held no advisory: an empty list is not a list that was loaded", async () => {
       expect(await load([{ id: "?" } as AdvisoryInput])).toMatchObject({ received: 0, invalid: 1 });
       expect(await imports()).toEqual([]);
+    });
+
+    it("refuses an archive that it can hardly read: the list would look fresh", async () => {
+      await load([advisory("GHSA-eeee-0", "one")]);
+      const good = Array.from({ length: 380 }, (_, index) => advisory(`GHSA-eeee-${index}`, "one"));
+      const odd = (count: number) => Array.from({ length: count }, () => ({ id: "?" }) as AdvisoryInput);
+      clock += DAY_MS;
+      await expect(load([...good, ...odd(21)])).rejects.toThrow(/21 of 401 records/);
+      expect(await imports()).toHaveLength(1);
+      // 20 of 400 are one in twenty, and a short list may hold some odd ones.
+      expect(await load([...good, ...odd(20)])).toMatchObject({ received: 380, invalid: 20 });
+      expect(await load([...good.slice(0, 2), ...odd(20)])).toMatchObject({ received: 2, invalid: 20 });
+      const tooLarge = fixtureSource(good);
+      tooLarge.stats.tooLarge = 21;
+      await expect(syncAdvisories(api.db, tooLarge, { now })).rejects.toThrow(/21 of 401 records/);
+    });
+
+    it("leaves out a record with a time that PostgreSQL does not take, and stores the others", async () => {
+      const odd = ["0000-01-01T00:00:00Z", "1969-12-31T23:59:59Z", "9999-12-31T23:59:59-15:00"];
+      const counts = await load([
+        ...odd.map((modified, index) => advisory(`GHSA-ffff-${index}`, "one", { modified })),
+        advisory("GHSA-ffff-8", "one", { withdrawn: "0000-01-01T00:00:00Z" }),
+        advisory("GHSA-ffff-9", "one", { modified: "2026-01-02T00:00:00+23:59" }),
+      ]);
+      expect(counts).toMatchObject({ received: 1, invalid: 4 });
+      const { rows } = await api.db.owner((q) => q.query<{ modified: Date }>("SELECT modified FROM advisories"));
+      expect(rows.map((row) => row.modified.toISOString())).toEqual(["2026-01-01T00:01:00.000Z"]);
+    });
+
+    it("stores very large records in batches that a statement can hold", async () => {
+      const sizes: number[] = [];
+      const watched: OwnedDb = {
+        ...api.db,
+        owner: (fn) =>
+          api.db.owner((q) =>
+            fn({
+              query: (sql, params) => {
+                if (/INSERT INTO advisories/.test(sql)) sizes.push(String(params?.[0]).length);
+                return q.query(sql, params);
+              },
+            }),
+          ),
+      };
+      const versions = Array.from({ length: 900 }, (_, index) => `1.0.${index}-${"x".repeat(200)}`);
+      const large = Array.from({ length: 120 }, (_, index) =>
+        advisory(`GHSA-gggg-${index}`, "one", {
+          affected: [{ package: { ecosystem: "npm", name: "one" }, ranges: [], versions }],
+        }),
+      );
+      expect(await syncAdvisories(watched, fixtureSource(large), { now })).toMatchObject({ inserted: 120 });
+      expect(sizes.length).toBeGreaterThan(1);
+      expect(Math.max(...sizes)).toBeLessThan(17_000_000);
     });
 
     it("keeps the rows of 90 days", async () => {
@@ -247,11 +309,10 @@ describe("imports of the advisories", () => {
 
     it("tells the request role when an import was made and compared, and nothing else", async () => {
       await load([mistyped]);
-      await expect(
-        api.db.tx("none", (q) => q.query("SELECT finished_at, compared_at FROM advisory_imports")),
-      ).resolves.toBeDefined();
+      await job().runOnce();
+      expect(await api.db.tx("none", advisoriesLoadedAt)).toEqual(new Date(T0));
       for (const sql of [
-        "SELECT received FROM advisory_imports",
+        "SELECT finished_at FROM advisory_imports",
         "UPDATE advisory_imports SET compared_at = now()",
         "INSERT INTO advisory_imports (finished_at, received, stored, left_out) VALUES (now(), 1, 1, 0)",
         "DELETE FROM advisory_imports",
@@ -357,21 +418,137 @@ describe("imports of the advisories", () => {
           ),
       };
       const logger = captureLogger();
+      clock += MINUTE_MS;
       expect(await job({ db: broken, logger }).runOnce()).toBe("failed");
       const findings = async (index: number) =>
         (await api.db.tx({ organizationId: org(index).id }, (q) => q.query("SELECT 1 FROM findings"))).rows.length;
       // One Organization's failure keeps nobody else waiting.
       expect([await findings(0), await findings(1), await findings(2)]).toEqual([1, 0, 1]);
-      expect((await imports())[0]?.compared_at).toBeNull();
       expect(logger.lines.join("\n")).toMatch(/failed=1/);
       expect(logger.lines.join("\n")).not.toMatch(/vuln\b|GHSA-|no space|org_/);
+      // Who was compared is told so; who was not is told nothing better than before.
+      const fresh = { loaded_at: "2026-12-24T09:00:00.000Z", outdated: false };
+      expect([await told(0), await told(1), await told(2)]).toEqual([
+        fresh,
+        { loaded_at: null, outdated: true },
+        fresh,
+      ]);
 
       // Not at once again, and then only what is missing.
       expect(await job().runOnce()).toBe("none");
       clock += HOUR_MS;
-      expect(await job().runOnce()).toBe("compared");
+      const later = captureLogger();
+      expect(await job({ logger: later }).runOnce()).toBe("compared");
+      expect(later.lines.join("\n")).toMatch(/organizations=1 .*failed=0/);
+      expect(await told(1)).toEqual(fresh);
+      expect((await imports())[0]).toMatchObject({ claimed_until: null, compared_at: new Date(T0 + MINUTE_MS) });
       expect(await incidentsOf(1)).toHaveLength(1);
       expect(alerts.map((alert) => alert.organizationId).sort()).toEqual([org(0).id, org(1).id, org(2).id].sort());
+    });
+
+    it("an Organization that fails again and again reads the date of the last import that it was compared with", async () => {
+      await runs(0, [item("vuln")]);
+      await runs(1, [item("other")]);
+      await load([VULN]);
+      expect(await job().runOnce()).toBe("compared");
+      const broken: OwnedDb = {
+        ...api.db,
+        tx: (scope, fn) =>
+          scope !== "none" && scope.organizationId === org(1).id
+            ? Promise.reject(new Error("always"))
+            : api.db.tx(scope, fn),
+      };
+      for (let day = 1; day <= 4; day++) {
+        clock = T0 + day * DAY_MS;
+        await load([VULN]);
+        // The import of the third day is never compared on its own: the fourth stands for it.
+        if (day !== 3) expect(await job({ db: broken }).runOnce()).toBe("failed");
+      }
+      expect(await told(0)).toEqual({ loaded_at: "2026-12-28T09:00:00.000Z", outdated: false });
+      expect(await told(1)).toEqual({ loaded_at: "2026-12-24T09:00:00.000Z", outdated: true });
+    });
+
+    it("compares a long list in short transactions, each Finding with its Incident, and stops between them", async () => {
+      const names = Array.from({ length: 130 }, (_, index) => `bad-${String(index).padStart(3, "0")}`);
+      // The first advisory names two of the packages: one Incident, whichever transaction it falls into.
+      const records = names.map((name, index) => ({ ...mistyped, id: `MAL-2026-${index}`, affected: affecting(name) }));
+      (records[0] as AdvisoryInput).affected = [...affecting("bad-000"), ...affecting("bad-129")];
+      records.pop();
+      await runs(
+        0,
+        names.map((name) => item(name)),
+      );
+      await load(records);
+      const perTransaction: number[] = [];
+      let left = 2;
+      const counted: OwnedDb = {
+        ...api.db,
+        tx: (scope, fn) =>
+          api.db.tx(scope, async (q) => {
+            let incidents = 0;
+            const result = await fn({
+              query: (sql, params) => {
+                if (/INSERT INTO incidents/.test(sql)) incidents++;
+                return q.query(sql, params);
+              },
+            });
+            if (incidents > 0) perTransaction.push(incidents);
+            return result;
+          }),
+      };
+      const rows = async () =>
+        (
+          await api.db.tx({ organizationId: org(0).id }, (q) =>
+            q.query<{ findings: number; incidents: number }>(
+              `SELECT (SELECT count(*)::int FROM findings) AS findings, (SELECT count(*)::int FROM incidents) AS incidents`,
+            ),
+          )
+        ).rows[0];
+      // Ended after two transactions of the list: what is there is whole.
+      const { finished } = await rematchAll({
+        db: counted,
+        notifier,
+        now,
+        logger: captureLogger(),
+        goOn: async () => perTransaction.length < left,
+      });
+      expect(finished).toBe(false);
+      expect(await rows()).toEqual({ findings: 101, incidents: 100 });
+      left = Number.POSITIVE_INFINITY;
+      expect(await job({ db: counted }).runOnce()).toBe("compared");
+      expect(perTransaction).toEqual([50, 50, 29]);
+      expect(await rows()).toEqual({ findings: 130, incidents: 129 });
+      expect(alerts).toHaveLength(129);
+      expect(alerts.every((alert) => alert.incident.detection_count === 1)).toBe(true);
+    });
+
+    it("compares the Build that is the newest when its turn comes", async () => {
+      const build = (buildId: string, components: Component[]) =>
+        api.db.tx({ organizationId: org(0).id }, (q) =>
+          matchInventory(q, {
+            organizationId: org(0).id,
+            appId: org(0).appId,
+            environment: "production",
+            source: "build",
+            buildId,
+            components,
+            at: now(),
+          }),
+        );
+      await build("bld_000000000000000000000001", [item("vuln")]);
+      await load([VULN]);
+      let asked = 0;
+      const deps = { db: api.db, notifier, now, logger: captureLogger() };
+      await rematchAll({
+        ...deps,
+        goOn: async () => {
+          // A Build without the package is registered after the list of Builds was read.
+          if (++asked === 2) await build("bld_000000000000000000000002", [item("vuln", "9.0.0")]);
+          return true;
+        },
+      });
+      expect(asked).toBeGreaterThanOrEqual(2);
+      expect(await incidentsOf(0)).toEqual([]);
     });
 
     it("keeps its hold while it works, and stops when another API has taken over", async () => {
@@ -457,10 +634,24 @@ describe("imports of the advisories", () => {
   });
 
   describe("GET /v1/findings says how old the list is (D-534)", () => {
-    async function told(): Promise<unknown> {
-      const response = await api.app.request("/v1/findings", { headers: bearer(org(0).key) });
-      return ListFindingsResponseSchema.parse(await response.json()).advisories;
-    }
+    it("the clock of an import was ahead: the date is not taken for a fresh one, and the next import counts", async () => {
+      clock = T0 + 400 * DAY_MS;
+      await load([mistyped]);
+      await job().runOnce();
+      clock = T0;
+      expect(await told()).toMatchObject({ outdated: true });
+      const logger = captureLogger();
+      const one = job({ logger });
+      clock += HOUR_MS;
+      await one.runOnce();
+      expect(logger.lines.join("\n")).toMatch(/in the future/);
+      await load([mistyped]);
+      await job().runOnce();
+      expect(await told()).toEqual({ loaded_at: "2026-12-24T10:00:00.000Z", outdated: false });
+      expect(await api.db.owner(lastImportAt)).toEqual(new Date(T0 + HOUR_MS));
+      clock = T0 + 30 * DAY_MS;
+      expect(await told()).toMatchObject({ outdated: true });
+    });
 
     it("never loaded; loaded but not compared yet; compared; three days later", async () => {
       expect(await told()).toEqual({ loaded_at: null, outdated: true });
@@ -521,7 +712,7 @@ describe("the comparison in the server", () => {
     api = await startApi({ port: 0, logger, smtp: null, comparison: { firstRunMs: 10, everyMs: 10 } });
     // The server reads its clock while the timer runs, so this import comes after its first look.
     await tick(100);
-    await syncAdvisories(api.db, fixtureSource([mistyped]));
+    await syncAdvisories(api.db as OwnedDb, fixtureSource([mistyped]));
     const compared = () => logger.lines.filter((line) => line.startsWith("exposure rematch")).length;
     for (let i = 0; i < 500 && compared() === 0; i++) await tick(10);
     expect(compared()).toBe(1);

@@ -231,8 +231,8 @@ function extract(archive: ZipBytes, entry: Located): Buffer {
 }
 
 /**
- * The file entries of an archive, in central directory order; directory entries are skipped, and an entry beyond a
- * limit of its own comes without data. The whole archive is checked before the first entry is yielded (plan A7,
+ * The file entries of an archive, in the order of their data (so each piece of the file is read once for them);
+ * directory entries are skipped, and an entry beyond a limit of its own comes without data. The whole archive is checked before the first entry is yielded (plan A7,
  * M3/L1): the central directory and every local header, unique names, local ranges that neither overlap nor repeat,
  * and every entry inflated and CRC-checked (then dropped, so memory stays one entry). Any problem throws a `ZipError`
  * and nothing is yielded.
@@ -292,8 +292,9 @@ export function* readZip(source: Buffer | ZipBytes, limits: Partial<ZipLimits> =
 
   // Every byte of entry data belongs to one entry only: no repeated or overlapping local ranges (a zip bomb that
   // points many central records at one compressed entry is refused here, before anything is inflated).
+  located.sort((a, b) => a.localOffset - b.localOffset);
   let free = 0;
-  for (const entry of [...located].sort((a, b) => a.localOffset - b.localOffset)) {
+  for (const entry of located) {
     if (entry.localOffset + LOCAL_SIZE > directory.offset) throw new ZipError("Malformed local header.");
     if (entry.localOffset < free) throw new ZipError("Two entries overlap in the archive.");
     // The local header repeats the name and may carry its own extra field; only its lengths are used.

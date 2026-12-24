@@ -974,7 +974,9 @@ export const en = {
   "findings.empty.how":
     "To send components, run antireverse harden with --register next to your lockfile, or start Shield: it reports the packages it runs with once at start.",
   "findings.empty.filtered": "No Findings match these filters.",
-  "advisories.loaded": "Compared with the npm vulnerabilities known on {at} UTC.",
+  "advisories.loaded": "Compared with the list of npm vulnerabilities loaded on {at} UTC.",
+  "advisories.newestBuild":
+    "Only the newest Build of an Environment is compared with vulnerabilities that become known later.",
   "advisories.never": "Packages are not compared with known vulnerabilities",
   "advisories.never.body":
     "This Airverse installation has never loaded the list of known vulnerabilities. An empty page does not mean that your packages are safe.",

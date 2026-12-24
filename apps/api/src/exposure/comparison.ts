@@ -14,7 +14,8 @@ import { rematchAll } from "./match.ts";
 // the mail settings and without the live feed; it only records that it finished. The API looks once a minute, takes
 // the import for ten minutes at a time, compares every Organization's packages with it and alerts through its own
 // channels. An API that ends in the middle leaves the import to the next one, at the latest when its ten minutes are
-// over; what was written by then is not written again. The same job says once a day in the log that the list was never
+// over; what was written by then is not written again. An Organization that fails keeps nobody else waiting: it is
+// remembered with the import and tried again every hour. The same job says once a day in the log that the list was never
 // loaded or is old: nothing else tells the operator that Findings stay empty for that reason.
 
 const MINUTE_MS = 60_000;
@@ -25,7 +26,7 @@ export const COMPARISON_DEFAULTS = {
   everyMs: MINUTE_MS,
   /** How long one hold lasts; it is renewed when half of it is over. */
   holdMs: 10 * MINUTE_MS,
-  /** After a failure the import is left alone for this long. */
+  /** Organizations that failed are left alone for this long. */
   retryMs: 60 * MINUTE_MS,
   /** An installation that just started may still be loading its first list. */
   silentMs: 10 * MINUTE_MS,
@@ -81,6 +82,7 @@ export function createComparisonJob(options: ComparisonOptions): ComparisonJob {
       notifier,
       logger,
       now,
+      only: held.only,
       goOn: async () => {
         if (stopped) return false;
         const time = now().getTime();
@@ -89,12 +91,13 @@ export function createComparisonJob(options: ComparisonOptions): ComparisonJob {
         return !lost;
       },
     });
-    if (result.finished && result.failed === 0) {
-      await finishImport(db, held, now());
-      return "compared";
+    if (result.finished) {
+      const time = now();
+      await finishImport(db, held, time, result.failed, new Date(time.getTime() + retryMs));
+      return result.failed.length === 0 ? "compared" : "failed";
     }
-    // Stopped: the next API takes it at once. Failed: not every minute again.
-    if (!lost) await holdImport(db, held, stopped ? null : new Date(now().getTime() + retryMs));
+    // Stopped: the next API takes it at once.
+    if (!lost) await holdImport(db, held, null);
     return "failed";
   }
 
@@ -104,11 +107,14 @@ export function createComparisonJob(options: ComparisonOptions): ComparisonJob {
     const loadedAt = await db.tx("none", advisoriesLoadedAt);
     if (!advisoriesOutdated(loadedAt, new Date(time))) return;
     sayFrom = time + DAY_MS;
-    logger.warn(
-      loadedAt === null
-        ? "the advisories were never loaded: no package is compared with known vulnerabilities (OPERATION.md, Advisories)"
-        : `the advisories were loaded ${Math.floor((time - loadedAt.getTime()) / DAY_MS)} days ago: newer vulnerabilities are not found (OPERATION.md, Advisories)`,
-    );
+    const days = loadedAt === null ? 0 : Math.floor((time - loadedAt.getTime()) / DAY_MS);
+    let said = `the advisories were loaded ${days} days ago: newer vulnerabilities are not found`;
+    if (loadedAt === null) {
+      said = "the advisories were never loaded: no package is compared with known vulnerabilities";
+    } else if (days < 0) {
+      said = "the advisories were loaded at a time in the future: a clock is or was wrong";
+    }
+    logger.warn(`${said} (OPERATION.md, Advisories)`);
   }
 
   function runOnce(): Promise<"none" | "compared" | "failed"> {

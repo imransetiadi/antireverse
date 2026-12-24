@@ -26,6 +26,8 @@ export interface TestEntry {
 export interface TestArchiveOptions {
   /** Replaces the entry counts of the end record. */
   entryCount?: number;
+  /** The central directory lists the entries from the last to the first. */
+  reversed?: boolean;
   /** Replaces the central directory offset of the end record. */
   centralOffset?: number;
   /**
@@ -86,7 +88,7 @@ export function buildZip(entries: TestEntry[], options: TestArchiveOptions = {})
     central.writeUInt16LE(entry.disk ?? 0, 34);
     central.writeUInt32LE(offset >>> 0, 42);
     if (entry.zip64 === undefined) {
-      centrals.push(central, name);
+      centrals.push(Buffer.concat([central, name]));
     } else {
       const wide = entry.zip64.fields;
       const values: bigint[] = [];
@@ -106,11 +108,12 @@ export function buildZip(entries: TestEntry[], options: TestArchiveOptions = {})
       for (const [index, value] of values.entries()) field.writeBigUInt64LE(value, 4 + 8 * index);
       const extra = entry.zip64.missing === true ? other : Buffer.concat([other, field]);
       central.writeUInt16LE(extra.length, 30);
-      centrals.push(central, name, extra);
+      centrals.push(Buffer.concat([central, name, extra]));
     }
 
     offset += local.length + name.length + body.length;
   }
+  if (options.reversed === true) centrals.reverse();
   const directory = Buffer.concat(centrals);
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);

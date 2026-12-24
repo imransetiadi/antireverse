@@ -36,7 +36,8 @@ export function BuildFindings({ build, findings, advisories }: BuildFindingsProp
           ? t("build.components.none")
           : t("build.components", { count: build.component_count })}
       </p>
-      {findings === null ? (
+      {/* Without a list nothing was compared: zeros would say too much. */}
+      {build.component_count === undefined ? null : findings === null ? (
         <p data-testid="build-findings-unavailable" className="text-fg-muted">
           {t("build.findings.unavailable")}
         </p>
@@ -58,7 +59,7 @@ export function BuildFindings({ build, findings, advisories }: BuildFindingsProp
               </li>
             ))}
           </ul>
-          <AdvisoriesAge advisories={advisories} headingLevel={3} />
+          <AdvisoriesAge advisories={advisories} headingLevel={3} oneBuild />
           {open.length === 0 && advisories?.outdated !== true ? (
             <p data-testid="build-findings-none" className="text-fg-muted">
               {t("build.findings.none")}

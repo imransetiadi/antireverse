@@ -71,7 +71,7 @@ export function FindingList({
   advisories,
   caption = t("findings.title"),
 }: FindingListProps) {
-  const age = <AdvisoriesAge advisories={advisories} />;
+  const age = <AdvisoriesAge advisories={advisories} oneBuild={query.build !== undefined} />;
   if (findings.length === 0) {
     // Compared with nothing, or with an old list: "No findings" and a tick would say too much.
     if (advisories?.outdated === true && !isFiltered(query)) return age;

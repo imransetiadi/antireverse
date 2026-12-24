@@ -162,31 +162,40 @@ describe.skipIf(!ADMIN_URL)("imports of the advisories on a PostgreSQL server", 
   });
 
   it("--daily with a fresh list downloads nothing, stays, and ends when it is told", async () => {
+    const [probe, lock] = [url, url].map((connectionString) => new pg.Client({ connectionString })) as [
+      pg.Client,
+      pg.Client,
+    ];
+    await Promise.all([probe.connect(), lock.connect()]);
+    // Its look at the table waits for this transaction, so that it cannot be missed on a slow machine.
+    await lock.query("BEGIN");
+    await lock.query("LOCK TABLE advisory_imports IN ACCESS EXCLUSIVE MODE");
     const daily = command(["--daily"]);
     let over = false;
     void daily.done.then(() => (over = true));
-    const probe = new pg.Client({ connectionString: ADMIN_URL });
-    await probe.connect();
     try {
-      // It looked at the database, closed it and sleeps.
       const connections = async () =>
         (
           await probe.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = $1", [
             `${name}_command`.slice(0, 63),
           ])
         ).rows[0].n as number;
-      await expect.poll(connections, { timeout: 20_000, interval: 5 }).toBeGreaterThan(0);
+      await expect.poll(connections, { timeout: 40_000 }).toBeGreaterThan(0);
+      await lock.query("ROLLBACK");
+      // It looked, closed the database and sleeps.
       await expect.poll(connections, { timeout: 20_000 }).toBe(0);
       await new Promise((resolve) => setTimeout(resolve, 500));
       expect(over).toBe(false);
     } finally {
-      await probe.end();
+      await Promise.all([probe.end(), lock.end()]);
       daily.stop();
     }
     expect(await daily.done).toEqual({ code: 0, output: "" });
   });
 
-  it("--daily imports in a process of its own: one that fails, or dies, is tried again and the service stays", async () => {
+  // Without this option of Node the command would not ask the proxy below, and download the real archive.
+  const asksProxy = process.allowedNodeEnvironmentFlags.has("--use-env-proxy");
+  it.skipIf(!asksProxy)("--daily imports in a process of its own: one that fails is tried again", async () => {
     await db.owner((q) => q.query("DELETE FROM advisory_imports"));
     // A proxy that nothing listens on: the download fails at once.
     const nowhere = "http://127.0.0.1:9";

@@ -296,6 +296,22 @@ describe("zip reader", () => {
     });
   });
 
+  it("reads each piece of a file once, also when the directory lists the entries in another order", () => {
+    const many = Array.from({ length: 6_000 }, (_, index) => ({ name: `${index}.bin`, data: randomBytes(1_000) }));
+    const archive = buildZip(many, { reversed: true });
+    let bytesRead = 0;
+    const bytes: ZipBytes = {
+      size: archive.length,
+      read(at, length) {
+        bytesRead += length;
+        return archive.subarray(at, at + length);
+      },
+    };
+    expect([...readZip(bytes)]).toHaveLength(6_000);
+    // The directory, the local headers, the check and the entries themselves.
+    expect(bytesRead).toBeLessThan(archive.length * 5);
+  });
+
   it("reads an open file piece by piece: never the whole archive at once", () => {
     const noise = Array.from({ length: 40 }, (_, index) => ({ name: `${index}.bin`, data: randomBytes(200_000) }));
     const archive = buildZip(noise);

@@ -15,7 +15,7 @@ export interface VulnerabilitySource {
 export interface SourceStats {
   entries: number;
   valid: number;
-  /** Not JSON, or not an advisory. */
+  /** Not JSON, or not an advisory (or one of a time that the database does not take). */
   invalid: number;
   /** Not a `*.json` file. */
   skipped: number;
@@ -24,6 +24,25 @@ export interface SourceStats {
 }
 
 const noStats = (): SourceStats => ({ entries: 0, valid: 0, invalid: 0, skipped: 0, tooLarge: 0 });
+
+/** From OSV's own beginnings to a year that a clock may be wrong by; PostgreSQL takes neither the year 0 nor 10000. */
+const TIMES = { from: 0, before: Date.UTC(3000, 0) } as const;
+
+/** A record as an advisory with times that the database takes; null when it is none. */
+function readAdvisory(record: unknown): Advisory | null {
+  const parsed = readWith(AdvisorySchema, record);
+  if (!parsed.success) return null;
+  const advisory = parsed.data;
+  for (const key of ["published", "modified", "withdrawn"] as const) {
+    const time = advisory[key];
+    if (time === undefined) continue;
+    const at = Date.parse(time);
+    if (!(at >= TIMES.from && at < TIMES.before)) return null;
+    // An offset may be larger than PostgreSQL knows; OSV writes UTC, which keeps its fractions of a second.
+    if (!time.endsWith("Z")) advisory[key] = new Date(at).toISOString();
+  }
+  return advisory;
+}
 
 /** The synthetic advisories the API's tests use. */
 export const FIXTURE_ADVISORIES_FILE = fileURLToPath(new URL("../../test/fixtures/advisories.json", import.meta.url));
@@ -36,13 +55,13 @@ export function fixtureSource(records: readonly unknown[]): VulnerabilitySource 
     async *advisories() {
       for (const record of records) {
         stats.entries++;
-        const parsed = readWith(AdvisorySchema, record);
-        if (!parsed.success) {
+        const advisory = readAdvisory(record);
+        if (advisory === null) {
           stats.invalid++;
           continue;
         }
         stats.valid++;
-        yield parsed.data;
+        yield advisory;
       }
     },
   };
@@ -87,13 +106,13 @@ export function osvZipSource(
             stats.invalid++;
             continue;
           }
-          const parsed = readWith(AdvisorySchema, record);
-          if (!parsed.success) {
+          const advisory = readAdvisory(record);
+          if (advisory === null) {
             stats.invalid++;
             continue;
           }
           stats.valid++;
-          yield parsed.data;
+          yield advisory;
         }
       } finally {
         if (typeof archive === "string") closeSync(descriptor);

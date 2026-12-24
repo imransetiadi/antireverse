@@ -266,10 +266,13 @@ export function FindingDetail({
         <h2 id="finding-fix-title" className={SECTION_TITLE}>
           {t("finding.fix")}
         </h2>
+        {isMalicious(finding) ? <p data-testid="finding-fix-remove">{t("finding.fix.remove")}</p> : null}
         {fix === null ? (
-          <p data-testid="finding-fix-none" className="text-fg-muted">
-            {t(isMalicious(finding) ? "finding.fix.remove" : "finding.fix.none")}
-          </p>
+          isMalicious(finding) ? null : (
+            <p data-testid="finding-fix-none" className="text-fg-muted">
+              {t("finding.fix.none")}
+            </p>
+          )
         ) : (
           <p data-testid="finding-fix-suggestion" className="heading-6">
             {t("finding.fix.suggestion", { version: fix })}

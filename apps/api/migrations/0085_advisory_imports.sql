@@ -2,8 +2,8 @@
 
 -- One row per import that finished, written in the transaction that stored its advisories. The API looks for one that
 -- it has not compared with the inventories yet, takes it for a while (`claimed_until`) and marks it when it is done: an
--- API that ends in between leaves it to the next one. Global, as the advisories are: no tenant column. The request
--- role reads when an import was made and compared, and nothing else; the owner writes.
+-- API that ends in between leaves it to the next one. Global, as the advisories are: no tenant column. Only the owner
+-- reads and writes it; the request role asks `advisories_loaded_at()`.
 CREATE TABLE advisory_imports (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   finished_at timestamptz NOT NULL,
@@ -13,9 +13,24 @@ CREATE TABLE advisory_imports (
   stored integer NOT NULL CHECK (stored BETWEEN 0 AND received),
   left_out integer NOT NULL CHECK (left_out >= 0),
   claimed_until timestamptz,
-  compared_at timestamptz
+  -- When every Organization had its turn, and the ids of those whose turn failed: they are compared again until none is
+  -- left.
+  compared_at timestamptz,
+  failed text[] NOT NULL DEFAULT '{}'
 );
-GRANT SELECT (finished_at, compared_at) ON advisory_imports TO ar_app;
+
+-- When the list was imported that the Findings of the Organization that asks were made from (without one: of anybody);
+-- null when there is none. The newest import, not the newest date: a clock may have been wrong.
+CREATE FUNCTION advisories_loaded_at()
+RETURNS timestamptz
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
+AS $$
+  SELECT i.finished_at FROM public.advisory_imports i
+  WHERE i.compared_at IS NOT NULL AND NOT (COALESCE(current_setting('app.tenant_id', true), '') = ANY (i.failed))
+  ORDER BY i.id DESC LIMIT 1
+$$;
+REVOKE ALL ON FUNCTION advisories_loaded_at() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION advisories_loaded_at() TO ar_app;
 
 -- What was imported before this table was: compared at once by the command of that time.
 INSERT INTO advisory_imports (finished_at, received, stored, left_out, compared_at)

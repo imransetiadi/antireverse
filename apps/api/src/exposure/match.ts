@@ -41,6 +41,12 @@ export const INSTANCE_TTL_MS = 24 * 3_600_000;
 export const CLOSED_RUNTIME_RETENTION_MS = 30 * 86_400_000;
 /** Findings kept per App Environment, all sources together. */
 export const FINDINGS_PER_SCOPE_MAX = 20_000;
+/**
+ * Critical and High advisories that one transaction of a re-match opens, each with its Incident (slice 65). The
+ * transaction holds the Organization's lock: 5,000 at once took 12 seconds, and requests that wait for it keep the
+ * connections that every other Organization needs.
+ */
+export const ALARMS_PER_TRANSACTION = 50;
 
 export interface InventoryInput {
   organizationId: string;
@@ -75,6 +81,8 @@ export interface MatchResult {
   matched: number;
   opened: OpenedFinding[];
   fixed: number;
+  /** Findings are left that `alarmsMax` did not let open: the same match again opens the next ones. */
+  more: boolean;
 }
 
 type Status = "open" | "fixed" | "ignored" | "withdrawn";
@@ -150,12 +158,13 @@ async function runtimeComponents(
 /**
  * Stores (unless `inventoryId` is given: a re-match) and matches one inventory in the caller's tenant transaction,
  * and maintains the Findings of its scope. Returns the Findings it opened; the caller opens Incidents for the
- * Critical and High ones after its commit (`openIncidents`).
+ * Critical and High ones, after its commit (`openIncidents`) or, on a re-match, before it. With `alarmsMax` it opens
+ * the Findings of that many Critical and High advisories only, always all of one advisory, and says that `more` wait.
  */
 export async function matchInventory(
   q: Queryable,
   input: InventoryInput,
-  options: { inventoryId?: number; findingsMax?: number } = {},
+  options: { inventoryId?: number; findingsMax?: number; alarmsMax?: number } = {},
 ): Promise<MatchResult> {
   const at = input.at.toISOString();
   const inventoryId = options.inventoryId ?? (await storeInventory(q, input));
@@ -215,6 +224,19 @@ export async function matchInventory(
     for (const row of older.rows) movable.set(keyOf(row.package, row.version, row.advisory_id), row.id);
   }
 
+  const alarmsMax = options.alarmsMax ?? Number.POSITIVE_INFINITY;
+  const alarms = new Set<string>();
+  let more = false;
+  const mayOpen = ({ advisory, severity }: StoredAdvisory): boolean => {
+    if (!isAlarming(severity) || alarms.has(advisory.id)) return true;
+    if (alarms.size >= alarmsMax) {
+      more = true;
+      return false;
+    }
+    alarms.add(advisory.id);
+    return true;
+  };
+
   const opened: OpenedFinding[] = [];
   const inserts: { id: string; component: Component; stored: StoredAdvisory; fixed: string[] }[] = [];
   const moves: { id: string; severity: FindingSeverity; dev: boolean; fixed: string[] }[] = [];
@@ -229,6 +251,7 @@ export async function matchInventory(
         moves.push({ id: moving, severity, dev: component.dev, fixed });
         continue;
       }
+      if (!mayOpen(stored)) continue;
       const id = newId("fnd");
       inserts.push({ id, component, stored, fixed });
       opened.push({ id, ...scopeOf(input), advisoryId: stored.advisory.id, severity, at: input.at });
@@ -239,6 +262,7 @@ export async function matchInventory(
       row.status === "withdrawn" && row.ignore_until !== null && row.ignore_until.getTime() > input.at.getTime();
     const back = row.status === "fixed" || row.status === "withdrawn";
     if (back && !restoresIgnore) {
+      if (!mayOpen(stored)) continue;
       opened.push({ id: row.id, ...scopeOf(input), advisoryId: stored.advisory.id, severity, at: input.at });
     }
     const changed =
@@ -391,7 +415,7 @@ export async function matchInventory(
   }
 
   await bound(q, input, options.findingsMax ?? FINDINGS_PER_SCOPE_MAX);
-  return { inventoryId, matched: matches.size, opened, fixed: fixedCount };
+  return { inventoryId, matched: matches.size, opened, fixed: fixedCount, more };
 }
 
 /** Retention and the per-App-Environment cap (M4): closed Findings only, the oldest closed first. */
@@ -427,11 +451,16 @@ export interface IncidentDeps {
   logger?: Logger | undefined;
 }
 
+/** Critical and High Findings open an Incident. */
+function isAlarming(severity: FindingSeverity): severity is "critical" | "high" {
+  return severity === "critical" || severity === "high";
+}
+
 /** The Critical and High ones: one per (App, Environment, advisory). */
 function alarming(opened: readonly OpenedFinding[]): OpenedFinding[] {
   const groups = new Map<string, OpenedFinding>();
   for (const finding of opened) {
-    if (finding.severity !== "critical" && finding.severity !== "high") continue;
+    if (!isAlarming(finding.severity)) continue;
     const key = JSON.stringify([finding.appId, finding.environment, finding.advisoryId]);
     if (!groups.has(key)) groups.set(key, finding);
   }
@@ -523,7 +552,9 @@ export interface RematchDeps extends IncidentDeps {
   /** Listing every Organization's inventories needs the owner. */
   db: OwnedDb;
   now?: (() => Date) | undefined;
-  /** Asked before each Organization; false ends the re-match there. */
+  /** Compares these Organizations only; null or absent: all. */
+  only?: readonly string[] | null | undefined;
+  /** Asked before each transaction; false ends the re-match there. */
   goOn?: (() => Promise<boolean>) | undefined;
 }
 
@@ -531,88 +562,115 @@ export interface RematchResult {
   organizations: number;
   inventories: number;
   opened: number;
-  /** Organizations whose re-match failed: nothing of theirs was written. */
-  failed: number;
+  /** The Organizations of which an inventory could not be matched. What was committed before stays. */
+  failed: string[];
   /** False when `goOn` ended it. */
   finished: boolean;
 }
 
+/** An App Environment's Builds, or its runtime set. */
+interface Scope {
+  app_id: string;
+  environment: Environment;
+  source: FindingSource;
+}
+
 /**
  * After an import: matches every Organization's current inventories again — per App Environment, the latest Build's
- * and the runtime set (the union of its live instances) — each Organization in its own transaction, which writes the
- * Findings together with their Incidents: whoever ends in between leaves neither, and the next re-match finds both
- * (slice 65). Alerts go out after the commit. One Organization's failure does not stop the others. Returns counts only.
+ * and the runtime set (the union of its live instances). Short transactions, `ALARMS_PER_TRANSACTION` at most in each:
+ * each writes its Findings together with their Incidents, so whoever ends in between leaves neither, and the next
+ * re-match finds both (slice 65). Alerts go out after each commit. A failure does not stop the other inventories.
+ * Returns counts and the ids of the Organizations that failed; logs counts only.
  */
 export async function rematchAll(deps: RematchDeps): Promise<RematchResult> {
-  const now = deps.now ?? (() => new Date());
   const logger = redacting(deps.logger ?? consoleLogger);
-  const organizations = await deps.db.owner((q) =>
+  const listed = await deps.db.owner((q) =>
     q.query<{ organization_id: string }>("SELECT organization_id FROM exposure_inventory_organizations()"),
   );
-  const result: RematchResult = { organizations: 0, inventories: 0, opened: 0, failed: 0, finished: true };
-  for (const { organization_id: organizationId } of organizations.rows) {
-    if (deps.goOn !== undefined && !(await deps.goOn())) {
-      result.finished = false;
-      break;
-    }
-    result.organizations++;
+  const only = deps.only == null ? undefined : new Set(deps.only);
+  const result: RematchResult = { organizations: 0, inventories: 0, opened: 0, failed: [], finished: true };
+  for (const { organization_id: organizationId } of listed.rows) {
+    if (only !== undefined && !only.has(organizationId)) continue;
+    let failure: unknown;
     try {
-      let counts = { inventories: 0, opened: 0 };
-      await recordAllAndAlert(deps.db, deps.notifier, organizationId, async (q) => {
-        const { inventories, opened } = await rematchOrganization(q, organizationId, now());
-        counts = { inventories, opened: opened.length };
-        const recorded: Recorded[] = [];
-        for (const finding of alarming(opened)) recorded.push(await recordFinding(q, organizationId, finding));
-        return recorded;
-      });
-      result.inventories += counts.inventories;
-      result.opened += counts.opened;
+      failure = await rematchOrganization(deps, organizationId, result);
     } catch (error) {
-      result.failed++;
-      logger.warn(`exposure rematch failed for one Organization ${error instanceof Error ? error.name : "error"}`);
+      failure = error;
     }
+    if (failure !== undefined) {
+      result.failed.push(organizationId);
+      logger.warn(`exposure rematch failed for one Organization ${failure instanceof Error ? failure.name : "error"}`);
+    }
+    if (!result.finished) break;
+    result.organizations++;
   }
   logger.info(
-    `exposure rematch organizations=${result.organizations} inventories=${result.inventories} opened=${result.opened} failed=${result.failed}${result.finished ? "" : " ended early"}`,
+    `exposure rematch organizations=${result.organizations} inventories=${result.inventories} opened=${result.opened} failed=${result.failed.length}${result.finished ? "" : " ended early"}`,
   );
   return result;
 }
 
-/** Matches the current inventories of one Organization again, in the caller's tenant transaction. */
-async function rematchOrganization(
+/** One Organization, one inventory after another; returns the first failure, after the other inventories had theirs. */
+async function rematchOrganization(deps: RematchDeps, organizationId: string, result: RematchResult): Promise<unknown> {
+  const mayGoOn = async () => {
+    if (deps.goOn !== undefined && !(await deps.goOn())) result.finished = false;
+    return result.finished;
+  };
+  if (!(await mayGoOn())) return undefined;
+  const { rows: scopes } = await deps.db.tx({ organizationId }, (q) =>
+    q.query<Scope>("SELECT DISTINCT app_id, environment, source FROM inventories ORDER BY app_id, environment, source"),
+  );
+  let failure: unknown;
+  for (const scope of scopes) {
+    try {
+      for (let more = true; more; ) {
+        if (!(await mayGoOn())) return failure;
+        let match: MatchResult | undefined;
+        await recordAllAndAlert(deps.db, deps.notifier, organizationId, async (q) => {
+          match = await rematchScope(q, organizationId, scope, (deps.now ?? (() => new Date()))());
+          const recorded: Recorded[] = [];
+          for (const finding of alarming(match?.opened ?? [])) {
+            recorded.push(await recordFinding(q, organizationId, finding));
+          }
+          return recorded;
+        });
+        result.opened += match?.opened.length ?? 0;
+        more = match?.more ?? false;
+      }
+      result.inventories++;
+    } catch (error) {
+      failure ??= error;
+    }
+  }
+  return failure;
+}
+
+/** The current inventory of one scope, read now: a newer Build may have come since the scopes were listed. */
+async function rematchScope(
   q: Queryable,
   organizationId: string,
+  scope: Scope,
   at: Date,
-): Promise<{ inventories: number; opened: OpenedFinding[] }> {
-  const latest = await q.query<{
-    id: number;
-    app_id: string;
-    environment: Environment;
-    source: FindingSource;
-    build_id: string | null;
-    components: Component[];
-  }>(
-    `SELECT DISTINCT ON (app_id, environment, source) id, app_id, environment, source, build_id,
-       CASE WHEN source = 'build' THEN components ELSE '[]'::jsonb END AS components
-     FROM inventories ORDER BY app_id, environment, source, id DESC`,
+): Promise<MatchResult | undefined> {
+  const { rows } = await q.query<{ id: number; build_id: string | null; components: Component[] }>(
+    `SELECT id, build_id, CASE WHEN source = 'build' THEN components ELSE '[]'::jsonb END AS components
+     FROM inventories WHERE app_id = $1 AND environment = $2 AND source = $3 ORDER BY id DESC LIMIT 1`,
+    [scope.app_id, scope.environment, scope.source],
   );
-  const opened: OpenedFinding[] = [];
-  for (const row of latest.rows) {
-    const result = await matchInventory(
-      q,
-      {
-        organizationId,
-        appId: row.app_id,
-        environment: row.environment,
-        source: row.source,
-        buildId: row.build_id,
-        // A runtime re-match reads the union of the live instances itself.
-        components: row.components,
-        at,
-      },
-      { inventoryId: Number(row.id) },
-    );
-    opened.push(...result.opened);
-  }
-  return { inventories: latest.rows.length, opened };
+  const latest = rows[0];
+  if (latest === undefined) return undefined;
+  return matchInventory(
+    q,
+    {
+      organizationId,
+      appId: scope.app_id,
+      environment: scope.environment,
+      source: scope.source,
+      buildId: latest.build_id,
+      // A runtime re-match reads the union of the live instances itself.
+      components: latest.components,
+      at,
+    },
+    { inventoryId: Number(latest.id), alarmsMax: ALARMS_PER_TRANSACTION },
+  );
 }
