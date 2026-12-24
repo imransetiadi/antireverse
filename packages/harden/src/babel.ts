@@ -82,26 +82,42 @@ export function sharesItsNames(ast: File, path: string): boolean {
 const isPatternAssignment = (node: t.Node): node is t.AssignmentExpression =>
   t.isAssignmentExpression(node) && t.isPattern(node.left);
 
+/** Puts the chain of `(a?.b)!` in parentheses. */
+function endChain(node: t.Node): void {
+  if (!t.isTSNonNullExpression(node)) return;
+  const inner = node.expression;
+  if (t.isOptionalMemberExpression(inner) || t.isOptionalCallExpression(inner))
+    node.expression = t.parenthesizedExpression(inner);
+  else endChain(inner);
+}
+
 /**
- * What the printer leaves out and the reader needs (slice 53a).
+ * What the printer leaves out and the reader needs (slice 53a). A tree may be printed more than once.
  *   - Parentheses around a destructuring assignment that is an argument, but not the first: the parser of Node 22
  *     refuses the legal `f(a &&= 2, [b] = [3])`. It wants an argument before it that holds a compound assignment, at
- *     any depth; they are always written (Jev always_from_the_second_argument, 0.61): two characters, and rare.
+ *     any depth; they are always written (Jev always_from_the_second_argument, 0.61): two characters, and rare. In
+ *     `import(…)` that parser counts the first argument too.
  *   - `override` of a parameter that is a property: the printer writes `accessibility` as it is, and only that and
  *     `readonly` (Jev print_through_accessibility, 0.92).
+ *   - The end of a chain in TypeScript: `(a?.b)!.c` reads `c` of nothing and throws, `a?.b!.c` does not.
  */
 function setRight(ast: File): void {
   t.traverseFast(ast, (node) => {
     if (t.isTSParameterProperty(node)) {
-      if (node.override !== true) return;
+      if (node.override !== true || node.accessibility?.endsWith("override")) return;
       const words = [node.accessibility, "override"].filter((word) => word).join(" ");
       node.accessibility = words as NonNullable<typeof node.accessibility>;
+    } else if (t.isImportExpression(node)) {
+      if (isPatternAssignment(node.source)) node.source = t.parenthesizedExpression(node.source);
+      if (node.options && isPatternAssignment(node.options)) node.options = t.parenthesizedExpression(node.options);
     } else if (t.isCallExpression(node) || t.isNewExpression(node) || t.isOptionalCallExpression(node)) {
       node.arguments.forEach((argument, at) => {
         // (Behind `...` the printer writes them itself.)
         if (at > 0 && isPatternAssignment(argument)) node.arguments[at] = t.parenthesizedExpression(argument);
       });
     }
+    if (t.isMemberExpression(node)) endChain(node.object);
+    else if (t.isCallExpression(node)) endChain(node.callee);
   });
 }
 

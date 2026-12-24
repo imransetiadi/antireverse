@@ -286,6 +286,9 @@ interface Survey {
  * parameter is a pattern or a rest it ties the `size` behind `typeof` to a local outside.
  */
 function survey(ast: File): Survey {
+  /** `name` in `a.name`, `{ name: 1 }` and `{ name() {} }`: it stands for no variable. */
+  const isPropertyName = (parent: Node, key: string): boolean =>
+    (key === "property" || key === "key") && (parent as { computed?: boolean }).computed !== true;
   const names = new Set(["__proto__", "arguments", "eval"]);
   const asType = new Set<string>();
   const typesAt = new Map<string, Scope[]>();
@@ -337,8 +340,10 @@ function survey(ast: File): Survey {
       if (parameter.type === "Identifier") names.add(parameter.name);
     },
     SwitchStatement({ node, scope }) {
-      t.traverseFast(node.discriminant, (inner) => {
-        if ((inner.type === "Identifier" || inner.type === "JSXIdentifier") && scope.hasOwnBinding(inner.name))
+      t.traverse(node.discriminant, (inner, above) => {
+        if (inner.type !== "Identifier" && inner.type !== "JSXIdentifier") return;
+        const parent = above.at(-1);
+        if (scope.hasOwnBinding(inner.name) && !(parent && isPropertyName(parent.node, parent.key)))
           names.add(inner.name);
       });
     },

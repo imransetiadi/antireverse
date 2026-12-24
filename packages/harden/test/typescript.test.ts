@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { generateCode, parseSource } from "../src/babel.ts";
 import { harden } from "../src/index.ts";
 import { AFTER_REVIEW_SHAPES, HELPER, LAST_REVIEW_SHAPES, REVIEW_SHAPES } from "./typescript-shapes.ts";
 
@@ -659,8 +660,8 @@ describe("TypeScript", () => {
     for (const kept of ['"/home page"', '"/the cart"', "`/all of it/$", "/now`", '"a text"']) {
       expect(file?.code, kept).toContain(kept);
     }
-    expect(file?.code).not.toMatch(/the shop|an ordinary text/);
-    expect(file?.stringsEncrypted).toBe(2);
+    expect(file?.code).not.toContain("an ordinary text");
+    expect(file?.stringsEncrypted).toBe(1);
   });
 
   it("what stands in a declared module keeps its name", () => {
@@ -668,6 +669,37 @@ describe("TypeScript", () => {
     const file = harden({ "a.ts": code }, { profile: "light", seed: 7 }).files[0];
     expect(file?.code).toContain('declare module"some-module"{const hidden:number;export const inner:number;}');
     expect(file?.renamed).toBe(1);
+  });
+
+  // The review of slice 53a: the compiler follows a constant that the member reads, and from there further constants.
+  it("so does the string of a constant that such a value reads", () => {
+    const code = `const root = "/the shop"; const base = root + "/of it all"; const other = "an ordinary text"; const enum Route { Home = base } export const out = [Route.Home, other];`;
+    const file = harden({ "a.ts": code }, { profile: "balanced", seed: 7, budget: { sizePct: 1e6, runPct: 1e6 } })
+      .files[0];
+    expect(file?.code).toMatch(/="\/the shop"/);
+    expect(file?.code).toMatch(/\+"\/of it all"/);
+    expect(file?.stringsEncrypted).toBe(1);
+  });
+
+  it("and no other: not one that is named like a member, nor one that may change; of two of one name, both", () => {
+    const code = `const Home = "a first text"; let now = "a second text"; enum Route { Home = 1, Size = now.length } const a = "/the shop"; const b = "/far away"; const x = a; function far() { const x = b; return x; } enum Place { Shop = x } export const out = [Home, now, Route, Place, far()];`;
+    const file = harden({ "a.ts": code }, { profile: "balanced", seed: 7, budget: { sizePct: 1e6, runPct: 1e6 } })
+      .files[0];
+    expect(file?.code).not.toMatch(/a first text|a second text/);
+    expect(file?.code).toContain('"/the shop"');
+    expect(file?.code).toContain('"/far away"');
+    expect(file?.stringsEncrypted).toBe(2);
+  });
+
+  it("a file is printed the same a second time", () => {
+    const ast = parseSource(
+      `class Sub extends Base { constructor(protected override readonly size: number, override readonly name = 1) { super(); f((size += 2), ([name] = [3]), (a?.b)!.c); } }`,
+      "a.ts",
+    );
+    const once = generateCode(ast);
+    expect(once).toContain("protected override readonly size:number,override readonly name=1");
+    expect(once).toContain("f(size+=2,([name]=[3]),(a?.b)!.c)");
+    expect(generateCode(ast)).toBe(once);
   });
 
   // Slice 53a. In the bank above every set of files would add to the same global interface, so the text is asked here.

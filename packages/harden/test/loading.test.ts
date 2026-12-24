@@ -261,7 +261,6 @@ describe("a worklet that says so in another way", () => {
     'globalThis.registerProcessor("p", P);',
     'globalThis["registerProcessor"]("p", P);',
     'self.registerProcessor("p", P);',
-    'this.registerProcessor("p", P);',
     '(0, registerProcessor)("p", P);',
     '(0, globalThis.registerProcessor)("p", P);',
     'registerProcessor?.("p", P);',
@@ -273,17 +272,44 @@ describe("a worklet that says so in another way", () => {
     expect(worklets({ "p.js": `${P} ${call}`, "other.js": "export const other = 1;" })).toEqual(["p.js"]);
   });
 
+  it.each([
+    '(globalThis as any).registerProcessor("p", P);',
+    '(registerProcessor as any)("p", P);',
+    'registerProcessor!("p", P);',
+    '(self as any).registerProcessor!("p", P);',
+    '(registerProcessor as any).call(globalThis, "p", P);',
+    '(globalThis.registerProcessor.apply as any)(null, ["p", P]);',
+  ])("behind a type of TypeScript: %s", (call) => {
+    expect(worklets({ "p.ts": `${P} ${call}`, "other.ts": "export const other = 1;" })).toEqual(["p.ts"]);
+  });
+
+  // `this` in a class is the app's own: the review of this slice showed a whole app with plain strings for a method
+  // named `registerLayout`.
   it("and not one that calls something of its own by such a name", () => {
-    for (const call of ['tools.registerProcessor("p", P);', "registerProcessors(P);", "say(registerProcessor.name);"]) {
+    for (const call of [
+      'tools.registerProcessor("p", P);',
+      "registerProcessors(P);",
+      "say(registerProcessor.name);",
+      "class C { constructor() { this.registerLayout('grid', 1); } registerLayout() {} }",
+      'this.registerProcessor("p", P);',
+      `self[\`registerProcessor\${"s"}\`]("p", P);`,
+    ]) {
       expect(worklets({ "p.js": `${P} ${call}` }), call).toEqual([]);
     }
   });
 
-  it("so does the file that imports the one that registers, and what else it imports", () => {
+  // Outside a worklet that call throws while the file is loaded: whoever imports it runs in a worklet.
+  it.each([
+    'registerProcessor("p", P);',
+    'globalThis.registerProcessor("p", P);',
+    'start(), registerProcessor("p", P);',
+    'registerProcessor.call(null, "p", P);',
+    '(registerPaint("p", P));',
+  ])("so does the file that imports one that registers when it is loaded, and what else it imports: %s", (call) => {
     const sources = {
-      "entry.js": `import { add } from "./register.js"; import { gain } from "./gain.js"; add("p", gain);`,
+      "entry.js": `import { P } from "./register.js"; import { gain } from "./gain.js"; use(P, gain);`,
       "outer.js": `import "./entry.js"; export * from "./more.js";`,
-      "register.js": `export function add(name, gain) { ${P} globalThis?.registerProcessor(name, P); }`,
+      "register.js": `const start = () => 1; export ${P} ${call}`,
       "gain.js": `export const gain = "of the gain";`,
       "more.js": `export const more = 1;`,
       "page.js": `export const start = (context, url) => context.audioWorklet.addModule(url);`,
@@ -292,27 +318,65 @@ describe("a worklet that says so in another way", () => {
     expect(worklets(sources)).toEqual(["entry.js", "gain.js", "more.js", "outer.js", "register.js"]);
   });
 
-  // Such a file is loaded by the page as well: its importers may be the whole app, which has its strings encrypted.
+  it("so does one in TypeScript, and a file that is added behind a type", () => {
+    const register = `export ${P} (registerProcessor.call as any)(null, "p", P);`;
+    expect(worklets({ "entry.ts": `import "./register.js";`, "register.js": "", "register.ts": register })).toEqual([
+      "register.ts",
+    ]);
+    expect(worklets({ "entry.ts": `import "./register.ts";`, "register.ts": register })).toEqual([
+      "entry.ts",
+      "register.ts",
+    ]);
+    const add = `(context.audioWorklet.addModule as any)("added.js");`;
+    expect(worklets({ "added.js": "export class Q {}", "page.ts": add })).toEqual(["added.js"]);
+  });
+
+  // Any other file may be loaded by the page as well: its importers may be the whole app, whose strings are encrypted.
   it.each([
     'if (typeof registerProcessor === "function") registerProcessor("p", P);',
-    'if (typeof registerProcessor !== "undefined") { registerProcessor("p", P); }',
-    'if (globalThis.registerProcessor) globalThis.registerProcessor("p", P);',
+    'if (typeof AudioWorkletGlobalScope !== "undefined") { registerProcessor("p", P); }',
+    'if ("AudioWorkletGlobalScope" in globalThis) registerProcessor("p", P);',
+    'globalThis.registerProcessor && registerProcessor("p", P);',
+    'inWorklet ? registerProcessor("p", P) : undefined;',
     'registerProcessor?.("p", P);',
     'globalThis.registerProcessor?.("p", P);',
-    'globalThis.registerProcessor && registerProcessor("p", P);',
-    'globalThis["registerProcessor"] ? registerProcessor("p", P) : undefined;',
-    'if (!("registerProcessor" in globalThis)) throw new Error("no worklet"); else registerProcessor("p", P);',
-    'if (!self.registerProcessor) { start(); } else { registerProcessor("p", P); }',
-    'if (globalThis.registerProcessor !== undefined) registerProcessor("p", P);',
-    'if (undefined !== globalThis.registerProcessor) registerProcessor("p", P);',
-    'if (ready && globalThis.registerProcessor) registerProcessor("p", P);',
     'registerProcessor?.call(globalThis, "p", P);',
-  ])("but not where that file asks first: %s", (text) => {
+    'try { registerProcessor("p", P); } catch {}',
+    'for (const one of list) registerProcessor("p", one);',
+    'export function add() { registerProcessor("p", P); }',
+    'export const add = () => registerProcessor("p", P);',
+    'class C { static add() { registerProcessor("p", P); } }',
+  ])("but not where the page can load that file too: %s", (text) => {
     const sources = {
       "lib.js": `${P} ${text} export const lib = 1;`,
       "app.js": `import { lib } from "./lib.js"; export const app = lib;`,
     };
     expect(worklets(sources)).toEqual(["lib.js"]);
+  });
+
+  // Chart and audio libraries have functions of their own with these names. That file stays plain, as before.
+  it.each([
+    "function registerProcessor(priority, f) { all.push([priority, f]); } registerProcessor(900, P);",
+    "const registerProcessor = (priority, f) => all.push([priority, f]); registerProcessor(900, P);",
+    'import { registerProcessor } from "./core.js"; registerProcessor(900, P);',
+    'import registerProcessor from "./core.js"; registerProcessor(900, P);',
+    "export function registerProcessor(priority, f) { all.push([priority, f]); } registerProcessor(900, P);",
+  ])("nor where the name is one of the file's own: %s", (text) => {
+    const sources = {
+      "lib.js": `const all = []; ${P} ${text} export const lib = 1;`,
+      "app.js": `import { lib } from "./lib.js"; export const app = lib;`,
+    };
+    expect(worklets(sources)).toEqual(["lib.js"]);
+  });
+
+  it.each([
+    'context.audioWorklet?.addModule("added.js");',
+    'context?.audioWorklet.addModule("added.js");',
+    'context.audioWorklet.addModule?.("added.js");',
+    'context.audioWorklet["addModule"]("added.js");',
+    'CSS.paintWorklet?.addModule(new URL("./added.js", import.meta.url));',
+  ])("and so does the file that is added in any form of that call: %s", (call) => {
+    expect(worklets({ "added.js": "export class Q {}", "page.js": call })).toEqual(["added.js"]);
   });
 });
 
@@ -679,7 +743,10 @@ describe("only what says module, and nothing else, is a sign of a module", () =>
   it.each([
     `importScripts(new URL("lib.js", self.location.href));`,
     `importScripts(new URL("./lib.js", import_meta_url), other);`,
-    "this.importScripts(`lib.js`);",
+    "importScripts(`lib.js`);",
+    `importScripts(\`\${self.location.origin}/lib.js\`);`,
+    `importScripts(\`\${base}lib.js?v=\${version}\`);`,
+    'importScripts(origin + "/lib.js");',
     `self.importScripts.call(self, "lib.js");`,
     `importScripts.apply(null, ["one.js", "lib.js"]);`,
     `globalThis.importScripts("lib.js");`,
@@ -696,8 +763,42 @@ describe("only what says module, and nothing else, is a sign of a module", () =>
   });
 
   it("but not a method of that name of something else", () => {
-    const sources = { "w.js": `tools.importScripts("lib.js");`, "lib.js": PLAIN };
-    expect([...loadingOf(sources).classic]).toEqual([]);
+    for (const call of [
+      `tools.importScripts("lib.js");`,
+      `class Loader { constructor() { this.importScripts("lib.js"); } importScripts() {} }`,
+    ]) {
+      expect([...loadingOf({ "w.js": call, "lib.js": PLAIN }).classic], call).toEqual([]);
+    }
+  });
+
+  // Slice 53a, the review of it.
+  it.each([
+    `new self.Worker("w.js");`,
+    `new window.Worker("w.js");`,
+    `new globalThis["SharedWorker"]("w.js");`,
+    `new (0, window.Worker)("w.js");`,
+    `navigator?.serviceWorker.register("w.js");`,
+    `(navigator.serviceWorker as any).register("w.js");`,
+    `navigator.serviceWorker?.register("w.js");`,
+    `navigator["serviceWorker"].register("w.js");`,
+    `navigator.serviceWorker.register?.("w.js");`,
+  ])("a worker is started in another form: %s", (starter) => {
+    const start = page(`<script type="module" src="w.js"></script>`);
+    const loading = loadingOf({ "start.ts": starter, "w.js": PLAIN }, [start]);
+    expect([...loading.classic]).toEqual(["w.js"]);
+    expect([...loading.modules]).toEqual([]);
+    expect(modules({ "w.js": PLAIN }, start)).toEqual(["w.js"]);
+  });
+
+  it("a class of the app that is named like a worker is none", () => {
+    const start = page(`<script type="module" src="w.js"></script>`);
+    for (const code of [`new tools.Worker("w.js");`, `new Workers("w.js");`, `desk.register("w.js");`])
+      expect(modules({ "start.js": code, "w.js": PLAIN }, start), code).toEqual(["w.js"]);
+  });
+
+  it("a page with a frame and very many script tags is read", () => {
+    const html = `<iframe srcdoc=""></iframe>${"&lt;script>".repeat(200_000)}`;
+    expect(() => loadingOf({ "a.js": PLAIN }, [page(html)])).not.toThrow();
   });
 
   it("a file whose name is no text that can be written is read without an error", () => {

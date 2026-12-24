@@ -250,6 +250,21 @@ export const LAST_REVIEW_SHAPES: Record<string, string> = {
   enumValueOfTemplate: `const base = "/shop"; enum Route { Home = \`\${base}/home/page\`, Cart = \`/cart\` } export const out = [Object.keys(Route), Object.values(Route)];`,
   constEnumValueInParts:
     'const enum Route { Base = "/shop", Home = Base + "/home" } export const out = [Route.Home, "an ordinary text"];',
+  enumValueOfConstant:
+    'const base = "/a-shop"; enum Route { Home = base, Cart = 2 } export const out = [Object.keys(Route), Object.values(Route)];',
+  enumValueOfConstants: `const root = "/a-shop"; const base = \`\${root}/of/more\`; enum Route { Home = base } export const out = [Object.keys(Route), Object.values(Route)];`,
+  constEnumValueOfConstant:
+    'const base = "/a-shop"; const enum Route { Home = base + "/home" } export const out = [Route.Home, base];',
+  nonNullChain:
+    'function read(box?: { inner: { n: number } }): unknown { try { return (box?.inner)!.n; } catch { return "throws"; } } export const out = [read({ inner: { n: 1 } }), read()];',
+  nonNullChainInBrackets:
+    'function read(box?: { inner: number[] }): unknown { try { return (box?.inner)!![0]; } catch { return "throws"; } } export const out = [read({ inner: [1] }), read()];',
+  nonNullChainCalled:
+    'function read(box?: { inner(): number }): unknown { try { return (box?.inner)!(); } catch { return "throws"; } } export const out = [read({ inner: () => 1 }), read()];',
+  nonNullChainOfCall:
+    'function read(box?: { inner(): { n: number } }): unknown { try { return (box?.inner())!.n; } catch { return "throws"; } } export const out = [read({ inner: () => ({ n: 1 }) }), read()];',
+  nonNullInChain:
+    "function read(box?: { inner?: { n: number } }): unknown { return box?.inner!.n; } export const out = [read({ inner: { n: 1 } }), read()];",
   switchOnAny:
     'function pick(kind: string, list: string[]): string { switch (list.some((item) => item === kind)) { case true: { return "found"; } default: const kind: string = "none"; return kind; } } export const out = [pick("a", ["a"]), pick("a", [])];',
   evalAsAny:

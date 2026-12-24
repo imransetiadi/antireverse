@@ -10,7 +10,7 @@
 // classic script on any sign of it.
 import * as t from "@babel/types";
 import { parseAsLoaded } from "./babel.ts";
-import { globalCalled, globalNamed, literal, stringsIn } from "./calls.ts";
+import { globalCalled, globalOfPage, isMember, literal, memberOf, stringsIn, withoutTypes } from "./calls.ts";
 import { anywhere, decodeReferences, type Tag, tagsOf } from "./html.ts";
 import { isStackOverflow, noteStackOverflow } from "./stack.ts";
 
@@ -60,8 +60,8 @@ interface Script {
   worklets: Address[];
   /** It calls what only a worklet has. */
   registers: boolean;
-  /** It asks whether that is there: a page may load it as well. */
-  asks: boolean;
+  /** It does so when it is loaded, whatever happens: a page cannot load it. */
+  registersAtOnce: boolean;
   exports: boolean;
   /** It was read as a module: it has `import` or `export`, or was said to be one. */
   module: boolean;
@@ -78,18 +78,18 @@ const REGISTERS = new Set(["registerProcessor", "registerPaint", "registerLayout
 const isRegister = (name: string | undefined): boolean => name !== undefined && REGISTERS.has(name);
 
 /**
- * True for a node that asks whether the script runs in a worklet: `typeof registerProcessor`, `registerProcessor?.()`,
- * `registerProcessor && …`, `if (globalThis.registerProcessor)`, `"registerProcessor" in globalThis`.
+ * True for a script that calls such a function when it is loaded: at its top, in no function and under no condition.
+ * Outside a worklet it ends there with an error, so whoever imports it runs in a worklet too. Not where the name is
+ * the file's own, as in chart and audio libraries (Jev only_a_call_that_runs_at_load, 0.98).
  */
-function asksForAWorklet(node: t.Node): boolean {
-  const names = (part: t.Node | null | undefined): boolean => part != null && isRegister(globalNamed(part));
-  if (t.isUnaryExpression(node)) return names(node.argument);
-  if (t.isOptionalCallExpression(node)) return node.optional && names(node.callee);
-  if (t.isOptionalMemberExpression(node)) return node.optional && names(node.object);
-  if (t.isIfStatement(node) || t.isConditionalExpression(node)) return names(node.test);
-  if (t.isLogicalExpression(node)) return names(node.left) || names(node.right);
-  if (!t.isBinaryExpression(node)) return false;
-  return names(node.left) || names(node.right) || (node.operator === "in" && isRegister(literal(node.left)));
+function registersAtOnce(body: readonly t.Statement[]): boolean {
+  const own = new Set(body.flatMap((statement) => Object.keys(t.getOuterBindingIdentifiers(statement))));
+  const calls = (node: t.Node): boolean => {
+    if (t.isSequenceExpression(node)) return node.expressions.some(calls);
+    const called = t.isCallExpression(node) ? globalCalled(node.callee) : undefined;
+    return isRegister(called) && !own.has(called as string);
+  };
+  return body.some((statement) => t.isExpressionStatement(statement) && calls(statement.expression));
 }
 
 const isImportMetaUrl = (node: t.Node | null | undefined): boolean =>
@@ -124,9 +124,11 @@ const saysModule = (node: t.Node | null | undefined): boolean => {
   return says === 1;
 };
 
-const endsIn = (node: t.Node, name: string): boolean =>
-  t.isIdentifier(node, { name }) ||
-  (t.isMemberExpression(node) && !node.computed && t.isIdentifier(node.property, { name }));
+/** `name`, or a member of that name of anything. */
+const endsIn = (node: t.Node, name: string): boolean => {
+  const at = withoutTypes(node);
+  return t.isIdentifier(at, { name }) || (isMember(at) && memberOf(at) === name);
+};
 
 /** What a script says about itself and about other files. `asModule`: it is known to be one (a module in a page). */
 function readScript(path: string, code: string, asModule = false, file = path): Script {
@@ -139,7 +141,7 @@ function readScript(path: string, code: string, asModule = false, file = path): 
     modules: [],
     worklets: [],
     registers: false,
-    asks: false,
+    registersAtOnce: false,
     exports: false,
     module: false,
     importsScripts: false,
@@ -154,33 +156,34 @@ function readScript(path: string, code: string, asModule = false, file = path): 
       }
       if (t.isExportDeclaration(node)) script.exports = true;
     }
+    script.registersAtOnce = registersAtOnce(ast.program.body);
     const loads = (address: Address | undefined, options: t.Node | null | undefined) => {
       if (address !== undefined) (saysModule(options) ? script.modules : script.classic).push(address);
     };
     t.traverseFast(ast, (node) => {
-      if (asksForAWorklet(node)) script.asks = true;
       if (t.isImportExpression(node)) {
         const source = literal(node.source);
         if (source !== undefined) script.later.push(source);
       } else if (t.isNewExpression(node)) {
-        if (t.isIdentifier(node.callee) && /^(?:Shared)?Worker$/.test(node.callee.name))
+        if (/^(?:Shared)?Worker$/.test(globalOfPage(node.callee) ?? ""))
           loads(addressOf(node.arguments[0]), node.arguments[1]);
       } else if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
-        const { callee } = node;
+        const callee = withoutTypes(node.callee);
         const called = globalCalled(callee);
         if (t.isImport(callee)) {
           const source = literal(node.arguments[0]);
           if (source !== undefined) script.later.push(source);
         } else if (called === "importScripts") {
           script.importsScripts = true;
-          // Beside the worker that calls it. Every string in the call: `new URL("lib.js", self.location.href)`, a list
-          // for `apply`, one of two (slice 53a). A sign of a classic script may be taken too often.
+          // Beside the worker that calls it. Every string in the call and every piece of a template there:
+          // `new URL("lib.js", self.location.href)`, a list for `apply`, one of two, `${origin}/lib.js` (slice 53a,
+          // Jev pieces_in_the_call_and_a_limit, 0.37). A sign of a classic script may be taken too often.
           for (const argument of node.arguments)
             for (const url of stringsIn(argument)) script.classic.push({ url, beside: true });
         } else if (isRegister(called)) {
           script.registers = true;
-        } else if (t.isMemberExpression(callee) && !callee.computed && t.isIdentifier(callee.property)) {
-          const name = callee.property.name;
+        } else if (isMember(callee)) {
+          const name = memberOf(callee);
           if (name === "addModule") {
             const address = addressOf(node.arguments[0]);
             if (address !== undefined) script.worklets.push(address);
@@ -459,7 +462,7 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
           const next = decodeReferences(plain);
           if (next === plain) break;
           plain = next;
-          loose.push(...anywhere(plain));
+          for (const tag of anywhere(plain)) loose.push(tag);
         }
       }
       const starts = new Set([own, base]);
@@ -639,10 +642,8 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
   // A file that calls `importScripts` says of itself that it is a classic worker.
   const classic = new Set([...scripts].filter(([, script]) => script.importsScripts).map(([file]) => file));
   const inWorklet = new Set([...scripts].filter(([, script]) => script.registers).map(([file]) => file));
-  // Outside a worklet that call throws. So a file that imports one with it runs in a worklet too, unless the one asks
-  // first whether the function is there: then the page may load it, and with it the whole app (slice 53a, Jev
-  // importers_unless_it_asks, 0.79).
-  const only = [...scripts].filter(([, script]) => script.registers && !script.asks).map(([file]) => file);
+  // What imports a file that no page can load runs in a worklet too (slice 53a).
+  const only = [...scripts].filter(([, script]) => script.registersAtOnce).map(([file]) => file);
   const edges = new Map<string, string[]>([...scripts.keys()].map((file) => [file, []]));
   const blind = new Set<string>();
   if (byName.size > 0)

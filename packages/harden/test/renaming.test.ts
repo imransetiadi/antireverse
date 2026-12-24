@@ -151,6 +151,24 @@ describe("a name that the value of a switch reads and one of its cases declares"
     expect(out).toContain("pick(Kind)");
   });
 
+  it("changes where the value has the name as that of a property only", () => {
+    for (const code of [
+      `function next(action) { switch (action.kindOfIt) { case "a": return 1; default: const kindOfIt = "none"; return kindOfIt; } } say([next({ "kindOfIt": "a" }), next({ "kindOfIt": "b" })]);`,
+      `function next(list) { switch (list.some((item) => ({ kindOfIt: item, kindOfIt() {} }).kindOfIt === item)) { case true: return 1; default: const kindOfIt = "none"; return kindOfIt; } } say([next([1]), next([])]);`,
+    ]) {
+      expect(same(code)).toMatch(/const (?!kindOfIt)[\w$]+="none"/);
+    }
+    // A name in brackets and one that stands for both are read.
+    for (const code of [
+      `function next(kindOfIt, box) { switch ((() => box[kindOfIt])()) { case 1: return 1; default: let kindOfIt = "none"; return kindOfIt; } } say([next("a", { a: 1 }), next("b", { a: 1 })]);`,
+      `function next(kindOfIt) { switch ((() => ({ kindOfIt }))().kindOfIt) { case 1: return 1; default: let kindOfIt = "none"; return kindOfIt; } } say([next(1), next(2)]);`,
+      `function next(kindOfIt) { switch ((() => ({ [kindOfIt]: 1 }))().a) { case 1: return 1; default: let kindOfIt = "none"; return kindOfIt; } } say([next("a"), next("b")]);`,
+      `function next(kindOfIt) { switch ((() => (kindOfIt = 1))()) { case 1: return 1; default: let kindOfIt = "none"; return kindOfIt; } } say(next(2));`,
+    ]) {
+      expect(same(code)).toMatch(/let kindOfIt="none"/);
+    }
+  });
+
   it("changes where the value does not read it, and where no case declares it", () => {
     const out = same(
       `function pick(value, list) { switch (list.length) { case 1: let inner = value; return inner; default: return list.map((item) => item + value); } } say([pick(1, [2]), pick(1, [2, 3])]);`,

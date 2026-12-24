@@ -25,24 +25,33 @@ export const literal = (node: Maybe): string | undefined => {
   return node.quasis[0]?.value.cooked ?? undefined;
 };
 
-/** The name of a member: `b` in `a.b`, `a?.b` and `a["b"]`. */
-const memberOf = (node: t.MemberExpression | t.OptionalMemberExpression): string | undefined =>
-  node.computed ? literal(node.property) : t.isIdentifier(node.property) ? node.property.name : undefined;
+type Member = t.MemberExpression | t.OptionalMemberExpression;
 
-const isMember = (node: t.Node): node is t.MemberExpression | t.OptionalMemberExpression =>
+export const isMember = (node: t.Node): node is Member =>
   t.isMemberExpression(node) || t.isOptionalMemberExpression(node);
 
-const GLOBALS = new Set(["self", "globalThis"]);
+/** The name of a member: `b` in `a.b`, `a?.b` and `a["b"]`. */
+export const memberOf = (node: Member): string | undefined =>
+  node.computed ? literal(node.property) : t.isIdentifier(node.property) ? node.property.name : undefined;
 
-/** The global that an expression stands for: `name`, `self.name`, `globalThis["name"]`, `this.name`, `(0, name)`. */
-export function globalNamed(node: t.Node): string | undefined {
+/** The global object by the names that a worker and a worklet have for it, too. */
+const GLOBALS = ["self", "globalThis"];
+
+/**
+ * The global that an expression stands for: `name`, `self.name`, `globalThis["name"]`, `(0, name)`. Not `this.name`:
+ * in a class that is a method of the app's own (the review of slice 53a, Jev this_never_counts, 0.62).
+ */
+export function globalNamed(node: t.Node, objects: readonly string[] = GLOBALS): string | undefined {
   const at = withoutTypes(node);
   if (t.isIdentifier(at)) return at.name;
-  if (t.isSequenceExpression(at)) return globalNamed(at.expressions.at(-1) as t.Node);
+  if (t.isSequenceExpression(at)) return globalNamed(at.expressions.at(-1) as t.Node, objects);
   if (!isMember(at)) return undefined;
   const of = withoutTypes(at.object);
-  return t.isThisExpression(of) || (t.isIdentifier(of) && GLOBALS.has(of.name)) ? memberOf(at) : undefined;
+  return t.isIdentifier(of) && objects.includes(of.name) ? memberOf(at) : undefined;
 }
+
+/** The same in a page, which has one more name for it. */
+export const globalOfPage = (node: t.Node): string | undefined => globalNamed(node, [...GLOBALS, "window"]);
 
 /** The global that is called by an expression in front of `(`: as above, and through its `call` or `apply`. */
 export function globalCalled(callee: t.Node): string | undefined {
@@ -54,12 +63,12 @@ export function globalCalled(callee: t.Node): string | undefined {
   return globalNamed(at);
 }
 
-/** Every string that is written somewhere in the node. */
+/** Every string that is written somewhere in the node, and every piece of text of a template. */
 export function stringsIn(node: t.Node): string[] {
   const all: string[] = [];
   t.traverseFast(node, (inner) => {
-    const text = literal(inner);
-    if (text !== undefined) all.push(text);
+    if (t.isStringLiteral(inner)) all.push(inner.value);
+    if (t.isTemplateElement(inner) && inner.value.cooked) all.push(inner.value.cooked);
   });
   return all;
 }

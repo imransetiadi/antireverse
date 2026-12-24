@@ -90,6 +90,14 @@ describe("what is written has no white space of the printer's own", () => {
       expect(run(out), out).toBe(run(code));
       expect(printed(out)).toBe(out);
     }
+    // `import()` is no call to the parser: there the first place counts too.
+    for (const [code, want] of [
+      [`import((a += "x"), ([b] = [3]));`, `import(a+="x",([b]=[3]));`],
+      [`f((a += 2), import(([b] = [3])));`, `f(a+=2,import(([b]=[3])));`],
+    ] as const) {
+      expect(printed(code)).toBe(want);
+      expect(() => new vm.Script(want)).not.toThrow();
+    }
     // The first argument, and an assignment to a plain name, need none.
     expect(printed(`f(([b] = [3]), (a = 2));`)).toBe(`f([b]=[3],a=2);`);
   });
