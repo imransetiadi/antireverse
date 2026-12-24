@@ -27,7 +27,7 @@ export function canaryStatement(canaries: readonly Canary[]): string {
 export interface PlantableFile {
   path: string;
   code: string;
-  /** Skipped files (protection map, parse error, or emitted unchanged) are never planted into. */
+  /** Skipped files (protection map, a declaration file, an error, or every form over the budget) are never planted into. */
   skipped: boolean;
 }
 

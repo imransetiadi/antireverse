@@ -89,6 +89,19 @@ describe("canaryStatement / plantCanaries", () => {
     expect(plantedIn).toBe("b.js");
   });
 
+  it("with a file that is chosen already, plants into that one or fails", () => {
+    const files = [
+      { path: "a.js", code: "a();", skipped: false },
+      { path: "b.js", code: "b();", skipped: false },
+      { path: "c.js", code: "c();", skipped: true },
+      { path: "d.js", code: "d();", skipped: false },
+    ];
+    const into = (path: string) => plantCanaries(files, EXAMPLE_CANARIES, undefined, undefined, undefined, path);
+    expect(into("b.js").plantedIn).toBe("b.js");
+    expect(into("b.js").files[0]?.code).toBe("a();");
+    expect(() => into("c.js")).toThrow(/cannot plant Canaries/);
+  });
+
   it("fails with a clear message (never drops Canaries silently) when no protected file fits", () => {
     const files = [{ path: "a.js", code: "a();", skipped: false }];
     expect(() =>

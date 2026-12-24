@@ -5,6 +5,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { runInNewContext, runInThisContext } from "node:vm";
 import { BuildManifestSchema, EXAMPLE_BUILD } from "@antireverse/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli.ts";
@@ -587,4 +589,61 @@ it("--integrity refuses a module of the page that awaits at its top (slice 47)",
   expect(r.err).toContain("main.js: harden: --integrity needs already-bundled, non-ESM code");
   expect(r.err).toContain("no top-level await");
   expect(existsSync(out)).toBe(false);
+});
+
+// Slice 53c: a script that a minifier had written as Harden prints counted as not protected, and `--integrity` left it
+// without the self-check, while the report said that it was on.
+it("--integrity wraps a script whose text is the same after Harden, and the report counts it as protected", async () => {
+  const words = "order price basket total label count menu panel theme open".split(" ");
+  const messages = (name: string) =>
+    `window.${name}={${Array.from({ length: 80 }, (_, at) => `m${at}:"${words[at % 10]} ${words[(at * 7) % 10]} ${at * 37}"`).join(",")}};`;
+  const files = { "de.js": messages("de"), "en.js": messages("en"), "fr.js": messages("fr") };
+  const tags = Object.keys(files).map((name) => `<script src="${name}"></script>`);
+  const d = folder({ "index.html": tags.join(""), ...files });
+  const out = join(folder({}), "out");
+  const argv = ["harden", d, "--profile", "light", "--seed", "1", "--out", out, "--json"];
+  // Without the self-check only the one that holds the Canaries differs.
+  const plain = await run(argv, d);
+  expect(plain.code).toBe(0);
+  expect(readFileSync(join(out, "en.js"), "utf8")).toBe(files["en.js"]);
+  const r = await run([...argv, "--integrity"], d);
+  expect(r.code).toBe(0);
+  expect(JSON.parse(r.out).files.map((file: { skipped: boolean }) => file.skipped)).toEqual([false, false, false]);
+  for (const [name, source] of Object.entries(files)) {
+    const text = readFileSync(join(out, name), "utf8");
+    expect(text, name).not.toBe(source);
+    const window: Record<string, unknown> = {};
+    const before: Record<string, unknown> = {};
+    runInNewContext(text, { window });
+    runInNewContext(source, { window: before });
+    expect(window).toEqual(before);
+  }
+});
+
+// The review of slice 53c (Jev line_in_front_of_the_wrapper, 0.80): the line stood inside the function that a module is
+// wrapped in, where it is no comment, and the run ended well.
+it("--integrity keeps a #! line in front, and a file that has one runs as a module and as a script", async () => {
+  const app = (name: string) => `#!/usr/bin/env node\nglobalThis.${name}={mode:"production",list:[1,2,3]};`;
+  const files = {
+    "config.mjs": app("asModule"),
+    "tool.js": app("asScript"),
+    "main.js": MODULE.replaceAll("export ", ""),
+  };
+  const d = folder({ "index.html": `<script src="tool.js"></script><script src="main.js"></script>`, ...files });
+  const out = join(folder({}), "out");
+  const r = await run(["harden", d, "--profile", "light", "--seed", "1", "--integrity", "--out", out], d);
+  expect(r.code).toBe(0);
+  for (const [name, global] of [
+    ["config.mjs", "asModule"],
+    ["tool.js", "asScript"],
+  ] as const) {
+    const text = readFileSync(join(out, name), "utf8");
+    expect(text.split("\n", 2), name).toEqual(["#!/usr/bin/env node", "(function(){"]);
+    if (name === "config.mjs") await import(pathToFileURL(join(out, name)).href);
+    else runInThisContext(text);
+    expect((globalThis as Record<string, unknown>)[global], name).toEqual({ mode: "production", list: [1, 2, 3] });
+    delete (globalThis as Record<string, unknown>)[global];
+    // The check still covers all the code.
+    expect(() => runInNewContext(text.replace("production", "changed"), {})).toThrow(/integrity check failed/);
+  }
 });

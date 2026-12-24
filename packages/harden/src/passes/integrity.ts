@@ -106,10 +106,14 @@ export function applyIntegrity(code: string, options: { module?: boolean; path?:
       "harden: --integrity needs already-bundled, non-ESM code (no import/export, no top-level await, no import.meta). Bundle the output first, then apply integrity.",
     );
   }
-  const run = options.module === true ? `(function(){"use strict";\n${code}\n}).call(void 0);` : code;
+  // A `#!` line is a comment only where a text begins: it goes in front of the wrapper, where a command needs it too
+  // (the review of slice 53c, Jev line_in_front_of_the_wrapper, 0.80). It is outside the hash: it is no code.
+  const hashbang = /^#!.*/.exec(code)?.[0] ?? "";
+  const body = code.slice(hashbang.length);
+  const run = options.module === true ? `(function(){"use strict";\n${body}\n}).call(void 0);` : body;
   const expected = tinyHash(run);
   const payload = JSON.stringify(run);
-  return `(function(){
+  return `${hashbang === "" ? "" : `${hashbang}\n`}(function(){
 function __h(s){let h=0x811c9dc5;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,0x01000193);h>>>=0;}return (h>>>0).toString(16);}
 var __payload=${payload};
 if(__h(__payload)!==${JSON.stringify(expected)}){throw new Error("[antireverse] integrity check failed: the protected code was modified after build");}

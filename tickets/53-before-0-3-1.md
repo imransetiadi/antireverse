@@ -1,6 +1,6 @@
 # 53. What two reviews found before 0.3.1
 
-**Status:** 53a merged (PR 102); 53b built. Plan: [plans/2026-12-24-slice-53-before-0-3-1.md](../plans/2026-12-24-slice-53-before-0-3-1.md). Decisions D-368, D-400 to D-412 and D-414 to D-419.
+**Status:** 53a merged (PR 102), 53b merged (PR 104), 53c built. Plan: [plans/2026-12-24-slice-53-before-0-3-1.md](../plans/2026-12-24-slice-53-before-0-3-1.md). Decisions D-368, D-400 to D-412, D-414 to D-419 and D-431 to D-438.
 
 ## Why
 
@@ -125,7 +125,7 @@ Three findings of the first two reviews (B9, B10, B11), and what turned up while
 | **The run failed although a file had the room** ("no protected file can hold the planted statement"), in 24 of 2,074 generated bundles of minified files. Such a file holds the Canaries beside some strings, but not the Canaries, a marker and one string. The documents promise that a marker never fails a build | When no file is left, the marker gives way (D-417) |
 | **One file was chosen and another planted into.** The planting began again at the first path. It took a file that the walk had passed over, because that one had room for the Canaries but not for a marker; the chosen file had given up its strings for nothing, and its report was untrue. Found by the review, in 82 of 189 bundles made for it | The planting is told which file (D-418) |
 
-**How the carrier is found** (`hardenBundle` in `engine.ts`):
+**How the carrier is found** (`hardenBundle` in `engine.ts`; 53c took step 3 and the last condition of step 4 out again):
 
 1. The first file by path that holds the Canaries (and the beacon): as it is; or, where its strings fill its budget in part, hardened again with the Canaries and a whole marker counted.
 2. None: the first that holds all its strings, and holds the Canaries when some give way to them and to a whole marker.
@@ -137,9 +137,9 @@ Three findings of the first two reviews (B9, B10, B11), and what turned up while
 | | Decision | Jev (probability, confidence) |
 |---|---|---|
 | D-414 | The room of a marker is measured with 12 spare bytes | `spare_bytes` 0.76, 0.71 |
-| D-415 | The strings give way to a marker only where the file still holds the Canaries | `stay_unless_the_lighter_file_holds_them` 0.81, 0.77 |
+| D-415 | The strings give way to a marker only where the file still holds the Canaries. Settled by D-434: it always does | `stay_unless_the_lighter_file_holds_them` 0.81, 0.77 |
 | D-416 | The text without encrypted strings is asked first | `ask_the_version_without_strings_first` 0.96, 0.95 |
-| D-417 | The marker gives way after all files were asked, not at once in the file in turn. **Against Jev** | `at_once_in_that_file` 0.41, confidence 0.29, low, with the requirement "bundles that work today keep the file that carries the decoys" contradicted; `last_resort_after_all_files` 0.34 |
+| D-417 | The marker gives way after all files were asked, not at once in the file in turn. **Against Jev**. Replaced by D-435 | `at_once_in_that_file` 0.41, confidence 0.29, low, with the requirement "bundles that work today keep the file that carries the decoys" contradicted; `last_resort_after_all_files` 0.34 |
 | D-418 | After the review: the planting is told which file was chosen | `tell_the_planter_which_file` 0.78, 0.74 |
 | D-419 | After the review: before a marker loses its list, the spare bytes give way | `try_without_spare_bytes_first` 0.95, 0.94 |
 
@@ -166,7 +166,82 @@ The corrections of this review were read by no second reviewer; the reviewer's o
 
 **Honest limits**
 
-- Where the marker does not list every file, a Build id that packs worse can still leave one file fewer in the list. No bytes are spared there: that would cost a file in many runs to spare one in few.
-- D-415 has a price: a minified carrier keeps its strings and its Canaries, and the marker lists what fits beside them, where 53a went on to a file that listed more. In 5 of 7,287 bundles, and in 295 of 793 made for it (in 260 of them it lists none). Against the tree before slice 48b no file is lost.
+- A Build id that packs worse can still leave one file fewer in the list: where the marker does not list every file, and where the list is whole only without the spare bytes (step 4). No bytes are spared there: that would cost a file in many runs to spare one in few.
+- (Until 53c.) D-415 has a price: a minified carrier keeps its strings and its Canaries, and the marker lists what fits beside them, where 53a went on to a file that listed more. In 5 of 7,287 bundles, and in 295 of 793 made for it (in 260 of them it lists none). Against the tree before slice 48b no file is lost.
 - In about one of 160 bundles the spare bytes cost the carrier its only encrypted string: the decoder no longer fits.
-- Where the marker has given way (3), the strings take the room, and the marker often lists nothing. The report says so.
+- (Until 53c.) Where the marker has given way (3), the strings take the room, and the marker often lists nothing. The report says so.
+
+## 53c. A bundle in which nothing changes
+
+The corrections of both reviews had been read by nobody but their author. Before 0.3.1 was put to the owner, one more independent reviewer read them alone (Jev `one_more_review_first` 0.70, 0.64): 19,796 generated plantings against the trees before, 4,200 programs with a `switch`, 900 files with enums, 3,900 chains, 172 real packages, 1,100 small sites. **Nothing in them is worse than 0.3.0**, and nothing that passed before fails. What was found:
+
+| | Finding | What was done |
+|---|---|---|
+| 1 | The importers of a file that registers a worklet in an unusual way (`void registerProcessor(…)`, inside braces, `export const done = …`, a `declare const` in TypeScript) are encrypted again, and the entry stops when `addModule` gets a computed address. 0.3.0 registers nothing at all there | Named in `docs/harden.md` |
+| 2 | Source that imports `./gain.ts?worker&url` keeps all its strings plain, with a reason that is not true | Named in `docs/harden.md` |
+| 3 | One pass takes quadratic time in the number of `const`s of one name (`readByEnums`): 1 s more for 20,000. The most in a real file was 2,173 | Left; under the next slice |
+| 4 | **Worse than 0.3.0, since 48a:** a bundle of small files of messages alone, as Vite or Rolldown minify them (1.1 to 2.2 KB), ended with exit code 1, "no protected file can hold the planted statement" | Corrected here |
+| 5 | The first limit of 53b was not exact: a list that is whole for the measured id can also be one file shorter for another (4 of 1,853) | The sentence below |
+| 6 | The round without spare bytes takes up to 1.7 times as long for a file of 1.5 MB with three strings | Left: one more round at most |
+| | Two older gaps, the same in 0.3.0: an enum that reads a string of another file, a `const enum` read in brackets | Named in `docs/harden.md` |
+
+Jev `fix_data_only_bundle_then_ask` 0.83 (confidence 0.80) over naming all of it and asking the owner 0.04 (D-431): the case where 0.3.0 passed and 0.3.1 fails is corrected and read by a reviewer, the rest is named.
+
+**What was wrong.** A file whose text was the same after the passes was reported as `skipped`, like one that was excluded or did not parse. That was a fair sign as long as Harden printed white space of its own: the text nearly always differed (not in an empty file, or in `window.x = 1;`). Since 48a it prints as a minifier does, and a small minified file in which no name is long and no string has the room comes out as the text that it was. Four things went by that sign:
+
+- nothing could be planted into it: finding 4, and most of what 53b had to work around (D-415, D-417);
+- the integrity marker did not list it, so a change to it was not seen;
+- `--integrity` did not wrap it;
+- the report called it not protected.
+
+**The correction** (D-434, Jev `one_rule_protected_when_it_went_through` 0.71, 0.65, over `three_exceptions` 0.24): a file that went through the passes is protected, whatever its text. `skipped` is left for a file that the protection map excludes, a declaration file, one that could not be read, and one of which every form is over the budget.
+
+The first correction was narrower (D-432): only where no other file held the Canaries, a file that came out the same could hold them. Its reviewer found no wrong output, but that `--integrity` and the marker still left such files out, both weaker than 0.3.0. Jev `correct_both_now` 0.96 (0.95) over naming them as limits (D-433). One rule in place of three exceptions took both away, and the last resort with them.
+
+**Step 3 of 53b is gone** (D-435, Jev `remove_it` 0.69, 0.61, over keeping it as a guard 0.26). The marker gave way where a carrier without strings counted as not protected. No carrier does now: step 3 was reached in none of 9,408 runs. The carrier is found in three steps: 1 and 2 as above, then 4 without its last condition.
+
+| | Decision | Jev (probability, confidence) |
+|---|---|---|
+| D-431 | The case that is worse than 0.3.0 is corrected before 0.3.1 is put to the owner, the rest is named | `fix_data_only_bundle_then_ask` 0.83, 0.80 |
+| D-432 | A file that comes out the same holds the Canaries as a last resort. Replaced by D-434 | `as_a_last_resort` 0.91, 0.89 |
+| D-433 | What `--integrity` and the marker leave out is corrected now, not named | `correct_both_now` 0.96, 0.95 |
+| D-434 | A file that went through the passes counts as protected | `one_rule_protected_when_it_went_through` 0.71, 0.65 |
+| D-435 | The step in which the marker gives way is taken out | `remove_it` 0.69, 0.61 |
+| D-436 | After the review: a `#!` line stands in front of the wrapper of `--integrity` | `line_in_front_of_the_wrapper` 0.80, 0.77 |
+| D-437 | After the review: a small carrier without room for the marker is named, and goes into the slice about the carrier | `name_it_and_put_it_in_the_carrier_slice` 0.87, 0.84 |
+| D-438 | After the review: an empty file is no exception | `same_rule_as_every_file` 0.99, 0.99 |
+
+**Measured** on 2,453 generated bundles of one to six files, minified and not, a third with a Clone Beacon, all with a marker:
+
+| | 0.3.0 | 53b | 53c |
+|---|---|---|---|
+| Runs that pass | 1,717 | 1,429 | 1,814 |
+| Runs that fail and pass in 0.3.0 | | 373 | 0 |
+| In the 1,344 that pass in all three: files that the marker lists | 3,501 | 2,302 | 3,546 |
+| Bundles where it lists fewer than in 0.3.0 | | 668 | 85 |
+| Strings encrypted | 957 | 16,557 | 17,416 |
+| Bundles whose carrier is the file that it is in 0.3.0 | | 825 | 1,216 |
+
+These bundles are made to be hard: most of their files are small and of messages alone. No file is over its budget.
+
+**The review of 53c.** One independent reviewer ran 3,462 generated bundles and 3,368 of real packages (profiles, budgets from 1 to 300 %, protection maps, beacons), executed 1,456 outputs and broke 19 rules. No run fails although a file has the room, no file is over its budget, nothing is planted where it must not be, and every output does what its source did. Seven findings, none that should stop a release:
+
+| | Finding | What was done |
+|---|---|---|
+| 1 | With `--integrity`, a file with a `#!` line that is loaded as a module stopped with a syntax error, and the build ended well. In 0.3.0 it ran | Corrected, test first (D-436) |
+| 2 | A small file of messages takes the Canaries and has no room for the marker, which then lists nothing | Named here and in `docs/harden.md`, with the way out (D-437) |
+| 3 | One tiny script of 386 bytes alone in a bundle passes in 0.3.0 and fails: the names at its top stay now | Named below. 1 of 3,368 bundles of real files |
+| 4 | A page that holds the hash of a file whose text stays the same: the Canaries go there, and the run stops and says so | Named below |
+| 5 | An empty file counts as protected | Left so (D-438) |
+| 6 | "The text always differed" was not true | Corrected above |
+| 7 | Three broken lines turned no test red | One test made sharper. The other two change no carrier and no list: a marker counted one step early, and the name of the carrier handed to the planting, which finds the same one by itself now |
+
+**Tested.** Seven tests fail when the old rule is put back, two of them for `--integrity` and the marker. What must never be planted into (excluded, not read, types alone, over the budget) has its own test. The Harden tests pass on the source (1,186) and on the compiled files; the packed version was installed and tried in 17 pages of six bundlers in Chromium. Jev on the final diff: review `escalate` for low confidence only (composite 0.77, safe to apply 0.69, correctness 1.76 of 2); gate `escalate` (composite 0.83, safe to apply 0.71), seven claims verified, one of them at 0.43: that `--integrity` wraps three scripts whose text stays the same. A test runs exactly that.
+
+**Honest limits**
+
+- **The marker can list nothing**, and the Build is then not watched. The first file by path with room for the Canaries carries both, and in a small file of messages (1.0 to 5 KB in the example of the review) no entry of the marker fits. On 908 generated sites like those of Vite: nothing listed in 192 of 580 runs that pass; in 0.3.0 in 250 of 503. 16 sites lost their marker against 0.3.0, 74 gained one. The report says `! Integrity marker: not planted`. The way out is `--map` with that file; the rule comes with slice 49.
+- In 85 of those 1,344 bundles the marker lists fewer files than in 0.3.0: the carrier holds the longest strings that fit, or another file is the carrier. The report says how many files are listed.
+- A script of less than about 400 bytes that is alone in its bundle may have no room for the Canaries where 0.3.0 found it: that version gave short names to the top of a script, which broke pages of several scripts.
+- When a page holds the hash of a file whose text stays the same, the Canaries can still go into that file. The run then stops with exit code 1, names both, and says to use `--map`. 0.3.0 changed such a file without a word, and the browser refused it.
+- A file that comes out the same is protected as far as there was something to do in it: no name and no string of it is hidden. The report says why its strings are plain, and with `--json` the file has 0 names and 0 strings.

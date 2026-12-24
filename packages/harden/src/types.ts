@@ -54,7 +54,11 @@ export interface FileResult {
   path: string;
   /** The protected code, or the original when skipped or unparseable. */
   code: string;
-  /** True when the file was emitted unchanged (protection map, or a parse error). */
+  /**
+   * True when the file was left as it was: the protection map says so, it is a declaration file, it could not be read,
+   * or every form of it was over the size budget. A file that went through the passes is not skipped, also where its
+   * text is the same afterwards.
+   */
   skipped: boolean;
   /** When set, only a part was applied (string encryption was over budget or would break the file): the reason. */
   mangleOnly?: string;

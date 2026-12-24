@@ -317,7 +317,10 @@ function hardenOne(
     return {
       path,
       code: candidate.code,
-      skipped: candidate.code === code,
+      // Also where the text is the one that it was: a minifier can have written it just as Harden prints it. It went
+      // through the passes, so the self-check, the marker and what is planted cover it like any other file (slice 53c,
+      // Jev one_rule_protected_when_it_went_through, 0.71). As `skipped` it was left out of all three.
+      skipped: false,
       ...(candidate.reason ? { mangleOnly: candidate.reason } : {}),
       renamed: candidate.renamed,
       stringsEncrypted: candidate.stringsEncrypted,
@@ -521,14 +524,11 @@ export function hardenBundle(input: BundleInput, options: BundleOptions): Bundle
       files = swapped(lighter);
       return lighter;
     };
-    // The files with room for the Canaries that did not hold them with a marker counted: see 3.
-    const roomForCanaries: string[] = [];
     for (const file of byPath) {
       if (file.stringsPlain === undefined) {
         if (holds(file)) holder = file;
       } else if (hasRoom(file.path, namesOnly.get(file.path) as string)) {
         holder = giveWay(file.path, measured);
-        if (holder === undefined) roomForCanaries.push(file.path);
       }
       if (holder !== undefined) break;
     }
@@ -542,25 +542,11 @@ export function hardenBundle(input: BundleInput, options: BundleOptions): Bundle
         if (!hasRoom(file.path, light.code)) continue;
         holder = giveWay(file.path, measured);
         if (holder !== undefined) break;
-        roomForCanaries.push(file.path);
       }
     }
-    // 3. No file holds them with a marker counted, and one has the room without it (slice 53b): a file that a minifier
-    //    wrote as Harden prints is, with no string encrypted, the text that it was, and nothing is planted into that.
-    //    The marker gives way, as it never fails a build: in the first file that holds the Canaries as it is, else in
-    //    the first whose strings give way to them.
-    holder ??= byPath.find(holds);
-    if (holder === undefined) {
-      for (const path of roomForCanaries.sort()) {
-        holder = giveWay(path);
-        if (holder !== undefined) break;
-      }
-    }
-    // 4. A marker would list fewer files in that file than it could: the strings give way to it too, where that makes it
+    // 3. A marker would list fewer files in that file than it could: the strings give way to it too, where that makes it
     //    list more. First with a few bytes spared for the id of the run, which may weigh more than the one that is
-    //    measured (Jev spare_bytes, 0.76); where they are what keeps the list out, without them. The file still has to
-    //    hold the Canaries then: as a minifier wrote it, it can be the same text without encrypted strings, and nothing
-    //    is planted into a file that Harden did not change (Jev stay_unless_the_lighter_file_holds_them, 0.81).
+    //    measured (Jev spare_bytes, 0.76); where they are what keeps the list out, without them.
     if (holder !== undefined && holder.stringsEncrypted > 0) {
       const { path } = holder;
       const listed = (theFiles: readonly FileResult[], spareBytes: number): PlantedMarker | undefined => {
@@ -577,8 +563,8 @@ export function hardenBundle(input: BundleInput, options: BundleOptions): Bundle
         if ((listed(lighter, spareBytes)?.files.length ?? 0) > (now?.files.length ?? 0)) files = lighter;
       }
     }
-    // The file is chosen, and it alone is planted into: a file before it may have room for the Canaries as it is, and
-    // was passed over for one that has room for the marker too. Throws where no file was found, with or without strings.
+    // The file is chosen, and it alone is planted into: its strings may have given way for that. Throws where no file was
+    // found, with or without strings.
     const planted = plantCanaries(files, canaries, sizeBudget, beacon, options.integrityMarker, holder?.path);
     return {
       ...result,
