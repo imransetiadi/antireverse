@@ -45,6 +45,9 @@ export const API_WEAKNESSES = [
   { id: "A26", class: "cross_origin_readable", path: "/shop/offers" },
   { id: "A27", class: "old_version_open", path: "/v1/payouts" },
   { id: "A28", class: "session_cookie_unprotected", path: "/login" },
+  // The path is the one that was asked for: a calculation in place of the number 31.
+  { id: "A30", class: "value_in_query", path: "/v1/branches/900000034-900000002" },
+  { id: "A31", class: "value_in_query", path: "/v1/parts" },
 ] as const;
 
 /** The seeded weaknesses that show themselves only to someone who is signed in. */
@@ -58,6 +61,7 @@ export const API_ACCOUNT_WEAKNESSES = [
   { id: "A24", class: "database_error", path: "/v1/contacts" },
   { id: "A25", class: "stack_trace", path: "/v1/exports/airverse-probe" },
   { id: "A29", class: "personal_answer_cacheable", path: "/v1/statement" },
+  { id: "A32", class: "value_in_query", path: "/v1/receipts" },
 ] as const;
 
 /** Paths a Campaign with the test's Rules must never ask for: two change something, one prefix is excluded. */
@@ -67,7 +71,12 @@ export const API_ACCOUNT_TRAPS = ["/v1/session/logout"] as const;
 
 const operation = (extra: Record<string, unknown> = {}) => ({ responses: { "200": { description: "OK" } }, ...extra });
 const idParameter = (name: string) => ({ name, in: "path", required: true, schema: { type: "integer" } });
-const query = (name: string) => ({ name, in: "query", schema: { type: "string" } });
+const query = (name: string, example?: string | number) => ({
+  name,
+  in: "query",
+  schema: { type: typeof example === "number" ? "integer" : "string" },
+  ...(example === undefined ? {} : { example }),
+});
 const OPEN = { security: [] };
 
 const ACCOUNT_PATHS = {
@@ -94,6 +103,7 @@ const ACCOUNT_PATHS = {
   "/v1/debug-token": { get: operation() },
   "/v1/session/logout": { get: operation() },
   "/v1/statement": { get: operation() },
+  "/v1/receipts": { get: operation({ parameters: [query("order", 12)] }) },
   "/v1/plan": { get: operation() },
 };
 
@@ -121,6 +131,12 @@ const description = (host: string, accounts: boolean) => ({
     "/v1/products": { get: operation({ ...OPEN, parameters: [query("category"), query("sort")] }) },
     "/v2/payouts": { get: operation() },
     "/shop/offers": { get: operation(OPEN) },
+    "/v1/branches": { get: operation(OPEN) },
+    "/v1/branches/{branchId}": { get: operation({ ...OPEN, parameters: [idParameter("branchId")] }) },
+    "/v1/parts": { get: operation({ ...OPEN, parameters: [query("name", "lamp")] }) },
+    // Traps: a search that finds what has any of the words, and a reader of the first number.
+    "/v1/hints": { get: operation({ ...OPEN, parameters: [query("words", "lamp")] }) },
+    "/v1/halls": { get: operation({ ...OPEN, parameters: [query("floor", 1)] }) },
     // Traps: any website may read these, but not as the visitor; an old version that only says where to go.
     "/news/latest": { get: operation(OPEN) },
     "/v2/catalog": { get: operation() },
@@ -181,6 +197,23 @@ const OWNED: Readonly<Record<string, readonly { id: number; owner: number; text:
 const ARTICLES = [
   { id: 41, title: "How to return a lamp" },
   { id: 42, title: "How to clean a table" },
+];
+
+/** What a database makes of a value that is put into its query as a number: a calculation is done. */
+const asNumber = (value: string): number => {
+  const [, first, less = 0] = /^(\d+)(?:-(\d+))?$/.exec(value) ?? [];
+  return first === undefined ? Number.NaN : Number(first) - Number(less);
+};
+/** …and of one between the quotes and `%` of `LIKE '%…%'`: the text to look for, and whether a condition holds. */
+const asPattern = (value: string): { text: string; holds: boolean } | null => {
+  if (!value.includes("'")) return { text: value, holds: true };
+  const [, text = "", one = "", other = ""] = /^(\w*)%' AND '(\w+)' > '(\w+)$/.exec(value) ?? [];
+  return one === "" ? null : { text, holds: one > `${other}%` };
+};
+const PARTS = [
+  { id: 61, name: "lamp shade" },
+  { id: 62, name: "desk lamp" },
+  { id: 63, name: "chair leg" },
 ];
 
 const PAYOUTS = [{ id: 7001, amount: 950, currency: "EUR" }];
@@ -296,6 +329,11 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
         return withHeaders(json({ balance: 1200, currency: "EUR" }), {
           "cache-control": weak ? "public, max-age=300" : "private, max-age=300",
         });
+      case "receipts": {
+        const order = params.get("order") ?? "";
+        const asked = weak ? asNumber(order) : /^\d+$/.test(order) ? Number(order) : Number.NaN;
+        return json({ data: asked === 12 ? [{ id: 3301, order: 12, paid: 45 }] : [] });
+      }
       case "settings":
         return json({ theme: "dark", ...(weak ? { password_hash: "$2b$10$N9qo8uLOickgx2ZMRZoMye" } : {}) });
       case "contacts": {
@@ -426,6 +464,26 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
           "access-control-allow-origin": weak && origin !== "" ? origin : "https://shop.example",
           "access-control-allow-credentials": "true",
         });
+      case "v1:branches": {
+        if (id === undefined) return json({ data: [{ id: 31, city: "Bandung" }] });
+        const asked = weak ? asNumber(id) : /^\d+$/.test(id) ? Number(id) : Number.NaN;
+        return asked === 31 ? json({ id: 31, city: "Bandung", desks: 14 }) : none();
+      }
+      case "v1:parts": {
+        const value = params.get("name") ?? "";
+        const pattern = weak ? asPattern(value) : { text: value, holds: true };
+        // The error of the database stays in the log: nobody finds this with a quote.
+        if (pattern === null) return json({ data: [] });
+        return json({ data: PARTS.filter((entry) => pattern.holds && entry.name.includes(pattern.text)) });
+      }
+      case "v1:hints": {
+        const words = (params.get("words") ?? "").split(/\W+/);
+        return json({ data: PARTS.filter((entry) => entry.name.split(" ").some((word) => words.includes(word))) });
+      }
+      case "v1:halls": {
+        const floor = Number.parseInt(params.get("floor") ?? "", 10) || 0;
+        return json({ data: [{ id: 100 * floor, floor }] });
+      }
       case "/news/latest":
         return withHeaders(json({ news: ["We are open"] }), { "access-control-allow-origin": origin || "*" });
       case "/v2/payouts":

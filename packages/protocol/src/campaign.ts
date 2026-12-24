@@ -415,6 +415,8 @@ export const CampaignEndpointSchema = z.strictObject({
           .regex(QUERY_NAME)
           .refine((name) => !RESERVED_QUERY_NAMES.has(name), "Not a name for a query parameter."),
         value: z.string().regex(ENDPOINT_VALUE).optional(),
+        /** What the owner's document gives as an example for a parameter that may be left out: for tests only. */
+        example: z.string().regex(ENDPOINT_VALUE).optional(),
       }),
     )
     .min(1)
@@ -1023,6 +1025,7 @@ export const CampaignFindingSchema = z.object({
       "old_version_open",
       "session_cookie_unprotected",
       "personal_answer_cacheable",
+      "value_in_query",
     ])
     .optional(),
   kind: z.enum(["host-verified", "ai-judged"]).optional(),

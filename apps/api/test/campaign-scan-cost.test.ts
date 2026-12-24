@@ -1,6 +1,7 @@
 import { CampaignAccountSchema, campaignSecrets, readApiDescription } from "@antireverse/protocol";
 import { describe, expect, it } from "vitest";
 import { bodyFacts } from "../src/campaign/body-facts.ts";
+import { compare } from "../src/campaign/conditions.ts";
 import { openCookies } from "../src/campaign/cookies.ts";
 import { createCredentials } from "../src/campaign/credentials.ts";
 import { discoverEndpoints } from "../src/campaign/discover.ts";
@@ -81,6 +82,40 @@ describe("the longest time one answer may hold the process", () => {
     expect(took(() => openCookies({ "set-cookie": names }))).toBeLessThan(BOUND_MS);
     const headers = { "cache-control": "public,".repeat(BYTES / 7), vary: " ,".repeat(BYTES / 2) };
     expect(took(() => isKeptForAll({ ...held(""), headers }, "authorization"))).toBeLessThan(BOUND_MS);
+  });
+
+  it("answers to six conditions, pages and records (slice 58)", () => {
+    const pages = [
+      fill((n) => `<li>row ${n}\n`),
+      fill((n) => `row ${n}\n`),
+      fill((n) => `>${n}`),
+      fill(() => "a-------------------"),
+      `a${" ".repeat(BYTES)}`,
+      "<".repeat(BYTES),
+      ">\n".repeat(BYTES / 2),
+    ];
+    const lists = [
+      `[${fill((n) => `${n === 0 ? "" : ","}{"id":${n}}`)}]`,
+      `{${fill((n) => `${n === 0 ? "" : ","}"k${n}":"${n}"`)}}`,
+      `[{"id":1},${"[".repeat(BYTES)}`,
+    ];
+    const answers = [
+      ...pages.map((body) => held(body)),
+      ...lists.map((body) => ({ ...held(body, "application/json"), facts: bodyFacts(body, HOST) })),
+    ];
+    for (const plain of answers)
+      for (const other of answers)
+        expect(
+          took(() => {
+            const compared = compare(plain);
+            for (let round = 0; round < 3; round++) {
+              compared?.yes(plain);
+              compared?.no(other);
+              compared?.ignored(other);
+            }
+          }),
+          `${plain.body.slice(0, 12)} | ${other.body.slice(0, 12)}`,
+        ).toBeLessThan(BOUND_MS);
   });
 
   it("lists of records, one long one and many in each other (slice 55)", () => {

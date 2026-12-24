@@ -59,7 +59,11 @@ export interface KeptFinding {
 }
 
 export async function scan(
-  answer: (target: string, n: number, headers: Readonly<Record<string, string>>) => FakeAnswer | null,
+  answer: (
+    target: string,
+    n: number,
+    headers: Readonly<Record<string, string>>,
+  ) => FakeAnswer | null | Promise<FakeAnswer | null>,
   options: ScanOptions = {},
 ) {
   const intensity = options.intensity ?? "safe-active";
@@ -94,7 +98,7 @@ export async function scan(
       sent.push(send);
       clock += options.takes ?? 20;
       if (options.stopAfter === sent.length) controller.abort("owner_stop");
-      const given = answer(send.target, sent.length, {
+      const given = await answer(send.target, sent.length, {
         ...send.headers,
         ...(send.signIn === undefined ? {} : { [send.signIn[0]]: send.signIn[1] }),
         // As the transport writes it (verify.ts).

@@ -312,9 +312,14 @@ export function holdsMostOf(profile: GateHeld, held: GateHeld): boolean {
   return all.length > 0 && all.filter((name) => here.has(name)).length >= 0.75 * all.length;
 }
 
-/** The evidence of what was compared: of the records nothing is kept but the fact and as whom they were asked for. */
+/** The evidence of what was compared: of the answers nothing is kept but the fact and as whom they were asked for. */
 export const comparedEvidence = (
-  name: "object_access_crossed" | "credential_not_checked" | "personal_answer_cacheable" | "old_version_open",
+  name:
+    | "object_access_crossed"
+    | "credential_not_checked"
+    | "personal_answer_cacheable"
+    | "old_version_open"
+    | "value_in_query",
   held: GateHeld,
 ): CampaignEvidence => evidenceOf(name, held, "");
 
