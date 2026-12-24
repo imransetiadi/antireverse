@@ -5,6 +5,7 @@ import { isIP, connect as netConnect, type Socket } from "node:net";
 import { Duplex } from "node:stream";
 import { type TLSSocket, connect as tlsConnect } from "node:tls";
 import {
+  CampaignAccountSchema,
   challengeRecordName,
   type DnsVerifyFailure,
   type FileVerifyFailure,
@@ -355,6 +356,11 @@ export interface PinnedRequest {
   path: string;
   /** Only `user-agent`, `accept` and `x-airverse-campaign` may be set; everything else is fixed or absent. */
   headers: Readonly<Record<string, string>>;
+  /**
+   * The one header that signs a test account in (slice 55): its name, in lower case, and its value. Only the gate of
+   * a Campaign that was given accounts sets it. Absent: no credential goes out.
+   */
+  signIn?: readonly [name: string, value: string] | undefined;
   /** Aborting ends the request (`timeout`). */
   signal: AbortSignal;
   /** Bytes of the body read at most; the connection is then dropped and the response says `truncated`. */
@@ -442,7 +448,8 @@ const REQUEST_TARGET = /^\/(?!\/)[\x21-\x7e]*$/;
  *   (`address_mismatch`). Only then does TLS start on that socket, with SNI set to `host`: no ClientHello and no byte
  *   of a request can reach another address. The certificate is validated for the name (TLS 1.2 or later), whatever
  *   `NODE_TLS_REJECT_UNAUTHORIZED` says.
- * - GET or HEAD only, never a body; no cookie, no credential, no keep-alive; `accept-encoding: identity`.
+ * - GET or HEAD only, never a body, no keep-alive; `accept-encoding: identity`. No cookie and no credential but the
+ *   one given as `signIn`.
  * - A redirect is never followed: a 3xx is answered like any other status. A status outside 100–599, or more than
  *   16 KB of response headers, is `invalid_response`.
  * - At most `bodyBytesMax` bytes of body are read; then the socket is destroyed.
@@ -450,8 +457,8 @@ const REQUEST_TARGET = /^\/(?!\/)[\x21-\x7e]*$/;
  *   headers, chunk framing, body): beyond it the socket is destroyed and the answer is `read_limit`.
  *
  * Throws a TypeError (before any connection) for another method, an address that is not public, a target that does
- * not start with one `/` or is longer than 1,024 characters, or a header outside the three it may set. Never rejects
- * otherwise.
+ * not start with one `/` or is longer than 1,024 characters, a header outside the three it may set, or a `signIn` that
+ * is not the header of a test account. No message says a value. Never rejects otherwise.
  */
 export function pinnedRequest(options: PinnedRequest, internals: PinnedRequestInternals = {}): Promise<PinnedResponse> {
   const { host, address, method, path, signal, bodyBytesMax, testing } = options;
@@ -473,6 +480,12 @@ export function pinnedRequest(options: PinnedRequest, internals: PinnedRequestIn
     for (const [name, value] of Object.entries(options.headers)) {
       if (!SETTABLE_HEADERS.has(name) || typeof value !== "string" || !HEADER_VALUE.test(value)) {
         throw new TypeError("Only user-agent, accept and x-airverse-campaign may be set on a pinned request.");
+      }
+    }
+    if (options.signIn !== undefined) {
+      const account = CampaignAccountSchema.safeParse({ header: options.signIn[0], value: options.signIn[1] });
+      if (!account.success || account.data.header !== options.signIn[0]) {
+        throw new TypeError("Only the header of a test account may sign a pinned request in.");
       }
     }
   } catch (error) {
@@ -576,7 +589,13 @@ export function pinnedRequest(options: PinnedRequest, internals: PinnedRequestIn
           host,
           path,
           method,
-          headers: { ...options.headers, host, "accept-encoding": "identity", connection: "close" },
+          headers: {
+            ...(options.signIn === undefined ? {} : { [options.signIn[0]]: options.signIn[1] }),
+            ...options.headers,
+            host,
+            "accept-encoding": "identity",
+            connection: "close",
+          },
           maxHeaderSize: RESPONSE_HEADER_BYTES_MAX,
         });
         req = request;

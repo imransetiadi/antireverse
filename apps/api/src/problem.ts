@@ -333,6 +333,8 @@ export const CONFLICT_DETAILS: Readonly<Record<ConflictReason, string>> = {
     "The target is not in the scope of the current Rules of Engagement. Sign a version that names it first.",
   "campaign-rules-too-old": `The current Rules of Engagement were signed more than ${CAMPAIGN_LIMITS.roeMaxAgeDays} days ago. Sign them again first.`,
   "campaign-intensity-exceeds": "The current Rules of Engagement allow less than the intensity asked for.",
+  "campaign-accounts-not-allowed":
+    "The current Rules of Engagement do not allow test accounts. Sign a version that allows them, or launch without.",
   "campaign-verification-path-excluded":
     "This target was last verified through the file, and the current Rules of Engagement exclude the file's path (/.well-known/airverse-verification.txt), which its Campaign would fetch at the start. Publish the DNS record and verify the target again, or sign Rules that do not exclude the path.",
   "campaign-ended": "The Campaign has ended or is already being stopped. A stop is final.",

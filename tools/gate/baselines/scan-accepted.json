@@ -33,6 +33,12 @@
     },
     {
       "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-credentials.test.ts",
+      "sha256": "3bfaaa695583033ddeefecb112fc78d5cfc83cb4886738228b4198aa0e6cb587",
+      "reason": "a made-up credential that the test expects to be masked: it opens nothing"
+    },
+    {
+      "rule": "generic-api-key",
       "file": "apps/api/test/campaign-model-db.test.ts",
       "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
       "reason": "not a key: a made-up key id (hexadecimal digits in order)"
@@ -300,6 +306,12 @@
       "file": "apps/console/test/api.test.ts",
       "sha256": "19d33004bcc7eb6c7f9b1839c3681e13853d8e52c06c4d07f48672c89ed36b3d",
       "reason": "not a key: an address of the fake API (http://api.test:9999/...)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/console/test/campaigns-accounts-actions.test.ts",
+      "sha256": "5ccc4e348269ae90a37680eb8dda09c3f25c3521c7b566e1bc6a3963ef7e4010",
+      "reason": "a made-up key (pairs of digits and letters) that the test expects not to come back to the page"
     },
     {
       "rule": "generic-api-key",

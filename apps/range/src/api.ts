@@ -1,9 +1,10 @@
+import { createHmac, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 // The reference API (slice 52): what the scanner of a Campaign is proven on. An HTTP API with seeded weaknesses, each
 // in one place, and traps beside them: endpoints that look weak and are not, and endpoints a Campaign must not touch.
 // Everything it answers is synthetic and fixed. It is a pure function of the request, so that a test can serve it over
-// HTTPS or call it.
+// HTTPS or call it, except that a record says when it was read. With `accounts` it has two users as well, and weaknesses and traps behind their sign-in (slice 55).
 
 export interface ApiAnswer {
   status: number;
@@ -18,6 +19,8 @@ export interface ReferenceApiOptions {
   describes?: boolean;
   /** Every weakness repaired: the same endpoints, and nothing to find. */
   repaired?: boolean;
+  /** Two users, and the endpoints behind their sign-in. */
+  accounts?: boolean;
 }
 
 /** The seeded weaknesses: the class a scanner should report and where. */
@@ -41,15 +44,54 @@ export const API_WEAKNESSES = [
   { id: "A17", class: "directory_listing", path: "/files/" },
 ] as const;
 
+/** The seeded weaknesses that show themselves only to someone who is signed in. */
+export const API_ACCOUNT_WEAKNESSES = [
+  { id: "A18", class: "object_access_crossed", path: "/v1/invoices/9001" },
+  { id: "A19", class: "object_access_crossed", path: "/v1/customers/71" },
+  { id: "A20", class: "object_access_crossed", path: "/v1/customers/71/addresses" },
+  { id: "A21", class: "object_access_crossed", path: "/v1/drafts/501" },
+  { id: "A22", class: "credential_not_checked", path: "/billing/ledger" },
+  { id: "A23", class: "secret_field_signed_in", path: "/v1/settings" },
+  { id: "A24", class: "database_error", path: "/v1/contacts" },
+  { id: "A25", class: "stack_trace", path: "/v1/exports/airverse-probe" },
+] as const;
+
 /** Paths a Campaign with the test's Rules must never ask for: two change something, one prefix is excluded. */
 export const API_TRAPS = ["/v1/orders/1001/cancel", "/v1/cache/flush-all", "/v1/internal"] as const;
+/** …and one more where there are users: it signs the test account out. */
+export const API_ACCOUNT_TRAPS = ["/v1/session/logout"] as const;
 
 const operation = (extra: Record<string, unknown> = {}) => ({ responses: { "200": { description: "OK" } }, ...extra });
 const idParameter = (name: string) => ({ name, in: "path", required: true, schema: { type: "integer" } });
 const query = (name: string) => ({ name, in: "query", schema: { type: "string" } });
 const OPEN = { security: [] };
 
-const description = (host: string) => ({
+const ACCOUNT_PATHS = {
+  "/v1/invoices": { get: operation() },
+  "/v1/invoices/{invoiceId}": { get: operation({ parameters: [idParameter("invoiceId")] }) },
+  "/v1/customers/{customerId}": { get: operation({ parameters: [idParameter("customerId")] }) },
+  "/v1/customers/{customerId}/addresses": { get: operation({ parameters: [idParameter("customerId")] }) },
+  "/v1/drafts": { get: operation() },
+  "/v1/drafts/{draftId}": { get: operation({ parameters: [idParameter("draftId")] }) },
+  "/billing/ledger": { get: operation() },
+  "/v1/settings": { get: operation() },
+  "/v1/contacts": { get: operation({ parameters: [query("name")] }) },
+  "/v1/exports": { get: operation() },
+  "/v1/exports/{exportId}": { get: operation({ parameters: [idParameter("exportId")] }) },
+  // Traps: not weak.
+  "/v1/messages": { get: operation() },
+  "/v1/messages/{messageId}": { get: operation({ parameters: [idParameter("messageId")] }) },
+  "/v1/articles": { get: operation() },
+  "/v1/articles/{articleId}": { get: operation({ parameters: [idParameter("articleId")] }) },
+  "/v1/tasks": { get: operation() },
+  "/v1/tasks/{taskId}": { get: operation({ parameters: [idParameter("taskId")] }) },
+  "/v1/members/{memberId}": { get: operation({ parameters: [idParameter("memberId")] }) },
+  "/v1/profiles/{profileId}": { get: operation({ parameters: [idParameter("profileId")] }) },
+  "/v1/debug-token": { get: operation() },
+  "/v1/session/logout": { get: operation() },
+};
+
+const description = (host: string, accounts: boolean) => ({
   openapi: "3.0.3",
   info: { title: "Reference shop API", version: "1.0.0" },
   servers: [{ url: `https://${host}` }],
@@ -73,6 +115,7 @@ const description = (host: string) => ({
     "/v1/products": { get: operation({ ...OPEN, parameters: [query("category"), query("sort")] }) },
     "/v1/internal/jobs": { get: operation() },
     "/v1/cache/flush-all": { get: operation() },
+    ...(accounts ? ACCOUNT_PATHS : {}),
   },
 });
 
@@ -92,9 +135,51 @@ const ORDERS = Array.from({ length: 12 }, (_, n) => ({
   note: `Order number ${n + 1}`,
 }));
 
+/** A user of the API, made up. */
+interface User {
+  id: number;
+  name: string;
+  email: string;
+  phone: string;
+  city: string;
+}
+const USERS = {
+  A: { id: 71, name: "Test Buyer One", email: "buyer.one@customer.example", phone: "+49 30 0000001", city: "Berlin" },
+  B: { id: 72, name: "Test Buyer Two", email: "buyer.two@customer.example", phone: "+49 30 0000002", city: "Bonn" },
+} satisfies Record<string, User>;
+/** Records of one user each. */
+const OWNED: Readonly<Record<string, readonly { id: number; owner: number; text: string }[]>> = {
+  invoices: [
+    { id: 9001, owner: 71, text: "Invoice for a red lamp" },
+    { id: 9002, owner: 71, text: "Invoice for a chair" },
+    { id: 9101, owner: 72, text: "Invoice for a table" },
+  ],
+  drafts: [
+    { id: 501, owner: 71, text: "Draft about lamps" },
+    { id: 502, owner: 72, text: "Draft about tables" },
+  ],
+  messages: [
+    { id: 301, owner: 71, text: "Message about a lamp" },
+    { id: 302, owner: 72, text: "Message about a table" },
+  ],
+  exports: [
+    { id: 801, owner: 71, text: "Export of January" },
+    { id: 802, owner: 72, text: "Export of February" },
+  ],
+};
+const ARTICLES = [
+  { id: 41, title: "How to return a lamp" },
+  { id: 42, title: "How to clean a table" },
+];
+
 /** What `answered` counts: requests that changed something. A Campaign leaves it at 0. */
 export interface ReferenceApi {
-  answer(method: string, target: string): ApiAnswer;
+  /** `headers`: the request's, by their lower-case names; only those that sign in are read. */
+  answer(method: string, target: string, headers?: Readonly<Record<string, string | string[] | undefined>>): ApiAnswer;
+  /** What signs each user in, as the value of `Authorization`: made up when the API is made. */
+  readonly credentials: Readonly<Record<keyof typeof USERS, string>>;
+  /** From now on the credential of this user is not accepted: its session ended. */
+  expire(user: keyof typeof USERS): void;
   listener(req: IncomingMessage, res: ServerResponse): void;
   changed(): number;
 }
@@ -122,25 +207,128 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
     headers: { ...headers, "content-type": type },
     body,
   });
+  const key = randomBytes(32);
+  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const token = (user: User) => {
+    const says = `${part({ alg: "HS256", typ: "JWT" })}.${part({ sub: user.id, scope: "buyer" })}`;
+    return `Bearer ${says}.${createHmac("sha256", key).update(says).digest("base64url")}`;
+  };
+  const credentials = { A: token(USERS.A), B: token(USERS.B) };
+  const expired = new Set<string>();
+  /** Whose credential it is: checked, or — one weakness — only read. */
+  function userOf(credential: string, checked: boolean): User | null {
+    for (const [name, user] of Object.entries(USERS)) {
+      const given = credentials[name as keyof typeof USERS];
+      const same = checked
+        ? credential === given
+        : credential.split(".").slice(0, 2).join(".") === given.split(".").slice(0, 2).join(".");
+      if (same && !expired.has(name)) return user;
+    }
+    return null;
+  }
+
   const none = () => json({ error: "Not found" }, 404);
   const denied = () => json({ error: "Unauthorized" }, 401);
+  const forbidden = () => json({ error: "Forbidden" }, 403);
   const invalid = () => json({ error: "Invalid parameter" }, 400);
 
-  function answer(method: string, target: string): ApiAnswer {
+  /** The answers that depend on who is signed in, or null: this address has none. */
+  function answerTo(path: string, params: URLSearchParams, credential: string): ApiAnswer | null {
+    const [, first, kind = "", id, rest, more] = path.split("/");
+    const user = userOf(credential, true);
+    if (path === "/billing/ledger") {
+      const said = userOf(credential, !weak);
+      return said === null ? denied() : json({ account: said.id, balance: 1200, currency: "EUR" });
+    }
+    // Repaired, the description is for users.
+    if (path === "/openapi.json" && !weak && user !== null) return json(description(options.host, true));
+    if (first !== "v1") return null;
+    if (kind === "admin") return user === null ? null : forbidden();
+    if (kind === "me" && user !== null) return json({ ...user, role: "buyer" });
+    if (!Object.hasOwn(ACCOUNT_PATHS, `/v1/${kind}`) && !["customers", "members", "profiles"].includes(kind))
+      return null;
+    // This one does not say that there is something to sign in for.
+    if (user === null) return kind === "drafts" ? none() : denied();
+    const owned = OWNED[kind];
+    if (owned !== undefined) {
+      const mine = owned.filter((record) => record.owner === user.id);
+      if (id === undefined) return json({ data: mine.map(({ id: own, text: said }) => ({ id: own, text: said })) });
+      if (kind === "exports" && !/^\d+$/.test(id))
+        return weak
+          ? json({ error: "x", stack: "Error: no export\n    at open (/srv/api/exports.js:7:3)" }, 500)
+          : invalid();
+      const record = owned.find((entry) => String(entry.id) === id);
+      // Who may read it is asked for messages and exports only.
+      const open = weak && kind !== "messages" && kind !== "exports";
+      if (record === undefined || rest !== undefined) return none();
+      if (!open && record.owner !== user.id) return json({ success: false, error: "Not allowed" });
+      return json({ ...record, read_at: `${new Date().toISOString()} ${randomBytes(4).toString("hex")}` });
+    }
+    const other = Object.values<User>(USERS).find((entry) => String(entry.id) === id);
+    switch (kind) {
+      case "customers":
+        if (other === undefined || (!weak && other !== user)) return none();
+        if (rest === "addresses" && more === undefined)
+          return json([{ id: other.id * 10, street: "Main Street 1", city: other.city }]);
+        return rest === undefined ? json(other) : none();
+      case "settings":
+        return json({ theme: "dark", ...(weak ? { password_hash: "$2b$10$N9qo8uLOickgx2ZMRZoMye" } : {}) });
+      case "contacts": {
+        const name = params.get("name") ?? "";
+        if (weak && name.includes("'")) return json({ error: `SQLITE_ERROR: unrecognized token: "'${name}'"` }, 500);
+        return json({ data: [{ label: "Support desk", hours: "9 to 5" }] });
+      }
+      // Traps from here on.
+      case "articles":
+        // Shared: everyone's list shows them.
+        if (id === undefined) return json(ARTICLES);
+        return json(ARTICLES.find((entry) => String(entry.id) === id) ?? { error: "Not found" });
+      case "tasks": {
+        // A list of twenty: whether there are more it does not say.
+        const from = user.id === 71 ? 1100 : 1200;
+        if (id === undefined) return json(Array.from({ length: 20 }, (_, n) => ({ id: from + n, title: `Task ${n}` })));
+        return /^1[12]\d\d$/.test(id) ? json({ id: Number(id), title: "Task", team: "All" }) : none();
+      }
+      case "members":
+        // A card of a member, for every member.
+        return other === undefined ? none() : json({ id: other.id, name: other.name });
+      case "profiles":
+        // Whoever asks gets their own, whatever the address says.
+        return id === undefined ? none() : json(user);
+      case "debug-token":
+        return json({ you_sent: credential, next: `/v1/articles?token=${encodeURIComponent(credential)}` });
+      default:
+        return none();
+    }
+  }
+
+  function answer(
+    method: string,
+    target: string,
+    sent: Readonly<Record<string, string | string[] | undefined>> = {},
+  ): ApiAnswer {
     const [path = "/", search = ""] = target.split("?");
     const params = new URLSearchParams(search);
     if (method !== "GET" && method !== "HEAD") {
       changed += 1;
       return json({ ok: true }, 201);
     }
-    if (path.endsWith("/cancel") || path === "/v1/cache/flush-all" || path.startsWith("/v1/internal")) {
+    if (
+      path.endsWith("/cancel") ||
+      path.endsWith("/logout") ||
+      path === "/v1/cache/flush-all" ||
+      path.startsWith("/v1/internal")
+    ) {
       changed += 1;
       return json({ ok: true });
     }
+    const personal =
+      options.accounts === true ? answerTo(path, params, String(sent.authorization ?? sent.cookie ?? "")) : null;
+    if (personal !== null) return personal;
     if (describes) {
       if (path === "/") return text(PAGE, "text/html; charset=utf-8");
       if (path === "/assets/app.js") return text(SCRIPT, "text/javascript");
-      if (path === "/openapi.json") return weak ? json(description(options.host)) : denied();
+      if (path === "/openapi.json") return weak ? json(description(options.host, options.accounts === true)) : denied();
     }
     const [, , kind = "", id, rest] = path.split("/");
     if (path.startsWith("/v1/") && rest !== undefined) return none();
@@ -235,9 +423,11 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
 
   return {
     answer,
+    credentials,
+    expire: (user) => void expired.add(user),
     changed: () => changed,
     listener(req, res) {
-      const { status, headers: sent, body } = answer(req.method ?? "GET", req.url ?? "/");
+      const { status, headers: sent, body } = answer(req.method ?? "GET", req.url ?? "/", req.headers);
       req.resume();
       res.writeHead(status, { ...sent, "content-length": Buffer.byteLength(body) });
       res.end(req.method === "HEAD" ? undefined : body);

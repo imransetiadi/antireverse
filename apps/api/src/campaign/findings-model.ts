@@ -215,6 +215,8 @@ export function evidenceOf(name: CampaignFindingClass, held: GateHeld, window: s
     location: held.location,
     headers: keptHeaders(name, held),
     excerpt: stored === window || held.body.includes(stored) ? stored : "",
+    // As whom it was asked for, where that was a test account (slice 55).
+    ...(held.account === null ? {} : { account: held.account }),
   };
 }
 

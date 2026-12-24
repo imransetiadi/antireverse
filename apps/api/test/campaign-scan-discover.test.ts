@@ -27,6 +27,7 @@ const held = (target: string, body: string, over: Partial<GateHeld> = {}): GateH
   bodyBytes: Buffer.byteLength(body),
   locationHost: null,
   facts: bodyFacts(body, HOST),
+  account: null,
   ...over,
 });
 const json = (value: unknown, over: Partial<GateHeld> = {}) =>

@@ -658,7 +658,7 @@ describe("CampaignView", () => {
     expect(within(refusedRow).getByTestId("request-result").textContent).toBe("Reason: Path excluded");
     expect(within(rows[2] as HTMLElement).getByTestId("request-result").textContent).toBe("No response: Timed out");
     expect(table.querySelector("a")).toBeNull();
-    expect(screen.getByTestId("campaign-requests-lead").textContent).toContain("At most 200 rows are kept");
+    expect(screen.getByTestId("campaign-requests-lead").textContent).toContain("At most 320 rows are kept");
   });
 
   // Fourth review (D-110): a probe that was not one of the engine's declared probes is refused, and nothing it asked

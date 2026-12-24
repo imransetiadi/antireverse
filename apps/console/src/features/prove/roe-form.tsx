@@ -181,6 +181,23 @@ function RoeFields({ targets, values, errors, reason }: FieldsProps & { reason: 
         </p>
       </div>
 
+      <div className="flex flex-col">
+        <label className={`${CHOICE} title-4 text-fg`}>
+          <input
+            type="checkbox"
+            name="accounts"
+            value="on"
+            defaultChecked={values.accounts === true}
+            aria-describedby="roe-accounts-help"
+            className={BOX}
+          />
+          {t("roe.form.accounts")}
+        </label>
+        <p id="roe-accounts-help" data-testid="roe-accounts-help" className={`${HELP} ps-6`}>
+          {t("roe.form.accounts.help")}
+        </p>
+      </div>
+
       <fieldset
         id={IDS.days}
         aria-describedby={described(IDS.days, error("days"), false)}
