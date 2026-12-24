@@ -98,8 +98,9 @@ describe("migration 0077: a Campaign with test accounts", () => {
     await send(campaign.id, 2, "A");
     await send(campaign.id, 3, "B");
     await send(campaign.id, 4, "changed");
+    await send(campaign.id, 5, "A");
     const rows = await scope((q) => listCampaignRequests(q, campaign.id));
-    expect(rows.map((row) => row.account)).toEqual([undefined, "A", "B", "changed"]);
+    expect(rows.map((row) => row.account)).toEqual([undefined, "A", "B", "changed", "A"]);
     for (const [index, name] of SCAN_ACCOUNT_CLASSES.entries())
       await scope((q) =>
         reportModelFinding(q, org, campaign.id, {
@@ -115,7 +116,7 @@ describe("migration 0077: a Campaign with test accounts", () => {
             excerpt: "",
             truncated: false,
             location: null,
-            account: (["B", "changed", "A"] as const)[index],
+            account: (["B", "changed", "A", "A"] as const)[index],
           },
           at: new Date(T),
         }),
@@ -125,6 +126,7 @@ describe("migration 0077: a Campaign with test accounts", () => {
       ["SC-11", "B"],
       ["SC-12", "changed"],
       ["SC-13", "A"],
+      ["SC-17", "A"],
     ]);
     const coverage: CampaignCoverage = {
       found: { listed: 1, description: 0, link: 0, script: 0, seed: 0 },
@@ -223,9 +225,11 @@ describe("migration 0077: a Campaign with test accounts", () => {
     await end(campaign.id);
   });
 
-  it("the database knows the three classes by the protocol's words", async () => {
+  it("the database knows the classes that need an account by the protocol's words", async () => {
     const { rows } = await scope((q) =>
-      q.query<{ class: string }>("SELECT * FROM campaign_finding_classes() WHERE check_id >= 'SC-11'"),
+      q.query<{ class: string }>("SELECT * FROM campaign_finding_classes() WHERE class = ANY($1)", [
+        SCAN_ACCOUNT_CLASSES,
+      ]),
     );
     expect(rows).toEqual(
       SCAN_ACCOUNT_CLASSES.map((name) => {

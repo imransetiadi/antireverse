@@ -246,6 +246,7 @@ describe("the limits with test accounts (D-392)", () => {
       wallTimeS: 1500,
       responseBytesMax: 6 * 1024 * 1024,
       changedMax: 3,
+      cacheableMax: 10,
     });
     expect(scanLimits(false)).toBe(CAMPAIGN_SCAN_LIMITS);
     expect(scanLimits(true)).toBe(CAMPAIGN_SCAN_ACCOUNT_LIMITS);
@@ -259,14 +260,20 @@ describe("the limits with test accounts (D-392)", () => {
 });
 
 describe("the classes with test accounts (D-393)", () => {
-  it("are three, verified by host code, and part of the scanner's list", () => {
-    expect(SCAN_ACCOUNT_CLASSES).toEqual(["object_access_crossed", "credential_not_checked", "secret_field_signed_in"]);
+  it("are four, verified by host code, and part of the scanner's list", () => {
+    expect(SCAN_ACCOUNT_CLASSES).toEqual([
+      "object_access_crossed",
+      "credential_not_checked",
+      "secret_field_signed_in",
+      "personal_answer_cacheable",
+    ]);
     expect(
       SCAN_ACCOUNT_CLASSES.map((name) => [CAMPAIGN_FINDING_TABLE[name].id, CAMPAIGN_FINDING_TABLE[name].severity]),
     ).toEqual([
       ["SC-11", "high"],
       ["SC-12", "high"],
       ["SC-13", "medium"],
+      ["SC-17", "medium"],
     ]);
     for (const name of SCAN_ACCOUNT_CLASSES) {
       expect(SCAN_FINDING_CLASSES).toContain(name);

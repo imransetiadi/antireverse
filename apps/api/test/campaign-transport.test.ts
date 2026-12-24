@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type Server } from "node:https";
 import { type AddressInfo, createServer as createTcpServer, connect as netConnect, type Socket } from "node:net";
 import type { TLSSocket } from "node:tls";
+import { SCAN_FOREIGN_ORIGIN } from "@antireverse/protocol";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { pinnedRequest, type Resolver, resolvePinned, sameAddress } from "../src/prove/verify.ts";
 
@@ -143,6 +144,18 @@ describe("pinnedRequest", () => {
       expect(String(error)).not.toContain("made-up");
     }
     expect(seen).toHaveLength(before);
+  });
+
+  it("says that it comes from the one made-up website, or from none (slice 57)", async () => {
+    expect(await send({ foreignOrigin: true })).toMatchObject({ ok: true, status: 200 });
+    expect(seen.at(-1)?.headers.origin).toBe("https://airverse-canary.example");
+    expect(await send({ foreignOrigin: true, signIn: ["cookie", "sid=made-up-session-1"] })).toMatchObject({
+      ok: true,
+    });
+    expect(seen.at(-1)?.headers).toMatchObject({ origin: SCAN_FOREIGN_ORIGIN, cookie: "sid=made-up-session-1" });
+    await send({});
+    expect(seen.at(-1)?.headers.origin).toBeUndefined();
+    await expect(send({ headers: { origin: SCAN_FOREIGN_ORIGIN } })).rejects.toThrow(TypeError);
   });
 
   it("sends a HEAD", async () => {

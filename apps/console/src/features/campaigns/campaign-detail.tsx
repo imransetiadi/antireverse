@@ -6,6 +6,7 @@ import {
   type CampaignRequest,
   campaignEngineKind,
   modelDroppedSentence,
+  SCAN_FOREIGN_ORIGIN,
   scanCoverageSentence,
   scanDroppedSentence,
 } from "@antireverse/protocol";
@@ -225,6 +226,13 @@ function Evidence({ finding }: { finding: CampaignFinding }) {
             </span>
           </Fact>
         )}
+        {evidence.foreign_origin === undefined ? null : (
+          <Fact term={t("campaign.evidence.foreign-origin")}>
+            <span data-testid="finding-foreign-origin" className="body-5 text-fg">
+              {t("campaign.requests.foreign-origin", { origin: SCAN_FOREIGN_ORIGIN })}
+            </span>
+          </Fact>
+        )}
         {evidence.location === null ? null : (
           <Fact term={t("campaign.evidence.location")}>
             <span data-testid="finding-location" className="body-5 text-fg">
@@ -440,6 +448,11 @@ function RequestLog({ requests }: { requests: readonly CampaignRequest[] }) {
                   {request.account === undefined || request.account === null ? null : (
                     <span data-testid="request-account" className="block caption-1 text-fg-muted">
                       {t(REQUEST_ACCOUNT_LABEL[request.account])}
+                    </span>
+                  )}
+                  {request.foreign_origin === undefined ? null : (
+                    <span data-testid="request-foreign-origin" className="block caption-1 text-fg-muted">
+                      {t("campaign.requests.foreign-origin", { origin: SCAN_FOREIGN_ORIGIN })}
                     </span>
                   )}
                 </td>

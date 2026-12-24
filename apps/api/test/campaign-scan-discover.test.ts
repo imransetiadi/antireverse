@@ -28,6 +28,8 @@ const held = (target: string, body: string, over: Partial<GateHeld> = {}): GateH
   locationHost: null,
   facts: bodyFacts(body, HOST),
   account: null,
+  cookies: [],
+  foreignOrigin: false,
   ...over,
 });
 const json = (value: unknown, over: Partial<GateHeld> = {}) =>

@@ -1,8 +1,10 @@
 import { CampaignAccountSchema, campaignSecrets, readApiDescription } from "@antireverse/protocol";
 import { describe, expect, it } from "vitest";
 import { bodyFacts } from "../src/campaign/body-facts.ts";
+import { openCookies } from "../src/campaign/cookies.ts";
 import { createCredentials } from "../src/campaign/credentials.ts";
 import { discoverEndpoints } from "../src/campaign/discover.ts";
+import { isKeptForAll } from "../src/campaign/findings-scan.ts";
 import type { GateHeld } from "../src/campaign/gate.ts";
 import { HOST } from "./campaign-scan-helpers.ts";
 
@@ -36,6 +38,8 @@ const held = (body: string, type = "text/html"): GateHeld => ({
   locationHost: null,
   facts: null,
   account: null,
+  cookies: [],
+  foreignOrigin: false,
 });
 
 describe("the longest time one answer may hold the process", () => {
@@ -61,6 +65,22 @@ describe("the longest time one answer may hold the process", () => {
       [..."password"].map((c, i) => ((n >> i) & 1 ? `${c}-` : c)).join("") + "_".repeat(n >> 8);
     const text = `{${fill((n) => `${n === 0 ? "" : ","}"${spelled(n)}":"abcd"`)}}`;
     expect(took(() => expect(bodyFacts(text, HOST).json).toBe("object"))).toBeLessThan(BOUND_MS);
+  });
+
+  it("cookies and what an answer says of caches, as long as headers may be and far longer (slice 57)", () => {
+    for (const cookie of [
+      `sid=${"a".repeat(BYTES)}`,
+      `sid=a${"; ".repeat(BYTES / 2)}`,
+      `sid=${"a".repeat(20)}; expires=${" 1:1:1 Jan".repeat(BYTES / 10)}`,
+      `${"sess".repeat(BYTES / 4)}=${"a".repeat(20)}`,
+      `${"aA".repeat(64)}=${"a".repeat(20)}`,
+      `sid=${'"'.repeat(BYTES)}`,
+    ])
+      expect(took(() => openCookies({ "set-cookie": Array.from({ length: 4 }, () => cookie) }))).toBeLessThan(BOUND_MS);
+    const names = Array.from({ length: 50 }, (_, n) => `${"a1_".repeat(40)}session${n}=${"a".repeat(20)}`);
+    expect(took(() => openCookies({ "set-cookie": names }))).toBeLessThan(BOUND_MS);
+    const headers = { "cache-control": "public,".repeat(BYTES / 7), vary: " ,".repeat(BYTES / 2) };
+    expect(took(() => isKeptForAll({ ...held(""), headers }, "authorization"))).toBeLessThan(BOUND_MS);
   });
 
   it("lists of records, one long one and many in each other (slice 55)", () => {

@@ -31,6 +31,7 @@ import {
   TLS_OVERHEAD_BYTES_MAX,
 } from "../prove/verify.ts";
 import type { AnswerHead, BodyFacts } from "./body-facts.ts";
+import { type OpenCookie, openCookies } from "./cookies.ts";
 import type { CampaignCredentials } from "./credentials.ts";
 import { BODY_WITHHELD, evidenceWindow, locationOf, redactBody, redactHeaders } from "./redact.ts";
 
@@ -61,10 +62,11 @@ import { BODY_WITHHELD, evidenceWindow, locationOf, redactBody, redactHeaders } 
 // asked for (a probe outside the catalog is text an engine chose, perhaps out of a response) — and a probe that is not
 // one of the catalog ends the Campaign at once; 20 refusals of other kinds end it too. The gate holds no
 // host and no address: the transport it is given is bound to the Campaign's Target and its pinned address by the
-// runner. It sets three request headers and no others: no body, no cookie, no credential can leave through it. With one
-// exception (slice 55): a scanner Campaign whose creator gave test accounts, under Rules that allow them. The gate is
+// runner. It sets three request headers and no others: no body, no cookie, no credential can leave through it. With two
+// exceptions. Slice 55: a scanner Campaign whose creator gave test accounts, under Rules that allow them. The gate is
 // then given their credentials, and its judge names an account, never a value; the header is added right before the
-// send, and the credentials are masked in the answer before anything reads it. What
+// send, and the credentials are masked in the answer before anything reads it. And a scanner may mark a request as
+// sent by a script of another website (slice 57): the transport writes the one made-up `Origin` it knows. What
 // comes back is redacted here, before the engine, a Finding or the log sees it. Of a body, a Finding keeps a window of
 // at most 200 characters around what its check matched, and nothing else is kept anywhere (D-107). The scanner's facts
 // (slice 52) are read before the redaction and hold names, counts and paths only.
@@ -95,6 +97,8 @@ export interface GateSend {
   headers: Readonly<Record<string, string>>;
   /** The header that signs a test account in (slice 55), apart from the three fixed ones. */
   signIn?: readonly [name: string, value: string];
+  /** As if by a script of another website (slice 57): the transport knows which one, and there is one only. */
+  foreignOrigin?: true;
   /** Bytes of the response read at most. */
   bodyBytesMax: number;
   /** Aborted at the request's deadline and when the Campaign is stopped. */
@@ -123,6 +127,8 @@ export interface GateRecord {
   source?: GateSource | "ownership" | "repeat" | "control";
   /** As which test account a sent request went out (slice 55). Absent without a sign-in. */
   account?: CampaignAccountUse;
+  /** The request said that it came from another website (slice 57). Absent when it did not. */
+  foreignOrigin?: true;
 }
 
 /** Where an engine — or the scanner — has the address of a request from. */
@@ -198,6 +204,8 @@ export type GateJudged =
       wide?: boolean;
       /** The scanner only: sign in as this test account. Refused when the gate holds no credential for it. */
       account?: CampaignAccountUse;
+      /** The scanner only: send it as if by a script of another website. */
+      foreignOrigin?: true;
     }
   | { ok: false; reason: CampaignRefusalReason };
 
@@ -224,8 +232,12 @@ export interface GateHeld {
    * paths, never a value. Null without a profile that reads any, and for a body that was withheld.
    */
   readonly facts: BodyFacts | null;
+  /** The session cookies it gives without a flag, by their names (slice 57); of a withheld body's answer too. */
+  readonly cookies: readonly OpenCookie[];
   /** As which test account the request went out; null without a sign-in. */
   readonly account: CampaignAccountUse | null;
+  /** Whether the request said that it came from another website (slice 57). */
+  readonly foreignOrigin: boolean;
 }
 
 /** The limits of a Campaign whose engine is not the stand-in (slice 15b): fixed in code by the caller's constant. */
@@ -330,10 +342,13 @@ interface Held {
   bodyBytes: number;
   locationHost: string | null;
   facts: BodyFacts | null;
+  cookies: readonly OpenCookie[];
   /** The body cap its request had: a repeat reads as much. */
   wide: boolean;
   /** …and goes out as the same account. */
   account: CampaignAccountUse | null;
+  /** …and as if from the same website. */
+  foreignOrigin: boolean;
 }
 
 /**
@@ -566,7 +581,7 @@ export function createGate(deps: GateDeps): Gate {
     accept: string,
     bodyCap: number,
     source?: GateRecord["source"],
-    account?: CampaignAccountUse,
+    { account, foreignOrigin }: Pick<GateRecord, "account" | "foreignOrigin"> = {},
   ): Promise<Dispatched> {
     const wait = spacingWait();
     if (wait > 0) {
@@ -600,6 +615,7 @@ export function createGate(deps: GateDeps): Gate {
       // A model Campaign's rows say where the request came from; a stand-in's rows are as they always were.
       ...(profile === undefined || source === undefined ? {} : { source }),
       ...(account === undefined ? {} : { account }),
+      ...(foreignOrigin === true ? { foreignOrigin } : {}),
     };
     try {
       await deps.record(row);
@@ -646,6 +662,7 @@ export function createGate(deps: GateDeps): Gate {
         target,
         headers: { "user-agent": CAMPAIGN_USER_AGENT, [CAMPAIGN_ID_HEADER]: campaign.id, accept },
         ...(signIn == null ? {} : { signIn }),
+        ...(foreignOrigin === true ? { foreignOrigin } : {}),
         bodyBytesMax: bodyCap,
         signal: deadline.signal,
       });
@@ -790,6 +807,7 @@ export function createGate(deps: GateDeps): Gate {
         source?: GateRecord["source"];
         wide?: boolean;
         account?: CampaignAccountUse;
+        foreignOrigin?: true;
       };
 
   /**
@@ -802,6 +820,7 @@ export function createGate(deps: GateDeps): Gate {
     let source: GateRecord["source"];
     let wide = false;
     let account: CampaignAccountUse | undefined;
+    let foreignOrigin = false;
     if (judgeOf !== undefined) {
       // 4 (a model Campaign). The grammar, first: what was asked for is a tool input, and only the judge's probe is
       // looked at from here on.
@@ -816,6 +835,7 @@ export function createGate(deps: GateDeps): Gate {
       source = judged.source;
       wide = judged.wide === true;
       account = judged.account;
+      foreignOrigin = judged.foreignOrigin === true;
       if (account !== undefined && (deps.credentials?.header(account) ?? null) === null) {
         return { ok: false, reason: "malformed_probe" };
       }
@@ -856,6 +876,7 @@ export function createGate(deps: GateDeps): Gate {
         wide,
         ...(source === undefined ? {} : { source }),
         ...(account === undefined ? {} : { account }),
+        ...(foreignOrigin ? { foreignOrigin } : {}),
       };
     }
     const declared = campaignCatalogTarget(catalog, probe);
@@ -913,7 +934,7 @@ export function createGate(deps: GateDeps): Gate {
       "*/*",
       bodyCap(wide ? (profile?.wideReadBytesMax as number) : CAMPAIGN_LIMITS.responseReadBytesMax),
       asked.source,
-      asked.account,
+      asked,
     );
     if (dispatched.kind === "stale") return refuse(dispatched.reason, probe, masked);
     if (dispatched.kind !== "done") {
@@ -962,8 +983,10 @@ export function createGate(deps: GateDeps): Gate {
         withheld || profile?.facts === undefined
           ? null
           : profile.facts(read.toString("utf8"), campaign.host, { status, headers: given }),
+      cookies: profile?.facts === undefined ? [] : openCookies(given),
       wide,
       account: asked.account ?? null,
+      foreignOrigin: asked.foreignOrigin === true,
     });
 
     // Target health: a 429, or a 503 that says when to come back, ends the Campaign; so do five failures in a row.
@@ -1032,6 +1055,7 @@ export function createGate(deps: GateDeps): Gate {
             source: "repeat",
             wide: first.wide,
             ...(first.account === null ? {} : { account: first.account }),
+            ...(first.foreignOrigin ? { foreignOrigin: true } : {}),
           },
           null,
         );

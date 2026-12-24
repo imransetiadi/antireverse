@@ -252,6 +252,30 @@ describe("test accounts on the page of a Campaign", () => {
     expect(within(open as HTMLElement).queryByTestId("finding-account")).toBeNull();
   });
 
+  it("a request that came as if from another website says so, in the log and at its Finding (slice 57)", () => {
+    const text = "As if by a script of another website, https://airverse-canary.example";
+    const evidence = { ...finding.evidence, account: undefined, foreign_origin: true as const };
+    show(
+      scanned,
+      [sentRequest, { ...sentRequest, seq: 2, account: "A", foreign_origin: true }],
+      [
+        { ...finding, evidence },
+        { ...highFinding, path: "/other" },
+      ],
+    );
+    const rows = screen.getAllByTestId("request-row");
+    expect(rows.map((row) => within(row).queryByTestId("request-foreign-origin")?.textContent ?? null)).toEqual([
+      null,
+      text,
+    ]);
+    expect(within(rows[1] as HTMLElement).getByTestId("request-account").textContent).toBe(
+      "Signed in as test account A",
+    );
+    const [foreign, other] = screen.getAllByTestId("campaign-finding");
+    expect(within(foreign as HTMLElement).getByTestId("finding-foreign-origin").textContent).toBe(text);
+    expect(within(other as HTMLElement).queryByTestId("finding-foreign-origin")).toBeNull();
+  });
+
   it("the budgets in the reason of its end are those of a Campaign with accounts", () => {
     const end = (end_reason: Campaign["end_reason"], campaign: Campaign = scanned) => {
       const { unmount } = show({ ...campaign, status: "stopped", end_reason });
