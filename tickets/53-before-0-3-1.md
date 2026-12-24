@@ -1,6 +1,6 @@
 # 53. What two reviews found before 0.3.1
 
-**Status:** 53a built and reviewed; 53b described below, not built. Plan: [plans/2026-12-24-slice-53-before-0-3-1.md](../plans/2026-12-24-slice-53-before-0-3-1.md). Decisions D-368 and D-400 to D-412.
+**Status:** 53a merged (PR 102); 53b built. Plan: [plans/2026-12-24-slice-53-before-0-3-1.md](../plans/2026-12-24-slice-53-before-0-3-1.md). Decisions D-368, D-400 to D-412 and D-414 to D-419.
 
 ## Why
 
@@ -115,10 +115,58 @@ The corrections of this review were read by no second reviewer. Jev on the corre
 
 ## 53b. The file that carries what is planted
 
-Three findings about which file carries the Canaries, the Clone Beacon and the integrity marker (slices 48a and 48b):
+Three findings of the first two reviews (B9, B10, B11), and what turned up while they were corrected. All of it is about the one file that carries the Canaries, the Clone Beacon and the integrity marker (slices 48a and 48b), here "the carrier".
 
-1. The marker lists one file fewer for some Build ids than for others: near the edge of the budget the length of the list depends on a value that is new at every run.
-2. When the first file is already written as the printer writes it, the third step of the walk may give the Canaries to another file than the release before did.
-3. With thousands of small files whose strings are encrypted in part, the walk repeats work for each: 79.5 s for 3,200 files, where the tree before 48b took 13.7 s.
+| What went wrong | Now |
+|---|---|
+| **The list of the marker depended on the Build id.** The strings of the carrier fill the room that a marker leaves, measured with an id that names no Build. The id of the run is new each time, and 24 digits pack a little better or worse than 24 others. In 6 of 368 generated bundles whose carrier had a part of its strings, some ids found the room a byte too small, and the marker listed one file fewer | 12 bytes are spared for the id (`SPARE_BYTES`, D-414). Of 1.43 million ids none weighed more than 7 bytes more; the worst that the review could build, 8. None of 536 such bundles loses a file now, with 200 ids each |
+| **The Canaries moved on, and the file lost its strings.** Where a marker has no room for its whole list, the strings of the carrier give way. A file that a minifier wrote as Harden prints is then the text that it was: "not protected", and nothing is planted into it. The Canaries went to the next file (26 of 572 bundles made for it), and the first shipped without one encrypted string (13) | The strings give way only where the file then still holds the Canaries (D-415). In 527 such bundles none moves and none is left without strings |
+| **The walk was slow.** Each file with a part of its strings was hardened again, up to six times over, to ask whether it holds what is planted. 3,200 small files took 79.5 s; the tree before slice 48b took 13.7 | The text of a file without one encrypted string is kept from the first pass and asked first: no room there, no room with strings (D-416). One gzip for each file, and the list of files is looked up once: 11.7 s |
+| **The run failed although a file had the room** ("no protected file can hold the planted statement"), in 24 of 2,074 generated bundles of minified files. Such a file holds the Canaries beside some strings, but not the Canaries, a marker and one string. The documents promise that a marker never fails a build | When no file is left, the marker gives way (D-417) |
+| **One file was chosen and another planted into.** The planting began again at the first path. It took a file that the walk had passed over, because that one had room for the Canaries but not for a marker; the chosen file had given up its strings for nothing, and its report was untrue. Found by the review, in 82 of 189 bundles made for it | The planting is told which file (D-418) |
 
-The design is written here before its code.
+**How the carrier is found** (`hardenBundle` in `engine.ts`):
+
+1. The first file by path that holds the Canaries (and the beacon): as it is; or, where its strings fill its budget in part, hardened again with the Canaries and a whole marker counted.
+2. None: the first that holds all its strings, and holds the Canaries when some give way to them and to a whole marker.
+3. None: the marker gives way. The first that holds the Canaries as it is; else the first of those asked in 1 and 2 whose strings give way to the Canaries alone.
+4. In that file: where the marker would list fewer files than it could, the strings give way to it, if it then lists more and the file still holds the Canaries. First with the spare bytes counted, then without.
+
+**Decisions** (D-413 is not used: the other half of this slice was a count in Shield that slice 52 corrected first, D-387)
+
+| | Decision | Jev (probability, confidence) |
+|---|---|---|
+| D-414 | The room of a marker is measured with 12 spare bytes | `spare_bytes` 0.76, 0.71 |
+| D-415 | The strings give way to a marker only where the file still holds the Canaries | `stay_unless_the_lighter_file_holds_them` 0.81, 0.77 |
+| D-416 | The text without encrypted strings is asked first | `ask_the_version_without_strings_first` 0.96, 0.95 |
+| D-417 | The marker gives way after all files were asked, not at once in the file in turn. **Against Jev** | `at_once_in_that_file` 0.41, confidence 0.29, low, with the requirement "bundles that work today keep the file that carries the decoys" contradicted; `last_resort_after_all_files` 0.34 |
+| D-418 | After the review: the planting is told which file was chosen | `tell_the_planter_which_file` 0.78, 0.74 |
+| D-419 | After the review: before a marker loses its list, the spare bytes give way | `try_without_spare_bytes_first` 0.95, 0.94 |
+
+D-417 goes against Jev's pick for the reason that Jev names itself. Both ways were built and run on the same 2,074 bundles: both let all 24 failing runs pass. "At once" moves the Canaries in some 18 bundles that passed before, to a file where the marker lists nothing, and lists 1,386 files where 1,433 were listed. "After all files" listed 1,456 where 1,462 were listed; what was missing were the spare bytes, and D-419 gave it back.
+
+**The review of 53b.** One independent reviewer compared the first version with 53a on 9,115 generated bundles and 45,601 budgets byte by byte: nothing that passed fails, no file is over its budget, no file other than the carriers differs, and every report was true but for the finding above. Six findings, all reproduced and corrected, code test first:
+
+| | Finding | Correction |
+|---|---|---|
+| 1 | One file was chosen and another planted into (since 48b) | D-418 |
+| 2 | **A step back.** Where the marker gave way, a file whose strings had to give way came before a later one that held the Canaries as it was | Step 3 asks the second first |
+| 3 | The ticket gave one cause for a shorter list where there are two | D-419 takes one away, the other is under the limits |
+| 4 | The limit about Build ids was too narrow | Below |
+| 5 | A carrier can lose its last encrypted string to the spare bytes | Below |
+| 6 | Four broken lines turned no test red, three of them in Shield | Tests written |
+
+The corrections of this review were read by no second reviewer; the reviewer's own scripts were run again on the final code, with the numbers below. Jev on the final diff: review `review` for low confidence only (composite 0.77, safe to apply 0.69, correctness 1.72 of 2, no defect named); gate `escalate` (composite 0.71, safe to apply 0.48, the lowest for `engine.ts`). Of eight claims seven were verified. It doubted that no file is planted over the budget; with the code itself as evidence it verified that at 0.46, and none of the 7,287 bundles below is over its budget.
+
+**Tested**
+
+- 11 tests written first and seen failing, in `budget.test.ts` and `holder-walk.test.ts` (which counts how often a file is hardened again; no clock), 5 for rules that a broken line did not turn red, and two for the count of Shield.
+- 26 rules broken on purpose in the final code. One is left that no test turns red: a list that is one file longer without the spare bytes may be taken in the round that counts them.
+- The final code against 53a on 7,287 generated bundles, about half of them of minified files alone: 43 that failed pass, none that passed fails, and in 5 the marker lists fewer files (below).
+
+**Honest limits**
+
+- Where the marker does not list every file, a Build id that packs worse can still leave one file fewer in the list. No bytes are spared there: that would cost a file in many runs to spare one in few.
+- D-415 has a price: a minified carrier keeps its strings and its Canaries, and the marker lists what fits beside them, where 53a went on to a file that listed more. In 5 of 7,287 bundles, and in 295 of 793 made for it (in 260 of them it lists none). Against the tree before slice 48b no file is lost.
+- In about one of 160 bundles the spare bytes cost the carrier its only encrypted string: the decoder no longer fits.
+- Where the marker has given way (3), the strings take the room, and the marker often lists nothing. The report says so.

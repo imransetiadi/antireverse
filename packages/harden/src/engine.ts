@@ -16,6 +16,7 @@ import {
   type PlantedMarker,
   plantCanaries,
   plantedWhole,
+  SPARE_BYTES,
   withStatement,
 } from "./canaries.ts";
 import { EMPTY_ALLOWLIST, type LeakFinding, scanLeaks } from "./leaks/scan.ts";
@@ -77,11 +78,11 @@ function transform(
   return { code: generateCode(ast), renamed, stringsEncrypted, lengths, notMangled, notEncrypted };
 }
 
-/** gzip-size overhead of `out` over `original`, as a percentage. 0 when the original is empty. */
-function sizeOverheadPct(original: string, out: string): number {
+/** gzip-size overhead of `out`, and `spare` bytes, over `original`, as a percentage. 0 when the original is empty. */
+function sizeOverheadPct(original: string, out: string, spare = 0): number {
   const before = gzipSync(Buffer.from(original, "utf8")).length;
   if (before === 0) return 0;
-  const after = gzipSync(Buffer.from(out, "utf8")).length;
+  const after = gzipSync(Buffer.from(out, "utf8")).length + spare;
   return ((after - before) / before) * 100;
 }
 
@@ -116,15 +117,15 @@ function plainStrings(path: string, code: string, loading: Loading): string | un
   return undefined;
 }
 
-/** Why the strings of the file that carries the Canaries stay plain, where they left no room for them. */
 /**
  * A Build id of the right shape that names no Build. The room of a marker is measured with it; its letters pack as
- * badly as those of a real one.
+ * badly as those of a real one, give or take a few bytes (`SPARE_BYTES`).
  */
-const NO_BUILD = "bld_5f3a9c1e7b2d4a6f8c0e1b3d";
+export const NO_BUILD = "bld_5f3a9c1e7b2d4a6f8c0e1b3d";
 /** What a file says that ended with a stack overflow (slice 48c). */
 export const TOO_DEEP =
   "nested too deep for the stack of this thread: the text is read in a thread with a larger stack (the command does so), or with the expression split, or left as it is with a protection map";
+/** Why the strings of the file that carries what is planted stay plain, where they left no room for it. */
 const ROOM_FOR_PLANTED = "string encryption skipped: the file needed the room for what is planted";
 
 /** In the estimate of how many strings fit, what one string weighs beside its length: its line in the decoder. */
@@ -208,10 +209,12 @@ function hardenOne(
   options: HardenOptions,
   loading: Loading,
   /**
-   * What the bundle plants in this file (slice 48b): the strings leave the room for it. Given for the one file that
-   * holds what is planted, when it is taken again.
+   * What the bundle plants in this file (slice 48b), and how many bytes more it may weigh: the strings leave the room
+   * for it. Given for the one file that holds what is planted, when it is taken again.
    */
-  beside?: string,
+  beside?: { text: string; spareBytes: number },
+  /** Is given the code of a file that has only a part of its strings encrypted as it would be with none of them. */
+  namesOnly?: Map<string, string>,
 ): FileResult {
   // A declaration file carries only types: it is emitted unchanged (and is never planted into).
   if (options.protectionMap?.[path] === "skip" || isDeclarationFile(path)) {
@@ -257,7 +260,9 @@ function hardenOne(
     if (wantsStrings && candidate.stringsEncrypted > 0) {
       // The size that counts for the strings: the file, and what is planted in it where that is known.
       const size = (out: string): number =>
-        sizeOverheadPct(code, beside === undefined ? out : withStatement(out, beside));
+        beside === undefined
+          ? sizeOverheadPct(code, out)
+          : sizeOverheadPct(code, withStatement(out, beside.text), beside.spareBytes);
       const overhead = size(primary.code);
       if (overhead > sizePct) {
         const again = (strings?: Pass): Transformed =>
@@ -275,6 +280,7 @@ function hardenOne(
                 overhead,
               )
             : undefined;
+        if (some !== undefined) namesOnly?.set(path, mangleOnly.code);
         const all = primary.lengths.length;
         candidate =
           some === undefined
@@ -338,12 +344,19 @@ function hardenOne(
  * throws on valid JS; a parse failure is reported per file.
  */
 export function harden(files: Record<string, string>, options: HardenOptions): HardenResult {
-  const results: FileResult[] = [];
-  const loading = options.loading ?? loadingOf(files);
-  for (const [path, code] of Object.entries(files)) {
-    results.push(hardenOne(path, code, options, loading));
-  }
+  return hardenEach(files, options, options.loading ?? loadingOf(files));
+}
 
+function hardenEach(
+  files: Record<string, string>,
+  options: HardenOptions,
+  loading: Loading,
+  namesOnly?: Map<string, string>,
+): HardenResult {
+  const results: FileResult[] = [];
+  for (const [path, code] of Object.entries(files)) {
+    results.push(hardenOne(path, code, options, loading, undefined, namesOnly));
+  }
   return { files: results, transform: summaryOf(results) };
 }
 
@@ -461,15 +474,14 @@ export function hardenBundle(input: BundleInput, options: BundleOptions): Bundle
     ...(protectionMap ? { protectionMap } : {}),
     ...(budget ? { budget } : {}),
   };
-  const result = harden(input.sources, hardenOptions);
+  const namesOnly = new Map<string, string>();
+  const result = hardenEach(input.sources, hardenOptions, loading, namesOnly);
   const canaries = options.canaryScope ? deriveCanaries(seed, options.canaryScope) : deriveCanaries(seed);
   const wanted = options.beacon;
   try {
     // A bad beacon configuration throws here and becomes a plant error: the engine never throws.
     const beacon = wanted ? beaconStatement(wanted.appId, wanted.token, wanted.origins, wanted.endpoint) : undefined;
     const sizeBudget = { originals: input.sources, sizePct: budget?.sizePct ?? DEFAULT_BUDGET.sizePct };
-    const plant = (files: readonly FileResult[], marker: { buildId: string } | undefined) =>
-      plantCanaries(files, canaries, sizeBudget, beacon, marker);
     // What is planted comes before the strings, in the one file that holds it (slice 48b, Jev
     // holder_taken_again_with_planted_counted, 0.95). Every file has filled its own budget with strings. The file that
     // holds what is planted is then hardened once more with the planted text counted beside its strings: it keeps the
@@ -487,61 +499,87 @@ export function hardenBundle(input: BundleInput, options: BundleOptions): Bundle
     // is planted, and two runs are the same bytes apart from the marker's line, as docs/harden.md promises.
     const measured = { buildId: NO_BUILD };
     const holds = (file: FileResult): boolean => holdsPlanted(file, canaries, sizeBudget, beacon);
+    // A file that has no room for the Canaries without one encrypted string has none beside some. Asked first (slice
+    // 53b, Jev ask_the_version_without_strings_first, 0.96): that is one gzip, and to harden a file again reads and
+    // prints it up to six times. In a bundle of thousands of small files, none of which has the room, that was minutes.
+    const hasRoom = (path: string, withoutStrings: string): boolean =>
+      holds({ path, code: withoutStrings, skipped: false, renamed: 0, stringsEncrypted: 0 });
     let files: readonly FileResult[] = result.files;
-    const withPlanted = (path: string): FileResult =>
-      hardenOne(
-        path,
-        input.sources[path] as string,
-        hardenOptions,
-        loading,
-        plantedWhole(files, path, canaries, beacon, measured),
-      );
+    const withPlanted = (path: string, marker?: { buildId: string }, spareBytes = 0): FileResult =>
+      hardenOne(path, input.sources[path] as string, hardenOptions, loading, {
+        text: plantedWhole(files, path, canaries, beacon, marker),
+        spareBytes,
+      });
     const swapped = (file: FileResult): FileResult[] => files.map((other) => (other.path === file.path ? file : other));
     const byPath = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     // 1. The first file by path that holds the Canaries: as it is, or, where it has only a part of its strings, as it
     //    is with the planted text counted.
     let holder: FileResult | undefined;
-    let again = false;
+    const giveWay = (path: string, marker?: { buildId: string }): FileResult | undefined => {
+      const lighter = withPlanted(path, marker);
+      if (!holds(lighter)) return undefined;
+      files = swapped(lighter);
+      return lighter;
+    };
+    // The files with room for the Canaries that did not hold them with a marker counted: see 3.
+    const roomForCanaries: string[] = [];
     for (const file of byPath) {
       if (file.stringsPlain === undefined) {
-        if (!holds(file)) continue;
-        holder = file;
-        break;
+        if (holds(file)) holder = file;
+      } else if (hasRoom(file.path, namesOnly.get(file.path) as string)) {
+        holder = giveWay(file.path, measured);
+        if (holder === undefined) roomForCanaries.push(file.path);
       }
-      const lighter = withPlanted(file.path);
-      if (!holds(lighter)) continue;
-      [holder, again, files] = [lighter, true, swapped(lighter)];
-      break;
+      if (holder !== undefined) break;
     }
     // 2. No file holds them: the strings give way. The first file by path that holds all its strings, and holds the
     //    Canaries with fewer.
     if (holder === undefined) {
       for (const file of byPath) {
         if (file.stringsEncrypted === 0 || file.stringsPlain !== undefined) continue;
-        const lighter = withPlanted(file.path);
-        if (!holds(lighter)) continue;
-        [holder, again, files] = [lighter, true, swapped(lighter)];
-        break;
+        const source = input.sources[file.path] as string;
+        const light = hardenOne(file.path, source, { ...hardenOptions, profile: "light" }, loading);
+        if (!hasRoom(file.path, light.code)) continue;
+        holder = giveWay(file.path, measured);
+        if (holder !== undefined) break;
+        roomForCanaries.push(file.path);
       }
     }
-    // 3. The file holds the Canaries beside all its strings, and a marker would list fewer files than it could: the
-    //    strings give way to the marker too, where that makes it list more.
-    if (holder !== undefined && !again && holder.stringsEncrypted > 0) {
-      const listed = (theFiles: readonly FileResult[]): ReturnType<typeof plant>["integrity"] => {
+    // 3. No file holds them with a marker counted, and one has the room without it (slice 53b): a file that a minifier
+    //    wrote as Harden prints is, with no string encrypted, the text that it was, and nothing is planted into that.
+    //    The marker gives way, as it never fails a build: in the first file that holds the Canaries as it is, else in
+    //    the first whose strings give way to them.
+    holder ??= byPath.find(holds);
+    if (holder === undefined) {
+      for (const path of roomForCanaries.sort()) {
+        holder = giveWay(path);
+        if (holder !== undefined) break;
+      }
+    }
+    // 4. A marker would list fewer files in that file than it could: the strings give way to it too, where that makes it
+    //    list more. First with a few bytes spared for the id of the run, which may weigh more than the one that is
+    //    measured (Jev spare_bytes, 0.76); where they are what keeps the list out, without them. The file still has to
+    //    hold the Canaries then: as a minifier wrote it, it can be the same text without encrypted strings, and nothing
+    //    is planted into a file that Harden did not change (Jev stay_unless_the_lighter_file_holds_them, 0.81).
+    if (holder !== undefined && holder.stringsEncrypted > 0) {
+      const { path } = holder;
+      const listed = (theFiles: readonly FileResult[], spareBytes: number): PlantedMarker | undefined => {
         try {
-          return plant(theFiles, measured).integrity;
+          return plantCanaries(theFiles, canaries, { ...sizeBudget, spareBytes }, beacon, measured, path).integrity;
         } catch {
           return undefined;
         }
       };
-      const now = listed(files);
-      if (!markerIsWhole(now)) {
-        const lighter = swapped(withPlanted(holder.path));
-        if ((listed(lighter)?.files.length ?? 0) > (now?.files.length ?? 0)) files = lighter;
+      for (const spareBytes of [SPARE_BYTES, 0]) {
+        const now = listed(files, spareBytes);
+        if (markerIsWhole(now)) break;
+        const lighter = swapped(withPlanted(path, measured, spareBytes));
+        if ((listed(lighter, spareBytes)?.files.length ?? 0) > (now?.files.length ?? 0)) files = lighter;
       }
     }
-    // Throws where the Canaries have no room in any file, with or without strings.
-    const planted = plant(files, options.integrityMarker);
+    // The file is chosen, and it alone is planted into: a file before it may have room for the Canaries as it is, and
+    // was passed over for one that has room for the marker too. Throws where no file was found, with or without strings.
+    const planted = plantCanaries(files, canaries, sizeBudget, beacon, options.integrityMarker, holder?.path);
     return {
       ...result,
       transform: summaryOf(planted.files),

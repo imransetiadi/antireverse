@@ -3,6 +3,8 @@
 import { gzipSync } from "node:zlib";
 import { deriveBeaconToken } from "@antireverse/protocol/server";
 import { afterAll, describe, expect, it } from "vitest";
+import { SPARE_BYTES, withStatement } from "../src/canaries.ts";
+import { NO_BUILD } from "../src/engine.ts";
 import { DEFAULT_BUDGET, harden, hardenBundle } from "../src/index.ts";
 import { markerStatement } from "../src/marker.ts";
 import { beaconHostModule, cleanupModules, importModule } from "./helpers.ts";
@@ -329,15 +331,22 @@ describe("what a bundle plants comes before the strings that fill a budget", () 
     // Both hold all their strings, and neither the beacon beside them. `a.mjs` is too small for it with no string
     // at all; `b.mjs` is not. The declarations are large enough, and nothing is planted into declarations.
     const declarations = `${Array.from({ length: 1200 }, (_, at) => `export declare function g${at}(a: number, b: string): number;`).join("\n")}\n`;
-    const three = { "a.mjs": threeAnd(100), "b.mjs": threeAnd(160), "types.d.ts": declarations };
+    const three = {
+      "a.mjs": threeAnd(100),
+      "b.mjs": threeAnd(160),
+      "c.mjs": threeAnd(170),
+      "types.d.ts": declarations,
+    };
     const before = harden(three, options).files;
-    expect(before.map((file) => file.stringsEncrypted)).toEqual([3, 3, 0]);
-    expect(before.map((file) => file.mangleOnly)).toEqual([undefined, undefined, undefined]);
+    expect(before.map((file) => file.stringsEncrypted)).toEqual([3, 3, 3, 0]);
+    expect(before.map((file) => file.mangleOnly)).toEqual([undefined, undefined, undefined, undefined]);
     const result = hardenBundle({ sources: three }, { ...options, beacon, integrityMarker: { buildId: BUILD } });
     expect(result.plantError).toBeUndefined();
     expect(result.plantedIn).toBe("b.mjs");
-    expect(result.integrity).toEqual({ files: ["b.mjs", "a.mjs"], eligible: 2 });
+    expect(result.integrity).toEqual({ files: ["b.mjs", "c.mjs", "a.mjs"], eligible: 3 });
     expect(result.files.find((file) => file.path === "a.mjs")?.code).toBe(before[0]?.code);
+    // The next one that could hold it keeps its strings.
+    expect(result.files.find((file) => file.path === "c.mjs")?.code).toBe(before[2]?.code);
     expect(result.files.find((file) => file.path === "types.d.ts")?.code).toBe(declarations);
     const holder = result.files.find((file) => file.path === "b.mjs");
     expect(holder?.stringsEncrypted).toBe(0);
@@ -371,6 +380,73 @@ describe("what a bundle plants comes before the strings that fill a budget", () 
     expect(gzipOverhead(host, holder?.code ?? "")).toBeLessThanOrEqual(DEFAULT_BUDGET.sizePct);
   });
 
+  // Slice 53b (Jev spare_bytes, 0.76). The Build id is new at every run, so the room of the marker is measured with
+  // one that names no Build. 24 digits pack a little better or worse than 24 others: where the strings had filled the
+  // room to the last byte, half of the ids found it a byte too small, and the marker listed one file fewer.
+  const idsOf = (count: number): string[] => Array.from({ length: count }, (_, at) => `bld_${hashOf(24, 5000 + at)}`);
+  /** Of 400 Build ids, the four that weigh most in this text, and the one that names no Build. */
+  const heaviestIn = (code: string): string[] => {
+    const weight = (id: string): number => gzipSync(Buffer.from(code.replaceAll(NO_BUILD, id), "utf8")).length;
+    const weighed = idsOf(400).map((id) => ({ id, bytes: weight(id) }));
+    weighed.sort((a, b) => b.bytes - a.bytes);
+    expect(weighed[0]?.bytes).toBeGreaterThan(weight(NO_BUILD));
+    return [NO_BUILD, ...weighed.slice(0, 4).map(({ id }) => id)];
+  };
+
+  it("whatever Build it names, the marker lists the same files beside a part of the strings", () => {
+    // Two budgets at which the strings filled the room exactly.
+    for (const [count, sizePct] of [
+      [60, 40],
+      [80, 53],
+    ] as const) {
+      const source = catalogueOf(MESSAGES.slice(0, count));
+      const budget = { sizePct, runPct: 15 };
+      expect(harden({ "a.mjs": source }, { ...options, budget }).files[0]?.stringsPlain).toBeGreaterThan(0);
+      const first = hardenBundle(
+        { sources: { "a.mjs": source } },
+        { ...options, budget, integrityMarker: { buildId: NO_BUILD } },
+      ).files[0]?.code;
+      const files = new Set<string>();
+      for (const buildId of heaviestIn(first ?? "")) {
+        const result = hardenBundle(
+          { sources: { "a.mjs": source } },
+          { ...options, budget, integrityMarker: { buildId } },
+        );
+        expect(result.integrity, `${count} messages, ${buildId}`).toEqual({ files: ["a.mjs"], eligible: 1 });
+        const code = result.files[0]?.code ?? "";
+        expect(gzipOverhead(source, code)).toBeLessThanOrEqual(sizePct);
+        files.add(code.replace(buildId, ""));
+      }
+      expect(files.size).toBe(1);
+    }
+  });
+
+  it("whatever Build it names, the marker lists the same files beside all the strings", () => {
+    // A budget that all the strings of the file and the marker of a Build that is none fill to the last byte.
+    const host = threeAnd(80);
+    const wide = { sizePct: 1e6, runPct: 1e6 };
+    const whole = hardenBundle(
+      { sources: { "a.mjs": host } },
+      { ...options, budget: wide, integrityMarker: { buildId: NO_BUILD } },
+    ).files[0]?.code;
+    const budget = { sizePct: gzipOverhead(host, whole ?? ""), runPct: 15 };
+    for (const buildId of heaviestIn(whole ?? "")) {
+      const result = hardenBundle({ sources: { "a.mjs": host } }, { ...options, budget, integrityMarker: { buildId } });
+      expect(result.integrity, buildId).toEqual({ files: ["a.mjs"], eligible: 1 });
+      expect(gzipOverhead(host, result.files[0]?.code ?? "")).toBeLessThanOrEqual(budget.sizePct);
+    }
+  });
+
+  it("no Build id weighs more than the room that is spared for it", () => {
+    const host = harden({ "a.mjs": threeAnd(40) }, options).files[0]?.code ?? "";
+    const sizeWith = (buildId: string): number =>
+      gzipSync(Buffer.from(withStatement(host, markerStatement(buildId, ["a.mjs"])), "utf8")).length;
+    const measured = sizeWith(NO_BUILD);
+    const more = idsOf(2000).map((buildId) => sizeWith(buildId) - measured);
+    expect(Math.max(...more)).toBeGreaterThan(0);
+    expect(Math.max(...more)).toBeLessThan(SPARE_BYTES);
+  });
+
   it("the strings do not give way to a marker that lists no more files for it", () => {
     // To list this path, the marker needs more room than the strings of `a.mjs` take.
     const long = `chunks/${hashOf(1600, 11)}.mjs`;
@@ -383,5 +459,235 @@ describe("what a bundle plants comes before the strings that fill a budget", () 
     expect(holder?.stringsEncrypted).toBe(3);
     expect(holder?.mangleOnly).toBeUndefined();
     expect(gzipOverhead(host, holder?.code ?? "")).toBeLessThanOrEqual(DEFAULT_BUDGET.sizePct);
+  });
+
+  // Slice 53b (Jev stay_unless_the_lighter_file_holds_them, 0.81). A file that a minifier has printed as Harden prints
+  // is, without encrypted strings, the text that it was: it counts as not protected, and nothing is planted into it.
+  // The strings gave way all the same, and the Canaries went on to the next file; the first had lost its strings.
+  it("the strings do not give way where the file could not hold the Canaries without them", () => {
+    const light = harden({ "a.mjs": threeAnd(120) }, { profile: "light", seed: 7 }).files[0]?.code ?? "";
+    expect(harden({ "a.mjs": light }, { profile: "light", seed: 7 }).files[0]).toMatchObject({
+      code: light,
+      skipped: true,
+    });
+    const many: Record<string, string> = { "a.mjs": light };
+    for (let at = 0; at < 16; at++) many[`lib/part-${hashOf(24, at + 1)}.mjs`] = functionsOf(200);
+    const without = hardenBundle({ sources: many }, options);
+    const result = hardenBundle({ sources: many }, { ...options, integrityMarker: { buildId: BUILD } });
+    expect(without.plantedIn).toBe("a.mjs");
+    expect(result.plantedIn).toBe("a.mjs");
+    const holder = result.files.find((file) => file.path === "a.mjs");
+    expect(holder?.stringsEncrypted).toBe(3);
+    expect(holder?.mangleOnly).toBeUndefined();
+    // The marker lists what fits beside them.
+    expect(result.integrity?.eligible).toBe(17);
+    expect(result.integrity?.files.length).toBeGreaterThan(0);
+    expect(result.integrity?.files.length).toBeLessThan(17);
+    expect(holder?.code.startsWith(without.files.find((file) => file.path === "a.mjs")?.code ?? "none")).toBe(true);
+    expect(gzipOverhead(light, holder?.code ?? "")).toBeLessThanOrEqual(DEFAULT_BUDGET.sizePct);
+  });
+
+  // Slice 53b. Found in generated bundles of minified files: in one of a hundred the run failed ("no protected file can
+  // hold the planted statement") for a marker that had no room.
+  it("the marker gives way where it is what keeps the Canaries out of every file", () => {
+    // Two minified files. In both there is room for the Canaries and some strings, not for a marker that lists both.
+    const light = (path: string, source: string): string =>
+      harden({ [path]: source }, { profile: "light", seed: 7 }).files[0]?.code ?? "";
+    const long = `chunks/${hashOf(600, 11)}.mjs`;
+    const two = { "b.mjs": light("b.mjs", catalogueOf(MESSAGES.slice(0, 80))), [long]: light(long, threeAnd(60)) };
+    for (const code of [...harden(two, { profile: "light", seed: 7 }).files]) expect(code.skipped).toBe(true);
+    const before = harden(two, options).files;
+    expect(before[0]?.stringsPlain).toBeGreaterThan(0);
+    for (const more of [{}, { integrityMarker: { buildId: BUILD } }]) {
+      const result = hardenBundle({ sources: two }, { ...options, ...more });
+      expect(result.plantError).toBeUndefined();
+      expect(result.plantedIn).toBe("b.mjs");
+      expect(result.files[0]?.stringsEncrypted).toBeGreaterThan(0);
+      expect(gzipOverhead(two["b.mjs"], result.files[0]?.code ?? "")).toBeLessThanOrEqual(DEFAULT_BUDGET.sizePct);
+      expect(result.files[1]?.code).toBe(before[1]?.code);
+    }
+  });
+
+  it("it gives way in the first file by path that then has the room, whatever part of its strings the file holds", () => {
+    // `b.mjs` holds a part of its strings and is asked first, `a.mjs` holds all of its strings and is asked after it.
+    const light = (source: string): string =>
+      harden({ "a.mjs": source }, { profile: "light", seed: 7 }).files[0]?.code ?? "";
+    const two = {
+      "b.mjs": light(catalogueOf(MESSAGES.slice(0, 80))),
+      "a.mjs": light(catalogueOf(MESSAGES.slice(0, 6)) + functionsOf(90)),
+    };
+    const before = harden(two, options).files;
+    expect(before.map((file) => [file.stringsEncrypted > 0, file.stringsPlain !== undefined])).toEqual([
+      [true, true],
+      [true, false],
+    ]);
+    const alone = hardenBundle({ sources: { "b.mjs": two["b.mjs"] } }, options);
+    expect(alone.plantedIn).toBe("b.mjs");
+    const long = { ...two, [`chunks/${hashOf(600, 11)}.mjs`]: light(threeAnd(60)) };
+    const result = hardenBundle({ sources: long }, options);
+    expect(result.plantError).toBeUndefined();
+    expect(result.plantedIn).toBe("a.mjs");
+    const holder = result.files.find((file) => file.path === "a.mjs");
+    expect(holder?.stringsEncrypted).toBeGreaterThan(0);
+    expect(holder?.stringsEncrypted).toBeLessThan(before[1]?.stringsEncrypted ?? 0);
+    expect(result.files.find((file) => file.path === "b.mjs")?.code).toBe(before[0]?.code);
+  });
+
+  it("where the marker has given way, no byte is spared for a Build id", () => {
+    const source = harden({ "a.mjs": catalogueOf(MESSAGES.slice(0, 80)) }, { profile: "light", seed: 7 }).files[0]
+      ?.code;
+    const minified = source ?? "";
+    const bytes = gzipSync(Buffer.from(minified, "utf8")).length;
+    // The smallest budget, by the byte, at which the file holds the Canaries beside one string.
+    let room = Math.floor(bytes * 0.26);
+    let holder: string | undefined;
+    while (holder === undefined && room < bytes) {
+      room += 1;
+      const budget = { sizePct: (room / bytes) * 100, runPct: 15 };
+      const result = hardenBundle({ sources: { "a.mjs": minified } }, { ...options, budget });
+      if (result.plantedIn !== null) holder = result.files[0]?.code;
+    }
+    expect(gzipSync(Buffer.from(holder ?? "", "utf8")).length - bytes).toBe(room);
+  });
+
+  it("the strings give way to the marker in a file that the Canaries fill to the last byte", () => {
+    // The bytes spared for a Build id count beside the marker, not beside the Canaries: this file holds them.
+    const host = threeAnd(120);
+    const wide = { sizePct: 1e6, runPct: 1e6 };
+    const full = hardenBundle({ sources: { "a.mjs": host } }, { ...options, budget: wide }).files[0]?.code ?? "";
+    const budget = { sizePct: gzipOverhead(host, full), runPct: 15 };
+    const two = { "a.mjs": host, "b.mjs": functionsOf(200) };
+    const result = hardenBundle({ sources: two }, { ...options, budget, integrityMarker: { buildId: BUILD } });
+    expect(result.plantedIn).toBe("a.mjs");
+    expect(result.integrity).toEqual({ files: ["a.mjs", "b.mjs"], eligible: 2 });
+  });
+
+  // The independent review of slice 53b (Jev tell_the_planter_which_file, 0.78). A minified file with three long strings
+  // that fill its budget in part: it holds the Canaries as it is, and not the marker of so many files beside one string.
+  const asItIs = harden(
+    {
+      "a.mjs": `${[0, 1, 2].map((at) => `export const text${at} = "${MESSAGES.slice(at * 4, at * 4 + 4).join(" ")}";`).join("\n")}\n${functionsOf(90)}`,
+    },
+    { profile: "light", seed: 7 },
+  ).files[0]?.code as string;
+  const tiny = Object.fromEntries(
+    Array.from({ length: 30 }, (_, at) => [
+      `z/part-${hashOf(24, at + 1)}.mjs`,
+      `export const n${at} = (value) => value * ${at};\n`,
+    ]),
+  );
+  const marked = { ...options, integrityMarker: { buildId: BUILD } } as const;
+
+  it("a file whose strings gave way carries what they gave way to, and no other file does", () => {
+    // The planting began again at the first path and took `a.mjs`; `h.mjs` had lost its strings for nothing.
+    const sources = { "a.mjs": asItIs, "h.mjs": catalogueOf(MESSAGES.slice(0, 300)), ...tiny };
+    const before = harden(sources, options).files;
+    expect(before[0]?.stringsPlain).toBeGreaterThan(0);
+    const result = hardenBundle({ sources }, marked);
+    expect(result.plantedIn).toBe("h.mjs");
+    expect(result.integrity).toMatchObject({ eligible: 32 });
+    expect(result.integrity?.files).toHaveLength(32);
+    expect(result.files[0]?.code).toBe(before[0]?.code);
+    const alone = hardenBundle({ sources: { "a.mjs": asItIs } }, options);
+    expect(alone.plantedIn).toBe("a.mjs");
+  });
+
+  it("a file that holds the Canaries as it is comes before one whose strings would have to give way", () => {
+    const light = harden({ "a.mjs": catalogueOf(MESSAGES.slice(0, 80)) }, { profile: "light", seed: 7 }).files[0]?.code;
+    const sources = { "a.mjs": light ?? "", "b.mjs": asItIs, ...tiny };
+    const before = harden(sources, options).files;
+    expect([before[0]?.stringsPlain, before[1]?.stringsPlain]).toEqual([expect.any(Number), expect.any(Number)]);
+    const result = hardenBundle({ sources }, marked);
+    expect(result.plantedIn).toBe("b.mjs");
+    expect(result.files[0]?.code).toBe(before[0]?.code);
+    expect(result.files[1]?.code.startsWith(before[1]?.code ?? "none")).toBe(true);
+    // Without it, the first gives way.
+    expect(hardenBundle({ sources: { "a.mjs": light ?? "", ...tiny } }, marked).plantedIn).toBe("a.mjs");
+  });
+
+  // Jev try_without_spare_bytes_first, 0.95: a marker does not lose its whole list for want of the spare bytes.
+  it("the spare bytes give way before the list of the marker does", () => {
+    const light = (source: string): string =>
+      harden({ "a.mjs": source }, { profile: "light", seed: 7 }).files[0]?.code ?? "";
+    const words = [MESSAGES[0], "please check", "your address"];
+    const other = `z/${hashOf(200, 5)}.mjs`;
+    for (const [sources, listed, inPart, from] of [
+      // A part of the strings fills the budget.
+      [{ "a.mjs": light(catalogueOf(MESSAGES.slice(0, 60))) }, 1, true, 480],
+      // All strings are encrypted, and the list has room beside one.
+      [
+        {
+          "a.mjs": light(
+            `${words.map((word, at) => `export const word${at} = "${word}";`).join("\n")}\n${functionsOf(40)}`,
+          ),
+          [other]: "export const n = (value) => value * 2;\n",
+        },
+        2,
+        false,
+        575,
+      ],
+    ] as const) {
+      const source = sources["a.mjs"];
+      const bytes = gzipSync(Buffer.from(source, "utf8")).length;
+      // The smallest budget, by the byte, at which the marker lists every file: some thirty bytes above `from`.
+      let room: number = from;
+      let holder: string | undefined;
+      while (holder === undefined && room < from + 100) {
+        room += 1;
+        const budget = { sizePct: (room / bytes) * 100, runPct: 15 };
+        const result = hardenBundle({ sources }, { ...options, budget, integrityMarker: { buildId: NO_BUILD } });
+        if (result.integrity?.files.length === listed) holder = result.files[0]?.code;
+      }
+      const budget = { sizePct: (room / bytes) * 100, runPct: 15 };
+      const alone = harden({ "a.mjs": source }, { ...options, budget }).files[0];
+      expect([alone?.stringsEncrypted === 0, alone?.stringsPlain !== undefined]).toEqual([false, inPart]);
+      expect(gzipSync(Buffer.from(holder ?? "", "utf8")).length - bytes).toBe(room);
+    }
+  });
+
+  it("a file has room when its text with new names has it, though its source has not", () => {
+    // Long names: the file gets lighter with new ones. At this budget that decides.
+    const named = (at: number): string => {
+      const [one, two, three] = [WORDS[at % 27], WORDS[(at * 5) % 27], WORDS[(at * 11) % 27]];
+      return `function ${one}Of${at}(${two}Value, ${three}Amount) { const ${one}Result = ${two}Value * ${at + 3} + ${three}Amount; return ${one}Result; }`;
+    };
+    const source = `${Array.from({ length: 12 }, (_, at) => named(at)).join("\n")}\n${catalogueOf(MESSAGES.slice(0, 48))}`;
+    const names = harden({ "a.mjs": source }, { ...options, profile: "light" }).files[0]?.code ?? "";
+    const wide = { sizePct: 1e6, runPct: 1e6 };
+    const planted = (text: string): string => {
+      const code = hardenBundle({ sources: { "a.mjs": source } }, { ...options, budget: wide, beacon }).files[0]?.code;
+      return `${text}${(code ?? "").split("\n").slice(-3).join("\n")}`;
+    };
+    const [most, least] = [gzipOverhead(source, planted(source)), gzipOverhead(source, planted(`${names}\n`))];
+    expect(most).toBeGreaterThan(least + 1);
+    const budget = { sizePct: (most + least) / 2, runPct: 15 };
+    expect(harden({ "a.mjs": source }, { ...options, budget }).files[0]?.stringsPlain).toBeGreaterThan(0);
+    const result = hardenBundle({ sources: { "a.mjs": source } }, { ...options, budget, beacon });
+    expect(result.plantError).toBeUndefined();
+    expect(result.plantedIn).toBe("a.mjs");
+  });
+
+  it("in a file without encrypted strings the marker takes all the room there is", () => {
+    const host = threeAnd(80);
+    const light = { profile: "light", seed: 7, integrityMarker: { buildId: BUILD } } as const;
+    const whole = hardenBundle({ sources: { "a.mjs": host } }, { ...light, budget: { sizePct: 1e6, runPct: 1e6 } });
+    const budget = { sizePct: gzipOverhead(host, whole.files[0]?.code ?? ""), runPct: 15 };
+    const result = hardenBundle({ sources: { "a.mjs": host } }, { ...light, budget });
+    expect(result.integrity).toEqual({ files: ["a.mjs"], eligible: 1 });
+  });
+
+  it("a minified file with a part of its strings holds what is planted beside fewer of them", () => {
+    // Its text without encrypted strings is the text that it was, too large with the Canaries or not: that alone
+    // does not say that it holds nothing.
+    const light = harden({ "a.mjs": catalogueOf(MESSAGES.slice(0, 200)) }, { profile: "light", seed: 7 }).files[0];
+    const source = light?.code ?? "";
+    expect(harden({ "a.mjs": source }, { profile: "light", seed: 7 }).files[0]?.skipped).toBe(true);
+    const result = hardenBundle(
+      { sources: { "a.mjs": source, "b.mjs": functionsOf(30) } },
+      { ...options, integrityMarker: { buildId: BUILD } },
+    );
+    expect(result.plantedIn).toBe("a.mjs");
+    expect(result.files[0]?.stringsEncrypted).toBeGreaterThan(0);
+    expect(result.integrity?.files).toEqual(["a.mjs", "b.mjs"]);
   });
 });

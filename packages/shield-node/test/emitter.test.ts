@@ -240,6 +240,25 @@ describe("emitter: failures", () => {
     expect(emitter.stats()).toMatchObject({ sent: 1, buffered: 0 });
   });
 
+  // The review of slice 53b: the count of D-387 with more than one Event in the batch, and while Shield closes.
+  it.each([401, 403])("counts each Event of a batch refused with %i, once", async (status) => {
+    const { emitter, calls } = harness((call) => (call === 0 ? status : 202));
+    for (let i = 0; i < 150; i++) emitter.record(event(i));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(calls.map((c) => sequence(c).length)).toEqual([100]);
+    expect(emitter.stats()).toMatchObject({ sent: 0, dropped: 100, failedBatches: 1, buffered: 50 });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(emitter.stats()).toMatchObject({ sent: 50, dropped: 100, failedBatches: 1, buffered: 0 });
+  });
+
+  it("counts every Event as dropped when the key is refused while Shield closes", async () => {
+    const { emitter, calls } = harness(() => 401);
+    for (let i = 0; i < 250; i++) emitter.record(event(i));
+    await emitter.close();
+    expect(calls).toHaveLength(1);
+    expect(emitter.stats()).toMatchObject({ sent: 0, dropped: 250, failedBatches: 1, buffered: 0 });
+  });
+
   it("never puts the key into lastError", async () => {
     const { emitter } = harness(() => new Error(`request with Bearer ${KEY} failed`));
     emitter.record(event(1));
