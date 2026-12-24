@@ -5,7 +5,7 @@ import {
   type Incident,
   ListFindingsResponseSchema,
 } from "@antireverse/protocol";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnedDb } from "../src/db/db.ts";
 import { type ComparisonJob, createComparisonJob } from "../src/exposure/comparison.ts";
 import { matchInventory } from "../src/exposure/match.ts";
@@ -525,7 +525,9 @@ describe("the comparison in the server", () => {
     const compared = () => logger.lines.filter((line) => line.startsWith("exposure rematch")).length;
     for (let i = 0; i < 500 && compared() === 0; i++) await tick(10);
     expect(compared()).toBe(1);
+    const flush = vi.spyOn(api.comparison, "flush");
     await api.close();
+    expect(flush).toHaveBeenCalledOnce();
     api = undefined;
     await tick(100);
     expect(logger.lines.filter((line) => line.includes("comparison error"))).toEqual([]);

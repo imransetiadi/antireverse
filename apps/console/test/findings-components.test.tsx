@@ -466,6 +466,11 @@ describe("FindingDetail", () => {
     expect(screen.getAllByTestId("finding-range").map((range) => range.textContent)).toEqual(["All versions"]);
     expect(screen.queryByTestId("finding-fix-suggestion")).toBeNull();
     expect(screen.getByTestId("finding-fix-none").textContent).toContain("No fix yet");
+    cleanup();
+
+    // A version that was published to attack is not one to wait a fix for (slice 65).
+    show({ ...runtime, advisory_id: "MAL-2025-46969", fixed_versions: [] });
+    expect(screen.getByTestId("finding-fix-none").textContent).toMatch(/^Remove this version.*Then change every key/);
   });
 
   it("links the advisory on osv.dev as a plain external link", () => {
