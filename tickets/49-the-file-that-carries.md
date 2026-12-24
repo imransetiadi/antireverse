@@ -101,6 +101,8 @@ Generated sites as Vite writes them: language chunks, an entry, for some a vendo
 
 `packages/harden/test/carrier.test.ts`, 25 tests; each of some eighty broken rules turns one red. Tests that had their carrier by its name now name it in a page.
 
+Jev on the final diff: review `review` (composite 0.78, safe 0.61), gate `escalate` for low confidence (0.74, safe 0.45). Of ten claims nine were verified, one of them at 0.06 (the runtime's file before the chunks: an entry chunk now counts with it), and "every protected file is asked before the run fails" was called unsupported by what it was shown (0.31). For that one the generated bundles stand: the same ones pass as before.
+
 ## Honest limits
 
 - The carrier moves in most builds. Whoever looks for the planted lines in a certain file finds them in another; the report names it, as before.
