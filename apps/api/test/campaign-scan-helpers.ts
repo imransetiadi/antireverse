@@ -70,17 +70,7 @@ export async function scan(
   const intensity = options.intensity ?? "safe-active";
   const exclusions = options.exclusions ?? [];
   const credentials = options.accounts === undefined ? undefined : createCredentials(options.accounts);
-  const state = createScanState(
-    intensity,
-    options.queries ?? "allowed",
-    credentials === undefined
-      ? undefined
-      : {
-          given: credentials.names.length,
-          changed: credentials.header("changed") !== null,
-          header: credentials.header("A")?.[0] ?? "",
-        },
-  );
+  const state = createScanState(intensity, options.queries ?? "allowed", credentials?.given());
   let clock = 1_000_000;
   const sent: GateSend[] = [];
   const rows: GateRecord[] = [];

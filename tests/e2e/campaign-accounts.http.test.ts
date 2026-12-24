@@ -45,8 +45,8 @@ describe("a Campaign with test accounts (slice 55)", () => {
   const dataDir = mkdtempSync(join(tmpdir(), "airverse-accounts-"));
   const lines: string[] = [];
   const log = (...parts: unknown[]) => void lines.push(parts.map(String).join(" "));
-  /** Every credential a test gave, and every answer of the API that a test read. */
-  const secrets = new Set<string>();
+  /** Every credential a test gave, the secret that signs them, and every answer of the API that a test read. */
+  const secrets = new Set<string>(["your-256-bit-secret"]);
   const answers: string[] = [];
   let h: Harness;
   let closed = false;
@@ -64,7 +64,12 @@ describe("a Campaign with test accounts (slice 55)", () => {
     if (closed) return;
     h.target.reset();
     reference = createReferenceApi({ host: HOST, accounts: true });
-    h.target.intercept = (req, res) => reference.listener(req, res);
+    h.target.intercept = (req, res) => {
+      // The changed copies and the token that Airverse signed: no more to be kept than the ones that were given.
+      const signature = req.headers.authorization?.split(".")[2] ?? "";
+      if (signature !== "") secrets.add(signature);
+      reference.listener(req, res);
+    };
   });
 
   const org = (rules: Parameters<typeof setupOrg>[2] = RULES) =>
@@ -101,7 +106,7 @@ describe("a Campaign with test accounts (slice 55)", () => {
         { name: "A", header: "authorization" },
         { name: "B", header: "authorization" },
       ],
-      checks: { ran: 29, reported: 29, skipped: 0, inconclusive: 0 },
+      checks: { ran: 31, reported: 31, skipped: 0, inconclusive: 0 },
     });
     const findings = await findingsOf(h, acme, campaign.id);
     expect(words(findings)).toEqual(words([...API_WEAKNESSES, ...API_ACCOUNT_WEAKNESSES]));
@@ -168,7 +173,8 @@ describe("a Campaign with test accounts (slice 55)", () => {
   it("no credential is left: not in a row or a byte of the database, a log line or an answer", async () => {
     await h.close();
     closed = true;
-    expect(secrets.size).toBeGreaterThanOrEqual(6);
+    // The secret, the signatures of A and B, a changed one, and that of the token which Airverse signed.
+    expect(secrets.size).toBeGreaterThanOrEqual(5);
     const found = (text: string) => [...secrets].filter((secret) => text.includes(secret));
     expect(found(lines.join("\n"))).toEqual([]);
     expect(found(answers.join("\n"))).toEqual([]);

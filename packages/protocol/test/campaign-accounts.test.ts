@@ -15,6 +15,7 @@ import {
 } from "../src/campaign.ts";
 import {
   CAMPAIGN_ACCOUNT_LIMITS,
+  CAMPAIGN_ACCOUNT_USES,
   CampaignAccountSchema,
   campaignAccountHeader,
   campaignAccountsShown,
@@ -254,12 +255,14 @@ describe("the limits with test accounts (D-392, D-454)", () => {
 });
 
 describe("the classes with test accounts (D-393)", () => {
-  it("are four, verified by host code, and part of the scanner's list", () => {
+  it("are six, verified by host code, and part of the scanner's list", () => {
     expect(SCAN_ACCOUNT_CLASSES).toEqual([
       "object_access_crossed",
       "credential_not_checked",
       "secret_field_signed_in",
       "personal_answer_cacheable",
+      "unsigned_token_accepted",
+      "known_secret_accepted",
     ]);
     expect(
       SCAN_ACCOUNT_CLASSES.map((name) => [CAMPAIGN_FINDING_TABLE[name].id, CAMPAIGN_FINDING_TABLE[name].severity]),
@@ -268,6 +271,8 @@ describe("the classes with test accounts (D-393)", () => {
       ["SC-12", "high"],
       ["SC-13", "medium"],
       ["SC-17", "medium"],
+      ["SC-23", "high"],
+      ["SC-24", "high"],
     ]);
     for (const name of SCAN_ACCOUNT_CLASSES) {
       expect(SCAN_FINDING_CLASSES).toContain(name);
@@ -285,7 +290,7 @@ describe("what is shown of a Campaign with test accounts", () => {
     expect(campaignNotice(STAND_IN_ENGINE, true)).toBe(campaignNotice(STAND_IN_ENGINE));
   });
 
-  it("a request and the evidence say as whom, in one of three words", () => {
+  it("a request and the evidence say as whom, or with what made-up token, in one of seven words", () => {
     const row = {
       seq: 1,
       at: "2026-12-24T00:00:00.000Z",
@@ -308,7 +313,16 @@ describe("what is shown of a Campaign with test accounts", () => {
       truncated: false,
       location: null,
     };
-    for (const account of ["A", "B", "changed"]) {
+    expect(CAMPAIGN_ACCOUNT_USES).toEqual([
+      "A",
+      "B",
+      "changed",
+      "unsigned",
+      "unsigned_mixed",
+      "signature_removed",
+      "known_secret",
+    ]);
+    for (const account of CAMPAIGN_ACCOUNT_USES) {
       expect(CampaignRequestSchema.safeParse({ ...row, account }).success).toBe(true);
       expect(CampaignEvidenceSchema.safeParse({ ...evidence, account }).success).toBe(true);
     }

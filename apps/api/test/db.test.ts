@@ -339,6 +339,7 @@ describe("data directory", () => {
         { version: "0081_campaign_log_rows.sql" },
         { version: "0082_campaign_places.sql" },
         { version: "0083_campaign_administrators.sql" },
+        { version: "0084_campaign_tokens.sql" },
         { version: "0085_advisory_imports.sql" },
       ]);
     } finally {

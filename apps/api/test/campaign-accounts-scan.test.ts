@@ -2,6 +2,7 @@ import {
   CAMPAIGN_SCAN_ACCOUNT_LIMITS,
   type CampaignAccount,
   CampaignCoverageSchema,
+  MADE_TOKEN_USES,
   SCAN_ACCOUNT_CLASSES,
   SCAN_FINDING_CLASSES,
   scanCoverageSentence,
@@ -91,7 +92,10 @@ describe("the scanner with two test accounts on the reference API", () => {
     expect(run.targets.length).toBeLessThanOrEqual(CAMPAIGN_SCAN_ACCOUNT_LIMITS.requestsMax);
     expect(run.rows.every((row) => row.outcome === "sent")).toBe(true);
     expect(run.seconds).toBeGreaterThanOrEqual(run.targets.length - 1);
-    expect(run.rows.filter((row) => row.account === "changed").length).toBeLessThanOrEqual(5);
+    // Three endpoints and one repeat, and twice for each of two tokens that were accepted.
+    expect(run.rows.filter((row) => row.account === "changed").length).toBeLessThanOrEqual(8);
+    const made = run.rows.filter((row) => (MADE_TOKEN_USES as readonly unknown[]).includes(row.account));
+    expect(made.length).toBeLessThanOrEqual(6);
   });
 
   it("counts what the accounts opened, what was compared, and what nothing proves", async () => {

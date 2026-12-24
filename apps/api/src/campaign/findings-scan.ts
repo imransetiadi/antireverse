@@ -338,7 +338,9 @@ export const comparedEvidence = (
     | "old_version_open"
     | "value_in_query"
     | "operator_accepted"
-    | "administrator_endpoint_open",
+    | "administrator_endpoint_open"
+    | "unsigned_token_accepted"
+    | "known_secret_accepted",
   held: GateHeld,
 ): CampaignEvidence => evidenceOf(name, held, "");
 

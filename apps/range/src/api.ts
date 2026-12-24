@@ -72,6 +72,9 @@ export const API_ACCOUNT_WEAKNESSES = [
   { id: "A39", class: "administrator_endpoint_open", path: "/v1/audit-log" },
   // …and this one is in no description.
   { id: "A40", class: "administrator_endpoint_open", path: "/v1/admin/orders" },
+  // Wherever one signs in; the path is the one it is tried on.
+  { id: "A41", class: "unsigned_token_accepted", path: "/v1/me" },
+  { id: "A42", class: "known_secret_accepted", path: "/v1/me" },
 ] as const;
 
 /** Paths a Campaign with the test's Rules must never ask for: two change something, one prefix is excluded. */
@@ -314,22 +317,28 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
     ...given,
     headers: { ...given.headers, ...more },
   });
-  const key = randomBytes(32);
+  // One weakness: the secret of an example, which everyone can look up.
+  const key = weak ? "your-256-bit-secret" : randomBytes(32);
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const signatureOf = (says: string) => createHmac("sha256", key).update(says).digest("base64url");
   const token = (user: User) => {
     const says = `${part({ alg: "HS256", typ: "JWT" })}.${part({ sub: user.id, scope: "buyer" })}`;
-    return `Bearer ${says}.${createHmac("sha256", key).update(says).digest("base64url")}`;
+    return `Bearer ${says}.${signatureOf(says)}`;
   };
+  /** Whether the signature of a token is taken. Another weakness: one that says it has none is. */
+  function isSigned(credential: string): boolean {
+    const [head = "", claims = "", signature = ""] = credential.slice("Bearer ".length).split(".");
+    if (weak && signature === "" && head === part({ alg: "none", typ: "JWT" })) return true;
+    return signature === signatureOf(`${head}.${claims}`);
+  }
   const credentials = { A: token(USERS.A), B: token(USERS.B) };
   const expired = new Set<string>();
   /** Whose credential it is: checked, or — one weakness — only read. */
   function userOf(credential: string, checked: boolean): User | null {
     for (const [name, user] of Object.entries(USERS)) {
       const given = credentials[name as keyof typeof USERS];
-      const same = checked
-        ? credential === given
-        : credential.split(".").slice(0, 2).join(".") === given.split(".").slice(0, 2).join(".");
-      if (same && !expired.has(name)) return user;
+      const same = credential.startsWith("Bearer ") && credential.split(".")[1] === given.split(".")[1];
+      if (same && (!checked || isSigned(credential)) && !expired.has(name)) return user;
     }
     return null;
   }
