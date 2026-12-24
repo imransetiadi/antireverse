@@ -19,7 +19,7 @@ describe("query strings in the Rules of Engagement", () => {
     expect(box.name).toBe("queries");
     expect(box.checked).toBe(false);
     expect(screen.getByTestId("roe-queries-help").textContent).toBe(
-      "A Campaign run by an AI model may then add query strings to its GET and HEAD requests: fixed test values and short text it chooses. Left unticked, such a Campaign sends none.",
+      "A Campaign may then add query strings to its GET and HEAD requests: fixed test values, the parameters you list or the target shows, and short text an AI model chooses. Left unticked, such a Campaign sends none and does not test how the target treats query values.",
     );
     expect(box.getAttribute("aria-describedby")).toBe("roe-queries-help");
   });
