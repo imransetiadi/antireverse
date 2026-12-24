@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { type FakeAnswer, scan } from "./campaign-scan-helpers.ts";
 
 // Slice 59: a usual API — half of its endpoints are lists with two parameters, half are records — is tested fully up
-// to a hundred endpoints, and a small one takes no more requests than before.
+// to ninety endpoints, eighty with two test accounts, and a small one takes few requests. Up to ten more only the
+// operators of slice 60 are left out, which come last (D-474).
 
 const json = (value: unknown, status = 200): FakeAnswer => ({ status, body: JSON.stringify(value) });
 const ACCOUNTS: CampaignAccount[] = [
@@ -50,11 +51,14 @@ function usualApi(endpoints: number, open: number, leaks: (n: number) => boolean
 
 describe("a large API (slice 59)", () => {
   it.each([
-    [100, "open to everybody", 1, 0],
-    [100, "behind the sign-in, one test account", 4, 1],
+    [90, "open to everybody", 1, 0, true],
+    [90, "behind the sign-in, one test account", 4, 1, true],
     // Every list and every record is asked for once more, as the other account.
-    [90, "behind the sign-in, two test accounts", 4, 2],
-  ])("of %i endpoints is tested to its last value: %s", async (endpoints, _, open, accounts) => {
+    [80, "behind the sign-in, two test accounts", 4, 2, true],
+    [100, "open to everybody, but for the operators", 1, 0, false],
+    [100, "behind the sign-in, one test account, but for the operators", 4, 1, false],
+    [90, "behind the sign-in, two test accounts, but for the operators", 4, 2, false],
+  ])("of %i endpoints is tested to its last value: %s", async (endpoints, _, open, accounts, whole) => {
     const kinds = endpoints / 2;
     const last = Array.from({ length: kinds }, (_, n) => n).findLast((n) => open === 0 || n % open !== 0) ?? 0;
     // The last record that nobody but A may read is open to B.
@@ -65,7 +69,18 @@ describe("a large API (slice 59)", () => {
     });
     expect(result.end).toBe("checks_complete");
     expect(result.coverage.untested.budget).toBe(0);
-    expect(result.coverage.partly).toBeUndefined();
+    // Each list has one value with an example: where the budget ends before its operators, the report counts it.
+    const withOperators = new Set(
+      result.targets.filter((one) => one.includes("%5B%24")).map((one) => one.split("?")[0] as string),
+    );
+    if (whole) {
+      expect(result.coverage.partly).toBeUndefined();
+      expect(withOperators.size).toBe(endpoints / 2);
+    } else {
+      expect(result.coverage.partly).toBeGreaterThanOrEqual(endpoints / 2 - withOperators.size);
+      expect(result.state.checks.get("operator_accepted")).toBe("inconclusive");
+      expect(result.state.checks.get("value_in_query")).toBe("reported");
+    }
     const behind = Array.from({ length: kinds }, (_, n) => n).filter(api.secured).length;
     if (accounts > 0) expect(result.coverage.accounts).toMatchObject({ opened: 2 * behind, uncompared: 0 });
     if (accounts === 2) {
@@ -82,6 +97,71 @@ describe("a large API (slice 59)", () => {
     const before = api.listed.at(-4)?.path as string;
     const tried = result.targets.map((one) => decodeURIComponent(one)).filter((one) => one.startsWith(`${before}?`));
     expect(tried.some((one) => /sort=.* AND /.test(one))).toBe(true);
+  });
+
+  /** The first request of each kind: conditions, files, templates, operators. */
+  const kindOf = (asked: string): "sql" | "file" | "template" | "operator" | null => {
+    const one = decodeURIComponent(asked);
+    if (one.includes(" AND ")) return "sql";
+    if (one.includes("os-release")) return "file";
+    if (one.includes("29*31")) return "template";
+    return one.includes("[$") ? "operator" : null;
+  };
+
+  it("the tests of slice 60 come after every SQL condition, in an order of their own (D-475, D-476)", async () => {
+    // Each of its twenty lists repeats what it was asked.
+    const listed = usualApi(40, 1).listed.filter(({ query = [] }) => query.length > 0);
+    const result = await scan((asked) => ({ body: JSON.stringify({ id: 1, asked: decodeURIComponent(asked) }) }), {
+      endpoints: [...listed, { path: "/v1/download", query: [{ name: "file" }] }],
+    });
+    const kinds = result.targets.map(kindOf).filter((kind) => kind !== null);
+    const order = kinds.filter((kind, n) => kind !== kinds[n - 1]);
+    expect(order).toEqual(["sql", "file", "template", "operator", "template"]);
+    expect(kinds.indexOf("operator") - kinds.indexOf("template")).toBe(40);
+    // Two parameters of each list and one of the download, four signs each.
+    expect(kinds.filter((kind) => kind === "template")).toHaveLength(4 * 41);
+  });
+
+  it.each([
+    [80, ["lang"]],
+    [60, ["lang", "view"]],
+    [100, []],
+  ])(
+    "no SQL condition is lost to them: %i endpoints that repeat every value and name files %j",
+    async (endpoints, names) => {
+      const api = usualApi(endpoints, 1);
+      const more = names.map((name) => ({ name, example: "en" }));
+      const result = await scan(
+        (asked, n, headers) => {
+          const answer = api.answer(asked, n, headers);
+          const said = new URL(asked, "https://target.example").searchParams.get("q");
+          if (said === null || answer.status !== 200) return answer;
+          return json({ ...JSON.parse(answer.body as string), search: `Results for ${said}` });
+        },
+        { endpoints: api.listed.map((one) => ({ ...one, query: [...(one.query ?? []), ...more] })) },
+      );
+      expect(result.findings.filter((finding) => finding.class === "value_in_query")).toMatchObject([
+        { path: api.last },
+      ]);
+      const kinds = result.targets.map(kindOf);
+      const first = kinds.findIndex((kind) => kind !== null && kind !== "sql");
+      if (first !== -1) expect(kinds.lastIndexOf("sql")).toBeLessThan(first);
+    },
+  );
+
+  it("a check whose turn never came for every value is not clean", async () => {
+    const paths = Array.from({ length: 150 }, (_, n) => `/v1/kind${String.fromCharCode(97 + (n % 26))}${n}`);
+    const result = await scan((asked) => ({ body: JSON.stringify({ id: 1, asked: decodeURIComponent(asked) }) }), {
+      endpoints: paths.map((path) => ({ path, query: [{ name: "file", value: "a" }] })),
+    });
+    const kinds = result.targets.map(kindOf);
+    for (const [kind, name] of [
+      ["file", "file_outside_folder"],
+      ["template", "template_evaluated"],
+      ["operator", "operator_accepted"],
+    ] as const)
+      expect(result.state.checks.get(name), kind).toBe(kinds.includes(kind) ? "inconclusive" : undefined);
+    expect(result.coverage.partly).toBeGreaterThan(0);
   });
 
   it.each([

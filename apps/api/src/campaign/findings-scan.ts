@@ -10,6 +10,7 @@ import {
   MODEL_PAYLOADS,
   mediaTypeToken,
   SCAN_FOREIGN_ORIGIN,
+  SCAN_TEMPLATE_RESULT,
   type ScanFindingClass,
 } from "@antireverse/protocol";
 import { isRecordId } from "./discover.ts";
@@ -44,6 +45,16 @@ const DATABASE_ERROR =
 
 const OPERATOR_PAGE =
   /(?:^|\n)# (?:HELP|TYPE) [a-zA-Z_:][\w:]{0,200} |Types of profiles available:|<title>\/debug\/pprof\/<\/title>|<h1>Apache Server Status for |<title>(?:PHP \d[\w.+-]{0,40} - )?phpinfo\(\)<\/title>/;
+
+/**
+ * Two fields of /etc/os-release, each on a line of its own: as a file, inside JSON (`\\n` as two characters) or on a
+ * page. Every such file has both. A value starts with a letter or a digit: a path that is repeated does not.
+ */
+const LINE = String.raw`(?:^|[\n>"]|\\n)[ \t]{0,16}`;
+const QUOTED = String.raw`(?:\\?"|\\u0022|&quot;|&#34;|')?`;
+const LINE_END = String.raw`(?=[\r\n<"]|\\[rn]|$)`;
+const SYSTEM_ID = new RegExp(`${LINE}(ID=${QUOTED}[a-z0-9][a-z0-9._-]{0,40}${QUOTED})${LINE_END}`);
+const SYSTEM_NAME = new RegExp(`${LINE}(?:PRETTY_)?NAME=${QUOTED}[A-Za-z0-9][^\\n<"&\\\\]{0,100}${QUOTED}${LINE_END}`);
 
 /** Endpoints that say whether the system is up: open on purpose, whatever a description says of all its paths. */
 const HEALTH = /\/(?:health|healthz|healthcheck|livez?|readyz?|liveness|readiness|ping|status|version|info|time)\/?$/i;
@@ -106,6 +117,10 @@ function window(name: ScanFindingClass, held: GateHeld, context: ScanContext): s
       return succeeded(held) && held.headers["strict-transport-security"] === undefined ? "" : null;
     case "session_cookie_unprotected":
       return held.cookies.length > 0 ? cookieWindow(held) : null;
+    case "file_outside_folder":
+      return SYSTEM_NAME.test(body) ? (SYSTEM_ID.exec(body)?.[1] ?? null) : null;
+    case "template_evaluated":
+      return body.includes(SCAN_TEMPLATE_RESULT) ? SCAN_TEMPLATE_RESULT : null;
     case "cross_origin_readable":
       // As a browser compares them: to the letter. With `*` it lets no script read an answer to a visitor's cookies.
       return held.foreignOrigin &&
@@ -319,7 +334,8 @@ export const comparedEvidence = (
     | "credential_not_checked"
     | "personal_answer_cacheable"
     | "old_version_open"
-    | "value_in_query",
+    | "value_in_query"
+    | "operator_accepted",
   held: GateHeld,
 ): CampaignEvidence => evidenceOf(name, held, "");
 

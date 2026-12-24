@@ -29,6 +29,8 @@ describe("the profile of a model Campaign", () => {
       refusalEnd: "tool_misuse",
     });
     expect(Object.isFrozen(MODEL_GATE_PROFILE)).toBe(true);
+    // No name of a parameter with an operator in it (slice 60).
+    expect(MODEL_GATE_PROFILE).not.toHaveProperty("queryOperators");
   });
 
   it("a gate judges by a catalog or by a judge, never both or neither", () => {

@@ -334,6 +334,7 @@ describe("data directory", () => {
         { version: "0079_campaign_api_checks.sql" },
         { version: "0080_campaign_conditions.sql" },
         { version: "0081_campaign_log_rows.sql" },
+        { version: "0082_campaign_places.sql" },
       ]);
     } finally {
       await second.close();

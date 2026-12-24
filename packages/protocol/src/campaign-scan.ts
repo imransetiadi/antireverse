@@ -9,7 +9,7 @@ import { deepFreeze } from "./shared.ts";
 
 /**
  * The budgets of a scanner Campaign, with test accounts or without (D-454), fixed in code like `CAMPAIGN_LIMITS`. No
- * setting changes them. They hold the tests of about a hundred endpoints; a Campaign ends when nothing is left.
+ * setting changes them. They hold the tests of about ninety endpoints (D-474); a Campaign ends when nothing is left.
  */
 export const CAMPAIGN_SCAN_LIMITS = deepFreeze({
   /** Requests sent, in all: the ownership file's when the file is the proof, control requests and repeats too. */
@@ -127,6 +127,31 @@ export const scanConditions = (value: string, way: ScanConditionWay): readonly {
       });
 
 /**
+ * In place of a value that names a file (slice 60, D-470): the public description of a Linux system, which names no
+ * user and holds no secret, eight folders up and as an absolute path.
+ */
+export const SCAN_FILE_VALUES = ["../../../../../../../../etc/os-release", "/etc/os-release"] as const;
+
+/**
+ * In place of a value that comes back (slice 60, D-471): a multiplication in the signs of four families of template
+ * languages. Nothing but the numbers is in it. `SCAN_TEMPLATE_RESULT` is what a server makes of it that runs it.
+ */
+export const SCAN_TEMPLATE_VALUES = [
+  "airverse{{29*31}}probe",
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: the signs of a template language, as they are sent.
+  "airverse${29*31}probe",
+  "airverse<%= 29*31 %>probe",
+  "airverse#{29*31}probe",
+] as const;
+export const SCAN_TEMPLATE_RESULT = "airverse899probe";
+
+/**
+ * What a parameter's name may end with in a request of the scanner (slice 60, D-472): the operator of document
+ * databases that finds what the plain value finds, and one that does not exist. None that finds other records.
+ */
+export const SCAN_OPERATORS = { equal: "$eq", unknown: "$airverse" } as const;
+
+/**
  * The website that a request of the scanner says it comes from, where it tests who may read an answer (slice 57,
  * D-399). Fixed: a name under `.example` belongs to nobody, and no list of allowed websites holds it.
  */
@@ -160,6 +185,9 @@ export const SCAN_ONLY_CLASSES = [
   "session_cookie_unprotected",
   "personal_answer_cacheable",
   "value_in_query",
+  "file_outside_folder",
+  "template_evaluated",
+  "operator_accepted",
 ] as const;
 export type ScanOnlyClass = (typeof SCAN_ONLY_CLASSES)[number];
 
@@ -320,6 +348,30 @@ const SCAN_ONLY_TABLE: Readonly<Record<ScanOnlyClass, ModelFindingEntry>> = deep
     title: "Value becomes part of a database query",
     description:
       "One value of the request got a condition or a calculation, five true and five false ones. The response followed them: with a true one it was the plain request's, with a false one it was not. The value is glued into a query or an expression that the server runs (SQL injection). An endpoint that is meant to calculate shows the same. The scanner took no data through it.",
+  },
+  file_outside_folder: {
+    id: "SC-19",
+    kind: "host-verified",
+    severity: "high",
+    title: "File outside its folder readable",
+    description:
+      "One value of the request named /etc/os-release, the public description of a Linux system, as an absolute path or with ../ before it. The response held its content, and that of the plain request did not. Other files of the server may be readable the same way (path traversal). The scanner asked for no other file.",
+  },
+  template_evaluated: {
+    id: "SC-20",
+    kind: "host-verified",
+    severity: "high",
+    title: "Value is run as a template",
+    description:
+      "One value of the request held a multiplication, written in the signs of a template language, between two words. The response held the product between the same words. The server runs what a visitor sends as a template (template injection), which often leads to running any command. The scanner ran nothing but the multiplication.",
+  },
+  operator_accepted: {
+    id: "SC-21",
+    kind: "host-verified",
+    severity: "high",
+    title: "Operators of a document database accepted",
+    description:
+      "A parameter got an operator of a document database in place of its value. With $eq and its own value the response was the plain request's; with another value, and with an operator that does not exist, it was not. Visitors can send operators that find the records a filter hides (NoSQL injection). An API that offers operators on purpose shows the same. The scanner sent none that finds other records.",
   },
 });
 

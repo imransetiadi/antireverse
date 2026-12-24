@@ -381,7 +381,7 @@ describe("migration 0045: a model Campaign's Findings, request sources and conse
           }))
           .sort((a, b) => a.check_id.localeCompare(b.check_id)),
       );
-      expect(rows).toHaveLength(30);
+      expect(rows).toHaveLength(33);
       // The request role reads it and cannot change it: it is a function of the database owner's.
       expect(
         await sqlState(

@@ -573,6 +573,15 @@ A decision is recorded when it is **hard to reverse**, **surprising without cont
 | D-457 | As account A, a record is asked for right after its list; at most 150 requests as A and 80 as B come before the tests of values, and a last round takes what is left (Jev `record_follows_its_list` 0.56, **confidence 0.47**; asked with 200 and 100) | The lists of a large API took every turn, and no record was compared. Ticket 59 | accepted |
 | D-458 | The scanner stops in order before the signed window closes (Jev `stop_in_order_before_it_closes` 0.89, 0.87) | A longer Campaign meets the end of a window more often, and ended as failed. Every request is still checked. Ticket 59 | accepted |
 | D-459 | The report counts the endpoints that were requested but not given every test (Jev `count_partly_tested` 0.90, 0.88) | It said "200 known, 200 tested". Ticket 59 | accepted |
+| D-470 | Slice 60 looks for files, templates and document databases (Jev `other_injections` 0.72, 0.68). A file is asked for as `/etc/os-release`, eight folders up and as an absolute path (Jev `os_release` 0.52, **confidence 0.44**; followed) | It names no user and holds no secret, and every Linux image has it. Ticket 60 | accepted |
+| D-471 | A template is given a multiplication in four signs, only for a value that comes back in the answer to the quote (Jev `where_the_value_comes_back` 0.71, 0.65) | One request each, and the product is in no request. Ticket 60 | accepted |
+| D-472 | Of document databases only `$eq` and an operator that does not exist are sent, never `$ne` (Jev `eq_only` 0.81, 0.77) | `$ne` opens the records of other people. A server error after the unknown one counts as an answer: that is how these databases refuse it. Ticket 60 | accepted |
+| D-473 | Files and templates before the SQL conditions, document databases after them (Jev first `all_last` 0.30, 0.16; asked again with the costs `files_and_templates_before_conditions` 0.34, **confidence 0.21, very low**) | Ticket 60 | replaced by D-476 |
+| D-474 | 800 requests stay; every test is given up to about 90 endpoints, 80 with two accounts (Jev `keep_800_and_say_90` 0.53, **confidence 0.44**) | The operators are what is left out first, and the report counts it. Ticket 60 | accepted |
+| D-475 | Templates for the first ten values that come back before the operators, the others last of all (Jev `first_ten_then_the_rest_last` 0.52, **confidence 0.44**) | Some APIs repeat every search word: 200 requests at 100 endpoints. Ticket 60 | accepted |
+| D-476 | All tests of slice 60 come after the SQL conditions (Jev `all_new_after_sql` 0.51, **confidence 0.41**; it marked one requirement as contradicted, which 360 compared models show to hold) | The review lost an SQL Finding at 80 endpoints with a parameter `lang` on each. Ticket 60 | accepted |
+| D-477 | A parameter with a value of its own is tried with operators too, although a server that ignores brackets then answers without the filter (Jev `keep_and_say_it` 0.77, 0.72) | Nothing of the answer is kept, and the README says it. Ticket 60 | accepted |
+| D-478 | At a 502, a 503 or no answer the test of operators stops (Jev `stop_inconclusive` 0.91, 0.89) | A request that may have brought the target down is not sent again. Ticket 60 | accepted |
 | D-490 | One setting, `AR_TRUSTED_PROXIES`, on the API and the Console. A request of a trusted peer with `X-Forwarded-For` came through a proxy and counts for the last entry that the setting does not name; without that header the Console's `X-Airverse-Client-Address` counts (Jev `one_list_forwarded_first` 0.71, 0.66, over `shared_secret` 0.18) | In containers and behind a proxy everybody was one network, with 30 sign-in codes a day for all. Ticket 61 | accepted |
 | D-491 | The package trusts `attached`: loopback and the private networks the container is directly attached to, as peers only (D-496) (Jev `own_network` 0.82, 0.79; `private_only` 0.72, 0.66) | Docker picks the range at the first start. A public range would let strangers beside the machine name addresses. Ticket 61 | accepted |
 | D-492 | `AR_PUBLIC_API_URL` is what the set-up code names; the Compose file requires it, elsewhere it falls back to `AR_API_URL` (Jev `required_in_package` 0.85, 0.82) | Customers copied `http://api:8787`. An older installation stops at its upgrade until the line is there. Ticket 61 | accepted |
@@ -1092,6 +1101,16 @@ Next step for whoever continues:
 - **Reviewed:** one independent review, twelve findings, two of them heavy (ticket 57): guesses that ended the Campaign, and any identifier taken for a record.
 - **Lesson:** a change in `apps/api/src` also needs `test/hostile-body.test.ts`: it reads the source and allows only `readWith` for a schema. The tests of the slice were green and CI was not.
 - Next: slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), then records of one account by counting, deeper database tests, the AI model as the second step.
+
+**2026-12-24, slice 60, files, templates and document databases**
+
+- Done (ticket 60, D-470 to D-478): classes SC-19 to SC-21, migration 0082, `files`, `templates` and `operators` in `scan-host.ts`, the endings of parameter names that the request gate lets through for the scanner (`queryOperators`), four weaknesses and their traps in the reference API.
+- **Rule:** the description of a class has at most 400 characters. The database refuses a longer one, and the Campaign then ends as failed. A test in the protocol holds that.
+- **Rule:** a new test comes after the older ones, whatever it is said to cost. The estimate for files did not think of `lang` on every endpoint.
+- **Rule:** the key of something that is kept for later names everything that the answer depends on. A plain answer was kept by path and value, and an endpoint with another parameter got it.
+- **Rule:** 404 to a made-up value does not say that the endpoint is missing.
+- **Reviewed:** one independent review, twelve findings, one of them heavy (ticket 60); corrected test first, one kept and one left on purpose. The corrections were read by nobody else.
+- Next: administrator endpoints that an ordinary account can read, records of one account by counting, slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), the AI model as the second step.
 
 **2026-12-24, slice 59, enough requests for an API of a hundred endpoints**
 

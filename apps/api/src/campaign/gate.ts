@@ -262,6 +262,8 @@ export interface GateProfile {
   responseBytesMax?: number;
   /** Bytes read of one response a judge marked `wide`. Default: as any other. */
   wideReadBytesMax?: number;
+  /** What the name of a query parameter may end with in brackets (slice 60). Default: nothing. */
+  queryOperators?: readonly string[];
   /** Host code that reads facts in a body before it is redacted (slice 52). It must keep no value of the body. */
   facts?(text: string, host: string, head: AnswerHead): BodyFacts;
 }
@@ -866,7 +868,7 @@ export function createGate(deps: GateDeps): Gate {
     // at most 1,024 characters.
     const path = canonicalCampaignPath(probe.path);
     if (path === null) return { ok: false, reason: "path_not_canonical" };
-    const query = canonicalCampaignQuery(probe.query);
+    const query = canonicalCampaignQuery(probe.query, profile?.queryOperators);
     if (query === null) return { ok: false, reason: "query_not_canonical" };
     if (path.length + (query === "" ? 0 : 1 + query.length) > CAMPAIGN_LIMITS.requestTargetMax) {
       return { ok: false, reason: "query_not_canonical" };
