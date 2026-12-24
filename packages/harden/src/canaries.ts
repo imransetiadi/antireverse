@@ -36,7 +36,17 @@ export interface PlantBudget {
   originals: Record<string, string>;
   /** The per-file gzip size ceiling, in percent. */
   sizePct: number;
+  /** Bytes that count beside a marker: `SPARE_BYTES` where a stand-in for the Build id is measured. Default: none. */
+  spareBytes?: number;
 }
+
+/**
+ * What a Build id may weigh more than the stand-in that the room of a marker is measured with (slice 53b, Jev
+ * spare_bytes, 0.76). 24 digits pack a little better or worse than 24 others: of 1.4 million ids none weighed more than
+ * 7 bytes more. Without it, strings that filled the room to the last byte left some ids a byte too little, and the
+ * marker of that run listed one file fewer.
+ */
+export const SPARE_BYTES = 12;
 
 /** A TypeScript declaration file (`.d.ts`, `.d.mts`, `.d.cts`): it may not contain a statement (TS1036). */
 export function isDeclarationFile(path: string): boolean {
@@ -70,13 +80,10 @@ function candidatesOf(files: readonly PlantableFile[]): string[] {
 }
 
 /** The files that a marker planted in `path` lists when it has all the room it wants. */
-function listedIn(files: readonly PlantableFile[], candidates: readonly string[], path: string): string[] {
+function listedIn(files: readonly PlantableFile[], path: string): string[] {
   return markerFiles(
     path,
-    candidates.map((candidate) => ({
-      path: candidate,
-      bytes: Buffer.byteLength((files.find((f) => f.path === candidate) as PlantableFile).code, "utf8"),
-    })),
+    files.filter(mayHold).map((file) => ({ path: file.path, bytes: Buffer.byteLength(file.code, "utf8") })),
   );
 }
 
@@ -94,15 +101,18 @@ export function plantedWhole(
 ): string {
   const lines = [canaryStatement(canaries)];
   if (beacon !== undefined) lines.push(beacon);
-  if (marker !== undefined) lines.push(markerStatement(marker.buildId, listedIn(files, candidatesOf(files), path)));
+  if (marker !== undefined) lines.push(markerStatement(marker.buildId, listedIn(files, path)));
   return lines.join("\n");
 }
 
-/** True when `code`, which stands for the file at `path`, is within the budget (always, where none is given). */
-function within(budget: PlantBudget | undefined, path: string, before: string, code: string): boolean {
+/**
+ * True when `code`, which stands for the file at `path`, is within the budget with `spare` bytes more (always, where no
+ * budget is given).
+ */
+function within(budget: PlantBudget | undefined, path: string, before: string, code: string, spare = 0): boolean {
   if (!budget) return true;
   const original = gzipLen(budget.originals[path] ?? before);
-  const overhead = original === 0 ? Number.POSITIVE_INFINITY : ((gzipLen(code) - original) / original) * 100;
+  const overhead = original === 0 ? Number.POSITIVE_INFINITY : ((gzipLen(code) + spare - original) / original) * 100;
   return overhead <= budget.sizePct;
 }
 
@@ -137,6 +147,8 @@ export function markerIsWhole(integrity: PlantedMarker | undefined): boolean {
  * one changed) and the planted path. Throws when there is no protected file, or none fits the budget.
  * With `marker` (slice 21a) the integrity marker of that Build follows on its own line when it fits, with fewer
  * files or not at all when it does not; `integrity` says which.
+ * With `into` only that file is asked: the engine has chosen it already (slice 53b, Jev tell_the_planter_which_file,
+ * 0.78).
  */
 export function plantCanaries<F extends PlantableFile>(
   files: readonly F[],
@@ -144,6 +156,7 @@ export function plantCanaries<F extends PlantableFile>(
   budget?: PlantBudget,
   beacon?: string,
   marker?: { buildId: string },
+  into?: string,
 ): { files: F[]; plantedIn: string; integrity?: PlantedMarker } {
   // A marker that names no Build is the caller's mistake: refused before anything is planted, so that it can never be
   // taken for a planting failure and cost the Canaries.
@@ -154,21 +167,23 @@ export function plantCanaries<F extends PlantableFile>(
   if (candidates.length === 0) {
     throw new Error(`harden: cannot plant ${what}: no protected file (every file was skipped)`);
   }
+  const byPath = new Map(files.map((file) => [file.path, file]));
   for (const path of candidates) {
-    const file = files.find((f) => f.path === path) as F;
-    const fits = (code: string): boolean => within(budget, path, file.code, code);
+    if (into !== undefined && path !== into) continue;
+    const file = byPath.get(path) as F;
+    const fits = (code: string, spare = 0): boolean => within(budget, path, file.code, code, spare);
     let planted = withStatement(file.code, statement);
     if (!fits(planted)) continue;
     let integrity: PlantedMarker | undefined;
     if (marker !== undefined) {
       // The file is chosen; the marker takes what room is left: every listed file, else the longest prefix of the
       // list that fits, else nothing.
-      const listed = listedIn(files, candidates, path);
+      const listed = listedIn(files, path);
       integrity = { files: [], eligible: candidates.length };
       for (let count = listed.length; count >= 1; count--) {
         const kept = listed.slice(0, count);
         const withMarker = withStatement(file.code, `${statement}\n${markerStatement(marker.buildId, kept)}`);
-        if (!fits(withMarker)) continue;
+        if (!fits(withMarker, budget?.spareBytes)) continue;
         planted = withMarker;
         integrity.files = kept;
         break;
