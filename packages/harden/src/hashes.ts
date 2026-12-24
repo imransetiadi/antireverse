@@ -27,7 +27,10 @@ export interface StaleHash {
 // quotation mark in JSON, after `\n`, an underscore or `%22`, the hash follows a letter or a digit. What comes after
 // the name is taken by the length that the algorithm's hash has, and only the hash of a script of the bundle stops
 // the run, so nothing is found by chance (Jev no_boundary_exact_length, 0.98).
-const INTEGRITY = /sha-?(256|384|512)-/gi;
+//
+// `sha-256=:` is how a header writes a digest (slice 53a): Chromium refuses a file that has another than its
+// `Unencoded-Digest` says, and hosts read such headers from a file of the bundle (`_headers`).
+const INTEGRITY = /sha-?(256|384|512)(?:-|=:)/gi;
 const LENGTH: Readonly<Record<string, number>> = { "256": 43, "384": 64, "512": 86 };
 const ALGORITHM = /sha-?(?:256|384|512)/i;
 const SHA1 = /\b[\da-f]{40}\b/g;
@@ -79,8 +82,9 @@ export function staleHashes(
   if (scripts.size === 0) return [];
   for (const { path: namedIn, text } of texts) {
     const isList = /(?:^|\/)ngsw\.json$/.test(namedIn);
-    // Most files hold no hash: those are not read twice. A name of an algorithm may be written with references too.
-    if (!isList && !text.includes("&#") && !ALGORITHM.test(text)) continue;
+    // Most files hold no hash: those are not read twice. The name of the algorithm may be written with references or
+    // with escapes too, as javascript-obfuscator writes every string (slice 53a).
+    if (!isList && !/[&\\%]/.test(text) && !ALGORITHM.test(text)) continue;
     const found = (hash: string) => {
       const script = scripts.get(hash);
       if (script !== undefined) stale.set(`${script}\0${namedIn}`, { script, namedIn });

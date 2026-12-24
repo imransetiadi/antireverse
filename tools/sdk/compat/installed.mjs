@@ -260,7 +260,7 @@ if (got !== process.env.EXPECTED) { console.error("got " + got); process.exit(1)
         .split(/\r?\n/)
         .filter((line) => line.includes("larger stack"))
         .join("|"),
-      "harden: assets/table.js: nested very deep; the bundle is read again with a larger stack, which takes longer.",
+      "harden: assets/table.js: nested very deep; Harden tries again with a larger stack, which takes longer.",
     );
     const report = JSON.parse(result.stdout);
     assert.deepEqual(report.files.map((file) => file.path).sort(), [

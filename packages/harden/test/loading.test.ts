@@ -245,6 +245,74 @@ describe("a worklet", () => {
     };
     expect(worklets(sources)).toEqual(["added.js", "gain.js", "paint.js", "processor.js"]);
     expect(worklets({ "a.js": `const registerProcessor = "a word"; say(registerProcessor);` })).toEqual([]);
+    // Added by an address that climbs above the top of the bundle, which is where a browser stays at the top.
+    expect(worklets({ "added.js": `class Q {}`, "page.js": `context.audioWorklet.addModule("../added.js");` })).toEqual(
+      ["added.js"],
+    );
+  });
+});
+
+// Slice 53a: what the review before 0.3.1 found, each shown in Chromium.
+describe("a worklet that says so in another way", () => {
+  const worklets = (sources: Record<string, string>) => [...loadingOf(sources).worklets].sort();
+  const P = "class P extends AudioWorkletProcessor { process() { return true; } }";
+
+  it.each([
+    'globalThis.registerProcessor("p", P);',
+    'globalThis["registerProcessor"]("p", P);',
+    'self.registerProcessor("p", P);',
+    'this.registerProcessor("p", P);',
+    '(0, registerProcessor)("p", P);',
+    '(0, globalThis.registerProcessor)("p", P);',
+    'registerProcessor?.("p", P);',
+    'globalThis.registerProcessor?.("p", P);',
+    'globalThis?.registerProcessor("p", P);',
+    'registerProcessor.call(globalThis, "p", P);',
+    'registerProcessor.apply(null, ["p", P]);',
+  ])("%s", (call) => {
+    expect(worklets({ "p.js": `${P} ${call}`, "other.js": "export const other = 1;" })).toEqual(["p.js"]);
+  });
+
+  it("and not one that calls something of its own by such a name", () => {
+    for (const call of ['tools.registerProcessor("p", P);', "registerProcessors(P);", "say(registerProcessor.name);"]) {
+      expect(worklets({ "p.js": `${P} ${call}` }), call).toEqual([]);
+    }
+  });
+
+  it("so does the file that imports the one that registers, and what else it imports", () => {
+    const sources = {
+      "entry.js": `import { add } from "./register.js"; import { gain } from "./gain.js"; add("p", gain);`,
+      "outer.js": `import "./entry.js"; export * from "./more.js";`,
+      "register.js": `export function add(name, gain) { ${P} globalThis?.registerProcessor(name, P); }`,
+      "gain.js": `export const gain = "of the gain";`,
+      "more.js": `export const more = 1;`,
+      "page.js": `export const start = (context, url) => context.audioWorklet.addModule(url);`,
+      "lazy.js": `export const load = () => import("./register.js");`,
+    };
+    expect(worklets(sources)).toEqual(["entry.js", "gain.js", "more.js", "outer.js", "register.js"]);
+  });
+
+  // Such a file is loaded by the page as well: its importers may be the whole app, which has its strings encrypted.
+  it.each([
+    'if (typeof registerProcessor === "function") registerProcessor("p", P);',
+    'if (typeof registerProcessor !== "undefined") { registerProcessor("p", P); }',
+    'if (globalThis.registerProcessor) globalThis.registerProcessor("p", P);',
+    'registerProcessor?.("p", P);',
+    'globalThis.registerProcessor?.("p", P);',
+    'globalThis.registerProcessor && registerProcessor("p", P);',
+    'globalThis["registerProcessor"] ? registerProcessor("p", P) : undefined;',
+    'if (!("registerProcessor" in globalThis)) throw new Error("no worklet"); else registerProcessor("p", P);',
+    'if (!self.registerProcessor) { start(); } else { registerProcessor("p", P); }',
+    'if (globalThis.registerProcessor !== undefined) registerProcessor("p", P);',
+    'if (undefined !== globalThis.registerProcessor) registerProcessor("p", P);',
+    'if (ready && globalThis.registerProcessor) registerProcessor("p", P);',
+    'registerProcessor?.call(globalThis, "p", P);',
+  ])("but not where that file asks first: %s", (text) => {
+    const sources = {
+      "lib.js": `${P} ${text} export const lib = 1;`,
+      "app.js": `import { lib } from "./lib.js"; export const app = lib;`,
+    };
+    expect(worklets(sources)).toEqual(["lib.js"]);
   });
 });
 
@@ -354,6 +422,8 @@ describe("a picture or a formula in the page hides nothing", () => {
       `<math><script type="module" src="cart.js"></script></math>`,
       `<template><script type="module" src="cart.js"></script></template>`,
       `<template><div><link rel="modulepreload" href="cart.js"></div></template>`,
+      `<template><script type="module">import "./cart.js";</script></template>`,
+      `<svg><script type="module">import "./cart.js";</script></svg>`,
     ]) {
       expect(modules(sources, page(html)), html).toEqual([]);
     }
@@ -376,6 +446,25 @@ describe("a sign of a classic script is taken wherever it stands", () => {
     ["with a tab in its address, which a browser drops", `<script src="cart&Tab;.js"></script>`],
   ])("%s: that only keeps names", (_name, html) => {
     expect(modules(sources, AS_MODULE, page(html)), html).toEqual([]);
+  });
+
+  // Slice 53a: a frame's page is written in an attribute, its marks as references.
+  it("also in the page of a frame that is written in an attribute, with references, frame in frame", () => {
+    const attribute = (html: string) => html.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+    const frame = (html: string) => `<iframe srcdoc="${attribute(html)}"></iframe>`;
+    const module = `<script type="module" src="utils.js"></script>`;
+    const tag = `<script src="utils.js"></script>`;
+    for (const html of [
+      `${module}${frame(tag)}`,
+      `${module}${frame(frame(tag))}`,
+      `${module}<iframe srcdoc='${tag}'></iframe>`,
+    ]) {
+      const loading = loadingOf({ "utils.js": PLAIN }, [page(html)]);
+      expect([...loading.classic], html).toEqual(["utils.js"]);
+      expect([...loading.modules], html).toEqual([]);
+    }
+    // A frame that loads it as a module leaves it one.
+    expect(modules({ "utils.js": PLAIN }, page(`${module}${frame(module)}`))).toEqual(["utils.js"]);
   });
 
   it("but a module does not become a classic script by a tag that says module", () => {
@@ -512,6 +601,42 @@ describe("an address is read from every place that a browser may read it from", 
     }
   });
 
+  // Slice 53a: in a picture `src` is no address of a script, so its text counts; Chromium takes the map.
+  it("an import map in a picture counts with a src attribute too; one in the page does not", () => {
+    const sources = {
+      "a.js": `import { b } from "lib"; export const a = () => b;`,
+      "b.js": `import { a } from "./a.js"; export const b = a;`,
+    };
+    const map = `<script type="importmap" src="x.json">{"imports":{"lib":"./b.js"}}</script>`;
+    const module = `<script type="module" src="a.js"></script>`;
+    const circles = (html: string) => [...loadingOf(sources, [page(html)]).circles].sort();
+    expect(circles(`<svg>${map}</svg>${module}`)).toEqual(["a.js", "b.js"]);
+    expect(circles(`${map}${module}`)).toEqual([]);
+    // Nor one that is never closed: no browser reads its text.
+    const closed = `<script type="importmap">{"imports":{"lib":"./b.js"}}</script>`;
+    expect(circles(`${module}${closed}`)).toEqual(["a.js", "b.js"]);
+    expect(circles(`${module}${closed.replace("</script>", "")}`)).toEqual([]);
+  });
+
+  // Slice 53a: the title of a picture holds HTML again, and a <base> there counts for the whole page.
+  it("after a <base> inside a picture an address is evidence only where both places are one file", () => {
+    const based = `<svg><title><base href="/x/"></title></svg><script type="module" src="lib.js"></script>`;
+    expect(modules({ "lib.js": PLAIN, "x/lib.js": PLAIN }, page(based))).toEqual([]);
+    expect(modules({ "lib.js": PLAIN }, page(based))).toEqual(["lib.js"]);
+    // Before it, and in the text of the script itself.
+    const before = `<script type="module" src="lib.js"></script><svg><title><base href="/x/"></title></svg>`;
+    expect(modules({ "lib.js": PLAIN, "x/lib.js": PLAIN }, page(before))).toEqual(["lib.js"]);
+    for (const script of [
+      `<script type="module">import "./lib.js";</script>`,
+      `<script>new Worker("lib.js", { type: "module" });</script>`,
+      `<script type="importmap">{"imports":{"lib":"./lib.js"}}</script><script type="module">import "lib";</script>`,
+    ]) {
+      const picture = `<svg><title><base href="/x/"></title></svg>`;
+      expect(modules({ "lib.js": PLAIN, "x/lib.js": PLAIN }, page(`${picture}${script}`)), script).toEqual([]);
+      expect(modules({ "lib.js": PLAIN, "x/lib.js": PLAIN }, page(script)), script).toEqual(["lib.js"]);
+    }
+  });
+
   it("many places to start from do not cost their square, and lose no sign", () => {
     // More `<base>` than a page has: a script is then a classic one wherever a file of its name lies.
     const bases = Array.from({ length: 12 }, (_, index) => `<base href="/f${index}/">`).join("");
@@ -548,6 +673,31 @@ describe("only what says module, and nothing else, is a sign of a module", () =>
     ]);
     expect([...loading.classic].sort()).toEqual(["lib.js", "w.js"]);
     expect([...loading.modules]).toEqual([]);
+  });
+
+  // Slice 53a.
+  it.each([
+    `importScripts(new URL("lib.js", self.location.href));`,
+    `importScripts(new URL("./lib.js", import_meta_url), other);`,
+    "this.importScripts(`lib.js`);",
+    `self.importScripts.call(self, "lib.js");`,
+    `importScripts.apply(null, ["one.js", "lib.js"]);`,
+    `globalThis.importScripts("lib.js");`,
+    `(0, importScripts)("lib.js");`,
+    `(0, self.importScripts)("lib.js");`,
+    `importScripts?.("lib.js");`,
+    `importScripts(...["lib.js"]);`,
+    `importScripts(fast ? "lib.js" : "slow.js");`,
+  ])("importScripts counts in every form of the call: %s", (call) => {
+    const sources = { "w.js": call, "lib.js": PLAIN, "other.js": PLAIN };
+    const loading = loadingOf(sources, [page(`<script type="module" src="lib.js"></script>`)]);
+    expect([...loading.classic].sort()).toEqual(["lib.js", "w.js"]);
+    expect([...loading.modules]).toEqual([]);
+  });
+
+  it("but not a method of that name of something else", () => {
+    const sources = { "w.js": `tools.importScripts("lib.js");`, "lib.js": PLAIN };
+    expect([...loadingOf(sources).classic]).toEqual([]);
   });
 
   it("a file whose name is no text that can be written is read without an error", () => {

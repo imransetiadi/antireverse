@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { harden } from "../src/index.ts";
-import { AFTER_REVIEW_SHAPES, HELPER, REVIEW_SHAPES } from "./typescript-shapes.ts";
+import { AFTER_REVIEW_SHAPES, HELPER, LAST_REVIEW_SHAPES, REVIEW_SHAPES } from "./typescript-shapes.ts";
 
 interface Shape {
   code: string;
@@ -450,7 +450,7 @@ const SHAPES: Record<string, Shape> = {
   },
 };
 
-for (const [name, code] of Object.entries({ ...REVIEW_SHAPES, ...AFTER_REVIEW_SHAPES })) {
+for (const [name, code] of [REVIEW_SHAPES, AFTER_REVIEW_SHAPES, LAST_REVIEW_SHAPES].flatMap(Object.entries)) {
   if (name in SHAPES) throw new Error(`two shapes are named ${name}`);
   SHAPES[name] = { code };
 }
@@ -462,6 +462,7 @@ const CONFIG = {
   compilerOptions: {
     strict: true,
     noUncheckedIndexedAccess: true,
+    noImplicitOverride: true,
     target: "es2022",
     module: "esnext",
     moduleResolution: "bundler",
@@ -644,11 +645,55 @@ describe("TypeScript", () => {
     expect(again?.skipped).toBe(false);
   });
 
+  // Slice 53a: TypeScript works out the value of a member of an enum when it compiles, and writes the way back from
+  // the value to the name for one that it cannot. With a variable of the decoder in it, a const enum threw and an
+  // ordinary one had one key more.
+  it("a string anywhere in the value of a member of an enum stays one", () => {
+    const code = [
+      'const base = "/the shop";',
+      `enum Route { Home = base + "/home page", Cart = ("/the cart" as string) + \`/all of it/\${base}/now\`, Size = "a text".length }`,
+      'export const out = [Route.Home, "an ordinary text"];',
+    ].join("\n");
+    const file = harden({ "a.ts": code }, { profile: "balanced", seed: 7, budget: { sizePct: 1e6, runPct: 1e6 } })
+      .files[0];
+    for (const kept of ['"/home page"', '"/the cart"', "`/all of it/$", "/now`", '"a text"']) {
+      expect(file?.code, kept).toContain(kept);
+    }
+    expect(file?.code).not.toMatch(/the shop|an ordinary text/);
+    expect(file?.stringsEncrypted).toBe(2);
+  });
+
   it("what stands in a declared module keeps its name", () => {
     const code = `declare module "some-module" { const hidden: number; export const inner: number; } function localName(): number { return 1; }`;
     const file = harden({ "a.ts": code }, { profile: "light", seed: 7 }).files[0];
     expect(file?.code).toContain('declare module"some-module"{const hidden:number;export const inner:number;}');
     expect(file?.renamed).toBe(1);
+  });
+
+  // Slice 53a. In the bank above every set of files would add to the same global interface, so the text is asked here.
+  it("an interface that adds to a global one keeps its name, and so does what the file has of that name", () => {
+    const code = `class Settings { deep = 1; } function Window(): number { return 1; } declare global { interface Settings { extra: number } namespace Shop { interface Window { name: string } } } const localOne = [new Settings().deep, Window()]; export const out = localOne;`;
+    const file = harden({ "a.ts": code }, { profile: "light", seed: 7 }).files[0];
+    expect(file?.code).toContain("class Settings{deep=1;}function Window():number{");
+    expect(file?.code).toContain(
+      "declare global{interface Settings{extra:number;}namespace Shop{interface Window{name:string;}}}",
+    );
+    expect(file?.code).toContain("=[new Settings().deep,Window()];");
+    expect(file?.code).not.toContain("localOne");
+  });
+
+  it("what an ordinary namespace keeps to itself changes its name", () => {
+    const code = `namespace Shop { interface Hidden { n: number } function count(held: Hidden): number { return held.n; } export const two = count({ n: 2 }); } export const out = Shop.two;`;
+    const file = harden({ "a.ts": code }, { profile: "light", seed: 7 }).files[0];
+    expect(file?.code).not.toContain("count");
+    expect(file?.code).toMatch(/function ([\w$]+)\([\w$]+:Hidden\):number\{/);
+  });
+
+  it("a property that overrides one says so with the word for who may see it", () => {
+    const code = `class Base { constructor(protected readonly size: number) {} } class Sub extends Base { constructor(protected override readonly size: number) { super(size); } }`;
+    const file = harden({ "a.ts": code }, { profile: "light", seed: 7 }).files[0];
+    expect(file?.code).toContain("constructor(protected override readonly size:number)");
+    expect(file?.code).toContain("constructor(protected readonly size:number)");
   });
 
   it("a declared variable of a classic script keeps its name too", () => {

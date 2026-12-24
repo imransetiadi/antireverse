@@ -128,6 +128,38 @@ describe("found by the review of slice 48a, wrong in 0.3.0 too", () => {
   });
 });
 
+// Slice 53a: found by the two reviews before 0.3.1, wrong in 0.3.0 too.
+describe("a name that the value of a switch reads and one of its cases declares", () => {
+  it("stays: Babel ties a closure in the value to the name of the case, which has no value yet", () => {
+    for (const code of [
+      `function pick(kind, list) { switch (list.some((item) => item === kind)) { case true: return "found"; default: let kind = "none"; return kind; } } say([pick("a", ["a"]), pick("a", ["b"])]);`,
+      `function pick(kind) { switch ((() => kind)()) { case 1: return "one"; default: { return "more"; } case 2: class kind {} return typeof kind; } } say([pick(1), pick(2), pick(3)]);`,
+      `function pick(kind) { switch ({ get() { return kind; } }.get()) { case 1: const kind = 5; return kind; default: return "no"; } } say([pick(1), pick(2)]);`,
+    ]) {
+      const out = same(code);
+      expect(out).toMatch(/\bkind\b/);
+      expect(out).not.toContain("pick");
+    }
+  });
+
+  it("stays as a component of JSX too", () => {
+    const out = hardened(
+      "a.jsx",
+      `export function pick(Kind) { switch ((() => <Kind />)().type) { case 1: let Kind = "none"; return Kind; } return "one"; }`,
+    );
+    expect(out).toContain("=><Kind/>");
+    expect(out).toContain("pick(Kind)");
+  });
+
+  it("changes where the value does not read it, and where no case declares it", () => {
+    const out = same(
+      `function pick(value, list) { switch (list.length) { case 1: let inner = value; return inner; default: return list.map((item) => item + value); } } say([pick(1, [2]), pick(1, [2, 3])]);`,
+    );
+    expect(out).not.toMatch(/value|inner|list|item|pick/);
+    expect(same(`function pick(kind) { switch (kind) { case 1: return "one"; } } say(pick(1));`)).not.toContain("kind");
+  });
+});
+
 describe("what a renaming must keep right", () => {
   it("a second declaration, a class in its two scopes, a function and its parameter of one name", () => {
     same(

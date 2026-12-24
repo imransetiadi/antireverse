@@ -79,15 +79,18 @@ function mustKeep(path: NodePath<StringLiteral | TemplateLiteral>, value: string
     return true; // `import { "a name" as x }`, `export { x as "a name" }`
   }
   if (t.isImportAttribute(parent)) return true; // `with { type: "json" }`
-  if (t.isTSLiteralType(parent) || t.isTSEnumMember(parent)) return true; // a TS type-level string
+  if (t.isTSLiteralType(parent)) return true; // a TS type-level string
   if (t.isJSXAttribute(parent)) return true; // a JSX attribute value needs to stay a literal
-  // One walk up for two rules.
+  // One walk up for three rules.
   // In the body of `with` a name may be a property of the object: `with (proxy) { __ar_s0 }` asks the proxy.
   // In an ambient declaration (`declare const mode = "production"`, and what stands in `declare module`, `declare
   // global`, a declared namespace or class) TypeScript takes a literal and no expression, and nothing of it runs
   // (the review of slice 48b: Harden could not read its own output again).
+  // The value of a member of an enum, `Home = base + "/home"`: the compiler works it out, and where it cannot it
+  // writes the way back from the value to the name too, or refuses a `const enum` (slice 53a).
   const kept = path.findParent(
     (above) =>
+      above.isTSEnumMember() ||
       (above.node as { declare?: boolean | null }).declare === true ||
       (above.key === "body" && above.parentPath?.isWithStatement() === true),
   );

@@ -269,7 +269,7 @@ Measured with the command in a fresh process (Node 22.23.5, Linux), all by the r
 | Shape | The first thread reads | and stops at |
 |---|---|---|
 | Terms joined by `+` | 1,320 | 1,350 |
-| `&&`, `? :` | 1,280, 1,370 | 1,320, 1,410 |
+| `&&`, `? :` | 1,280, 1,370 | 1,345, 1,410 |
 | `else if` | 1,740 | 1,790 |
 | Calls inside calls, arrays inside arrays | 370, 395 | 390, 410 |
 | A chain `a.b().b()…` | 650 | 680 |

@@ -63,6 +63,11 @@ describe("the tags of a page", () => {
       "next",
     ]);
     expect(body(`<script><!--> </script><script>next</script>`)).toEqual(["<!--> ", "next"]);
+    // A second `<!--` in there opens nothing more.
+    expect(body(`<script><!-- <script> <!-- </script> --> still</script><script>next</script>`)).toEqual([
+      "<!-- <script> <!-- </script> --> still",
+      "next",
+    ]);
     // A script that is never closed is not run: its text is marked.
     expect(tagsOf(`<script>never ended`)).toMatchObject([{ body: "never ended", open: true }]);
     expect(tagsOf(`<script>ended</script>`)[0]?.open).toBeUndefined();
@@ -132,6 +137,10 @@ describe("a picture, a formula and a template", () => {
     expect(apart(`<svg></p><script src="a.js"></script>`)).toEqual(["script"]);
     expect(apart(`<svg><g></br ><script src="a.js"></script>`)).toEqual(["script"]);
     expect(apart(`<svg></div></pre><script href="a.js"></script>`)).toEqual(["script apart"]);
+    // All the pictures that are open: what follows is HTML again, where a title holds text.
+    expect(apart(`<svg><svg></p><title><script src="a.js"></script></title><script src="b.js"></script>`)).toEqual([
+      "script",
+    ]);
   });
 
   it("text between <![CDATA[ and ]]> is text in a picture, and a comment to the next > anywhere else", () => {

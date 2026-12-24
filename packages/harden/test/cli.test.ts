@@ -152,7 +152,7 @@ describe("antireverse CLI", () => {
     expect(file.mangle_only).toMatch(/^string encryption in part: the \d+ longest of 300 strings; /);
     const human = await run(["harden", d, "--profile", "balanced", "--seed", "1"]);
     expect(human.out).toContain(`  - index.mjs: ${file.mangle_only}`);
-    expect(human.out).toContain("files protected in part: 1");
+    expect(human.out).toContain("files not fully protected: 1");
   });
 
   it("prints a short human report by default", async () => {

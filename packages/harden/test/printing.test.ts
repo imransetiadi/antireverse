@@ -23,6 +23,12 @@ function minified(): string {
   return `const o={},s=${JSON.stringify(ids)};${parts.join("")}export function priceOf(a){const b=o["m"+a];if(void 0===b)throw new Error("unknown tier: "+a);return b(a,2,!0)}export const SKUS=s;export function label(a){return"the "+a+" plan costs "+priceOf(a)+" cents"}`;
 }
 
+/** A script with names only, as Harden prints it. */
+const printed = (code: string): string => {
+  const options = { profile: "light", seed: 7, budget: { sizePct: 1e6, runPct: 1e6 } } as const;
+  return harden({ "a.js": code }, options).files[0]?.code ?? "";
+};
+
 describe("what is written has no white space of the printer's own", () => {
   it("a module of some lines comes out as one", () => {
     const code = `export function add(first, second) {\n  const sum = first + second;\n\n  return sum;\n}\n`;
@@ -67,6 +73,25 @@ describe("what is written has no white space of the printer's own", () => {
       expect(file?.code, code).not.toMatch(/\n| {2}/);
       expect(run(file?.code as string), `${code}\n${file?.code}`).toBe(run(code));
     }
+  });
+
+  // Slice 53a: the parser of Node 22 refuses `f(a &&= 2, [b] = [3])`, which is legal. The source had parentheses, or
+  // it would not run there; the printer left them out.
+  it("a destructuring assignment that is an argument, but not the first, stays in parentheses", () => {
+    const run = (code: string) => JSON.stringify(vm.runInNewContext(code));
+    for (const code of [
+      `var a = 1, b; var seen = []; seen.push((a &&= 2), ([b] = [3])); [seen, a, b]`,
+      `var a, b; var seen = []; seen.push((a ??= 2), 5, ({ b } = { b: 3 })); [seen, a, b]`,
+      `var a = 1, b; var seen = []; seen.push((a += 2), ...([b] = [3])); [seen, a, b]`,
+      `var a = 1, b; function Box(...q) { this.all = q; } var box = new Box((a += 2), ([b] = [3])); [box.all, a, b]`,
+      `var a = 1, b; var seen = []; seen?.push?.((a += 2), ([b] = [3])); [seen, a, b]`,
+    ]) {
+      const out = printed(code);
+      expect(run(out), out).toBe(run(code));
+      expect(printed(out)).toBe(out);
+    }
+    // The first argument, and an assignment to a plain name, need none.
+    expect(printed(`f(([b] = [3]), (a = 2));`)).toBe(`f([b]=[3],a=2);`);
   });
 
   it("the directive of a script stays its first statement", () => {

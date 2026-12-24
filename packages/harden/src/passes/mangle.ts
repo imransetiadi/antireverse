@@ -43,6 +43,7 @@ import type { Binding, NodePath, Scope } from "@babel/traverse";
 import _traverse from "@babel/traverse";
 import type { File, Identifier, JSXIdentifier, Node } from "@babel/types";
 import * as t from "@babel/types";
+import { withoutTypes } from "../calls.ts";
 import { makeNamer } from "../rng.ts";
 import type { Pass, PassContext } from "../types.ts";
 
@@ -173,9 +174,10 @@ function reachesByName(ast: File): "eval" | "with" | undefined {
       path.stop();
     },
     CallExpression(path) {
-      // A direct call written as `eval(...)`. We do not use scope.hasBinding("eval") — Babel counts `eval` as a
-      // global binding, so that check is always true. Over-skipping a file that shadows eval is harmless.
-      const callee = path.node.callee;
+      // A direct call written as `eval(...)`, in TypeScript also `(eval as any)(...)` and `eval!(...)`, of which the
+      // compiler leaves that (slice 53a). We do not use scope.hasBinding("eval") — Babel counts `eval` as a global
+      // binding, so that check is always true. Over-skipping a file that shadows eval is harmless.
+      const callee = withoutTypes(path.node.callee);
       if (callee.type === "Identifier" && callee.name === "eval") {
         found = "eval";
         path.stop();
@@ -271,11 +273,17 @@ interface Survey {
  * that name reaches locals. And the names of a catch clause whose parameter is a pattern: a use inside the pattern, as
  * in `catch ({ a, b = a })`, is tied by Babel to another `a` or to none (Jev names_of_a_catch_pattern_stay, 0.83). The
  * same holds for a rest parameter that is a pattern, `(...[first = outer])`: Babel ties what it reads to the names of
- * the body (Jev fix_both_now, 1.00).
+ * the body (Jev fix_both_now, 1.00). And for the value of a `switch`: it stands outside the cases, and Babel ties a
+ * closure in it to what a case declares (slice 53a, Jev names_in_the_value_stay, 0.50).
  *
  * In TypeScript (Jev such_names_stay, 0.99): a parameter that is a property, `constructor(public items)`, is the name
- * of that property; a member of an enum and what a namespace exports are read by their bare name inside the enum or
- * the namespace, in every block of it, and Babel ties that name to a local outside.
+ * of that property; a member of an enum, `Small` as well as `"Small"`, and what a namespace exports are read by their
+ * bare name inside the enum or the namespace, in every block of it, and Babel ties that name to a local outside.
+ *
+ * Slice 53a: what is declared in a declared block adds to a type outside the file, as `interface Window` in
+ * `declare global` does, and Babel gave it the new name of a class of that name here (Jev name_stays_in_the_file,
+ * 0.76). And a parameter of a type, `({ size }: Box) => typeof size`: Babel knows no scope there, and where the
+ * parameter is a pattern or a rest it ties the `size` behind `typeof` to a local outside.
  */
 function survey(ast: File): Survey {
   const names = new Set(["__proto__", "arguments", "eval"]);
@@ -288,6 +296,12 @@ function survey(ast: File): Survey {
   const readAsType = (node: Node): void => {
     const name = leftmost(node)?.name;
     if (name !== undefined) asType.add(name);
+  };
+  const inSignature = (params: readonly Node[]): void => {
+    for (const param of params) {
+      if (param.type === "Identifier") continue;
+      for (const name of Object.keys(t.getBindingIdentifiers(param))) names.add(name);
+    }
   };
   traverse(ast, {
     CatchClause(path) {
@@ -322,10 +336,30 @@ function survey(ast: File): Survey {
       const parameter = node.parameter.type === "AssignmentPattern" ? node.parameter.left : node.parameter;
       if (parameter.type === "Identifier") names.add(parameter.name);
     },
-    TSEnumMember({ node }) {
-      if (node.id.type === "Identifier") names.add(node.id.name);
+    SwitchStatement({ node, scope }) {
+      t.traverseFast(node.discriminant, (inner) => {
+        if ((inner.type === "Identifier" || inner.type === "JSXIdentifier") && scope.hasOwnBinding(inner.name))
+          names.add(inner.name);
+      });
     },
+    TSEnumMember({ node }) {
+      names.add(node.id.type === "Identifier" ? node.id.name : node.id.value);
+    },
+    TSFunctionType: ({ node }) => inSignature(node.params),
+    TSConstructorType: ({ node }) => inSignature(node.params),
+    TSMethodSignature: ({ node }) => inSignature(node.params),
+    TSCallSignatureDeclaration: ({ node }) => inSignature(node.params),
+    TSConstructSignatureDeclaration: ({ node }) => inSignature(node.params),
+    TSDeclareFunction: ({ node }) => inSignature(node.params),
+    TSDeclareMethod: ({ node }) => inSignature(node.params),
     TSModuleDeclaration({ node, scope }) {
+      if (isDeclared(node)) {
+        t.traverseFast(node.body, (inner) => {
+          const { id } = inner as { id?: Node | null };
+          const name = id ? leftmost(id)?.name : undefined;
+          if (name !== undefined) names.add(name);
+        });
+      }
       // `namespace Shop.Parts {}` is a namespace `Parts` that `Shop` exports.
       for (let id: Node = node.id; id.type === "TSQualifiedName"; id = id.left) names.add(id.right.name);
       isType(leftmost(node.id)?.name, scope);

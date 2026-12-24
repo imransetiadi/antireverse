@@ -5,6 +5,7 @@ import { generate } from "@babel/generator";
 import type { ParserPlugin } from "@babel/parser";
 import { parse } from "@babel/parser";
 import type { File } from "@babel/types";
+import * as t from "@babel/types";
 import { isStackOverflow } from "./stack.ts";
 
 /** Babel parser plugins to enable for a path, chosen by its extension. */
@@ -77,6 +78,33 @@ export function sharesItsNames(ast: File, path: string): boolean {
   return LOADED_BY_A_PAGE.has(ast) || (ast.program.sourceType !== "module" && !isCommonJs(path));
 }
 
+/** `[b] = [3]` or `{ b } = box`. */
+const isPatternAssignment = (node: t.Node): node is t.AssignmentExpression =>
+  t.isAssignmentExpression(node) && t.isPattern(node.left);
+
+/**
+ * What the printer leaves out and the reader needs (slice 53a).
+ *   - Parentheses around a destructuring assignment that is an argument, but not the first: the parser of Node 22
+ *     refuses the legal `f(a &&= 2, [b] = [3])`. It wants an argument before it that holds a compound assignment, at
+ *     any depth; they are always written (Jev always_from_the_second_argument, 0.61): two characters, and rare.
+ *   - `override` of a parameter that is a property: the printer writes `accessibility` as it is, and only that and
+ *     `readonly` (Jev print_through_accessibility, 0.92).
+ */
+function setRight(ast: File): void {
+  t.traverseFast(ast, (node) => {
+    if (t.isTSParameterProperty(node)) {
+      if (node.override !== true) return;
+      const words = [node.accessibility, "override"].filter((word) => word).join(" ");
+      node.accessibility = words as NonNullable<typeof node.accessibility>;
+    } else if (t.isCallExpression(node) || t.isNewExpression(node) || t.isOptionalCallExpression(node)) {
+      node.arguments.forEach((argument, at) => {
+        // (Behind `...` the printer writes them itself.)
+        if (at > 0 && isPatternAssignment(argument)) node.arguments[at] = t.parenthesizedExpression(argument);
+      });
+    }
+  });
+}
+
 /**
  * Generates code from an AST. Comments are dropped so the output carries no original identifiers or notes, except one
  * that holds `@license` or `@preserve`, which Babel's printer keeps whatever it is told; and so is all white space
@@ -84,5 +112,6 @@ export function sharesItsNames(ast: File, path: string): boolean {
  * a minified file 17 % larger before anything was protected.
  */
 export function generateCode(ast: File): string {
+  setRight(ast);
   return generate(ast, { comments: false, compact: true }).code;
 }
