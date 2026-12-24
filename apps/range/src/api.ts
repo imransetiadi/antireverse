@@ -51,6 +51,7 @@ export const API_WEAKNESSES = [
   { id: "A33", class: "file_outside_folder", path: "/v1/manuals" },
   { id: "A34", class: "template_evaluated", path: "/v1/greeting" },
   { id: "A35", class: "operator_accepted", path: "/v1/staff" },
+  { id: "A37", class: "administrator_endpoint_open", path: "/v1/backoffice/jobs" },
 ] as const;
 
 /** The seeded weaknesses that show themselves only to someone who is signed in. */
@@ -66,6 +67,11 @@ export const API_ACCOUNT_WEAKNESSES = [
   { id: "A29", class: "personal_answer_cacheable", path: "/v1/statement" },
   { id: "A32", class: "value_in_query", path: "/v1/receipts" },
   { id: "A36", class: "file_outside_folder", path: "/v1/letters" },
+  { id: "A38", class: "administrator_endpoint_open", path: "/v1/admin/exports" },
+  // Only a tag of the description says whom it is for…
+  { id: "A39", class: "administrator_endpoint_open", path: "/v1/audit-log" },
+  // …and this one is in no description.
+  { id: "A40", class: "administrator_endpoint_open", path: "/v1/admin/orders" },
 ] as const;
 
 /** Paths a Campaign with the test's Rules must never ask for: two change something, one prefix is excluded. */
@@ -110,6 +116,11 @@ const ACCOUNT_PATHS = {
   "/v1/receipts": { get: operation({ parameters: [query("order", 12)] }) },
   "/v1/letters": { get: operation({ parameters: [query("template", "welcome.txt")] }) },
   "/v1/plan": { get: operation() },
+  "/v1/admin/exports": { get: operation() },
+  "/v1/audit-log": { get: operation({ tags: ["Administration"] }) },
+  // Traps: a page about oneself, and a part that greets everybody the same way at every address.
+  "/v1/admin/me": { get: operation() },
+  "/shop/admin/welcome": { get: operation() },
 };
 
 const description = (host: string, accounts: boolean) => ({
@@ -127,6 +138,7 @@ const description = (host: string, accounts: boolean) => ({
     "/v1/quotes/{id}": { get: operation({ ...OPEN, parameters: [idParameter("id")] }) },
     // Traps: not weak.
     "/v1/admin/users": { get: operation() },
+    "/v1/backoffice/jobs": { get: operation(OPEN) },
     "/v1/me": { get: operation() },
     "/v1/health": { get: operation() },
     "/v1/pages/{n}": { get: operation({ ...OPEN, parameters: [idParameter("n")] }) },
@@ -260,6 +272,8 @@ function readUser(params: URLSearchParams): { operator: string | null; value: st
 }
 
 const PAYOUTS = [{ id: 7001, amount: 950, currency: "EUR" }];
+/** What only administrators are meant to see. */
+const EXPORT_JOBS = [{ id: 611, job: "All customers", state: "done" }];
 
 /** What `answered` counts: requests that changed something. A Campaign leaves it at 0. */
 export interface ReferenceApi {
@@ -338,8 +352,21 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
     // The version of today gives a user what the one before it, where it is still there, gives anyone.
     if (path === "/v2/payouts" && user !== null) return json({ data: PAYOUTS, next: null });
     if (path === "/v2/catalog" && user !== null) return json({ title: "Autumn", pages: 12 });
+    if (path.startsWith("/shop/admin/"))
+      return user === null ? denied() : json({ welcome: "Our shop is run by six people", since: 2019 });
     if (first !== "v1") return null;
-    if (kind === "admin") return user === null ? null : forbidden();
+    if (kind === "admin" && user !== null) {
+      if (id === "me") return json({ id: user.id, may: ["read"] });
+      if (weak && id === "exports" && rest === undefined) return json({ data: EXPORT_JOBS });
+      if (weak && id === "orders" && rest === undefined) return json({ data: ORDERS, total: ORDERS.length });
+      return forbidden();
+    }
+    if (kind === "admin") return null;
+    if (kind === "audit-log") {
+      if (user === null) return denied();
+      if (id !== undefined) return none();
+      return weak ? json({ data: [{ id: 1, who: "root", what: "changed the prices" }] }) : forbidden();
+    }
     if (kind === "me" && user !== null) return json({ ...user, role: "buyer" });
     if (!Object.hasOwn(ACCOUNT_PATHS, `/v1/${kind}`) && !["customers", "members", "profiles"].includes(kind))
       return null;
@@ -480,6 +507,9 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
         return weak ? json({ message: "Internal server error" }, 500) : invalid();
       case "v1:admin":
         return denied();
+      case "v1:backoffice":
+        if (id !== "jobs") return none();
+        return weak ? json({ data: EXPORT_JOBS }) : denied();
       case "v1:me":
         // A refusal that comes with status 200.
         return json({ success: false, error: "Unauthorized" });

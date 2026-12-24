@@ -174,12 +174,12 @@ describe("the classes of Finding", () => {
     const ids = Object.values(CAMPAIGN_FINDING_TABLE).map((entry) => entry.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(SCAN_ONLY_CLASSES.map((name) => CAMPAIGN_FINDING_TABLE[name].id)).toEqual(
-      Array.from({ length: 21 }, (_, n) => `SC-${String(n + 1).padStart(2, "0")}`),
+      Array.from({ length: 22 }, (_, n) => `SC-${String(n + 1).padStart(2, "0")}`),
     );
   });
 
   it("the scanner reports only what the host verified itself", () => {
-    expect(SCAN_FINDING_CLASSES).toHaveLength(28);
+    expect(SCAN_FINDING_CLASSES).toHaveLength(29);
     for (const name of SCAN_FINDING_CLASSES) {
       const entry = CAMPAIGN_FINDING_TABLE[name];
       expect(entry.kind).toBe("host-verified");

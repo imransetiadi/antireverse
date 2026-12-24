@@ -101,7 +101,7 @@ describe("a Campaign with test accounts (slice 55)", () => {
         { name: "A", header: "authorization" },
         { name: "B", header: "authorization" },
       ],
-      checks: { ran: 28, reported: 28, skipped: 0, inconclusive: 0 },
+      checks: { ran: 29, reported: 29, skipped: 0, inconclusive: 0 },
     });
     const findings = await findingsOf(h, acme, campaign.id);
     expect(words(findings)).toEqual(words([...API_WEAKNESSES, ...API_ACCOUNT_WEAKNESSES]));

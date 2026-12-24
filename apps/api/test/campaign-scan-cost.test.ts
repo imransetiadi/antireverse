@@ -61,6 +61,38 @@ describe("the longest time one answer may hold the process", () => {
     expect(took(() => expect(readApiDescription(text, HOST)?.endpoints[0]?.secured).toBe(true))).toBeLessThan(BOUND_MS);
   });
 
+  it("an API description whose paths share one operation with many tags and scopes (slice 62)", () => {
+    const paths = fill((n) => `${n === 0 ? "" : ","}"/a${n}":{"get":{"$ref":"#/g"}}`, BYTES / 4);
+    const words = (many: number) => Array.from({ length: many }, () => `"${"a-".repeat(50)}"`).join(",");
+    const scopes = `{${Array.from({ length: 4 }, (_, n) => `"k${n}":[${words(40)}]`).join(",")}}`;
+    const security = Array.from({ length: 12 }, () => scopes).join(",");
+    const text = `{"openapi":"3.0.0","g":{"tags":[${words(20)}],"security":[${security}]},"paths":{${paths}}}`;
+    expect(text.length).toBeLessThan(BYTES);
+    expect(took(() => expect(readApiDescription(text, HOST)?.endpoints.length).toBe(200))).toBeLessThan(BOUND_MS);
+  });
+
+  it("an API description in YAML whose operations share their tags or parts of their scopes by an alias (slice 62)", () => {
+    const words = (last: string) => `[${[...Array(49).fill("a-".repeat(49)), last].join(", ")}]`;
+    const scopes = Array.from({ length: 20 }, (_, n) => `k${n}: ${n === 19 ? "*m" : "*l"}`).join(", ");
+    const head = `openapi: 3.0.0\nx-l: &l ${words("b")}\nx-m: &m ${words("admin")}\nx-e: &e {${scopes}}`;
+    const every = `[${Array(20).fill("*e").join(", ")}]`;
+    for (const get of ["{security: *s, tags: *l}", `{security: ${every}}`]) {
+      const paths = fill((n) => `\n  /a${n}: {get: ${get}}`, BYTES / 4);
+      const text = `${head}\nx-s: &s ${every}\npaths:${paths}\n`;
+      expect(took(() => expect(readApiDescription(text, HOST)?.endpoints.length).toBe(200))).toBeLessThan(BOUND_MS);
+    }
+  });
+
+  it("a profile with thousands of roles, and roles as long as a body may be (slice 62)", () => {
+    for (const text of [
+      `{"id":1,"roles":[${fill((n) => `${n === 0 ? "" : ","}{"name":"a${n}"}`)}]}`,
+      `{"id":1,"role":"${"aB".repeat(BYTES / 2)}"}`,
+      `{"data":{${fill((n) => `${n === 0 ? "" : ","}"role${"_".repeat(n % 9)}${"-".repeat(n >> 4)}":[${`{"name":"${"a-".repeat(40)}"},`.repeat(9)}1]`, BYTES / 2)}}}`,
+      `{"user":{${fill((n) => `${n === 0 ? "" : ","}"role${"_".repeat(n % 9)}":"${"a-".repeat(60)}${n}"`)}}}`,
+    ])
+      expect(took(() => expect(bodyFacts(text, HOST).administrator).toBe(false))).toBeLessThan(BOUND_MS);
+  });
+
   it("an object with thousands of fields called password", () => {
     const spelled = (n: number) =>
       [..."password"].map((c, i) => ((n >> i) & 1 ? `${c}-` : c)).join("") + "_".repeat(n >> 8);

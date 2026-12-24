@@ -591,6 +591,16 @@ A decision is recorded when it is **hard to reverse**, **surprising without cont
 | D-496 | `attached` counts for the machine that hands the request over, never for an entry of `X-Forwarded-For`; networks that are named count for both (Jev `attached_for_the_peer_only` 0.65, **confidence 0.58**) | nginx in a container wrote the gateway's address, and the walk went on to what the visitor had written. Ticket 61 | accepted |
 | D-497 | A request with `X-Forwarded-For` is never the Console's, over loopback too (Jev `only_without_forwarded_for` 0.90, 0.87) | A proxy on the API's host handed on a visitor's `X-Airverse-Client-Address`. Ticket 61 | accepted |
 | D-498 | `AR_PUBLIC_API_URL` refuses what cannot be an address, and a name without a dot that is the host of `AR_API_URL` (Jev `only_impossible_ones` 0.53, **confidence 0.44**) | `http://api:8787` is the mistake this slice is about. Ticket 61 | accepted |
+| D-500 | Slice 62 looks for endpoints for administrators that an ordinary account or anybody can read (Jev `administrator_endpoints` 0.82, 0.79). What is one is told by a word in the path, or by a tag or scope of the API description (Jev `path_words_and_description` 1.00, 1.00) | A role cannot be seen from outside. Ticket 62 | accepted |
+| D-501 | Guessed: `admin`, `admin/users` and `admin/` with three known collections, under two starts of the API (Jev `two_and_known_collections` 0.46, **confidence 0.35**; `two_per_base` 0.43) | At most ten requests, last of all. Ticket 62 | accepted |
+| D-502 | Reported when it gives data to anybody or to account A, and a made-up address beside it does not; never for A when A's own profile names an administrator (Jev `data_to_anyone_or_a` 0.78, 0.74) | Ticket 62 | accepted |
+| D-503 | Known endpoints judged early, guesses last (Jev `known_early_guesses_last` 0.51, **confidence 0.41**) | Early judging took all database Findings of an API of 80 to 100 endpoints. Ticket 62 | first half replaced by D-505 |
+| D-504 | At most ten of these Findings in a Campaign, far apart (Jev `ten` 0.79, 0.75) | The text says that others may do the same. Ticket 62 | accepted |
+| D-505 | Known administrator endpoints are judged after every older test, from the requests kept for repeats; ten of them are asked for as account A before the others (Jev `end_ten_asked_first` 0.84, 0.81, after three orders were measured) | Found up to 400 endpoints, and no class of Finding is lost. Ticket 62 | accepted |
+| D-506 | Each of the five classes that are tested last has one of the fifty places of a report until its turn is over (Jev `one_place_for_each_late_class` 0.84, 0.81) | 43 Findings of one class took every place, and a database injection or an open administrator endpoint was only a number. Ticket 62 | accepted, with D-507 |
+| D-507 | Only a class that has a Finding already leaves the kept places free, and what waited gets the places that are not used (Jev `first_of_a_class_always_and_give_back` 0.48, **confidence 0.38**; without giving back 0.43) | The review lost the only SQL Finding of an API of 80 endpoints. Ticket 62 | accepted |
+| D-508 | `/admin` itself is not guessed (Jev `drop_the_bare_guess` 0.49, **confidence 0.39**; with two controls 0.45) | Where names of people stand there, it is a user called admin. Ticket 62 | accepted |
+| D-509 | A scope that a whole API description asks for says nothing of one endpoint, and the README says so (Jev `ask_user` 0.50, **confidence 0.37**; the owner is told) | One general line would make every endpoint one for administrators. Ticket 62 | accepted, open to the owner |
 | D-520 | Slice 64: an older API on the database of a newer version (Jev `older_api_newer_database` 0.66, 0.62, over finding slow API probing 0.25) | A forgotten restore after an upgrade was silent. Ticket 64 | accepted |
 | D-521 | Refuse to start, and `AR_ACCEPT_NEWER_DATABASE=<exactly the newest migration of the database>` starts it all the same with a warning (Jev `refuse_naming_the_version` 0.88, 0.86) | The restore loses what was written since the upgrade, and two releases were measured to work on the newer schema but for exports, retention and Console pages that list something of a new kind. A plain switch would stay in force for the next version. Ticket 64 | accepted |
 | D-305 | The packages of this checkout are tried with the API of the newest release, from its commit and in its own process (Jev `permanent_newest_release` 0.64, 0.58) | A bot upgrades what comes from npm long before anybody upgrades the API | accepted |
@@ -1110,6 +1120,18 @@ Next step for whoever continues:
 - **Reviewed:** one independent review, twelve findings, two of them heavy (ticket 57): guesses that ended the Campaign, and any identifier taken for a record.
 - **Lesson:** a change in `apps/api/src` also needs `test/hostile-body.test.ts`: it reads the source and allows only `readWith` for a schema. The tests of the slice were green and CI was not.
 - Next: slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), then records of one account by counting, deeper database tests, the AI model as the second step.
+
+**2026-12-24, slice 62, endpoints for administrators**
+
+- Done (ticket 62, D-500 to D-509): class SC-22, migration 0083, `scan-administrators.ts`, tags and scopes in `api-description.ts`, the sign of an administrator in a profile (`body-facts.ts`), the places of the late classes in `scan-host.ts`, four weaknesses and their traps in the reference API.
+- **Rule:** compare a change of the scanner with the version before also on APIs that have the new weakness. Without it 360 models were the same; with it an API of 80 endpoints lost all its database Findings.
+- **Rule:** when Jev is unsure about an order, build the orders and measure them. Its confidence went from 0.28 to 0.81 with the numbers.
+- **Rule:** a control that cannot be read says nothing. It was taken for "gives no data", and that made a Finding.
+- **Rule:** what is asked for first decides whether a credential is taken for valid. Put nothing in front that is meant to refuse.
+- **Rule:** a value that is remembered for an object is remembered for the list in it too: YAML lets thousands of objects share one list.
+- **Rule:** a place that is kept for one is taken from another. Say from whom, and give it back when it is not used.
+- **Reviewed:** one independent review, eleven findings, three of them heavy (ticket 62); corrected test first. The corrections were read by nobody else, but the reviewer's scripts were run again.
+- Next: records of one account by counting, slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), the AI model as the second step.
 
 **2026-12-24, slice 60, files, templates and document databases**
 

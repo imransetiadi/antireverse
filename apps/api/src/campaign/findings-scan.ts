@@ -57,7 +57,8 @@ const SYSTEM_ID = new RegExp(`${LINE}(ID=${QUOTED}[a-z0-9][a-z0-9._-]{0,40}${QUO
 const SYSTEM_NAME = new RegExp(`${LINE}(?:PRETTY_)?NAME=${QUOTED}[A-Za-z0-9][^\\n<"&\\\\]{0,100}${QUOTED}${LINE_END}`);
 
 /** Endpoints that say whether the system is up: open on purpose, whatever a description says of all its paths. */
-const HEALTH = /\/(?:health|healthz|healthcheck|livez?|readyz?|liveness|readiness|ping|status|version|info|time)\/?$/i;
+export const HEALTH =
+  /\/(?:health|healthz|healthcheck|livez?|readyz?|liveness|readiness|ping|status|version|info|time)\/?$/i;
 
 /** What a verifier knows beside the response. */
 export interface ScanContext {
@@ -208,6 +209,7 @@ const READS_BODY: ReadonlySet<ScanFindingClass> = new Set([
   "secret_field_exposed",
   "personal_data_exposed",
   "secret_field_signed_in",
+  "administrator_endpoint_open",
 ]);
 /** Whether class `name` would have to read the body of this answer, and cannot. */
 export const unreadableFor = (name: ScanFindingClass, held: GateHeld, context: ScanContext): boolean =>
@@ -335,7 +337,8 @@ export const comparedEvidence = (
     | "personal_answer_cacheable"
     | "old_version_open"
     | "value_in_query"
-    | "operator_accepted",
+    | "operator_accepted"
+    | "administrator_endpoint_open",
   held: GateHeld,
 ): CampaignEvidence => evidenceOf(name, held, "");
 
