@@ -73,6 +73,8 @@ function window(name: ScanFindingClass, held: GateHeld, context: ScanContext): s
       return succeeded(held) && facts !== null && facts.secrets.length > 0 ? (facts.secrets[0] as string) : null;
     case "personal_data_exposed":
       return succeeded(held) && facts !== null && facts.people >= 2 ? "" : null;
+    case "secret_field_signed_in":
+      return succeeded(held) && facts !== null && facts.passwords.length > 0 ? (facts.passwords[0] as string) : null;
     case "database_error":
       return DATABASE_ERROR.exec(body)?.[0] ?? null;
     case "unhandled_error":
@@ -98,6 +100,7 @@ export function judgeScanFinding(
   held: GateHeld,
   context: ScanContext = { secured: false },
 ): CampaignEvidence | null {
+  if ((held.account === null ? SIGNED_IN_ONLY : WITHOUT_SIGN_IN).has(name)) return null;
   switch (name) {
     case "security_headers_missing":
       // Headers for browsers: they matter on pages.
@@ -131,6 +134,30 @@ export const PLAIN_CLASSES: readonly ScanFindingClass[] = Object.freeze([
   "api_description_public",
 ] as const satisfies readonly ScanFindingClass[]);
 
+/** The classes that say that something is open to anyone: never judged on an answer to a test account (slice 55). */
+const WITHOUT_SIGN_IN: ReadonlySet<ScanFindingClass> = new Set([
+  "declared_auth_missing",
+  "records_enumerable",
+  "secret_field_exposed",
+  "personal_data_exposed",
+  "operator_page_exposed",
+  "api_description_public",
+  "graphql_introspection",
+  "well_known_exposed",
+]);
+/** …and the one that needs such an answer. The other two compare answers: `isSameAnswer`, `isAcceptedAs`. */
+const SIGNED_IN_ONLY: ReadonlySet<ScanFindingClass> = new Set(["secret_field_signed_in"]);
+
+/** The classes that any answer to a request as a test account may show. */
+export const SIGNED_CLASSES: readonly ScanFindingClass[] = Object.freeze([
+  "security_headers_missing",
+  "server_version",
+  "hsts_missing",
+  "stack_trace",
+  "directory_listing",
+  "secret_field_signed_in",
+] as const satisfies readonly ScanFindingClass[]);
+
 /** The classes that read the body: of an answer whose body could not be read they say nothing. */
 const READS_BODY: ReadonlySet<ScanFindingClass> = new Set([
   "stack_trace",
@@ -138,6 +165,7 @@ const READS_BODY: ReadonlySet<ScanFindingClass> = new Set([
   "declared_auth_missing",
   "secret_field_exposed",
   "personal_data_exposed",
+  "secret_field_signed_in",
 ]);
 /** Whether class `name` would have to read the body of this answer, and cannot. */
 export const unreadableFor = (name: ScanFindingClass, held: GateHeld, context: ScanContext): boolean =>
@@ -161,6 +189,7 @@ export function judgeable(name: ScanFindingClass, held: GateHeld, context: ScanC
       return context.secured;
     case "secret_field_exposed":
     case "personal_data_exposed":
+    case "secret_field_signed_in":
       return succeeded(held) && (held.facts?.json ?? null) !== null;
     case "operator_page_exposed":
     case "api_description_public":
@@ -201,6 +230,66 @@ export const isSameRecord = (one: GateHeld, repeat: GateHeld): boolean =>
 
 export const recordEvidence = (held: GateHeld): CampaignEvidence | null =>
   isRecord(held) ? evidenceOf("records_enumerable", held, "") : null;
+
+/** JSON with something of the application's in it, and not a refusal in disguise. */
+export const givesData = (held: GateHeld): boolean =>
+  held.status === 200 && held.facts !== null && held.facts.json !== null && held.facts.data && !held.facts.denies;
+
+const SAME_ANSWER = 0.9;
+const sameIds = (one: readonly string[], other: readonly string[]): boolean =>
+  one.length > 0 && one.length === other.length && one.every((id, index) => id === other[index]);
+
+const SAME_VALUES = 0.6;
+/** Whether most values that `one` shows are in `other` too: not left out, empty or hidden there. */
+function sameValues(one: GateHeld, other: GateHeld): boolean {
+  const [a, b] = [one.facts?.fields ?? {}, other.facts?.fields ?? {}];
+  const names = Object.keys(a);
+  return names.length > 0 && names.filter((name) => b[name] === a[name]).length >= SAME_VALUES * names.length;
+}
+
+/** Whether `other` is what `one` is: the same bytes, the same record, or a list of the same records. */
+export function isSameAnswer(one: GateHeld, other: GateHeld): boolean {
+  if (!givesData(one) || !givesData(other)) return false;
+  const [a, b] = [one.facts, other.facts];
+  if (a === null || b === null) return false;
+  if (a.digest === b.digest) return true;
+  // A record that says when it was read is another text each time; one that hides its values has the same names.
+  const same =
+    a.own.length > 0
+      ? a.own.some((id) => b.own.includes(id)) && alike(a.keys, b.keys) >= SAME_ANSWER
+      : sameIds(a.records?.ids ?? [], b.records?.ids ?? []);
+  return same && sameValues(one, other);
+}
+
+/** Whether an endpoint that refuses strangers gave `other` as it gave `one` to a test account: not a guest's page. */
+export const isAcceptedAs = (one: GateHeld, other: GateHeld): boolean =>
+  isSameAnswer(one, other) ||
+  (givesData(one) &&
+    givesData(other) &&
+    alike(one.facts?.keys ?? [], other.facts?.keys ?? []) >= SAME_ANSWER &&
+    sameValues(one, other));
+
+/** Names of what a person's card for others does not show. */
+const PRIVATE =
+  /e?-?mail|phone|mobile|address|street|post_?(?:al|code)|zip|birth|iban|tax|passport|ssn|salary|balance/i;
+/** Whether an answer about a person holds something private; with `other`: and the other one the same. */
+export function holdsPrivate(one: GateHeld, other: GateHeld = one): boolean {
+  const [a, b] = [one.facts?.fields ?? {}, other.facts?.fields ?? {}];
+  return Object.keys(a).some((name) => PRIVATE.test(name) && a[name] === b[name]);
+}
+
+/** Whether an answer holds most of what an account's own profile does: more than a card that others may see. */
+export function holdsMostOf(profile: GateHeld, held: GateHeld): boolean {
+  const all = profile.facts?.keys ?? [];
+  const here = new Set(held.facts?.keys ?? []);
+  return all.length > 0 && all.filter((name) => here.has(name)).length >= 0.75 * all.length;
+}
+
+/** The evidence of what was compared: of the records nothing is kept but the fact and as whom they were asked for. */
+export const accountEvidence = (
+  name: "object_access_crossed" | "credential_not_checked",
+  held: GateHeld,
+): CampaignEvidence => evidenceOf(name, held, "");
 
 /** The answer to a made-up path: what this system says when it has no such page. */
 export interface Unknown {

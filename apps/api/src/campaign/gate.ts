@@ -3,6 +3,7 @@ import {
   CAMPAIGN_END_REASONS,
   CAMPAIGN_LIMITS,
   CAMPAIGN_METHODS,
+  type CampaignAccountUse,
   type CampaignCatalogProbe,
   type CampaignEndReason,
   type CampaignEvidence,
@@ -29,7 +30,8 @@ import {
   RESPONSE_HEADER_BYTES_MAX,
   TLS_OVERHEAD_BYTES_MAX,
 } from "../prove/verify.ts";
-import type { BodyFacts } from "./body-facts.ts";
+import type { AnswerHead, BodyFacts } from "./body-facts.ts";
+import type { CampaignCredentials } from "./credentials.ts";
 import { BODY_WITHHELD, evidenceWindow, locationOf, redactBody, redactHeaders } from "./redact.ts";
 
 // The request gate of a Pentest Campaign (slice 15a, D-105): the only code that sends Campaign traffic. An engine can
@@ -59,7 +61,10 @@ import { BODY_WITHHELD, evidenceWindow, locationOf, redactBody, redactHeaders } 
 // asked for (a probe outside the catalog is text an engine chose, perhaps out of a response) — and a probe that is not
 // one of the catalog ends the Campaign at once; 20 refusals of other kinds end it too. The gate holds no
 // host and no address: the transport it is given is bound to the Campaign's Target and its pinned address by the
-// runner. It sets three request headers and no others: no body, no cookie, no credential can leave through it. What
+// runner. It sets three request headers and no others: no body, no cookie, no credential can leave through it. With one
+// exception (slice 55): a scanner Campaign whose creator gave test accounts, under Rules that allow them. The gate is
+// then given their credentials, and its judge names an account, never a value; the header is added right before the
+// send, and the credentials are masked in the answer before anything reads it. What
 // comes back is redacted here, before the engine, a Finding or the log sees it. Of a body, a Finding keeps a window of
 // at most 200 characters around what its check matched, and nothing else is kept anywhere (D-107). The scanner's facts
 // (slice 52) are read before the redaction and hold names, counts and paths only.
@@ -88,6 +93,8 @@ export interface GateSend {
   /** `path` or `path?query`, canonical. */
   target: string;
   headers: Readonly<Record<string, string>>;
+  /** The header that signs a test account in (slice 55), apart from the three fixed ones. */
+  signIn?: readonly [name: string, value: string];
   /** Bytes of the response read at most. */
   bodyBytesMax: number;
   /** Aborted at the request's deadline and when the Campaign is stopped. */
@@ -114,6 +121,8 @@ export interface GateRecord {
    * Absent on a stand-in's rows and on refused ones.
    */
   source?: GateSource | "ownership" | "repeat" | "control";
+  /** As which test account a sent request went out (slice 55). Absent without a sign-in. */
+  account?: CampaignAccountUse;
 }
 
 /** Where an engine — or the scanner — has the address of a request from. */
@@ -136,6 +145,8 @@ export interface GateDeps {
   judge?: ((asked: unknown) => GateJudged) | undefined;
   /** The budgets and refusal rule of a model Campaign. Default: the 15a limits (`CAMPAIGN_LIMITS`). */
   profile?: GateProfile | undefined;
+  /** The credentials of the Campaign's test accounts (slice 55): what a judge's `account` stands for. */
+  credentials?: CampaignCredentials | undefined;
   /**
    * The switches, read from the database now. `start`: for the ownership request, while the Campaign is still queued
    * (`campaign_start_control`); `run`: for a probe of a running Campaign (`campaign_control`).
@@ -185,6 +196,8 @@ export type GateJudged =
       source?: GateSource;
       /** The scanner only: read as much of the body as the profile's `wideReadBytesMax` allows. */
       wide?: boolean;
+      /** The scanner only: sign in as this test account. Refused when the gate holds no credential for it. */
+      account?: CampaignAccountUse;
     }
   | { ok: false; reason: CampaignRefusalReason };
 
@@ -211,6 +224,8 @@ export interface GateHeld {
    * paths, never a value. Null without a profile that reads any, and for a body that was withheld.
    */
   readonly facts: BodyFacts | null;
+  /** As which test account the request went out; null without a sign-in. */
+  readonly account: CampaignAccountUse | null;
 }
 
 /** The limits of a Campaign whose engine is not the stand-in (slice 15b): fixed in code by the caller's constant. */
@@ -231,7 +246,7 @@ export interface GateProfile {
   /** Bytes read of one response a judge marked `wide`. Default: as any other. */
   wideReadBytesMax?: number;
   /** Host code that reads facts in a body before it is redacted (slice 52). It must keep no value of the body. */
-  facts?(text: string, host: string): BodyFacts;
+  facts?(text: string, host: string, head: AnswerHead): BodyFacts;
 }
 
 /** What is left of a Campaign's budgets for a request that would start now. None is below 0. */
@@ -286,9 +301,9 @@ export interface Gate {
   /**
    * Sends a GET for a path of the HOST's choosing (slice 15b, step B review: the control request that tells a real
    * file from a page that answers every path). Not for an engine. It passes every check from authorization on —
-   * scope, Rules, budgets, spacing — and is logged with the source `control`.
+   * scope, Rules, budgets, spacing — and is logged with the source `control`. `account`: signed in as it.
    */
-  control(path: string): Promise<CampaignExchange>;
+  control(path: string, account?: CampaignAccountUse): Promise<CampaignExchange>;
   /** The same-host redirect target of the answered request `seq`, as its `Location` header gave it; else null. */
   redirect(seq: number): string | null;
   counters(): { sent: number; refused: number; bytes: number };
@@ -317,6 +332,8 @@ interface Held {
   facts: BodyFacts | null;
   /** The body cap its request had: a repeat reads as much. */
   wide: boolean;
+  /** …and goes out as the same account. */
+  account: CampaignAccountUse | null;
 }
 
 /**
@@ -549,6 +566,7 @@ export function createGate(deps: GateDeps): Gate {
     accept: string,
     bodyCap: number,
     source?: GateRecord["source"],
+    account?: CampaignAccountUse,
   ): Promise<Dispatched> {
     const wait = spacingWait();
     if (wait > 0) {
@@ -581,6 +599,7 @@ export function createGate(deps: GateDeps): Gate {
       ms: 0,
       // A model Campaign's rows say where the request came from; a stand-in's rows are as they always were.
       ...(profile === undefined || source === undefined ? {} : { source }),
+      ...(account === undefined ? {} : { account }),
     };
     try {
       await deps.record(row);
@@ -600,11 +619,14 @@ export function createGate(deps: GateDeps): Gate {
         unread = true;
       }
     }
+    // As an account whose credential is no longer held, nothing goes out: not without a sign-in in its place either.
+    const signIn = account === undefined ? undefined : (deps.credentials?.header(account) ?? null);
+    if (signIn === null) unread = true;
     if (deps.signal.aborted || unread || refused !== null) {
       // Stopped or withdrawn while the row was being written: the request never left. The row says so, and it is
       // not counted.
       if (await settleUnsent(row)) sent -= 1;
-      // The switches could not be read: nothing goes out unjudged, and the Campaign ends.
+      // The switches could not be read, or the credential is gone: nothing goes out, and the Campaign ends.
       if (unread && !deps.signal.aborted) finish("engine_error");
       return refused !== null && !deps.signal.aborted ? { kind: "stale", reason: refused } : { kind: "unsent" };
     }
@@ -623,6 +645,7 @@ export function createGate(deps: GateDeps): Gate {
         method,
         target,
         headers: { "user-agent": CAMPAIGN_USER_AGENT, [CAMPAIGN_ID_HEADER]: campaign.id, accept },
+        ...(signIn == null ? {} : { signIn }),
         bodyBytesMax: bodyCap,
         signal: deadline.signal,
       });
@@ -766,6 +789,7 @@ export function createGate(deps: GateDeps): Gate {
         checks: readonly string[];
         source?: GateRecord["source"];
         wide?: boolean;
+        account?: CampaignAccountUse;
       };
 
   /**
@@ -777,6 +801,7 @@ export function createGate(deps: GateDeps): Gate {
     let probe = asked;
     let source: GateRecord["source"];
     let wide = false;
+    let account: CampaignAccountUse | undefined;
     if (judgeOf !== undefined) {
       // 4 (a model Campaign). The grammar, first: what was asked for is a tool input, and only the judge's probe is
       // looked at from here on.
@@ -790,6 +815,10 @@ export function createGate(deps: GateDeps): Gate {
       probe = judged.probe;
       source = judged.source;
       wide = judged.wide === true;
+      account = judged.account;
+      if (account !== undefined && (deps.credentials?.header(account) ?? null) === null) {
+        return { ok: false, reason: "malformed_probe" };
+      }
     }
     // 2. The shape: method, path and an optional query, and no other member.
     if (!plainObject(probe)) return { ok: false, reason: "malformed_probe" };
@@ -826,6 +855,7 @@ export function createGate(deps: GateDeps): Gate {
         checks: [],
         wide,
         ...(source === undefined ? {} : { source }),
+        ...(account === undefined ? {} : { account }),
       };
     }
     const declared = campaignCatalogTarget(catalog, probe);
@@ -883,6 +913,7 @@ export function createGate(deps: GateDeps): Gate {
       "*/*",
       bodyCap(wide ? (profile?.wideReadBytesMax as number) : CAMPAIGN_LIMITS.responseReadBytesMax),
       asked.source,
+      asked.account,
     );
     if (dispatched.kind === "stale") return refuse(dispatched.reason, probe, masked);
     if (dispatched.kind !== "done") {
@@ -899,22 +930,20 @@ export function createGate(deps: GateDeps): Gate {
     }
 
     const status = response.status;
-    const headers = redactHeaders(response.headers, campaign.host);
-    const location = locationOf(
-      Array.isArray(response.headers.location) ? response.headers.location[0] : response.headers.location,
-      campaign.host,
-    );
+    // First of all, whoever was signed in: a target can repeat a credential in any answer (slice 55).
+    const given = deps.credentials?.maskHeaders(response.headers) ?? response.headers;
+    const read = deps.credentials?.mask(response.body) ?? response.body;
+    const headers = redactHeaders(given, campaign.host);
+    const rawLocation = Array.isArray(given.location) ? given.location[0] : given.location;
+    const location = locationOf(rawLocation, campaign.host);
     // Redacted here, before the engine or a Finding can hold it; a body that cannot be read as UTF-8 text (encoded,
     // another charset, invalid bytes, a NUL) is withheld whole.
-    const body = redactBody(response.body, {
-      contentEncoding: response.headers["content-encoding"],
-      contentType: response.headers["content-type"],
+    const body = redactBody(read, {
+      contentEncoding: given["content-encoding"],
+      contentType: given["content-type"],
       truncated: response.truncated,
     });
     const withheld = body === BODY_WITHHELD;
-    const rawLocation = Array.isArray(response.headers.location)
-      ? response.headers.location[0]
-      : response.headers.location;
     held.set(number, {
       method,
       target,
@@ -930,8 +959,11 @@ export function createGate(deps: GateDeps): Gate {
       locationHost: absoluteHost(rawLocation),
       // Read before the redaction, by host code, and kept as names, counts and paths (slice 52).
       facts:
-        withheld || profile?.facts === undefined ? null : profile.facts(response.body.toString("utf8"), campaign.host),
+        withheld || profile?.facts === undefined
+          ? null
+          : profile.facts(read.toString("utf8"), campaign.host, { status, headers: given }),
       wide,
+      account: asked.account ?? null,
     });
 
     // Target health: a 429, or a 503 that says when to come back, ends the Campaign; so do five failures in a row.
@@ -999,6 +1031,7 @@ export function createGate(deps: GateDeps): Gate {
             checks: [],
             source: "repeat",
             wide: first.wide,
+            ...(first.account === null ? {} : { account: first.account }),
           },
           null,
         );
@@ -1009,7 +1042,7 @@ export function createGate(deps: GateDeps): Gate {
         inFlight = false;
       }
     },
-    async control(path) {
+    async control(path, account) {
       if (end === null && deps.signal.aborted) finish(abortReason());
       if (end !== null) return { ok: false, refused: "campaign_ended", fatal: true };
       // A path of the host's own choosing: canonical, or nothing is sent.
@@ -1027,7 +1060,16 @@ export function createGate(deps: GateDeps): Gate {
         if (end !== null) return { ok: false, refused: "campaign_ended", fatal: true };
         if (!allowed.allowed) return { ok: false, refused: allowed.reason, fatal: false };
         return await admit(
-          { ok: true, method: "GET", path: canonical, target: canonical, masked: null, checks: [], source: "control" },
+          {
+            ok: true,
+            method: "GET",
+            path: canonical,
+            target: canonical,
+            masked: null,
+            checks: [],
+            source: "control",
+            ...(account === undefined ? {} : { account }),
+          },
           null,
         );
       } catch {

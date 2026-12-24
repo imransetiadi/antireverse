@@ -2,11 +2,11 @@ import {
   CAMPAIGN_LIMITS,
   CAMPAIGN_MODEL_REPORT_LIMITS,
   CAMPAIGN_REPORT_LIMITS,
-  CAMPAIGN_SCAN_REPORT_LIMITS,
   type CampaignReportResponse,
   type CampaignResponse,
   type ConflictReason,
   CreateCampaignRequestSchema,
+  campaignAccountsShown,
   campaignAuthorisationPhrase,
   campaignChecksSentence,
   campaignEngineKind,
@@ -25,7 +25,9 @@ import {
   type ModelReportCounts,
   modelEngineTag,
   modelReportSummary,
+  roeAccounts,
   STAND_IN_ENGINE,
+  scanReportLimits,
   scanReportSummary,
   usdCentsUp,
   VERIFICATION_FILE_PATH,
@@ -126,6 +128,13 @@ export function campaignRoutes(deps: {
         { path: "endpoints", message: "The engine of this service takes no list of endpoints." },
       ]);
     }
+    // Slice 55: and only the scanner signs in with test accounts.
+    const accounts = body.accounts ?? [];
+    if (accounts.length > 0 && (campaignEngineKind(engine) !== "scanner" || campaigns.hold === undefined)) {
+      return problem(c, "validation", [
+        { path: "accounts", message: "The engine of this service takes no test accounts." },
+      ]);
+    }
     // A model Campaign sends the target's responses to the model provider: the creator must agree (O-6). A stand-in
     // Campaign sends nothing anywhere, and the field means nothing there.
     if (modelEngine.selected && body.model_processing !== true) {
@@ -137,8 +146,9 @@ export function campaignRoutes(deps: {
       ]);
     }
     const actor = auditActor(c);
+    const id = newId("cmp");
 
-    const result = await db.tx({ organizationId }, async (q) => {
+    const create = async (q: Queryable) => {
       const at = now();
       const control = await campaignControl(q, "");
       if (control.killed) return { refused: "campaigns-stopped" as const };
@@ -179,6 +189,7 @@ export function campaignRoutes(deps: {
       }
       if (intensityRank(body.intensity) > intensityRank(current.intensity))
         return conflict("campaign-intensity-exceeds");
+      if (accounts.length > 0 && roeAccounts(current) !== "allowed") return conflict("campaign-accounts-not-allowed");
       // A Target whose last successful check passed by the file has no DNS record that proves it: its Campaign would
       // start by fetching the ownership file, and Rules that exclude its path could not be met. A Target proven by
       // its DNS record needs no file (slice 50, D-372). The start decides again, by what is true then.
@@ -197,7 +208,7 @@ export function campaignRoutes(deps: {
       if (waits.length > 0) return { retryAfterS: Math.max(1, Math.ceil(Math.max(...waits) / 1000)) };
       const campaign = await insertCampaign(q, {
         organizationId,
-        id: newId("cmp"),
+        id,
         targetId: target.id,
         host: target.host,
         roeId: current.id,
@@ -210,6 +221,8 @@ export function campaignRoutes(deps: {
         createdBy: c.var.principal.actorId,
         createdAt: at,
         endpoints,
+        // The names and headers, never a value: those are in the runner's memory (D-389).
+        ...(accounts.length === 0 ? {} : { accounts: campaignAccountsShown(accounts) }),
       });
       await audit(q, actor, {
         action: "campaign.create",
@@ -224,6 +237,12 @@ export function campaignRoutes(deps: {
             ? ""
             : ` The creator listed ${endpoints.length} ${endpoints.length === 1 ? "endpoint" : "endpoints"} to test.`
         }${
+          accounts.length === 0
+            ? ""
+            : ` The creator gave ${accounts.length} test ${accounts.length === 1 ? "account" : "accounts"} (${
+                accounts.length === 1 ? "header" : "headers"
+              } ${accounts.map((account) => account.header).join(" and ")}); the credentials are not stored.`
+        }${
           modelEngine.selected
             ? ` The creator agreed that the target's responses are sent to ${MODEL_PROVIDER_NAME} (model ${engine.model}).`
             : ""
@@ -231,7 +250,16 @@ export function campaignRoutes(deps: {
         at,
       });
       return { campaign };
-    });
+    };
+    // The credentials are there before the Campaign is: the queue may take it the moment it is stored. A launch that
+    // comes to nothing, or fails, leaves none.
+    if (accounts.length > 0) campaigns.hold?.(id, accounts);
+    let result: Awaited<ReturnType<typeof create>> | undefined;
+    try {
+      result = await db.tx({ organizationId }, create);
+    } finally {
+      if (accounts.length > 0 && (result === undefined || !("campaign" in result))) campaigns.release?.(id);
+    }
     if ("forbidden" in result) return problem(c, "forbidden");
     if ("refused" in result) return problem(c, result.refused);
     if ("invalid" in result) return problem(c, "validation", [result.invalid]);
@@ -368,7 +396,7 @@ export function campaignRoutes(deps: {
           isModel
             ? CAMPAIGN_MODEL_REPORT_LIMITS
             : kind === "scanner"
-              ? CAMPAIGN_SCAN_REPORT_LIMITS
+              ? scanReportLimits(campaign.accounts?.length ?? 0)
               : CAMPAIGN_REPORT_LIMITS,
           campaign.staging_declared,
         ),

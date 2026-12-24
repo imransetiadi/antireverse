@@ -10,6 +10,7 @@ export * from "./beacon.ts";
 export * from "./billing.ts";
 export * from "./build.ts";
 export * from "./campaign.ts";
+export * from "./campaign-accounts.ts";
 export * from "./campaign-model.ts";
 export * from "./campaign-scan.ts";
 export * from "./campaign-spend.ts";

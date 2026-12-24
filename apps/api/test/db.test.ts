@@ -329,6 +329,7 @@ describe("data directory", () => {
         { version: "0074_fake_accounts.sql" },
         { version: "0075_replayed_requests.sql" },
         { version: "0076_campaign_scanner.sql" },
+        { version: "0077_campaign_accounts.sql" },
       ]);
     } finally {
       await second.close();

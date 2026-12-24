@@ -1,8 +1,10 @@
 import {
   type Intensity,
+  type RoeAccounts,
   type RoeQueries,
   type RulesOfEngagementContent,
   type RulesOfEngagementVersion,
+  roeAccounts,
   roeQueries,
   type Weekday,
 } from "@antireverse/protocol";
@@ -25,10 +27,12 @@ interface VersionRow {
   content_sha256: string;
   /** Migration 0044: `none` for every version signed before the field existed. */
   queries: RoeQueries;
+  /** Migration 0077, as `queries`. */
+  accounts: RoeAccounts;
 }
 
 const COLUMNS =
-  "id, scope, exclusions, intensity, window_days, window_from, window_to, contacts, signed_by, signed_at, content_sha256, queries";
+  "id, scope, exclusions, intensity, window_days, window_from, window_to, contacts, signed_by, signed_at, content_sha256, queries, accounts";
 
 function toVersion(row: VersionRow): RulesOfEngagementVersion {
   return {
@@ -43,6 +47,7 @@ function toVersion(row: VersionRow): RulesOfEngagementVersion {
     content_sha256: row.content_sha256,
     // Carried only when the Rules allow query strings: absent means none.
     ...(row.queries === "allowed" ? { queries: "allowed" as const } : {}),
+    ...(row.accounts === "allowed" ? { accounts: "allowed" as const } : {}),
   };
 }
 
@@ -84,8 +89,8 @@ export async function insertVersion(
   const { content } = input;
   const { rows } = await q.query<VersionRow>(
     `INSERT INTO rules_of_engagement (organization_id, id, version, scope, exclusions, intensity, window_days,
-       window_from, window_to, contacts, signed_by, signed_at, content_sha256, queries)
-     SELECT $1, $2, COALESCE(MAX(version), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz, $12, $13
+       window_from, window_to, contacts, signed_by, signed_at, content_sha256, queries, accounts)
+     SELECT $1, $2, COALESCE(MAX(version), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz, $12, $13, $14
      FROM rules_of_engagement
      RETURNING ${COLUMNS}`,
     [
@@ -102,6 +107,7 @@ export async function insertVersion(
       input.signedAt.toISOString(),
       input.contentSha256,
       roeQueries(content),
+      roeAccounts(content),
     ],
   );
   const row = rows[0];
