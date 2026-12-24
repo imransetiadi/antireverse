@@ -93,7 +93,7 @@ Generated sites as Vite writes them: language chunks, an entry, for some a vendo
 
 - **With the page in the bundle** the carrier is a file that it loads wherever one has the room: in a second run of 581 such sites the other 66 had none.
 - **Without it** a side page's own script won in 43 of 344 sites, where it was larger than the entry (a named limit).
-- **Real builds**: 46 of small apps with Vite, Rolldown, esbuild, Webpack 5.97 and 5.114, Rspack, SvelteKit, Next.js, React Router and Astro, most of them without the page: a file that loads when the site is opened comes first in all but three, which are the named limits below.
+- **Real builds**: 48 of small apps with Vite, Rolldown, esbuild, Webpack 5.97 and 5.114, Rspack, SvelteKit, Next.js, React Router and Astro, most of them without the page: a file that loads when the site is opened comes first in all but three, which are the named limits below.
 - 5,312 bundles made to be hard (budgets from 5 to 85 %, files that do not parse, up to three pages): the same ones pass as before the slice, no file is over its budget, and no file but the old and the new carrier differs.
 - 5,000 chunks that each import the entry back are read in 0.17 s (0.15 before), 3,000 pages over a chain of 3,000 files in 0.08 s, 90,000 names of other files in 0.65 s (0.20).
 

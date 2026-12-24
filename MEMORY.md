@@ -559,6 +559,14 @@ A decision is recorded when it is **hard to reverse**, **surprising without cont
 | D-443 | A changed credential is tried right after account A was asked for the same, and a request without a sign-in follows only where it was accepted (Jev `a_changed_stranger` 0.54, **confidence 0.45, low**; followed) | A cache that keeps an answer for a minute is told from a credential that nobody checks, with fewer requests than the other order | accepted |
 | D-444 | A Finding names every session cookie without a flag of its answer; another answer is reported only for a new name, five at most (Jev `by_cookie_name` 0.94, 0.93) | Once for the host, a harmless cookie hid the real one | accepted |
 | D-445 | One object of an old version is a proof only where the address names it, or where account A gets the same names, as full, from the new version (Jev `named_or_like_a` 0.75, 0.70) | A retirement note and a guest's cart have an identifier too | accepted |
+| D-446 | Slice 58 is database injection without an error text (Jev `blind_injection` 0.73, 0.68) | Most applications hide the error text; the weakness stayed unseen. Ticket 58 | accepted |
+| D-447 | True and false conditions: a calculation for numbers, `AND` for texts; never `OR`, a comment, a second statement or a delay (Jev `calculation_and_narrowing` 0.96, 0.95) | Harmless in a plain filter; the README says where it is not. Ticket 58 | accepted |
+| D-448 | JSON and pages are compared (Jev `json_and_similar_pages` 0.84, 0.81) | Server-made pages have the weakness as well. Ticket 58 | accepted |
+| D-449 | Two rounds in crossed order before a Finding is stored (Jev `two_rounds_crossed` 0.80, 0.76) | Ticket 58 | replaced by D-451 |
+| D-450 | The example of an optional query parameter is kept apart: the tests use it, the plain request does not (Jev `example_for_tests` 0.98, 0.98) | A value that finds data is what a condition needs. Ticket 58 | accepted |
+| D-451 | Ten conditions in a fixed order that no row of up to eight servers in turns fits; on pages more text must follow than comes and goes (Jev `ten_fixed_and_most_lines` 0.93, 0.92) | The review had a random page reported in 37 of 60 scans. Ticket 58 | accepted |
+| D-452 | The conditions come after every other test, with the requests that are left (Jev `after_all_others` 0.46, **confidence 0.35**, one requirement contradicted; the first question gave 0.09) | Older Findings were lost otherwise. On an API with over about 45 endpoints that take a value it may not run. Ticket 58 | accepted |
+| D-453 | The two of a pair have the same words, or the same large first number; the result is checked against the exclusions (Jev `same_words_and_large_numbers` 0.82, 0.78) | A safe search by likeness was reported, and an excluded record was opened. Ticket 58 | accepted |
 | D-439 | What Harden plants goes into a file that loads with a page, the largest of them (Jev `loaded_at_once_then_largest` 0.79, 0.76) | The first by path was often a chunk that few visitors load: the beacon did not run on a copied site, and Guard did not see the marker. Ticket 49 | accepted |
 | D-460 | The strings of a file give way when it is its turn to carry, not after all files were asked (Jev `one_walk` 0.46, **confidence 0.35**, over `two_walks_as_today` 0.35) | Two walks passed over the entry of a site for a chunk that loads later. Ticket 49 | accepted |
 | D-461 | A file without room for the marker carries after one that has it (Jev `most_pages_then_largest` 0.90, 0.88; the pages are no longer counted, D-462) | Ticket 49 | accepted |
@@ -1079,6 +1087,16 @@ Next step for whoever continues:
 - **Reviewed:** one independent review, twelve findings, two of them heavy (ticket 57): guesses that ended the Campaign, and any identifier taken for a record.
 - **Lesson:** a change in `apps/api/src` also needs `test/hostile-body.test.ts`: it reads the source and allows only `readWith` for a schema. The tests of the slice were green and CI was not.
 - Next: slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), then records of one account by counting, deeper database tests, the AI model as the second step.
+
+**2026-12-24, slice 58, database injection without an error text**
+
+- Done (ticket 58, D-446 to D-453): class SC-18, migration 0080, `conditions.ts` (the order and the comparison), `tryConditions` in `scan-host.ts`, the example of an optional parameter in `api-description.ts`, three weaknesses and their traps in the reference API. The tests run the queries in a real PostgreSQL in the process.
+- **Rule:** a class that compares answers is tried against answers that change by themselves: a random part, servers in turns, a search by likeness. Each of the three was reported as high before the review.
+- **Rule:** the values of a pair differ in nothing that an application can see without running them. Same words, same length, same first number.
+- **Rule:** a new test comes after the older ones in the budget, or an older Finding is lost on a large API. A test in the slice holds that.
+- **Rule:** what a calculation in a path leads to is checked against the exclusions, not only the path that is sent.
+- **Reviewed:** one independent review, eleven findings, three of them heavy (ticket 58); corrected test first. The corrections were read by nobody else.
+- Next: more requests for a large API (180 end before the conditions at about 45 endpoints that take a value), slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), records of one account by counting, the AI model as the second step.
 
 **2026-12-24, slice 56, the Console says when an App runs an outdated Shield**
 

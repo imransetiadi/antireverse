@@ -677,6 +677,7 @@ describe("entry points", () => {
       "runningVersions",
       "sandboxMinutes",
       "scanChecksSentence",
+      "scanConditions",
       "scanCoverageSentence",
       "scanDroppedSentence",
       "scanGuards",
