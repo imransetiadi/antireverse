@@ -1,13 +1,17 @@
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import {
   CAMPAIGNS_VARIABLE,
   type CampaignCatalogProbe,
   MODEL_ENGINE_VARIABLES,
+  type ParsedCidr,
+  parseTrustedProxies,
   SCANNER_ENGINE,
   STAND_IN_ENGINE,
   spendMonth,
+  type TrustedProxies,
 } from "@antireverse/protocol";
 import { type NetworkDenial, type NetworkDenyWrapper, refuseInspectorSignal } from "@antireverse/prove";
 import { serve } from "@hono/node-server";
@@ -169,6 +173,8 @@ export interface StartApiOptions {
   publicOrganizations?: boolean;
   /** Slice 24b: the relying party for passkeys. Default: `AR_WEBAUTHN_RP_ID` and `AR_WEBAUTHN_ORIGIN`. */
   webauthn?: WebAuthnConfig | undefined;
+  /** Slice 61: see `AppDeps.trustedProxies`; default from `AR_TRUSTED_PROXIES`. */
+  trustedProxies?: TrustedProxies | undefined;
   /** Slice 24e: see `AppDeps.requirePasskeys`; default from `AR_REQUIRE_PASSKEYS=1`. */
   requirePasskeys?: boolean | undefined;
   /** The Virtual patch catalog (slice 20). Default: `PATCH_CATALOG`; tests pass a fixture catalog. */
@@ -320,6 +326,20 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
   const signInSettings = readSignInSettings(process.env);
   // Slice 24c3: the public signup route, closed unless opened (a bad value fails the start).
   const publicOrganizations = options.publicOrganizations ?? readPublicSignupSetting(process.env);
+  // Slice 61: whose word about a client's address is believed. Printed, because `attached` depends on the machine.
+  const trustedProxies =
+    options.trustedProxies ?? parseTrustedProxies(process.env.AR_TRUSTED_PROXIES, networkInterfaces());
+  if (trustedProxies.peers.length > 0) {
+    logger.info(`trusted proxies: ${trustedProxies.peers.map(({ cidr }) => cidr).join(", ")}`);
+    // `attached` alone, with nothing but this machine in it: a pod with an address of its own, a public network.
+    const alone = ({ version, prefix, cidr }: ParsedCidr) =>
+      cidr === "127.0.0.0/8" || prefix === (version === 4 ? 32 : 128);
+    if (trustedProxies.hops.length === 0 && trustedProxies.peers.every(alone)) {
+      logger.warn(
+        "AR_TRUSTED_PROXIES: `attached` found no private network beside loopback, so visitors behind a proxy on another machine count as one. Name the proxy's network",
+      );
+    }
+  }
   // And the probes' switch (slice 18g): a value that is neither on nor off fails the start.
   const probesEnabled = options.probes?.enabled ?? readProbeSettings(process.env).enabled;
   const email: EmailDeps | undefined =
@@ -417,6 +437,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     opsFanout,
   };
   deps.publicOrganizations = publicOrganizations;
+  deps.trustedProxies = trustedProxies;
   deps.webauthn = options.webauthn ?? readWebAuthnConfig(process.env);
   deps.requirePasskeys = options.requirePasskeys ?? process.env.AR_REQUIRE_PASSKEYS === "1";
   if (deps.requirePasskeys && deps.webauthn === undefined) {

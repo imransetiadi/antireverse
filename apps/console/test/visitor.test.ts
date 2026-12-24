@@ -1,4 +1,6 @@
 // @vitest-environment node
+
+import { parseTrustedProxies } from "@antireverse/protocol";
 import { describe, expect, it } from "vitest";
 import { visitorAddressFrom } from "@/lib/visitor.ts";
 
@@ -25,5 +27,12 @@ describe("visitorAddressFrom", () => {
     expect(visitorAddressFrom("198.51.100.0/24")).toBeUndefined();
     expect(visitorAddressFrom("[2001:db8::1")).toBeUndefined();
     expect(visitorAddressFrom("203.0.113.5:http")).toBeUndefined();
+  });
+
+  it("passes over the proxies of AR_TRUSTED_PROXIES, such as a CDN before the proxy (slice 61)", () => {
+    const trusted = parseTrustedProxies("172.18.0.0/16, 203.0.113.0/24", {}).hops;
+    expect(visitorAddressFrom("1.2.3.4, 198.51.100.7, 203.0.113.80", trusted)).toBe("198.51.100.7");
+    expect(visitorAddressFrom("1.2.3.4, 198.51.100.7", trusted)).toBe("198.51.100.7");
+    expect(visitorAddressFrom("198.51.100.7, 203.0.113.80")).toBe("203.0.113.80");
   });
 });

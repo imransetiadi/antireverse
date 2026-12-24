@@ -1,7 +1,6 @@
 import {
   type AcceptInvitationResponse,
   AUTH_LIMITS,
-  CLIENT_ADDRESS_HEADER,
   ClaimOrganizationRequestSchema,
   type ClaimOrganizationResponse,
   CreateMyOrganizationRequestSchema,
@@ -11,7 +10,6 @@ import {
   ID_PATTERNS,
   type MembersResponse,
   type MeResponse,
-  parseAddress,
   SESSION_TOKEN_PATTERN,
   type SessionResponse,
 } from "@antireverse/protocol";
@@ -39,13 +37,13 @@ import {
 import type { SignInDeps } from "../auth/sign-in.ts";
 import { logSignInRefused } from "../auth/sign-in-failure.ts";
 import { limitBody } from "../body.ts";
+import type { ClientAddress } from "../client-address.ts";
 import type { Db } from "../db/db.ts";
 import { consoleLogger, type Logger, redacting } from "../log.ts";
 import { addressPrefix } from "../prefix.ts";
 import { problem } from "../problem.ts";
 import { findOrganization } from "../stores/organizations.ts";
 import { validateJson } from "../validate.ts";
-import type { ClientAddress } from "./beacon.ts";
 import { createNewOrganization } from "./organizations.ts";
 
 // Slice 24a: sign-in by a one-time code mailed to the address, sessions, and what a signed-in user does before acting
@@ -57,35 +55,16 @@ type SessionEnv = AppEnv & { Variables: { session: SessionUser } };
 const HOUR_S = 3_600;
 const DAY_S = 24 * HOUR_S;
 
-/** 127.0.0.0/8 or ::1 (an IPv4-mapped address is its IPv4 address). */
-function isLoopback(address: string | undefined): boolean {
-  const parsed = parseAddress(address);
-  if (parsed === null) return false;
-  const words = parsed.words;
-  if (parsed.version === 4) return (words[0] as number) >> 8 === 127;
-  return words.slice(0, 7).every((word) => word === 0) && words[7] === 1;
-}
-
-/**
- * The client network a sign-in code is asked from, as the prefix the code row keeps (never the full address). A peer
- * on loopback is the Console (the API listens on localhost only, D-018), which forwards its visitor's address in
- * `X-Airverse-Client-Address`; from any other peer, or when that value is not one address, the peer's own counts.
- */
+/** The network a request is counted for, as the prefix that is kept (never the full address). */
 export function signInClient(c: Context, clientAddress: ClientAddress): string {
-  const peer = clientAddress(c);
-  let address = peer;
-  if (isLoopback(peer)) {
-    const forwarded = c.req.header(CLIENT_ADDRESS_HEADER)?.trim();
-    if (forwarded !== undefined && parseAddress(forwarded) !== null) address = forwarded;
-  }
-  return addressPrefix(address) ?? "unknown";
+  return addressPrefix(clientAddress(c)) ?? "unknown";
 }
 
 export function accountRoutes(deps: {
   db: Db;
   now?: (() => Date) | undefined;
   signIn?: SignInDeps | undefined;
-  /** The socket's peer address of a request. Default: none known (every request counts as the client "unknown"). */
+  /** Whom a request is for (`ClientAddresses.visitor`). Default: none known (every request counts as the client "unknown"). */
   clientAddress?: ClientAddress | undefined;
   logger?: Logger | undefined;
 }): Hono<AppEnv> {

@@ -49,14 +49,13 @@ import type { SignInDeps } from "../auth/sign-in.ts";
 import { logSignInRefused } from "../auth/sign-in-failure.ts";
 import { clientChallenge, verifyAssertion, verifyRegistration } from "../auth/webauthn.ts";
 import { limitBody } from "../body.ts";
+import type { ClientAddress } from "../client-address.ts";
 import type { Db } from "../db/db.ts";
 import { consoleLogger, type Logger, redacting } from "../log.ts";
-import { addressPrefix } from "../prefix.ts";
 import { problem } from "../problem.ts";
 import { hasAdminGrant } from "../stores/app-grants.ts";
 import { validateJson } from "../validate.ts";
 import { signInClient } from "./accounts.ts";
-import type { ClientAddress } from "./beacon.ts";
 
 // Slice 24b: a member's passkeys and step-up. These routes act for the signed-in person, not for an Organization: they
 // take the session token alone. Each change is written into the chain of every Organization the member belongs to, by
@@ -93,6 +92,7 @@ export function passkeyRoutes(deps: {
   now?: (() => Date) | undefined;
   webauthn?: WebAuthnConfig | undefined;
   signIn?: SignInDeps | undefined;
+  /** Whom a request is for (`ClientAddresses.visitor`). */
   clientAddress?: ClientAddress | undefined;
   logger?: Logger | undefined;
   /** Slice 24e: see `AppDeps.requirePasskeys`. */
@@ -375,12 +375,11 @@ export function passkeyRoutes(deps: {
     if (await codeRefused(c.var.session.userId)) return problem(c, "passkey-required");
     const { email } = c.var.session;
     const code = generateEmailCode();
-    const peer = deps.clientAddress?.(c);
     const outcome = await issueCode(db, {
       email,
       code,
       at: now(),
-      client: addressPrefix(peer) ?? "unknown",
+      client: signInClient(c, clientAddress),
       codesPerDay: deps.signIn?.codesPerDay ?? AUTH_LIMITS.codesPerDayDefault,
       codesPerAddressPerDay: deps.signIn?.codesPerAddressPerDay ?? AUTH_LIMITS.codesPerAddressPerDayDefault,
       codesPerClientPerDay: deps.signIn?.codesPerClientPerDay ?? AUTH_LIMITS.codesPerClientPerDayDefault,

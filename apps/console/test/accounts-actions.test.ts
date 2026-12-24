@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/api.ts", async (original) => ({
   ...(await original<typeof import("@/lib/api.ts")>()),
   startEmailSignIn: vi.fn(),
+  passkeySignInOptions: vi.fn(),
+  verifyPasskeySignIn: vi.fn(),
   verifyEmailSignIn: vi.fn(),
   signOutSession: vi.fn(),
   getMe: vi.fn(),
@@ -52,6 +54,7 @@ import {
   claimOrganizationAction,
   createOrganizationAction,
   finishPasskeyRegistrationAction,
+  finishPasskeySignInAction,
   finishStepUpAction,
   finishStepUpCodeAction,
   inviteMemberAction,
@@ -64,6 +67,7 @@ import {
   signInAction,
   signOutAction,
   startPasskeyRegistrationAction,
+  startPasskeySignInAction,
   startStepUpAction,
   startStepUpCodeAction,
 } from "@/app/actions.ts";
@@ -134,6 +138,25 @@ describe("signInAction — the address", () => {
   });
 });
 
+describe("signing in with a passkey (slice 61: the visitor's address goes along)", () => {
+  it("asks for a challenge and hands in the answer in the visitor's name", async () => {
+    vi.mocked(visitor.visitorAddress).mockResolvedValue("203.0.113.5");
+    vi.mocked(api.passkeySignInOptions).mockResolvedValueOnce({ challenge: "AAAA", rp_id: "console.example.com" });
+    expect(await startPasskeySignInAction()).toMatchObject({ ok: true });
+    expect(api.passkeySignInOptions).toHaveBeenCalledWith("203.0.113.5");
+    const answer = {
+      id: "AAAA",
+      client_data_json: "AAAA",
+      authenticator_data: "AAAA",
+      signature: "AAAA",
+      user_handle: "AAAA",
+    };
+    vi.mocked(api.verifyPasskeySignIn).mockRejectedValueOnce(new api.UnauthorizedError("no"));
+    expect(await finishPasskeySignInAction(answer)).toMatchObject({ ok: false });
+    expect(api.verifyPasskeySignIn).toHaveBeenCalledWith(answer, "203.0.113.5");
+  });
+});
+
 describe("signInAction — the code", () => {
   it("trades the code for a session and opens the one Organization of the member", async () => {
     vi.mocked(api.verifyEmailSignIn).mockResolvedValueOnce({
@@ -141,10 +164,11 @@ describe("signInAction — the code", () => {
       user: { id: userId, email: "ana@example.com" },
     });
     vi.mocked(api.getMe).mockResolvedValueOnce({ user, organizations: [mine], invitations: [] });
+    vi.mocked(visitor.visitorAddress).mockResolvedValueOnce("203.0.113.5");
     await expect(signInAction(null, form({ email: "ana@example.com", code: " 123456 " }))).rejects.toThrow(
       "REDIRECT /apps",
     );
-    expect(api.verifyEmailSignIn).toHaveBeenCalledWith("ana@example.com", "123456");
+    expect(api.verifyEmailSignIn).toHaveBeenCalledWith("ana@example.com", "123456", "203.0.113.5");
     expect(session.writeSession).toHaveBeenCalledWith(token);
     expect(session.writeChosenOrganization).toHaveBeenCalledWith(organization.id);
   });
@@ -633,7 +657,10 @@ describe("passkey and step-up actions", () => {
   });
 
   it("mails a step-up code, and says when the server cannot", async () => {
+    vi.mocked(visitor.visitorAddress).mockResolvedValueOnce("203.0.113.5");
     expect(await startStepUpCodeAction()).toEqual({ ok: true });
+    // Slice 61: the API counts these codes by network too: the visitor's, not the Console's.
+    expect(api.startStepUpCode).toHaveBeenCalledWith(token, "203.0.113.5");
     vi.mocked(api.startStepUpCode).mockRejectedValueOnce(new api.ApiError("x", 503));
     expect(await startStepUpCodeAction()).toMatchObject({ ok: false, message: /cannot send codes/ });
   });

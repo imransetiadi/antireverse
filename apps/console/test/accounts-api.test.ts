@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { CLIENT_ADDRESS_HEADER } from "@antireverse/protocol";
+import { CLIENT_ADDRESS_HEADER, type PasskeySignInRequest } from "@antireverse/protocol";
 import { generateKey, generateSessionToken, newId } from "@antireverse/protocol/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -15,6 +15,7 @@ import {
   getOrganization,
   listMemberApps,
   listMembers,
+  passkeySignInOptions,
   RateLimitedError,
   removeMember,
   removeMemberApp,
@@ -22,8 +23,10 @@ import {
   setMemberApp,
   signOutSession,
   startEmailSignIn,
+  startStepUpCode,
   UnauthorizedError,
   verifyEmailSignIn,
+  verifyPasskeySignIn,
 } from "@/lib/api.ts";
 import { memberCredential } from "@/lib/session.ts";
 
@@ -72,7 +75,7 @@ afterEach(() => {
 describe("api client — user accounts (slice 24a)", () => {
   it("asks for a sign-in code with the address only, and no credential", async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 202 }));
-    await startEmailSignIn("ana@example.com");
+    await startEmailSignIn("ana@example.com", undefined);
     const { url, init, headers } = lastCall();
     expect(url).toBe("http://api.test:9999/v1/auth/email/start");
     expect(init.method).toBe("POST");
@@ -80,22 +83,30 @@ describe("api client — user accounts (slice 24a)", () => {
     expect(headers.has("authorization")).toBe(false);
   });
 
-  it("forwards the visitor's address it is given, and no header without one", async () => {
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 202 }));
-    await startEmailSignIn("ana@example.com", "203.0.113.5");
+  // Slice 61: the API counts networks, or logs a hashed one, on each of these routes. Without the header every
+  // visitor of the Console counts as the Console.
+  it.each<[string, (address: string | undefined) => Promise<unknown>]>([
+    ["/v1/auth/email/start", (address) => startEmailSignIn("ana@example.com", address)],
+    ["/v1/auth/email/verify", (address) => verifyEmailSignIn("ana@example.com", "123456", address)],
+    ["/v1/auth/passkey/options", (address) => passkeySignInOptions(address)],
+    ["/v1/auth/passkey/verify", (address) => verifyPasskeySignIn({} as PasskeySignInRequest, address)],
+    ["/v1/me/step-up/code/start", (address) => startStepUpCode(token, address)],
+  ])("%s carries the visitor's address it is given, and no header without one", async (path, call) => {
+    fetchMock.mockImplementation(async () => problem(503));
+    await caught(call("203.0.113.5"));
+    expect(new URL(lastCall().url).pathname).toBe(path);
     expect(lastCall().headers.get(CLIENT_ADDRESS_HEADER)).toBe("203.0.113.5");
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 202 }));
-    await startEmailSignIn("ana@example.com");
+    await caught(call(undefined));
     expect(lastCall().headers.has(CLIENT_ADDRESS_HEADER)).toBe(false);
   });
 
   it("names the refusals of a code request: too many codes, and sign-in not set up", async () => {
     fetchMock.mockResolvedValueOnce(problem(429, {}, { "retry-after": "3600" }));
-    const limited = await caught(startEmailSignIn("ana@example.com"));
+    const limited = await caught(startEmailSignIn("ana@example.com", undefined));
     expect(limited).toBeInstanceOf(RateLimitedError);
     expect((limited as RateLimitedError).retryAfter).toBe(3600);
     fetchMock.mockResolvedValueOnce(problem(503));
-    const unavailable = await caught(startEmailSignIn("ana@example.com"));
+    const unavailable = await caught(startEmailSignIn("ana@example.com", undefined));
     expect(unavailable).toBeInstanceOf(ApiError);
     expect((unavailable as ApiError).status).toBe(503);
   });
@@ -106,10 +117,10 @@ describe("api client — user accounts (slice 24a)", () => {
       user: { id: userId, email: "ana@example.com" },
     };
     fetchMock.mockResolvedValueOnce(json(200, answer));
-    expect(await verifyEmailSignIn("ana@example.com", "123456")).toEqual(answer);
+    expect(await verifyEmailSignIn("ana@example.com", "123456", undefined)).toEqual(answer);
     expect(JSON.parse(String(lastCall().init.body))).toEqual({ email: "ana@example.com", code: "123456" });
     fetchMock.mockResolvedValueOnce(problem(401));
-    expect(await caught(verifyEmailSignIn("ana@example.com", "000000"))).toBeInstanceOf(UnauthorizedError);
+    expect(await caught(verifyEmailSignIn("ana@example.com", "000000", undefined))).toBeInstanceOf(UnauthorizedError);
   });
 
   it("sends the bare token, without an Organization, on the routes of a person", async () => {

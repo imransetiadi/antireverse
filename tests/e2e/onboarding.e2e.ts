@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { createRangeServer } from "@antireverse/range";
 import { createShield, type Shield } from "@antireverse/shield-node";
 import express from "express";
-import { API_URL } from "./playwright.config.ts";
+import { API_URL, PUBLIC_API_URL } from "./playwright.config.ts";
 import { signIn } from "./support/sign-in.ts";
 import { expect, test } from "./support/test.ts";
 
@@ -141,6 +141,9 @@ test("TC-CON-001: signup to the first protected request, then Guard and Harden t
   expect(publicKey).toMatch(/^[A-Za-z0-9_-]{43}$/);
   // The guide is already on the creation screen, waiting.
   await expect(page.getByTestId("setup-status")).toContainText("Waiting for the first event from shop-web");
+  // The code to copy names the API as customers reach it, not the Console's own way to it (slice 61).
+  await expect(page.locator("pre", { hasText: PUBLIC_API_URL }).first()).toBeVisible();
+  expect(await page.content()).not.toContain(API_URL);
 
   // The App's Set up page: step 1 of 3, waiting for Shield.
   await page.getByTestId("setup-link").click();
@@ -149,6 +152,8 @@ test("TC-CON-001: signup to the first protected request, then Guard and Harden t
   const status = page.getByTestId("setup-status");
   await expect(status).toContainText("Waiting for the first event from shop-web…");
   await expect(page.getByText("Step 1 of 3")).toBeVisible();
+  await expect(page.locator("pre", { hasText: PUBLIC_API_URL }).first()).toBeVisible();
+  expect(await page.content()).not.toContain(API_URL);
 
   // 2. The reference server with Shield and the keys the Console showed; one request.
   shield = createShield({

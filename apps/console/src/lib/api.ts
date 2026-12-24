@@ -205,17 +205,15 @@ import {
   UsageResponseSchema,
   type VerifyTargetResponse,
   VerifyTargetResponseSchema,
-  withoutTrailingSlashes,
 } from "@antireverse/protocol";
 import { z } from "zod";
+import { apiBaseUrl } from "./api-url.ts";
 import { parseMemberCredential } from "./credential.ts";
 
 // The Console's only way to the Airverse API. Server-only: the admin key never reaches the browser.
 // Every response is validated against the protocol schemas. Error messages are built from the method, the
 // path and the status — never from a header — and any text taken from the API is scrubbed of key-shaped,
 // secret-shaped and URL-shaped substrings first (an alert channel URL can itself be a secret).
-
-const DEFAULT_API_URL = "http://127.0.0.1:8787";
 
 /** Anything that looks like an admin or Shield key or a webhook signing secret, whole or cut short. */
 const KEY_LIKE = /\b(?:aro|ark|whsec)_[A-Za-z0-9_-]+/g;
@@ -378,12 +376,6 @@ function retryAfterSeconds(response: Response): number | undefined {
   return value !== undefined && RETRY_AFTER.test(value) ? Number(value) : undefined;
 }
 
-/** Base URL of the API: `AR_API_URL`, or the local default. No trailing slash. */
-export function apiBaseUrl(): string {
-  const configured = process.env.AR_API_URL?.trim();
-  return withoutTrailingSlashes(configured ? configured : DEFAULT_API_URL);
-}
-
 interface Parser<T> {
   safeParse(value: unknown): { success: true; data: T } | { success: false };
 }
@@ -394,7 +386,7 @@ interface CallOptions {
   body?: unknown;
   /** The reason of the change, as typed (trimmed). Sent encoded with `encodeAuditReason`. */
   reason?: string | undefined;
-  /** The visitor's address, sent in `CLIENT_ADDRESS_HEADER` (a sign-in code request only). */
+  /** The visitor's address, sent in `CLIENT_ADDRESS_HEADER`: on the calls whose routes count networks (slice 61). */
   clientAddress?: string | undefined;
 }
 
@@ -491,31 +483,46 @@ export function createOrganization(input: CreateOrganizationRequestInput): Promi
 
 // --- Slice 24a: user accounts ------------------------------------------------------------------------------------
 
-/**
- * `POST /v1/auth/email/start` — mails a sign-in code. 202 for every well-formed address; 429 and 503 refuse. The
- * visitor's address, when known, goes in `CLIENT_ADDRESS_HEADER`: the API counts its network against a daily cap.
- */
-export function startEmailSignIn(email: string, visitorAddress?: string): Promise<void> {
-  return callNoContent("/v1/auth/email/start", {
-    method: "POST",
-    body: { email },
-    ...(visitorAddress === undefined ? {} : { clientAddress: visitorAddress }),
-  });
+// The five calls that take `visitorAddress` are counted by network, or logged with a hash of it, on the API. The
+// parameter is not optional, so that no caller forgets it: without an address every visitor counts as the Console.
+
+/** `POST /v1/auth/email/start` — mails a sign-in code. 202 for every well-formed address; 429 and 503 refuse. */
+export function startEmailSignIn(email: string, visitorAddress: string | undefined): Promise<void> {
+  return callNoContent("/v1/auth/email/start", { method: "POST", body: { email }, clientAddress: visitorAddress });
 }
 
 /** `POST /v1/auth/email/verify` — the code for a session; the token comes back once. A refused code: 401. */
-export function verifyEmailSignIn(email: string, code: string): Promise<SessionResponse> {
-  return call("/v1/auth/email/verify", SessionResponseSchema, { method: "POST", body: { email, code } });
+export function verifyEmailSignIn(
+  email: string,
+  code: string,
+  visitorAddress: string | undefined,
+): Promise<SessionResponse> {
+  return call("/v1/auth/email/verify", SessionResponseSchema, {
+    method: "POST",
+    body: { email, code },
+    clientAddress: visitorAddress,
+  });
 }
 
 /** `POST /v1/auth/passkey/options` — a challenge for signing in with a passkey (slice 24g). 503 without WebAuthn set up. */
-export function passkeySignInOptions(): Promise<PasskeySignInOptions> {
-  return call("/v1/auth/passkey/options", PasskeySignInOptionsSchema, { method: "POST", body: {} });
+export function passkeySignInOptions(visitorAddress: string | undefined): Promise<PasskeySignInOptions> {
+  return call("/v1/auth/passkey/options", PasskeySignInOptionsSchema, {
+    method: "POST",
+    body: {},
+    clientAddress: visitorAddress,
+  });
 }
 
 /** `POST /v1/auth/passkey/verify` — the assertion for a session; the token comes back once. A refusal: 401. */
-export function verifyPasskeySignIn(input: PasskeySignInRequest): Promise<SessionResponse> {
-  return call("/v1/auth/passkey/verify", SessionResponseSchema, { method: "POST", body: input });
+export function verifyPasskeySignIn(
+  input: PasskeySignInRequest,
+  visitorAddress: string | undefined,
+): Promise<SessionResponse> {
+  return call("/v1/auth/passkey/verify", SessionResponseSchema, {
+    method: "POST",
+    body: input,
+    clientAddress: visitorAddress,
+  });
 }
 
 /** `POST /v1/auth/sign-out` — revokes the session. */
@@ -1539,8 +1546,13 @@ export function stepUpWithPasskey(token: string, input: StepUpAssertionRequest):
 }
 
 /** `POST /v1/me/step-up/code/start` — mails a code to the member's address. */
-export function startStepUpCode(token: string): Promise<void> {
-  return callNoContent("/v1/me/step-up/code/start", { method: "POST", key: token, body: {} });
+export function startStepUpCode(token: string, visitorAddress: string | undefined): Promise<void> {
+  return callNoContent("/v1/me/step-up/code/start", {
+    method: "POST",
+    key: token,
+    body: {},
+    clientAddress: visitorAddress,
+  });
 }
 
 /** `POST /v1/me/step-up/code` — the code, for a step-up. A wrong code: 401. */

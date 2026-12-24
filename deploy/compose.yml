@@ -36,6 +36,9 @@ services:
     environment:
       AR_DATABASE_URL: postgres://airverse:${POSTGRES_PASSWORD}@postgres:5432/airverse
       AR_CONSOLE_URL: ${AR_CONSOLE_URL:?set AR_CONSOLE_URL (the Console's public address)}
+      # Slice 61. `attached`: this network, on which the Console and the last reverse proxy are. Without it
+      # every visitor counts as one, and after 30 sign-in codes in a day nobody gets another.
+      AR_TRUSTED_PROXIES: ${AR_TRUSTED_PROXIES:-attached}
       AR_WEBAUTHN_RP_ID: ${AR_WEBAUTHN_RP_ID:-}
       AR_WEBAUTHN_ORIGIN: ${AR_WEBAUTHN_ORIGIN:-}
       AR_SMTP_HOST: ${AR_SMTP_HOST:-}
@@ -61,7 +64,10 @@ services:
     depends_on:
       - api
     environment:
+      # The Console's own way to the API, on this network. What customers copy into their code is the next one.
       AR_API_URL: http://api:8787
+      AR_PUBLIC_API_URL: ${AR_PUBLIC_API_URL:?set AR_PUBLIC_API_URL (the API's public address, for the set-up code that customers copy)}
+      AR_TRUSTED_PROXIES: ${AR_TRUSTED_PROXIES:-attached}
       AR_VITALS_TOKEN: ${AR_VITALS_TOKEN:-}
     ports:
       - "127.0.0.1:3000:3000"

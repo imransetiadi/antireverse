@@ -13,9 +13,10 @@ import { ShieldVersions } from "@/features/shield-version/versions.tsx";
 import { appGuard } from "@/features/switches/describe.ts";
 import { GuardCard } from "@/features/switches/guard-card.tsx";
 import { shellSwitches } from "@/features/switches/load.ts";
-import { apiBaseUrl, getApp, getAppSetup, NotFoundError, UnauthorizedError } from "@/lib/api.ts";
+import { getApp, getAppSetup, NotFoundError, UnauthorizedError } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
 import { ROUTES } from "@/lib/routes.ts";
+import { publicApiUrl } from "@/lib/settings.ts";
 import { t } from "@/lib/t.ts";
 
 export const metadata: Metadata = { title: t("title.setup") };
@@ -76,7 +77,7 @@ export default async function SetupPage({ params, searchParams }: SetupPageProps
         key={setup.environment}
         app={app}
         initialSetup={setup}
-        apiUrl={apiBaseUrl()}
+        apiUrl={publicApiUrl()}
         policyPublicKey={publicKey}
       />
       <ShieldVersions appName={app.name} versions={shieldVersions} />
