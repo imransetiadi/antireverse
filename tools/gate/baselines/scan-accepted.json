@@ -303,6 +303,12 @@
     },
     {
       "rule": "generic-api-key",
+      "file": "packages/harden/test/holder-walk.test.ts",
+      "sha256": "cd76aa583967da15a9fe4ad2f20bdd66081764d3cec9a21637d7c51b0a987296",
+      "reason": "not a key: a made-up or derived id of the protocol"
+    },
+    {
+      "rule": "generic-api-key",
       "file": "packages/protocol/test/actor.test.ts",
       "sha256": "4afd9b836e0abef47a901f57f03fc07a6bc9adc07c3d1d183f0ccf796db49895",
       "reason": "not a key: a made-up or derived id of the protocol"
