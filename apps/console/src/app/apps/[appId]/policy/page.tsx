@@ -17,7 +17,8 @@ import { policyPublicKey } from "@/features/policy/signing-key.ts";
 import { PolicySimulation } from "@/features/policy/simulation-context.tsx";
 import { SimulationPanel } from "@/features/policy/simulation-panel.tsx";
 import { VersionHistory } from "@/features/policy/version-history.tsx";
-import { loadSetupDone } from "@/features/setup/load.ts";
+import { loadAppHints } from "@/features/setup/load.ts";
+import { ShieldVersionNotice } from "@/features/shield-version/notice.tsx";
 import { appSafeMode } from "@/features/switches/describe.ts";
 import { shellSwitches } from "@/features/switches/load.ts";
 import { SafeModeSwitch } from "@/features/switches/safe-mode-switch.tsx";
@@ -101,10 +102,10 @@ export default async function PolicyPage({ params, searchParams }: PageProps<"/a
   if (!ID_PATTERNS.app.test(appId)) notFound();
   const query = await searchParams;
   const environment = environmentFrom(query.environment);
-  // The set-up progress is asked for beside the screen's own data (slice 16).
-  const [{ app, policy, versions, publicKey, patches }, setupDone] = await Promise.all([
+  // The set-up progress and the Shield versions are asked for beside the screen's own data (slices 16 and 56).
+  const [{ app, policy, versions, publicKey, patches }, { setupDone, shieldVersions }] = await Promise.all([
     load(key, appId, environment),
-    loadSetupDone(key, appId),
+    loadAppHints(key, appId),
   ]);
   const confirmation = confirmationFrom(query, policy, versions);
   const rollback =
@@ -130,6 +131,7 @@ export default async function PolicyPage({ params, searchParams }: PageProps<"/a
     <AppShell organization={organization} switches={switches}>
       <PageHeader eyebrow={app.name} title={t("policy.title")} tags={<EnvironmentTag environment={environment} />} />
       <AppNav appId={app.id} current="policy" setupDone={setupDone} />
+      <ShieldVersionNotice appId={app.id} versions={shieldVersions} />
       <div className="flex flex-col gap-2">
         <EnvironmentSwitch appId={app.id} current={environment} />
         <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">

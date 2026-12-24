@@ -1452,6 +1452,33 @@ export const en = {
     "Leak found: Harden exits with code 3 and registers nothing when the bundle would leak a secret or a source map. Read the report it prints.",
   "setup.trouble.harden.reach": "API out of reach: {apiUrl} must be reachable from where the command runs.",
   "apps.col.setup": "Set up",
+
+  // The Shield versions of an App (slice 56): the notice on its pages, the word in the list, the list on Set up.
+  "shieldVersion.title": "Upgrade Shield",
+  "shieldVersion.exposed": "{environment} runs Shield {versions}, with a known security hole.",
+  "shieldVersion.exposed.more": "{environment} runs Shield {versions} and {count} more, with a known security hole.",
+  "shieldVersion.closed": "Closed in {version}: {what}",
+  "shieldVersion.hole.0.3.0":
+    "on Windows, a Rule on a path could be passed by with another name of the same file. On every system, a virtual patch about a name in the query could be passed by with an encoded bracket.",
+  "shieldVersion.how": "How to upgrade",
+  "shieldVersion.link.for": "Upgrade Shield in {app}: it has a known security hole",
+  "shieldVersion.list": "Shield versions",
+  "shieldVersion.lead":
+    "What the servers of {app} said about themselves with their Events. A version counts as running when it was seen within the last hour. When none was, the one seen last does.",
+  "shieldVersion.caption": "Shield versions that {app} reported",
+  "shieldVersion.col.environment": "Environment",
+  "shieldVersion.col.version": "Version",
+  "shieldVersion.col.first": "First seen",
+  "shieldVersion.col.last": "Last seen",
+  "shieldVersion.col.state": "State",
+  "shieldVersion.state.hole": "Runs now, with a known security hole",
+  "shieldVersion.state.older": "Runs now. {version} is available",
+  "shieldVersion.state.newest": "Runs now, the newest version this Console knows",
+  "shieldVersion.state.newer": "Runs now",
+  "shieldVersion.state.gone": "No longer seen",
+  "shieldVersion.install": "Install the newest Shield in your server project",
+  "shieldVersion.install.help":
+    "Then deploy your server again. Guard and Harden share the version number: upgrade them together with Shield. An old version counts as running until a server with the new one has reported and about an hour has passed since the last report of the old one.",
   // Audit log (slice 18a): the reason of a sensitive change, and Settings → Audit log (SCR-13).
   "nav.members": "Members",
   "nav.keys": "API keys",

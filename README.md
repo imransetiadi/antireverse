@@ -163,7 +163,7 @@ Two kinds of people use it:
 2. Add Shield to an Express or plain Node `http` server with the key the Console shows.
 3. Every request to that server appears in the Console's live feed within seconds.
 
-After you create an App, the Console shows its three set-up steps (**Add Shield**, **Add Guard**, **Harden your build**) with the App's real values, and a link, **Open the Set up page**, to the App's **Set up** page. That page shows the same steps and marks each one **Done** live, as Airverse sees it work ("First protected request received" for Shield); the Apps list shows **Set up: n of 3** until all three are done. [docs/getting-started.md](docs/getting-started.md) walks through it.
+After you create an App, the Console shows its three set-up steps (**Add Shield**, **Add Guard**, **Harden your build**) with the App's real values, and a link, **Open the Set up page**, to the App's **Set up** page. That page shows the same steps and marks each one **Done** live, as Airverse sees it work ("First protected request received" for Shield); the Apps list shows **Set up: n of 3** until all three are done. It also lists the Shield versions that the App's servers report; while one runs that has a known security hole, every page of the App and the Apps list say **Upgrade Shield**. [docs/getting-started.md](docs/getting-started.md) walks through it.
 
 Then, to block: open the App's **Policy** page, add a Rule (for example `/api/admin/**`), promote it to Enforce and confirm. Shields with the policy public key apply it within 15 seconds; matching requests get `403 {"error":"request_blocked"}` and appear as *Blocked* in the feed. Roll back from the history in one action.
 
@@ -674,7 +674,7 @@ Shield, Guard and Harden are published together, with one version (`@antireverse
 1. **Before.** The packages have a version of their own as soon as their code differs from the published one, and `CHANGELOG.md` has a section for it: tests ask for both. What CI does can be tried in a clean clone with the commands below.
 2. **Build.** On GitHub, Actions → *Release SDK* → *Run workflow*, on `main`. The first job builds the three tarballs and asks npm that the version is not there yet. It publishes nothing.
 3. **Approve.** The second job waits for the owner (the environment `npm-release`). Once approved it publishes exactly those tarballs with provenance, and compares what npm then holds. This cannot be taken back: a published version is used up for good.
-4. **Record.** Actions → *Release record*, with the number of that run and the version, prints the files of `releases/<version>/`. Commit them, then run `npx vitest run --project sdk tools/sdk/test/release.test.ts`: it lists every line of the README, the guides, the Console and the skill that must move to the new version.
+4. **Record.** Actions → *Release record*, with the number of that run and the version, prints the files of `releases/<version>/`. Commit them, then run `npx vitest run --project sdk tools/sdk/test/release.test.ts`: it lists every line of the README, the guides, the Console and the skill that must move to the new version. Where `CHANGELOG.md` marks an entry of Shield with **Security**, the version also goes into `SHIELD_SECURITY_RELEASES` of the Console with a sentence on what the hole was, so that Apps on an older Shield are told: `npx vitest run --project console apps/console/test/shield-version.test.tsx` fails until it does.
 
 By hand, and to try a release out, these prepare and check. None of them publishes:
 

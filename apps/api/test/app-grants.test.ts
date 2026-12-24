@@ -1,5 +1,6 @@
 import {
   AppGrantResponseSchema,
+  AppSetupResponseSchema,
   ListAppsResponseSchema,
   MeResponseSchema,
   ORGANIZATION_HEADER,
@@ -137,6 +138,10 @@ describe("roles per App (slice 26a)", () => {
     expect(await appsSeenBy(member.token, w.org)).toEqual([w.a]);
     expect((await get(member.token, w.org, `/v1/apps/${w.a}`)).status).toBe(200);
     await expectProblem(await get(member.token, w.org, `/v1/apps/${w.b}`), 403);
+    // The set-up too, with the Shield versions of the App (slice 56).
+    const setup = await get(member.token, w.org, `/v1/apps/${w.a}/setup`);
+    expect(AppSetupResponseSchema.parse(await setup.json()).shield_versions).toEqual([]);
+    await expectProblem(await get(member.token, w.org, `/v1/apps/${w.b}/setup`), 403);
     for (const path of ["/v1/keys", "/v1/rules-of-engagement", "/v1/audit", "/v1/members", "/v1/organization/export"]) {
       await expectProblem(await get(member.token, w.org, path), 403);
     }

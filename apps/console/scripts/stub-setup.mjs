@@ -5,6 +5,24 @@
 /** @param {string | null} current @param {string} candidate */
 const earliest = (current, candidate) => (current === null || candidate < current ? candidate : current);
 
+/**
+ * Slice 56: the Shield versions an App reports, for the stand-in API: a server of its Environment that was left on 0.2.0,
+ * which has a known hole, and one that was upgraded and then taken away. Checked by a test against the protocol.
+ * @param {string} environment @param {number} now
+ */
+export function shieldVersions(environment, now) {
+  const hoursAgo = (/** @type {number} */ hours) => new Date(now - hours * 3_600_000).toISOString();
+  return [
+    {
+      environment,
+      versions: [
+        { version: "0.2.0", first_seen_at: hoursAgo(200), last_seen_at: hoursAgo(0) },
+        { version: "0.3.0", first_seen_at: hoursAgo(30), last_seen_at: hoursAgo(5) },
+      ],
+    },
+  ];
+}
+
 export function createSetupStore() {
   /** @type {Map<string, string>} "<App id>/<Environment>/<step>" → when it was first done */
   const firsts = new Map();

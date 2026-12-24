@@ -5,8 +5,9 @@ import { ButtonLink } from "@/components/button.tsx";
 import { EmptyState } from "@/components/empty-state.tsx";
 import { NoAppAccess } from "@/components/no-app-access.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
-import { loadSetupDone } from "@/features/setup/load.ts";
+import { loadAppHints } from "@/features/setup/load.ts";
 import { SetupProgressLink } from "@/features/setup/setup-progress.tsx";
+import { ShieldUpgradeLink } from "@/features/shield-version/notice.tsx";
 import { shellSwitches } from "@/features/switches/load.ts";
 import { listApps } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
@@ -19,9 +20,10 @@ export const metadata: Metadata = { title: t("apps.title") };
 export default async function AppsPage() {
   const { key, organization } = await requireSession();
   const { apps } = await listApps(key);
-  // "Set up: n of 3" per App (slice 16), asked for in parallel; an App whose progress is unknown shows a plain link.
-  const [setupDone, switches] = await Promise.all([
-    Promise.all(apps.map((app) => loadSetupDone(key, app.id))),
+  // "Set up: n of 3" per App (slice 16), and whether it runs a Shield with a known hole (slice 56), asked for in
+  // parallel; an App whose progress is unknown shows a plain link.
+  const [hints, switches] = await Promise.all([
+    Promise.all(apps.map((app) => loadAppHints(key, app.id))),
     // Slice 18i, step F: the kill switches in force, summed up for the Organization.
     shellSwitches(key),
   ]);
@@ -70,7 +72,14 @@ export default async function AppsPage() {
                   </th>
                   <td className="px-3 py-2 code-3 text-fg-muted">{app.id}</td>
                   <td className="px-3 py-2">
-                    <SetupProgressLink appId={app.id} appName={app.name} done={setupDone[index] ?? null} />
+                    <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <SetupProgressLink appId={app.id} appName={app.name} done={hints[index]?.setupDone ?? null} />
+                      <ShieldUpgradeLink
+                        appId={app.id}
+                        appName={app.name}
+                        versions={hints[index]?.shieldVersions ?? null}
+                      />
+                    </span>
                   </td>
                   <td className="px-3 py-2">
                     <Link href={ROUTES.live(app.id)} aria-label={t("apps.live.for", { app: app.name })}>

@@ -63,6 +63,10 @@ export const RETENTION_CLASSES: Readonly<Record<string, RetentionClass>> = Objec
     reason:
       "one row per App Environment: when its Shield and Guard set-up steps were first done, kept once the Events are gone",
   },
+  shield_versions: {
+    reason:
+      "the current state (slice 56): the Shield versions an App Environment reports, ten at most; a new one takes the place of the one unseen for the longest",
+  },
   organization_deletions: { reason: "the owner's deletion requests and tombstones: they outlive the Organization" },
   api_keys: { reason: "configuration: the Organization's keys, revoked ones as the audit's actors" },
   memberships: { reason: "configuration (slice 24a): who may act in the Organization, and with which role" },

@@ -10,6 +10,8 @@ export interface EventOrigin {
   appId: string;
   environment: Environment;
   receivedAt: Date;
+  /** The Shield version the batch names (slice 56, `reportedShieldVersion`): the sender's text. Null or absent: none. */
+  shieldVersion?: string | null | undefined;
 }
 
 /**
