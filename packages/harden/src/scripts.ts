@@ -10,7 +10,16 @@
 // classic script on any sign of it.
 import * as t from "@babel/types";
 import { parseAsLoaded } from "./babel.ts";
-import { globalCalled, globalOfPage, isMember, literal, memberOf, stringsIn, withoutTypes } from "./calls.ts";
+import {
+  globalCalled,
+  globalNamed,
+  globalOfPage,
+  isMember,
+  literal,
+  memberOf,
+  stringsIn,
+  withoutTypes,
+} from "./calls.ts";
 import { anywhere, decodeReferences, type Tag, tagsOf } from "./html.ts";
 import { isStackOverflow, noteStackOverflow } from "./stack.ts";
 
@@ -34,11 +43,12 @@ export interface Loading {
    */
   tooDeep: ReadonlySet<string>;
   /**
-   * The files that load with a page (slice 49), and with how many: what its script tags name, and what that imports
-   * statically. In a bundle whose pages name none of its scripts (a server writes them) each file that no other file
-   * loads counts as a page.
+   * The files that load when a visitor opens the site (slice 49): what the `index.html` at the top of the bundle names,
+   * and what that imports statically. Where it names no script of the bundle, or a server writes the pages: the files
+   * that no other file loads, and what they import. A page in another place says nothing: a page for visitors without a
+   * network, a coverage report (Jev top_index_page_else_imports, 0.70).
    */
-  atOnce: ReadonlyMap<string, number>;
+  atOnce: ReadonlySet<string>;
   /** The files that run beside a page and not in it: workers, worklets, and what only they import. */
   apart: ReadonlySet<string>;
 }
@@ -75,6 +85,15 @@ interface Script {
   module: boolean;
   /** It calls `importScripts`, which only a classic worker can. */
   importsScripts: boolean;
+  /** It says of itself that it runs beside a page: `importScripts` at its top, or what only a service worker does. */
+  beside: boolean;
+  /**
+   * It does nothing by itself when it is loaded: it hands its text to a loader, as a chunk of Webpack or Rspack does
+   * with `(self.webpackChunkshop = self.webpackChunkshop || []).push([[495], {…}])`.
+   */
+  handsOver: boolean;
+  /** The lists on the global object that it makes or takes, by name: its own chunks', where it holds Webpack's runtime. */
+  lists: Set<string>;
 }
 
 const SCRIPT_FILE = /\.(?:[cm]?js|jsx|[cm]?ts|tsx)$/i;
@@ -90,15 +109,58 @@ const isRegister = (name: string | undefined): boolean => name !== undefined && 
  * Outside a worklet it ends there with an error, so whoever imports it runs in a worklet too. Not where the name is
  * the file's own, as in chart and audio libraries (Jev only_a_call_that_runs_at_load, 0.98).
  */
-function registersAtOnce(body: readonly t.Statement[]): boolean {
-  const own = new Set(body.flatMap((statement) => Object.keys(t.getOuterBindingIdentifiers(statement))));
-  const calls = (node: t.Node): boolean => {
-    if (t.isSequenceExpression(node)) return node.expressions.some(calls);
-    const called = t.isCallExpression(node) ? globalCalled(node.callee) : undefined;
-    return isRegister(called) && !own.has(called as string);
-  };
-  return body.some((statement) => t.isExpressionStatement(statement) && calls(statement.expression));
+const registersAtOnce = (calls: readonly TopCall[]): boolean => calls.some(({ global }) => isRegister(global));
+
+/** A call that a script makes when it is loaded, and the global that it calls, if it is one. */
+interface TopCall {
+  call: t.CallExpression;
+  global: string | undefined;
 }
+
+/** The calls at the top of a script, in no function and under no condition. A name of the file's own is no global. */
+function callsAtTop(body: readonly t.Statement[]): TopCall[] {
+  const own = new Set(body.flatMap((statement) => Object.keys(t.getOuterBindingIdentifiers(statement))));
+  const calls: TopCall[] = [];
+  const read = (node: t.Node): void => {
+    if (t.isSequenceExpression(node)) node.expressions.forEach(read);
+    if (!t.isCallExpression(node)) return;
+    const called = globalCalled(node.callee);
+    calls.push({ call: node, global: called !== undefined && own.has(called) ? undefined : called });
+  };
+  for (const statement of body) if (t.isExpressionStatement(statement)) read(statement.expression);
+  return calls;
+}
+
+/** What a service worker listens for, and no page. */
+const SERVICE_EVENTS = new Set(["install", "activate", "fetch", "push"]);
+/** Slice 49, Jev signs_of_a_service_worker_and_href, 0.87. An app's own entry may hold `importScripts` under a condition. */
+const runsBeside = (calls: readonly TopCall[]): boolean =>
+  calls.some(
+    ({ call, global }) =>
+      global === "importScripts" ||
+      (global === "addEventListener" && SERVICE_EVENTS.has(literal(call.arguments[0]) ?? "")),
+  );
+
+/** The name of the list in `self.webpackChunkshop = self.webpackChunkshop || []`. */
+function listMade(node: t.Node): string | undefined {
+  if (!t.isAssignmentExpression(node, { operator: "=" }) || !isMember(node.left)) return undefined;
+  const { left, right } = node;
+  return t.isLogicalExpression(right, { operator: "||" }) && t.isArrayExpression(right.right)
+    ? globalOfPage(left)
+    : undefined;
+}
+
+/** Slice 49, Jev pushed_chunk_loads_later, 0.93. `System.register([…], …)` is the same for SystemJS. */
+const handsOver = (calls: readonly TopCall[]): boolean =>
+  calls.some(({ call }) => {
+    const callee = withoutTypes(call.callee);
+    if (!isMember(callee)) return false;
+    const [first] = call.arguments;
+    if (memberOf(callee) === "register") return t.isIdentifier(callee.object, { name: "System" });
+    // Ids of the chunk come first, as a list: `(window.dataLayer = window.dataLayer || []).push({…})` is something else.
+    const chunk = t.isArrayExpression(first) && t.isArrayExpression(first.elements[0]);
+    return memberOf(callee) === "push" && chunk && listMade(withoutTypes(callee.object)) !== undefined;
+  });
 
 const isImportMetaUrl = (node: t.Node | null | undefined): boolean =>
   t.isMemberExpression(node) &&
@@ -106,8 +168,11 @@ const isImportMetaUrl = (node: t.Node | null | undefined): boolean =>
   node.object.meta.name === "import" &&
   t.isIdentifier(node.property, { name: "url" });
 
-/** `"worker.js"` or `new URL("worker.js", import.meta.url)`. */
+/** `"worker.js"` or `new URL("worker.js", import.meta.url)`, also as `"" + new URL(…).href`, which Vite writes. */
 function addressOf(node: t.Node | null | undefined): Address | undefined {
+  if (t.isBinaryExpression(node, { operator: "+" }) && literal(node.left) === "") return addressOf(node.right);
+  if (t.isMemberExpression(node) && t.isNewExpression(node.object) && memberOf(node) === "href")
+    return addressOf(node.object);
   const plain = literal(node);
   if (plain !== undefined) return { url: plain, beside: false };
   if (!t.isNewExpression(node) || !t.isIdentifier(node.callee, { name: "URL" })) return undefined;
@@ -153,6 +218,9 @@ function readScript(path: string, code: string, asModule = false, file = path): 
     exports: false,
     module: false,
     importsScripts: false,
+    beside: false,
+    handsOver: false,
+    lists: new Set(),
   };
   try {
     const ast = parseAsLoaded(code, path, asModule);
@@ -164,7 +232,10 @@ function readScript(path: string, code: string, asModule = false, file = path): 
       }
       if (t.isExportDeclaration(node)) script.exports = true;
     }
-    script.registersAtOnce = registersAtOnce(ast.program.body);
+    const calls = callsAtTop(ast.program.body);
+    script.registersAtOnce = registersAtOnce(calls);
+    script.beside = runsBeside(calls);
+    script.handsOver = handsOver(calls);
     const loads = (address: Address | undefined, options: t.Node | null | undefined) => {
       if (address !== undefined) (saysModule(options) ? script.modules : script.classic).push(address);
     };
@@ -190,14 +261,20 @@ function readScript(path: string, code: string, asModule = false, file = path): 
             for (const url of stringsIn(argument)) script.classic.push({ url, beside: true });
         } else if (isRegister(called)) {
           script.registers = true;
+        } else if (called === "skipWaiting") {
+          script.beside = true;
         } else if (isMember(callee)) {
           const name = memberOf(callee);
+          if (name === "claim" && globalNamed(callee.object) === "clients") script.beside = true;
           if (name === "addModule") {
             const address = addressOf(node.arguments[0]);
             if (address !== undefined) script.worklets.push(address);
           } else if (name === "register" && endsIn(callee.object, "serviceWorker"))
             loads(addressOf(node.arguments[0]), node.arguments[1]);
         }
+      } else {
+        const list = listMade(node);
+        if (list !== undefined) script.lists.add(list);
       }
     });
     script.read = true;
@@ -305,9 +382,11 @@ function mapped(table: Table, name: string): string | undefined {
 
 // ---- Circles ----------------------------------------------------------------------------------------------------
 
-/** The files that can reach themselves through `edges`. */
-function circlesOf(edges: ReadonlyMap<string, readonly string[]>): Set<string> {
-  const circles = new Set<string>();
+type Edges = ReadonlyMap<string, readonly string[]>;
+
+/** The files in groups: two are in one group when each reaches the other through `edges`. */
+function groupsOf(edges: Edges): string[][] {
+  const groups: string[][] = [];
   // Tarjan's strongly connected components, without recursion: a bundle may have thousands of files in a row.
   const order = new Map<string, number>();
   const low = new Map<string, number>();
@@ -338,14 +417,50 @@ function circlesOf(edges: ReadonlyMap<string, readonly string[]>): Set<string> {
       if (low.get(file) !== order.get(file)) continue;
       const together = open.splice(open.lastIndexOf(file));
       for (const each of together) isOpen.delete(each);
-      if (together.length > 1 || edges.get(file)?.includes(file)) for (const each of together) circles.add(each);
+      groups.push(together);
     }
   }
-  return circles;
+  return groups;
+}
+
+/** The files that can reach themselves through `edges`. */
+const circlesOf = (edges: Edges): Set<string> =>
+  new Set(
+    groupsOf(edges)
+      .filter(([file, other]) => other !== undefined || edges.get(file as string)?.includes(file as string))
+      .flat(),
+  );
+
+/**
+ * The files that a page must be what loads, as no other file does (slice 49). A chunk that is asked for later often
+ * imports the entry back, and then each of them is loaded by another: of files that load each other, and that nothing
+ * else loads, it is what loads whichever of them the page starts (Jev what_every_file_reaches_statically, 0.34,
+ * confidence 0.21). `first` are the static imports, `later` what is asked for with `import()`.
+ */
+function startsOf(first: Edges, later: Edges): string[] {
+  const both = new Map([...first].map(([file, tos]) => [file, [...tos, ...(later.get(file) ?? [])]]));
+  const home = new Map(groupsOf(both).flatMap((files, group) => files.map((file) => [file, group] as const)));
+  const parts = groupsOf(first);
+  const partOf = new Map(parts.flatMap((files, part) => files.map((file) => [file, part] as const)));
+  /** The groups that a file outside them loads; the parts of a group that import another part of it, or are asked for later. */
+  const [entered, leading, asked] = [new Set<unknown>(), new Set<unknown>(), new Set<unknown>()];
+  for (const [file, tos] of both) for (const to of tos) if (home.get(to) !== home.get(file)) entered.add(home.get(to));
+  for (const [file, tos] of first)
+    for (const to of tos)
+      if (home.get(to) === home.get(file) && partOf.get(to) !== partOf.get(file)) leading.add(partOf.get(file));
+  for (const [file, tos] of later) for (const to of tos) if (to !== file) asked.add(partOf.get(to));
+  const ends = parts.flatMap(([file], part) => {
+    const group = home.get(file as string);
+    return entered.has(group) || leading.has(part) ? [] : [{ group, part }];
+  });
+  const unasked = new Set(ends.filter(({ part }) => !asked.has(part)).map(({ group }) => group));
+  return ends
+    .filter(({ group, part }) => !asked.has(part) || !unasked.has(group))
+    .flatMap(({ part }) => parts[part] ?? []);
 }
 
 /** Every file from which one of `from` is reached through `edges`, those of `from` included. */
-function reaching(from: Iterable<string>, edges: ReadonlyMap<string, readonly string[]>): Set<string> {
+function reaching(from: Iterable<string>, edges: Edges): Set<string> {
   const back = new Map<string, string[]>();
   for (const [file, tos] of edges) {
     for (const to of tos) {
@@ -368,7 +483,7 @@ function reaching(from: Iterable<string>, edges: ReadonlyMap<string, readonly st
 }
 
 /** Every file that is reached from one of `from` through `edges`, those of `from` included. */
-function reached(from: Iterable<string>, edges: ReadonlyMap<string, readonly string[]>): Set<string> {
+function reached(from: Iterable<string>, edges: Edges): Set<string> {
   const seen = new Set(from);
   const work = [...seen];
   for (let file = work.pop(); file !== undefined; file = work.pop()) {
@@ -396,12 +511,14 @@ interface Found {
   use: Use;
   /** The script that wrote the address, for `first` and `later`. */
   from?: string;
-  /** The page that runs it when it is loaded: a script tag, or a static import of a script in the page. */
-  page?: string;
+  /** The page at the top of the bundle runs it: a script tag, or an import of a script in the page. */
+  opens?: true;
   /** A script starts it as a worker, a worklet or the like. */
   started?: true;
 }
 
+/** The page that a visitor of the site opens. */
+const FIRST_PAGE = "index.html";
 const ASCII_SPACE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
 /**
  * Every address that a script tag may name: `src` in HTML, `href` or `xlink:href` in a picture. Which one a browser
@@ -515,7 +632,7 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
    * Where an import leads: as the address that it is, and through every import map that names it. A map adds ways and
    * takes none away: it may be the map of another page, or a scope for other importers.
    */
-  const imported = (name: string, importers: readonly string[], use: Use, from?: string, page?: string) => {
+  const imported = (name: string, importers: readonly string[], use: Use, from?: string, opens = false) => {
     const places: Array<Place | undefined> = [];
     for (const importer of importers) {
       const direct = isAddress(name) ? resolved(name, importer) : undefined;
@@ -528,7 +645,7 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
       if (direct !== undefined) places.push(placeOf(name, importer));
     }
     if (places.length > 0)
-      found.push({ places, use, ...(from === undefined ? {} : { from }), ...(page === undefined ? {} : { page }) });
+      found.push({ places, use, ...(from === undefined ? {} : { from }), ...(opens ? { opens } : {}) });
   };
   /**
    * An address that a script gives to a worker or the like: beside the script, or from where the page's start. A
@@ -547,10 +664,11 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
     importers: readonly string[],
     starts: readonly string[],
     from?: string,
-    page?: string,
+    opens = false,
   ) => {
-    for (const name of script.first) imported(name, importers, from === undefined ? "module" : "first", from, page);
-    for (const name of script.later) imported(name, importers, from === undefined ? "module" : "later", from);
+    for (const name of script.first) imported(name, importers, from === undefined ? "module" : "first", from, opens);
+    // SvelteKit's page starts the app with `import()` (Jev counts, 0.49, confidence 0.39).
+    for (const name of script.later) imported(name, importers, from === undefined ? "module" : "later", from, opens);
     written(script.classic, own, starts, "classic");
     written(script.modules, own, starts, "module");
     written(script.worklets, own, starts, "worklet");
@@ -588,7 +706,7 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
           found.push({
             places: placesOf(address),
             use: exact === "module" ? "module" : "classic",
-            ...(runs ? { page } : {}),
+            ...(runs && page === FIRST_PAGE ? { opens: true } : {}),
           });
         continue;
       }
@@ -602,7 +720,7 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
       // modules leaves it out). What it would start is a sign all the same.
       const left = !isModule && (script.module || tag.attributes.has("nomodule"));
       if (tag.open || tag.apart || left) written(script.classic, undefined, then, "classic");
-      else said(script, undefined, bases, then, undefined, page);
+      else said(script, undefined, bases, then, undefined, page === FIRST_PAGE);
     }
     // Wherever a tag stands, and wherever the page's addresses may start. Each address once.
     const tried = new Set<string>();
@@ -657,6 +775,18 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
     ];
   };
 
+  /**
+   * The file that an address of this site names in whatever folder the bundle is served from. Enough to choose the file
+   * that carries what is planted; for how a file is loaded one address is no evidence.
+   */
+  const anywhereAt = (place: Place | undefined): string[] =>
+    place === undefined || "file" in place || place.site !== ""
+      ? []
+      : guesses(place)
+          .map(({ file }) => file)
+          .filter((file) => scripts.has(file))
+          .slice(0, 1);
+
   const modules = new Set([...scripts.keys()].filter((file) => /\.mjs$/i.test(file)));
   // A file that calls `importScripts` says of itself that it is a classic worker.
   const classic = new Set([...scripts].filter(([, script]) => script.importsScripts).map(([file]) => file));
@@ -665,9 +795,9 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
   const only = [...scripts].filter(([, script]) => script.registersAtOnce).map(([file]) => file);
   const edges = new Map<string, string[]>([...scripts.keys()].map((file) => [file, []]));
   const blind = new Set<string>();
-  const ofPage = new Map<string, Set<string>>();
-  const loaded = new Set<string>();
-  const started = new Set<string>([...classic, ...inWorklet]);
+  const later = new Map<string, string[]>([...scripts.keys()].map((file) => [file, []]));
+  const opened = new Set<string>();
+  const started = new Set<string>([...scripts].filter(([, script]) => script.beside).map(([file]) => file));
   if (byName.size > 0)
     for (const file of scripts.keys()) if (byName.has(file.split("/").at(-1) as string)) classic.add(file);
   for (const { places, use, from, ...how } of found) {
@@ -680,13 +810,9 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
     // A module only when every place that the address may lead to is the same one file.
     else if (use !== "there" && files.length === 1) modules.add(files[0] as string);
     if (use === "worklet") for (const file of reach()) inWorklet.add(file);
-    if (how.page !== undefined) {
-      const own = ofPage.get(how.page) ?? new Set();
-      ofPage.set(how.page, own);
-      for (const file of files) own.add(file);
-    }
+    if (how.opens) for (const file of files.length > 0 ? files : places.flatMap(anywhereAt)) opened.add(file);
     if (how.started) for (const file of files) started.add(file);
-    if (from !== undefined) for (const file of files) if (file !== from) loaded.add(file);
+    if (use === "later" && from !== undefined) later.get(from)?.push(...reach());
     if (use !== "first" || from === undefined) continue;
     edges.get(from)?.push(...reach());
     places.forEach((place, index) => {
@@ -708,11 +834,13 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
   const unseen = new Set([...reaching(blind, edges)].filter((file) => scripts.get(file)?.exports === true));
   const tooDeep = new Set([...scripts].filter(([, script]) => script.tooDeep).map(([path]) => path));
   const worklets = reached(inWorklet, edges);
-  const roots = [...scripts.keys()].filter((file) => !loaded.has(file) && !started.has(file) && !worklets.has(file));
-  const named = [...ofPage.values()].filter((files) => files.size > 0);
-  const atOnce = new Map<string, number>();
-  for (const starts of named.length > 0 ? named : roots.map((file) => [file]))
-    for (const file of reached(starts, edges)) atOnce.set(file, (atOnce.get(file) ?? 0) + 1);
+  // The file that holds the runtime of the chunks that hand themselves over is their entry, or loads with it.
+  const chunks = new Set([...scripts.values()].filter((script) => script.handsOver).flatMap(({ lists }) => [...lists]));
+  const starts = startsOf(edges, later).filter(
+    (file) => !scripts.get(file)?.handsOver && !started.has(file) && !worklets.has(file),
+  );
+  const runtimes = starts.filter((file) => [...(scripts.get(file)?.lists ?? [])].some((list) => chunks.has(list)));
+  const atOnce = reached(opened.size > 0 ? opened : runtimes.length > 0 ? runtimes : starts, edges);
   const apart = new Set([...reached(started, edges), ...worklets].filter((file) => !atOnce.has(file)));
   return { modules, classic, circles: circlesOf(edges), unseen, worklets, tooDeep, atOnce, apart };
 }

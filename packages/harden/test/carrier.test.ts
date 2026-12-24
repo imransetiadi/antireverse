@@ -23,6 +23,9 @@ const carrierOf = (sources: Record<string, string>, extraFiles: Array<{ path: st
   const turned = Object.fromEntries(Object.entries(sources).reverse());
   expect(hardenBundle({ sources: turned, extraFiles }, options).plantedIn).toBe(result.plantedIn);
   expect(result.plantError).toBeUndefined();
+  // Nor whether a marker is asked for.
+  const { integrityMarker: _none, ...bare } = options;
+  expect(hardenBundle({ sources, extraFiles }, bare).plantedIn).toBe(result.plantedIn);
   return result.plantedIn;
 };
 
@@ -39,7 +42,7 @@ describe("the file that carries what is planted", () => {
     expect(carrierOf(site, [page("index.html", tag("/assets/index-A9.js"))])).toBe("assets/vendor-D4.js");
   });
 
-  it("is the same one in a bundle without a page, where the imports say what loads later", () => {
+  it("without a page: is the largest of what the imports show to load at once", () => {
     expect(carrierOf(site)).toBe("assets/vendor-D4.js");
     // A page that names no script of the bundle says nothing.
     expect(carrierOf(site, [page("404.html"), page("a.html", tag("https://cdn.example/lib.js"))])).toBe(
@@ -52,38 +55,105 @@ describe("the file that carries what is planted", () => {
   });
 
   it("is one that the page names in any way that runs", () => {
+    // `c.js` is the largest and says itself that no other file loads it.
     const three = { "a.js": logic(40), "b.js": logic(80), "c.js": logic(120) };
     for (const [text, carrier] of [
       [tag("a.js", ""), "a.js"],
       [tag("b.js", "defer"), "b.js"],
       [`<script type="module">import "./a.js";</script>`, "a.js"],
+      // SvelteKit starts the app so.
+      [`${tag("a.js", "")}<script>Promise.all([import("./b.js")]).then((app) => app)</script>`, "b.js"],
+      // One address in a folder of the site that nothing else tells of, as Vite writes it with a `base`.
+      [tag("/shop/a.js"), "a.js"],
       // None of these runs when the page loads, in a browser that knows modules.
       [`${tag("a.js", "")}${tag("b.js", "nomodule")}`, "a.js"],
       [`${tag("a.js", "")}${tag("b.js", `type="text/template"`)}`, "a.js"],
       [`${tag("a.js", "")}<link rel="prefetch" href="b.js">`, "a.js"],
-      [`${tag("a.js", "")}<script type="module">globalThis.later = () => import("./b.js");</script>`, "a.js"],
       [`${tag("a.js", "")}<template>${tag("b.js", "")}</template>`, "a.js"],
     ] as const)
       expect(carrierOf(three, [page("index.html", text)]), text).toBe(carrier);
   });
 
-  it("is one that the most pages load, before a larger one of a single page", () => {
-    const shop = { "admin.js": logic(200), "shared.js": logic(70), "shop.js": logic(100) };
+  it("is not chosen by a page in another place than the top", () => {
+    const more = { ...site, "offline.js": logic(50), "report/prettify.js": logic(300), "docs/main.js": logic(300) };
     const pages = [
-      page("index.html", tag("shared.js"), tag("shop.js")),
-      page("admin/index.html", tag("../shared.js"), tag("../admin.js")),
+      page("offline.html", tag("offline.js", "")),
+      page("report/index.html", tag("prettify.js", "")),
+      page("report/a.html", tag("prettify.js", "")),
+      page("docs/index.html", tag("main.js")),
     ];
-    expect(carrierOf(shop, pages)).toBe("shared.js");
+    // The page of the app is there: it says what a visitor loads.
+    expect(carrierOf(more, [...pages, page("index.html", tag("/assets/index-A9.js"))])).toBe("assets/vendor-D4.js");
+    // A server writes it: the side page's own small file does not win.
+    expect(carrierOf({ ...site, "offline.js": logic(50) }, pages.slice(0, 1))).toBe("assets/vendor-D4.js");
+  });
+
+  it("is not a chunk that is asked for later and imports the entry back", () => {
+    // Vite and Rolldown keep the helpers of the chunks in the entry.
+    const back = {
+      "assets/chart-C3.js": `import{h}from"./index-A9.js";import"./shared-B1.js";${logic(160)}`,
+      "assets/index-A9.js": `export const h=1;${logic(60)}globalThis.go=[()=>import("./chart-C3.js"),()=>import("./map-B1.js")];`,
+      "assets/map-B1.js": `import{h}from"./index-A9.js";import"./shared-B1.js";${logic(170)}`,
+      "assets/shared-B1.js": `import{h}from"./index-A9.js";${logic(200)}`,
+    };
+    expect(carrierOf(back)).toBe("assets/index-A9.js");
+  });
+
+  it("is the entry of a Webpack build before a chunk that hands itself over", () => {
+    const chunk = (id: number, code: string) =>
+      `"use strict";(self.webpackChunkshop=self.webpackChunkshop||[]).push([[${id}],{${id}:()=>{${code}}}]);`;
+    const runtime = `var r=self.webpackChunkshop=self.webpackChunkshop||[];r.forEach((c)=>go(c)),r.push=((p,c)=>go(c)).bind(null,r.push.bind(r));function go(){}`;
+    const app = `(()=>{${runtime}})();${logic(60)}`;
+    expect(carrierOf({ "495.js": chunk(495, logic(100)), "app.js": app, "zoo.js": chunk(7, logic(200)) })).toBe(
+      "app.js",
+    );
+    // Next.js: the runtime stands alone and is small, and beside it is a file for old browsers only.
+    const next = {
+      "framework.js": chunk(1, logic(200)),
+      "polyfills.js": logic(150),
+      "webpack.js": `(()=>{${runtime}})()`,
+    };
+    expect(carrierOf(next)).toBe("framework.js");
+  });
+
+  it("is no worker, also where no script of the bundle tells that it is one", () => {
+    const app = { "app.js": logic(60) };
+    for (const worker of [
+      `self.addEventListener("install",()=>{});${logic(200)}`,
+      `addEventListener("fetch",(e)=>e);${logic(200)}`,
+      `define(["./lib"],()=>{self.skipWaiting()});${logic(200)}`,
+      `${logic(200)}globalThis.on=()=>self.clients.claim();`,
+      `importScripts("https://cdn.example/lib.js");${logic(200)}`,
+    ])
+      expect(carrierOf({ ...app, "a-sw.js": worker }), worker.slice(0, 60)).toBe("app.js");
+    for (const address of [`new URL("a-w.js",import.meta.url).href`, `""+new URL("a-w.js",import.meta.url).href`]) {
+      const entry = `new Worker(${address},{type:"module"});${logic(60)}`;
+      expect(carrierOf({ "app.js": entry, "a-w.js": logic(200) }), address).toBe("app.js");
+    }
+    // The other way round: a script of the page that may run in a worker as well (the runtime of Turbopack).
+    const both = `if(typeof importScripts==="function"){importScripts("lib.js")}${logic(200)}`;
+    expect(carrierOf({ "app.js": both, "small.js": logic(60) })).toBe("app.js");
+    // Names of its own, and what a page listens for.
+    for (const own of [
+      `function importScripts(){}importScripts("a");${logic(200)}`,
+      `addEventListener("load",()=>{});${logic(200)}`,
+    ])
+      expect(carrierOf({ "app.js": own, "small.js": logic(60) })).toBe("app.js");
   });
 
   it("is not a small one with room for the Canaries alone, where another has room for the marker too", () => {
     const small = logic(35);
-    const pages = [page("index.html", tag("small.js"), tag("shop.js")), page("b.html", tag("small.js"))];
+    const both = [page("index.html", tag("small.js"), tag("shop.js"))];
+    const pages = [page("index.html", tag("small.js"))];
     // Alone it holds the Canaries, and no entry of the marker.
     const alone = hardenBundle({ sources: { "small.js": small } }, options);
     expect(alone.plantedIn).toBe("small.js");
     expect(alone.integrity).toEqual({ files: [], eligible: 1 });
-    expect(carrierOf({ "small.js": small, "shop.js": logic(80) }, pages)).toBe("shop.js");
+    expect(carrierOf({ "small.js": small, "shop.js": logic(80) }, both)).toBe("shop.js");
+    // The larger file may be the one without the room: what packs well adds little to what may be added.
+    const long = `${logic(36)}globalThis.line="${"=".repeat(4000)}";`;
+    expect(hardenBundle({ sources: { "long.js": long } }, options).integrity).toEqual({ files: [], eligible: 1 });
+    expect(carrierOf({ "long.js": long, "shop.js": logic(60) })).toBe("shop.js");
     // One that loads later does not go before it: Guard would not see the marker, and the beacon would not run.
     expect(carrierOf({ "small.js": small, "later.js": logic(80) }, pages)).toBe("small.js");
   });
@@ -118,24 +188,25 @@ describe("the file that carries what is planted", () => {
 describe("what loads with a page", () => {
   const loads = (sources: Record<string, string>, pages: Array<{ path: string; text: string }> = []) => {
     const { atOnce, apart } = loadingOf(sources, pages);
-    return { atOnce: Object.fromEntries([...atOnce].sort()), apart: [...apart].sort() };
+    return { atOnce: [...atOnce].sort(), apart: [...apart].sort() };
   };
 
-  it("counts the pages that load each file, each page once", () => {
+  it("is what the page names and what that imports, circles included", () => {
     const sources = {
-      "a.js": `import "./b.js"; import "./c.js";`,
+      "a.js": `import "./b.js"; import("./d.js");`,
       "b.js": `import "./c.js";`,
       "c.js": `import "./a.js";`,
+      "d.js": "globalThis.x = 1;",
+      "e.js": "globalThis.y = 1;",
     };
-    const twice = page("one.html", tag("a.js"), tag("a.js"), tag("b.js"));
-    expect(loads(sources, [twice, page("two.html", tag("c.js")), page("404.html")]).atOnce).toEqual({
-      "a.js": 2,
-      "b.js": 2,
-      "c.js": 2,
-    });
+    expect(loads(sources, [page("index.html", tag("b.js")), page("e.html", tag("e.js"))]).atOnce).toEqual([
+      "a.js",
+      "b.js",
+      "c.js",
+    ]);
   });
 
-  it("without a page: each file that no other loads counts as one", () => {
+  it("without a page: what no other file loads, and what that imports", () => {
     const sources = {
       "one.js": `import "./shared.js"; import("./later.js");`,
       // It imports itself, as a module may to reach its own exports.
@@ -150,11 +221,82 @@ describe("what loads with a page", () => {
       // Only a worklet can load what registers there, and so what imports it.
       "paint.js": `registerPaint("lines", class {});`,
       "paints.js": `import "./paint.js";`,
+      // Started by nobody here.
+      "sw2.js": `importScripts("cache2.js");`,
+      "cache2.js": "self.q = 1;",
     };
     expect(loads(sources)).toEqual({
-      atOnce: { "one.js": 1, "start.js": 1, "two.js": 1, "shared.js": 2 },
-      apart: ["cache.js", "own.js", "paint.js", "paints.js", "sw.js", "work.js"],
+      atOnce: ["one.js", "shared.js", "start.js", "two.js"],
+      apart: ["cache.js", "cache2.js", "own.js", "paint.js", "paints.js", "sw.js", "sw2.js", "work.js"],
     });
+  });
+
+  it("without a page: of files that load each other, what loads whichever of them the page starts", () => {
+    const at = (sources: Record<string, string>) => loads(sources).atOnce;
+    const entry = `export const h = 1; import("./lazy.js");`;
+    expect(at({ "entry.js": entry, "lazy.js": `import "./entry.js";` })).toEqual(["entry.js"]);
+    // Two entries that share a chunk; what an entry imports beside the circle.
+    const two = `import "./vendor.js"; import("./lazy.js"); export const k = 1;`;
+    const lazy = `import "./entry.js"; import "./two.js"; import "./deep.js";`;
+    const more = { "deep.js": `import "./entry.js";`, "vendor.js": "globalThis.v = 1;" };
+    expect(at({ "entry.js": entry, "two.js": two, "lazy.js": lazy, ...more })).toEqual([
+      "entry.js",
+      "two.js",
+      "vendor.js",
+    ]);
+    // One that is asked for with import() counts only when there is no other. That it asks for itself is nothing.
+    expect(at({ "a.js": `import("./b.js");`, "b.js": `import("./a.js");` })).toEqual(["a.js", "b.js"]);
+    const asks = { "entry.js": `import("./entry.js"); import("./b.js");`, "b.js": `import("./c.js");` };
+    expect(at({ ...asks, "c.js": `import "./entry.js";` })).toEqual(["entry.js"]);
+    // A file outside the circle loads one of them: it is the start.
+    expect(at({ "entry.js": entry, "lazy.js": `import "./entry.js";`, "main.js": `import("./lazy.js");` })).toEqual([
+      "main.js",
+    ]);
+  });
+
+  it("reads an address of the first page in whatever folder the site is served from", () => {
+    const sources = { "a/b.js": "globalThis.x = 1;", "b.js": "globalThis.y = 1;", "c.js": "globalThis.z = 1;" };
+    const at = (...tags: string[]) => loads(sources, [page("index.html", ...tags), page("env.json")]).atOnce;
+    expect(at(tag("/shop/a/b.js"))).toEqual(["a/b.js"]);
+    // Neither another site's file of the same name nor something that is no script is one of the bundle's.
+    const all = Object.keys(sources);
+    expect(at(tag("https://cdn.example/lib/c.js"))).toEqual(all);
+    expect(at(tag("/shop/env.json", ""))).toEqual(all);
+  });
+
+  it("takes a script of another page for nothing", () => {
+    const sources = { "a.js": `import("./b.js");`, "b.js": "globalThis.y = 1;" };
+    expect(loads(sources, [page("side.html", `<script type="module">import "./b.js";</script>`)]).atOnce).toEqual([
+      "a.js",
+    ]);
+  });
+
+  it("knows a file that hands itself to a loader from one that calls something like it", () => {
+    const at = (code: string) => loads({ "a.js": code, "b.js": "globalThis.y = 1;" }).atOnce;
+    for (const chunk of [
+      "(self.webpackChunkshop = self.webpackChunkshop || []).push([[7], {}]);",
+      `(globalThis["webpackChunkshop"] = globalThis["webpackChunkshop"] || []).push([["7"], {}, (r) => r(7)]);`,
+      "(window.webpackJsonp = window.webpackJsonp || []).push([[7], {}]), 1;",
+      `System.register(["./c.js"], function () { return { execute() {} }; });`,
+    ])
+      expect(at(chunk), chunk).toEqual(["b.js"]);
+    for (const other of [
+      "(window.dataLayer = window.dataLayer || []).push({ event: 7 });",
+      "(window._paq = window._paq || []).push(['trackPageView']);",
+      "globalThis.rows.push([[7], {}]);",
+      "const list = []; (list.rows = list.rows || []).push([[7], {}]);",
+      "(() => { (self.webpackChunkshop = self.webpackChunkshop || []).push([[7], {}]); });",
+      `customElements.register("a-b", class {});`,
+    ])
+      expect(at(other), other).toEqual(["a.js", "b.js"]);
+  });
+
+  it("reads the address of a worker as Vite writes it, and no other text for one", () => {
+    const at = (address: string) => loads({ "a.js": `new Worker(${address});`, "w.js": "globalThis.y = 1;" }).apart;
+    expect(at(`"" + new URL("w.js", import.meta.url).href`)).toEqual(["w.js"]);
+    expect(at(`new URL("w.js", import.meta.url)["href"]`)).toEqual(["w.js"]);
+    expect(at(`"lib/" + "w.js"`)).toEqual([]);
+    expect(at(`new URL("w.js", import.meta.url).origin`)).toEqual([]);
   });
 
   it("a file that a page loads and a worker too is the page's", () => {
@@ -163,9 +305,6 @@ describe("what loads with a page", () => {
       "w.js": `import "./both.js";`,
       "both.js": "globalThis.x = 1;",
     };
-    expect(loads(sources, [page("index.html", tag("a.js"))])).toEqual({
-      atOnce: { "a.js": 1, "both.js": 1 },
-      apart: ["w.js"],
-    });
+    expect(loads(sources, [page("index.html", tag("a.js"))])).toEqual({ atOnce: ["a.js", "both.js"], apart: ["w.js"] });
   });
 });

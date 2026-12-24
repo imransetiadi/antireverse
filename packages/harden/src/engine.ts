@@ -430,17 +430,15 @@ export interface BundleResult extends HardenResult {
 
 /**
  * The files of a bundle in the groups in which they are asked to carry what is planted (slice 49, Jev
- * loaded_at_once_then_largest, 0.79): those that load with a page, those that load later, those that run beside a page.
- * In a group the file that the most pages load comes first, then the largest, which has the most room, then by path.
+ * loaded_at_once_then_largest, 0.79): those that load when a visitor opens the site, those that load later, those that
+ * run beside a page. In a group the largest, which has the most room, comes first, then by path.
  */
 function carriersInTurn(files: readonly FileResult[], sources: Readonly<Record<string, string>>, loading: Loading) {
   const groups: FileResult[][] = [[], [], []];
   for (const file of files)
     groups[loading.atOnce.has(file.path) ? 0 : loading.apart.has(file.path) ? 2 : 1]?.push(file);
-  const pages = (file: FileResult): number => loading.atOnce.get(file.path) ?? 0;
   const size = (file: FileResult): number => (sources[file.path] as string).length;
-  for (const group of groups)
-    group.sort((a, b) => pages(b) - pages(a) || size(b) - size(a) || (a.path < b.path ? -1 : 1));
+  for (const group of groups) group.sort((a, b) => size(b) - size(a) || (a.path < b.path ? -1 : 1));
   return groups;
 }
 
@@ -522,8 +520,7 @@ export function hardenBundle(input: BundleInput, options: BundleOptions): Bundle
       });
     const swapped = (file: FileResult): FileResult[] => files.map((other) => (other.path === file.path ? file : other));
     // 1. The first file in its turn that holds the Canaries, as it is or once its strings give way to them (Jev one_walk,
-    //    0.46, confidence 0.35). In each group a file that has room for the marker too comes before one that has not (Jev
-    //    most_pages_then_largest, 0.90).
+    //    0.46, confidence 0.35). In each group a file that has room for the marker too comes before one that has not.
     const giveWay = (path: string): FileResult => {
       const lighter = withPlanted(path, measured);
       files = swapped(lighter);

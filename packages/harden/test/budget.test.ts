@@ -333,24 +333,20 @@ describe("what a bundle plants comes before the strings that fill a budget", () 
   });
 
   it("where no file holds what is planted, the first that holds it without its strings gives them up", () => {
-    // All hold their strings, and none the beacon beside them. `a.mjs`, which the most pages load, is too small for it
-    // with no string at all; `b.mjs`, the next, is not. The declarations are large enough, and nothing is planted into declarations.
+    // All hold their strings, and none the beacon beside them. `a.mjs`, which the page loads, is too small for it
+    // with no string at all; `b.mjs`, the largest of the others, is not. The declarations are large enough, and nothing is planted into declarations.
     const declarations = `${Array.from({ length: 1200 }, (_, at) => `export declare function g${at}(a: number, b: string): number;`).join("\n")}\n`;
     const three = {
       "a.mjs": threeAnd(100),
-      "b.mjs": threeAnd(160),
-      "c.mjs": threeAnd(170),
+      "b.mjs": threeAnd(170),
+      "c.mjs": threeAnd(160),
       "types.d.ts": declarations,
     };
     const before = harden(three, options).files;
     expect(before.map((file) => file.stringsEncrypted)).toEqual([3, 3, 3, 0]);
     expect(before.map((file) => file.mangleOnly)).toEqual([undefined, undefined, undefined, undefined]);
-    const extraFiles = [page("a.mjs", "b.mjs", "c.mjs"), page("a.mjs", "b.mjs"), page("a.mjs")].map((each, at) => ({
-      ...each,
-      path: `${at}.html`,
-    }));
     const result = hardenBundle(
-      { sources: three, extraFiles },
+      { sources: three, extraFiles: [page("a.mjs")] },
       { ...options, beacon, integrityMarker: { buildId: BUILD } },
     );
     expect(result.plantError).toBeUndefined();
