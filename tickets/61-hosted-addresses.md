@@ -1,6 +1,6 @@
 # 61. The right addresses when Airverse is hosted
 
-**Status:** in progress, 2026-12-24. Decisions D-490 to D-498.
+**Status:** built and reviewed, 2026-12-24. Decisions D-490 to D-498.
 
 ## What is wrong
 
@@ -64,3 +64,5 @@ One reviewer read commit 78dd22e and reproduced each finding on the running pack
 | L5 | Google's load balancer appends its own address | OPERATION.md §12 |
 
 What held: 200,000 made-up requests without the setting count as before (apart from step-up codes); odd forms of the header; Caddy, Traefik and nginx on the host; all five calls of the Console; bad settings end `next start` and `next dev`. Not tried: real IPv6, rootless Docker, Kubernetes, the load balancers of the clouds. The corrections themselves were read by nobody else.
+
+**Jev on the result:** `jev_gate` verified all five claims, none contradicted (confidence 0.98, 0.96, 0.79, 0.68, 0.50; the lowest is "the review's findings are corrected and the check goes red when broken", where it saw 16 of 24 files). `jev_review`: correctness 1.89 of 2, spec match 1.95 of 2, composite 0.81.
