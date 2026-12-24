@@ -111,6 +111,8 @@ Also corrected: a tree that is printed twice said `override` twice (nothing prin
 
 The reviewer's scripts were run again on the corrected tree: findings 1 to 9 are gone, and of 58, 25 and 28 written TypeScript files, 60,000 printed expressions and 1,936 programs none is wrong or worse than before.
 
+The corrections of this review were read by no second reviewer. Jev on the corrected diff: review `escalate` for low confidence only (composite 0.75, safe to apply 0.72, correctness 1.78 of 2, no defect named); gate `escalate` (composite 0.74, safe to apply 0.58, the lowest for `scripts.ts`). Of eleven claims nine were verified; the two it doubted (an optional call does not count; tags are added one by one) were verified at 0.77 and 0.86 when the code itself was given as evidence, and each has a test.
+
 ## 53b. The file that carries what is planted
 
 Three findings about which file carries the Canaries, the Clone Beacon and the integrity marker (slices 48a and 48b):

@@ -999,6 +999,7 @@ Next step for whoever continues:
 - **Reviewed:** one independent review, nine findings, corrected test first (ticket 53, "The review of 53a"). The heaviest was made by this slice: an app with a method named `registerLayout` lost the encryption of all its strings (D-409).
 - **Lesson:** a rule that spreads from one file to all its importers needs a proof, not a sign. "It calls `registerProcessor`" is a sign; "it calls it whenever it is loaded, and that throws in a page" is a proof. Before a rule spreads, ask what an ordinary app would have to write to set it off.
 - **Lesson:** a list of the ways to ask a question is never complete. The first correction listed twelve; the review found three more. The rule that replaced it does not ask how.
+- Jev on the corrected diff: review `escalate` for low confidence only (composite 0.75, safe to apply 0.72), gate `escalate` (composite 0.74, safe to apply 0.58); eleven claims verified, two of them only when the code itself was the evidence. The owner is told with the pull request.
 - Numbers: this work was slice 51 with D-378 to D-386 until another thread merged those; it is slice 53 with D-368 and D-400 on. Slice 52 (the real Campaign engine) has D-380 to D-399.
 - Next: 53b (which file carries the Canaries, the beacon and the marker), then 0.3.1 is proposed to the owner, then slice 49.
 
