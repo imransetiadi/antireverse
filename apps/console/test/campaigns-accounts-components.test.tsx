@@ -78,7 +78,7 @@ describe("test accounts in the launch form", () => {
       expect([value.type, value.value, value.required, value.autocomplete]).toEqual(["password", "", false, "off"]);
     }
     expect(screen.getByTestId("campaign-accounts-help").textContent).toBe(
-      "With account A, the endpoints that need an account are tested too. With B as well, Airverse tests whether B can read the records of A. Use two accounts of the same role that were made for testing. Their values are sent to the target only, stay in memory until the Campaign ends and are never stored.",
+      "With account A, the endpoints that need an account are tested too. With B as well, Airverse tests whether B can read the records of A. Use ordinary accounts of one role that were made for testing, not an administrator's: Airverse tests whether they reach what is for administrators. Their values are sent to the target only, stay in memory until the Campaign ends and are never stored.",
     );
     expect(screen.queryByTestId("campaign-accounts-again")).toBeNull();
   });

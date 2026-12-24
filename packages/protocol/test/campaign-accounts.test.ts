@@ -367,6 +367,11 @@ describe("what is shown of a Campaign with test accounts", () => {
     expect(scanCoverageSentence(coverage({ opened: 9, failed: 3, compared: 45, uncompared: 6, unnamed: 1 }))).toContain(
       "9 answered account A, 3 answered account A with an error or a redirect. 45 records of account A were requested as account B. 6 more were not, because the Campaign reached its limits or ended first. 1 list shows records without an identifier that Airverse knows: those were not compared.",
     );
+    // Slice 62: what is for administrators says nothing where A is one.
+    expect(scanCoverageSentence(coverage({ opened: 12, administrator: true }))).toContain(
+      "Account A is an administrator by its own profile: whether ordinary accounts reach what is for administrators was not tested.",
+    );
+    expect(scanCoverageSentence(coverage({ opened: 12 }))).not.toContain("administrator");
     // As a passive Campaign says it too, which tests nothing.
     expect(scanCoverageSentence(coverage({ opened: 12 }))).not.toMatch(/tested as it/);
   });

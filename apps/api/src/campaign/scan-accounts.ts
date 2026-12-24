@@ -35,6 +35,10 @@ import type { Answer, Endpoint, ScanAsk, ScanState } from "./scan-host.ts";
  */
 const SIGNED_FIRST_MAX = 150;
 const CROSSED_FIRST_MAX = 80;
+/** Endpoints for administrators that are asked for as account A before the others (D-505). */
+const ADMINISTRATORS_FIRST_MAX = 10;
+/** Pages about oneself that come before them: they say whether A is an administrator. */
+const SELVES_FIRST_MAX = 5;
 /** Requests in a row that were no success, after which it is asked whether the credential works (still). */
 const REFUSED_MAX = 5;
 /** …of an account that never had one: a 403 may be the rights of the account, a 400 the address. */
@@ -43,7 +47,7 @@ const DOUBTFUL_MAX = 10;
 const PATIENCE_MAX = 20;
 
 /** Pages that show the account that asks for them. */
-const SELF = /^(?:me|self|profile|account|whoami|current|current-?user|userinfo|user)$/i;
+export const SELF = /^(?:me|self|profile|account|whoami|current|current-?user|userinfo|user)$/i;
 /** Collections whose records are people: the identifier of a profile is one of theirs. */
 const PEOPLE =
   /^(?:users?|accounts?|customers?|members?|profiles?|people|persons?|clients?|employees?|patients?|students?|subscribers?)$/i;
@@ -64,6 +68,8 @@ export interface AccountsState {
   readonly unproven: Set<string>;
   /** Lists of A whose entries have no identifier that is known as one. */
   readonly unnamed: Set<string>;
+  /** A is an administrator by its own profile (slice 62). */
+  administrator: boolean;
   /** Accounts that were never answered with a success, or no longer. */
   readonly lost: Map<CampaignAccountName, "not_accepted" | "expired">;
 }
@@ -77,6 +83,7 @@ export const createAccountsState = (accounts: AccountsGiven): AccountsState => (
   uncompared: new Set(),
   unproven: new Set(),
   unnamed: new Set(),
+  administrator: false,
   lost: new Map(),
 });
 
@@ -190,6 +197,9 @@ export function createSignedPart(host: AccountsHost): SignedPart {
   const selves: { endpoint: Endpoint; held: GateHeld }[] = [];
   let signed = 0;
   let crossed = 0;
+  /** Pages about oneself, and endpoints for administrators, that were asked for as A. */
+  let forSelf = 0;
+  let forAdministrators = 0;
   let unknownOfA: Unknown | null | undefined;
 
   const answerAt = (seq: number | undefined): Answer | null => {
@@ -254,11 +264,15 @@ export function createSignedPart(host: AccountsHost): SignedPart {
     for (const undo of account.undo) undo();
   }
 
+  const isSelf = ({ path, guess }: Endpoint): boolean => !guess && SELF.test(lastOf(trimmed(path)));
+
   // --- As account A -----------------------------------------------------------------------------------------------
 
   /**
    * The next endpoint to ask for as A: a record of a list that A was given, which B can then be asked for (D-457); then
-   * what wants a sign-in, and what may hide behind a 404, a 400, an empty list or a redirect.
+   * pages about oneself; then, once the credential has worked, the first ones for administrators (D-505): many of them
+   * refuse, and that says nothing of the credential. Then what wants a sign-in, and what may hide behind a 404, a 400,
+   * an empty list or a redirect.
    */
   function next(): Endpoint | undefined {
     const real = new Set(
@@ -277,7 +291,13 @@ export function createSignedPart(host: AccountsHost): SignedPart {
       else if (
         endpoint.state === "missing" &&
         status >= 400 &&
-        (endpoint.record || (!endpoint.guess && endpoint.source !== "script"))
+        (endpoint.record ||
+          (!endpoint.guess && endpoint.source !== "script") ||
+          // One refusal for every address says nothing of this one: only the account finds out (slice 62).
+          (endpoint.guess &&
+            endpoint.administrators &&
+            !accounts.administrator &&
+            refuses(answerAt(endpoint.seq) as Answer)))
       )
         kind = 1;
       else if (endpoint.state === "answered" && status >= 400 && status < 500 && status !== 405) kind = 2;
@@ -293,8 +313,11 @@ export function createSignedPart(host: AccountsHost): SignedPart {
       const parts = trimmed(endpoint.path).split("/");
       const follows =
         !endpoint.madeUp && isRecordId(parts.at(-1) as string) && listsOfA.has(parts.slice(0, -1).join("/"));
+      const self = isSelf(endpoint) && forSelf < SELVES_FIRST_MAX;
+      const early =
+        endpoint.administrators && !endpoint.guess && a.accepted && forAdministrators < ADMINISTRATORS_FIRST_MAX;
       const rank =
-        (follows ? -1 : kind * 2 + (endpoint.madeUp ? 1 : 0)) * 1e6 +
+        (follows ? -3 : self ? -2 : early ? -1 : kind * 2 + (endpoint.madeUp ? 1 : 0)) * 1e6 +
         endpoint.path.split("/").length * 1e4 +
         endpoint.order;
       if (rank < least) [best, least] = [endpoint, rank];
@@ -343,6 +366,7 @@ export function createSignedPart(host: AccountsHost): SignedPart {
     const { facts } = held;
     const path = trimmed(endpoint.path);
     if (facts === null || givesData(plain)) return;
+    if (SELF.test(lastOf(path)) && facts.administrator && !facts.denies) accounts.administrator = true;
     if (facts.records !== null && !listsOfA.has(path)) {
       listsOfA.set(path, { endpoint, ids: new Set(facts.records.ids) });
       if (facts.records.size > 0 && facts.records.ids.length === 0) accounts.unnamed.add(endpoint.shape);
@@ -375,6 +399,8 @@ export function createSignedPart(host: AccountsHost): SignedPart {
       const plain = endpoint === undefined ? null : plainOf(endpoint);
       if (endpoint === undefined || plain === null) return;
       signed += 1;
+      if (isSelf(endpoint)) forSelf += 1;
+      if (endpoint.administrators && !endpoint.guess) forAdministrators += 1;
       await visitAs(endpoint, plain);
     }
   }

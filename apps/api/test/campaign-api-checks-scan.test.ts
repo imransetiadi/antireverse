@@ -162,7 +162,7 @@ describe("an old version without the sign-in (SC-15)", () => {
       { path: "/api/v1/payouts", state: "confirmed", source: "seed", evidence: { status: 200, excerpt: "" } },
     ]);
     // The version right before it, then the first.
-    const asked = plainTargets(result).filter((path) => path.endsWith("/payouts"));
+    const asked = plainTargets(result).filter((path) => /v\d\/payouts$/.test(path));
     expect(asked).toEqual(["/api/v3/payouts", "/api/v2/payouts", "/api/v1/payouts", "/api/v1/payouts"]);
     expect(result.rows.some((row) => row.source === "control" && row.target?.startsWith("/api/v1/airverse-"))).toBe(
       true,

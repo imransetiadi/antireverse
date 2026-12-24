@@ -475,12 +475,13 @@ describe("what only looks like it", () => {
     expect(of(result, "marker_reflected")).toMatchObject([{ path: "/say" }]);
     const sent = result.targets.map((one) => decodeURIComponent(one)).filter((one) => one.includes(" AND "));
     for (const name of names) expect(sent.filter((one) => one.startsWith(`${name}?`)).length).toBeLessThanOrEqual(2);
-    // Nothing else comes between them but the repeats, and after them only the tests of slice 60.
+    // Nothing else comes between them but the repeats, and after them only the tests of slice 60 and
+    // the addresses for administrators that nobody told (slice 62).
     const after = result.targets.map((one) => decodeURIComponent(one));
     const from = after.slice(after.findIndex((one) => one.includes(" AND ")));
     const rest = from.slice(from.findLastIndex((one) => one.includes(" AND ")) + 1);
     expect(from.slice(0, -rest.length).every((one) => one.includes(" AND "))).toBe(true);
-    expect(rest.every((one) => /29\*31|\[\$|os-release/.test(one))).toBe(true);
+    expect(rest.every((one) => /29\*31|\[\$|os-release|^\/admin/.test(one))).toBe(true);
   });
 
   it("when the budget ends before every value was tried, the check is inconclusive; before the first, it did not run", async () => {

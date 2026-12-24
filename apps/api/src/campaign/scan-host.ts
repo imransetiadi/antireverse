@@ -24,6 +24,9 @@
 // Last, with the requests that are left: true and false conditions for a database query (slice 58), then files,
 // templates and the operators of document databases (slice 60). A class is clean only if all its values had their turn.
 //
+// Whether an endpoint for administrators answers somebody who is none (slice 62, scan-administrators.ts) is judged on
+// answers that are there anyway, after every older test; the addresses of such endpoints that nobody told come last.
+//
 // With test accounts (slice 55) what asked for a sign-in is asked for again as account A right after the known
 // endpoints (scan-accounts.ts), and the tests of what A opened run as A. Without them nothing here is different.
 import { randomBytes, randomUUID } from "node:crypto";
@@ -31,6 +34,7 @@ import {
   CAMPAIGN_ACCOUNT_NAMES,
   CAMPAIGN_LIMITS,
   CAMPAIGN_SCAN_LIMITS,
+  type CampaignAccountName,
   type CampaignAccountUse,
   type CampaignChecks,
   type CampaignCoverage,
@@ -40,6 +44,7 @@ import {
   type CampaignIntensity,
   type EndpointReading,
   isPathExcluded,
+  namesAdministrators,
   SCAN_ACCOUNT_CLASSES,
   SCAN_DESCRIPTION_PATHS,
   SCAN_FILE_VALUES,
@@ -63,6 +68,7 @@ import {
   asksSignIn,
   comparedEvidence,
   givesData,
+  HEALTH,
   isAbsent,
   isAsUnknown,
   isMissing,
@@ -89,8 +95,10 @@ import {
   createAccountsState,
   createSignedPart,
   farApart,
+  SELF,
   type SignedPart,
 } from "./scan-accounts.ts";
+import { createAdministratorsPart } from "./scan-administrators.ts";
 
 const L = CAMPAIGN_SCAN_LIMITS;
 
@@ -126,6 +134,8 @@ export interface Endpoint {
   query: readonly { name: string; value?: string | undefined; example?: string | undefined }[];
   source: CampaignEndpointSource;
   secured: boolean;
+  /** It is for administrators, by its address or by the API description, and no page about oneself (slice 62). */
+  administrators: boolean;
   /** The order it was learned in. */
   order: number;
   /** One of the scanner's own guesses: it counts only if the target has it. */
@@ -141,12 +151,14 @@ export interface Endpoint {
   seq?: number;
   /** The address of a record that a list showed. */
   record: boolean;
+  /** It is for administrators, and somebody who may be none got data there (slice 62). */
+  gave?: true;
   /** What test account A got, once it was asked for as A (slice 55). */
   signed?: { state: "opened" | "refused" | "failed" | "missing" | "no_answer"; seq?: number };
 }
 
 /** One test of one endpoint, waiting for its turn. */
-interface PlannedTest {
+export interface PlannedTest {
   endpoint: Endpoint;
   run(): Promise<void>;
 }
@@ -276,6 +288,8 @@ export function scanCoverage(state: ScanState): CampaignCoverage {
   for (const endpoint of state.endpoints) {
     // A made-up record whose place a real one took when account A was asked for it: the same endpoint.
     if (endpoint.madeUp && endpoint.signed === undefined && askedAsA.has(endpoint.shape)) continue;
+    // Many systems refuse every address under `/admin`: a guess there counts once it gave something.
+    if (endpoint.guess && endpoint.administrators && endpoint.gave !== true) continue;
     // What strangers are told does not exist, and account A opened, is behind the sign-in. What wants a sign-in, and
     // account A is told does not exist, is not there.
     const asA = endpoint.signed?.state;
@@ -317,6 +331,7 @@ export function scanCoverage(state: ScanState): CampaignCoverage {
       uncompared: accounts.uncompared.size,
       unproven: accounts.unproven.size,
       unnamed: accounts.unnamed.size,
+      ...(accounts.administrator ? { administrator: true as const } : {}),
       not_accepted: lost("not_accepted"),
       expired: lost("expired"),
     },
@@ -350,6 +365,16 @@ export interface Answer {
   held: GateHeld;
 }
 
+/** A Finding before it is in the report. `again`: whether a repeat of the request shows the same. */
+interface Found {
+  name: ScanFindingClass;
+  path: string;
+  answer: Answer;
+  source: CampaignEndpointSource;
+  evidence: CampaignEvidence;
+  again: (repeat: GateHeld) => boolean;
+}
+
 const PRIORITY: Record<CampaignEndpointSource, number> = { listed: 0, description: 1, link: 2, seed: 2, script: 3 };
 /** Parameters whose value may be where a redirect leads. */
 const REDIRECT_NAME =
@@ -380,6 +405,20 @@ function namesFile(name: string, value: string): boolean {
 const QUOTE_FORMS = ["'", "&#39;", "&#039;", "&#x27;", "&apos;", "\\'", "\\u0027"] as const;
 /** Values that come back and are tried as a template before the operators: some APIs repeat every one (D-475). */
 const TEMPLATES_FIRST = 10;
+/** What has to be open so that administrators can sign in. */
+const SIGN_IN_PAGE =
+  /^(?:log-?[io]n|sign-?in|sso|saml|oauth2?|auth|session|csrf(?:-?token)?|captcha|(?:forgot|reset)-?password|password-?(?:forgot|reset))$/i;
+/**
+ * The classes that are tested after all others: each has a place in the report until its turn is over (D-506). Only a
+ * class that has a Finding already has to leave them free (D-507).
+ */
+const LATE_CLASSES = [
+  "value_in_query",
+  "file_outside_folder",
+  "template_evaluated",
+  "operator_accepted",
+  "administrator_endpoint_open",
+] as const satisfies readonly ScanFindingClass[];
 const GRAPHQL = /(?:^|\/)(?:graphql|gql)\/?$/i;
 const PLACEHOLDER = /^(?:1|00000000-0000-4000-8000-000000000001)$/;
 /** The part of a path that says which version of the API it is: `v2`. */
@@ -401,6 +440,11 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
   const readWide = new Set<string>();
   /** What was reported: a class once for a shape, or once for the host. */
   const told = new Set<string>();
+  /** The classes whose place in the report is still kept for them. */
+  const waiting = new Set<ScanFindingClass>(mayTest(state) ? LATE_CLASSES : []);
+  /** The classes that have a Finding in the report, and what found no place because of the ones that are kept. */
+  const inReport = new Set<ScanFindingClass>();
+  const noPlace: Found[] = [];
   /** The repeat of a request, by its number: one for all Findings on it. */
   const repeats = new Map<number, GateHeld | null>();
   const described = new Set<string>();
@@ -408,6 +452,8 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
   const lists = new Map<string, readonly string[]>();
   /** Shapes of paths that an API description says need a sign-in. */
   const secured = new Set<string>();
+  /** …that they are for administrators… */
+  const forAdministrators = new Set<string>();
   /** …and that they need none. */
   const open = new Set<string>();
   /** Endpoints that were answered before a description said so. */
@@ -505,10 +551,28 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     if (told.has(key)) return;
     told.add(key);
     state.checks.set(name, "reported");
-    if (state.findings >= L.findingsMax) {
+    // A class that has its first Finding takes the place that was kept for it.
+    waiting.delete(name);
+    const found: Found = { name, path, answer, source, evidence, again };
+    if (state.findings >= L.findingsMax - (inReport.has(name) ? waiting.size : 0)) {
       state.omitted += 1;
+      if (noPlace.length < waiting.size) noPlace.push(found);
       return;
     }
+    await store(found);
+  }
+
+  /** Places that no class waits for any more go to what had none. */
+  async function giveBack(): Promise<void> {
+    while (state.findings < L.findingsMax - waiting.size) {
+      const found = noPlace.shift();
+      if (found === undefined) return;
+      state.omitted -= 1;
+      await store(found);
+    }
+  }
+
+  async function store({ name, path, answer, source, evidence, again }: Found): Promise<void> {
     let stored: "unverified" | null = null;
     try {
       stored = await deps.findings.report({ class: name, seq: answer.seq, path, path_source: source, evidence });
@@ -520,6 +584,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       return;
     }
     state.findings += 1;
+    inReport.add(name);
     const repeat = await repeatOf(answer.seq);
     if (repeat === null || !again(repeat)) return;
     try {
@@ -535,6 +600,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     found: Pick<Endpoint, "path" | "source"> & {
       query?: Endpoint["query"] | undefined;
       secured?: boolean | undefined;
+      administrators?: boolean | undefined;
       guess?: boolean;
       madeUp?: boolean;
       record?: boolean;
@@ -551,6 +617,13 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     const key = `${found.path}?${[...names].sort().join("&")}${to === "guarded" ? " guarded" : ""}`;
     const pathShape = endpointShape(found.path);
     if (found.secured === false) open.add(pathShape);
+    // Not the page about oneself, the state of the system or the sign-in: they are judged as what they are.
+    const last = found.path.replace(/\/$/, "").split("/").at(-1) as string;
+    const theirs = found.administrators === true || namesAdministrators(found.path);
+    if (theirs && !SELF.test(last) && !HEALTH.test(found.path) && !SIGN_IN_PAGE.test(last)) {
+      forAdministrators.add(pathShape);
+      for (const endpoint of state.endpoints) if (endpoint.shape === pathShape) endpoint.administrators = true;
+    }
     if (found.secured === true && !secured.has(pathShape)) {
       secured.add(pathShape);
       for (const endpoint of state.endpoints) {
@@ -577,6 +650,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       query,
       source: found.source,
       secured: secured.has(pathShape),
+      administrators: forAdministrators.has(pathShape),
       guess: found.guess === true,
       madeUp: found.madeUp === true,
       record: found.record === true,
@@ -926,18 +1000,25 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
 
   /** Whether the address of nothing beside `path` is answered with data: null when that is not known. */
   const givesAnyone = new Map<string, boolean | null>();
-  async function answersEverything(path: string): Promise<boolean | null> {
+  async function answersEverything(
+    path: string,
+    account: CampaignAccountName | null = null,
+    kept: number = L.repeatsKept,
+  ): Promise<boolean | null> {
     const beside = besideOf(path);
-    const before = givesAnyone.get(beside.key);
+    const key = `${account ?? ""} ${beside.key}`;
+    const before = givesAnyone.get(key);
     if (before !== undefined) return before;
     if (!allowed(beside.path)) return null;
-    if (!hasRoom(L.repeatsKept)) throw new NoRoom();
-    const control = await gate.control(beside.path);
+    if (!hasRoom(kept)) throw new NoRoom();
+    const control = await gate.control(beside.path, account ?? undefined);
     ended();
     const held = control.ok ? gate.held(control.seq) : null;
     if (!("refused" in control)) await watch(held);
-    const all = held === null || held.status >= 500 ? null : givesData(held);
-    givesAnyone.set(beside.key, all);
+    // One that answers with something that cannot be read may give data: nobody knows.
+    const undecided = held === null || held.status >= 500 || (held.withheld && held.status < 300);
+    const all = undecided ? null : givesData(held);
+    givesAnyone.set(key, all);
     return all;
   }
 
@@ -1264,10 +1345,13 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
   }
 
   /** Runs the tests of one class. It is clean only if every one of them had its turn and its answers. */
-  async function finish(name: ScanFindingClass, tests: readonly PlannedTest[]): Promise<void> {
+  async function finish(name: ScanFindingClass, tests: readonly PlannedTest[], more = false): Promise<void> {
     // Where not one was tried, the check did not run, and says so.
     if (!(await runTests(tests)) && state.checks.has(name)) left.add(name);
     if (left.has(name) && state.checks.get(name) !== "reported") state.checks.set(name, "inconclusive");
+    if (more) return;
+    waiting.delete(name);
+    await giveBack();
   }
 
   async function quote(subject: Subject, name: string): Promise<void> {
@@ -1495,6 +1579,19 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
           report,
         });
 
+  const administrators = createAdministratorsPart({
+    state,
+    plain: answerOf,
+    opened: (endpoint) => signed?.opened(endpoint) ?? null,
+    // The older tests are done: what is kept for repeats is there for these (D-505).
+    answersEverything: (path, account) => answersEverything(path, account, 0),
+    learn,
+    reported: (name, path) => told.has(keyOf(name, path)),
+    ran,
+    leave: (name) => void left.add(name),
+    report,
+  });
+
   try {
     for (const endpoint of deps.endpoints) learn({ ...endpoint, source: "listed", madeUp: madeUp(endpoint.path) });
     learn({ path: "/", source: "seed", guess: true });
@@ -1546,9 +1643,21 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       const comparisons = planComparisons();
       await finish("value_in_query", comparisons.conditions);
       await finish("file_outside_folder", planFiles());
-      await finish("template_evaluated", templateTests.slice(0, TEMPLATES_FIRST));
+      await finish("template_evaluated", templateTests.slice(0, TEMPLATES_FIRST), true);
       await finish("operator_accepted", comparisons.operators);
       await finish("template_evaluated", templateTests.slice(TEMPLATES_FIRST));
+      // After every older test: the known endpoints for administrators, with the requests that were kept for repeats
+      // (D-505), and the addresses that nobody told (D-503).
+      await finish("administrator_endpoint_open", administrators.tests(), true);
+      administrators.guess();
+      await part(() => visitAll(Number.POSITIVE_INFINITY));
+      if (signed !== null) {
+        await part(() => signed.round("last"));
+        await part(() => signed.compare("last"));
+        await part(signed.cacheable);
+      }
+      await finish("administrator_endpoint_open", administrators.tests(true));
+      await runTests(plan());
     }
     if (signed !== null) await part(signed.settle);
     ended();
@@ -1556,5 +1665,15 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
   } catch (error) {
     // The gate ended the Campaign: how is its to say.
     if (!(error instanceof Ended)) throw error;
+    // Nothing more is tested: no class waits for its place, and what goes there now stays unverified.
+    waiting.clear();
+    while (noPlace.length > 0) {
+      try {
+        await giveBack();
+        break;
+      } catch (over) {
+        if (!(over instanceof Ended)) throw over;
+      }
+    }
   }
 }

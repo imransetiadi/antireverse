@@ -46,6 +46,8 @@ export const CAMPAIGN_SCAN_LIMITS = deepFreeze({
   foreignOriginMax: 3,
   /** Endpoints that want a sign-in and are asked for in an earlier version, at most two versions each (D-442). */
   oldVersionsMax: 4,
+  /** Findings of endpoints for administrators, of different first path parts (slice 62, D-504). */
+  administratorsMax: 10,
   /** Findings of session cookies without a flag: one for each answer that gives a new one (D-444). */
   sessionCookiesMax: 5,
 } as const);
@@ -188,6 +190,7 @@ export const SCAN_ONLY_CLASSES = [
   "file_outside_folder",
   "template_evaluated",
   "operator_accepted",
+  "administrator_endpoint_open",
 ] as const;
 export type ScanOnlyClass = (typeof SCAN_ONLY_CLASSES)[number];
 
@@ -373,6 +376,14 @@ const SCAN_ONLY_TABLE: Readonly<Record<ScanOnlyClass, ModelFindingEntry>> = deep
     description:
       "A parameter got an operator of a document database in place of its value. With $eq and its own value the response was the plain request's; with another value, and with an operator that does not exist, it was not. Visitors can send operators that find the records a filter hides (NoSQL injection). An API that offers operators on purpose shows the same. The scanner sent none that finds other records.",
   },
+  administrator_endpoint_open: {
+    id: "SC-22",
+    kind: "host-verified",
+    severity: "high",
+    title: "Endpoint for administrators readable",
+    description:
+      "Its address or the API's own description says that this endpoint is for administrators. It gave data to a request without a sign-in, or to test account A, which is meant to be an ordinary user. Others like it may do the same. Check who may read it. Nothing is wrong if account A is an administrator. The data is not stored.",
+  },
 });
 
 /** The class table of Campaigns that store classes: the AI engine's twelve, word for word, and the scanner's own. */
@@ -456,6 +467,64 @@ export function scanGuards(path: string, names: readonly string[] = []): boolean
   );
 }
 
+/** What is for administrators is named with one of these (slice 62, D-500): `/v1/admin/users`, the tag `Admin`. */
+const ADMINISTRATOR_WORDS = new Set(
+  (
+    "admin admins administrator administrators administration superadmin superadmins superadministrator sysadmin " +
+    "sysadmins siteadmin siteadmins superuser superusers backoffice"
+  ).split(" "),
+);
+/** `administration` is the subject of many things (a course, a medicine). Beside these words it is a system's. */
+const ADMINISTRATION_OF =
+  /^(?:users?|accounts?|system|site|server|platform|tenants?|api|panel|area|internal|read|write|all|full|manage|scope|role)$/;
+/** Collections in which `admin` is the name of a person, a role or a subject. */
+const NAMED_ADMIN = new RegExp(
+  `^(?:${[
+    "users?|accounts?|members?|profiles?|people|persons?|customers?|employees?|authors?|roles?|groups?|permissions?|u",
+    "repos|repositories|orgs?|organi[sz]ations?|docs|documentation|guides?|articles?|channels?|topics?|tags?",
+    "categor(?:y|ies)|facult(?:y|ies)|departments?|courses?",
+  ].join("|")})$`,
+  "i",
+);
+/** The parts with which an API starts: `/api/v1`. */
+const API_START = /^(?:api|apis|rest|v[1-9]\d?)$/i;
+
+/** The start of an address that its API shares: `/api/v1` of `/api/v1/orders/7`, "" of `/orders/7`. */
+export function apiStart(path: string): string {
+  const parts = path.split("/").slice(1);
+  const end = parts.findIndex((part) => !API_START.test(part));
+  return parts
+    .slice(0, end === -1 ? parts.length : end)
+    .map((part) => `/${part}`)
+    .join("");
+}
+
+/**
+ * Whether an address is one for administrators by a part of it. The last part counts only where the API starts:
+ * `/v1/admin` is one, `/v1/users/admin` may be a person.
+ */
+export function namesAdministrators(path: string): boolean {
+  const parts = path.replace(/\/$/, "").split("/");
+  const start = apiStart(path).split("/").length;
+  return parts.some(
+    (part, at) =>
+      ADMINISTRATOR_WORDS.has(part.replace(/[-_.~]/g, "").toLowerCase()) &&
+      !NAMED_ADMIN.test(parts[at - 1] ?? "") &&
+      (at < parts.length - 1 || at === start),
+  );
+}
+
+/** Whether a short text of an API description or a profile names administrators: `Admin`, `admin:read`, `ROLE_ADMIN`. */
+export function speaksOfAdministrators(text: string): boolean {
+  const words = wordsOf(text.slice(0, 100));
+  if (words.some((word) => /^(?:non|not|no|without)$/.test(word))) return false;
+  return words.some((word, at) =>
+    word === "administration"
+      ? words.every((other) => other === word || ADMINISTRATION_OF.test(other))
+      : ADMINISTRATOR_WORDS.has(word) || ADMINISTRATOR_WORDS.has(`${word}${words[at + 1] ?? ""}`),
+  );
+}
+
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 const listed = (parts: readonly string[]): string =>
   parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
@@ -464,6 +533,7 @@ const listed = (parts: readonly string[]): string =>
 function accountsSentence(accounts: NonNullable<CampaignCoverage["accounts"]>, behind: number): string {
   const { given, asked, opened, refused, failed, compared, uncompared, unproven, unnamed, not_accepted, expired } =
     accounts;
+  const { administrator = false } = accounts;
   if (asked === 0 && behind === 0) return "No endpoint asked for a sign-in: the test accounts were not used.";
   const refusing =
     behind === 0
@@ -509,6 +579,10 @@ function accountsSentence(accounts: NonNullable<CampaignCoverage["accounts"]>, b
       expired.includes("B")
         ? "The target stopped accepting the credential of account B before the Campaign ended."
         : null,
+    );
+  if (administrator)
+    sentences.push(
+      "Account A is an administrator by its own profile: whether ordinary accounts reach what is for administrators was not tested.",
     );
   return sentences.filter((part) => part !== null).join(" ");
 }
@@ -577,7 +651,7 @@ export function scanReportSummary(input: { coverage: CampaignCoverage; findings:
 
 /** The report's sentence for Findings of a scanner Campaign that were not kept. */
 export function scanDroppedSentence(dropped: number): string {
-  return `${plural(dropped, "finding was", "findings were")} not kept: a Campaign keeps at most ${CAMPAIGN_SCAN_LIMITS.findingsMax}, and one that could not be stored is counted here too.`;
+  return `${plural(dropped, "finding was", "findings were")} not kept: a Campaign keeps at most ${CAMPAIGN_SCAN_LIMITS.findingsMax}, with a place for each kind that is tested last, and one that could not be stored is counted here too.`;
 }
 
 /** What a report of a scanner Campaign always says about its own limits. */

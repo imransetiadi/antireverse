@@ -27,6 +27,9 @@ describe("bodyFacts (slice 52)", () => {
       "password_hash",
     ]);
     expect(secrets({ id: 1, username: "root", password: "letmein" })).toEqual(["password"]);
+    // One odd member takes nothing of what the rest of the answer says (slice 62).
+    for (const admin of [{ toString: 1 }, { toString: null, valueOf: 1 }])
+      expect(secrets({ id: 1, password: "letmein", admin })).toEqual(["password"]);
     for (const value of [
       { password: "Password" },
       { login: { password: "Kennwort" }, title: "Anmelden" },
