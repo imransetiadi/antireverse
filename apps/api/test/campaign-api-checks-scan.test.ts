@@ -596,21 +596,6 @@ describe("a personal answer in a cache that many share (SC-17)", () => {
     expect(result.state.checks.get("credential_not_checked")).toBe("inconclusive");
   });
 
-  it("a budget that ends before the stranger leaves the Finding there, unverified (review, 5)", async () => {
-    const answer = (asked: string, _n: number, headers: Headers): FakeAnswer =>
-      asked !== "/ledger" ? none : /^Bearer /.test(headers.authorization ?? "") ? json(statement) : denied;
-    const seen = new Set<string>();
-    // Slower and slower answers: at some of them the time ends right after the changed copy.
-    for (let takes = 64_000; takes <= 128_000; takes += 1000) {
-      const result = await scan(answer, { endpoints: [{ path: "/ledger", query: [] }], accounts: [A], takes });
-      const sent = result.rows.filter((row) => row.account === "changed").length;
-      const [finding] = of(result, "credential_not_checked");
-      expect(finding !== undefined, `${takes}`).toBe(sent > 0);
-      seen.add(finding?.state ?? "not sent");
-    }
-    expect(seen).toContain("unverified");
-  });
-
   it("a cookie or a key needs no `public`: only `Authorization` keeps a shared cache away by itself (review, 12)", async () => {
     const cookie: CampaignAccount = { header: "cookie", value: "sid=made-up-session-1" };
     const key: CampaignAccount = { header: "x-api-key", value: "made-up-key-of-a-1" };

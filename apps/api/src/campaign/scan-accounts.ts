@@ -64,6 +64,8 @@ const REFUSED_MAX = 5;
 const DOUBTFUL_MAX = 10;
 /** …and the most of one whose credential was found to work each time it was asked. */
 const PATIENCE_MAX = 20;
+/** Requests without a sign-in that look for a moment at which a cache is empty, for each endpoint. */
+const STRANGERS_MAX = 10;
 
 /** Pages that show the account that asks for them. */
 export const SELF = /^(?:me|self|profile|account|whoami|current|current-?user|userinfo|user)$/i;
@@ -127,8 +129,8 @@ export interface AccountsHost {
   ran(name: ScanFindingClass): void;
   /** It was tried and says nothing. */
   unread(name: ScanFindingClass): void;
-  /** Whether `send` threw this because a budget has no room for another request. */
-  isOver(error: unknown): boolean;
+  /** Nothing is known, whatever another endpoint said, unless there is a Finding. */
+  undecided(name: ScanFindingClass): void;
   report(
     name: ScanFindingClass,
     answer: Answer,
@@ -561,53 +563,136 @@ export function createSignedPart(host: AccountsHost): SignedPart {
     return farApart(all, CAMPAIGN_SCAN_ACCOUNT_LIMITS.changedMax);
   }
 
+  /** The endpoints that refused the changed copy, and how. */
+  const refusing: { endpoint: Endpoint; status: number }[] = [];
+
   /**
    * Whether a changed copy of the credential is accepted. Asked for right after account A, so that a cache that
    * answers without looking at the credential has its answer still, however short it keeps one; whoever gets that
    * answer without a sign-in then has it from there (D-443).
    */
-  /** The endpoints that refused the changed copy, and how. */
-  const refusing: { endpoint: Endpoint; status: number }[] = [];
   async function tryChanged(): Promise<void> {
     if (!accounts.changed || !tests) return;
+    let doubtful = false;
     for (const { endpoint } of forChanged()) {
       const ask = plainAsk(endpoint);
       const plain = plainOf(endpoint);
       const mine = plain === null ? null : await sendAs(a, ask, plain);
       if (lost(a)) return;
-      if (mine?.success !== true || !givesData(mine.answer.held)) continue;
+      if (plain === null || mine?.success !== true || !givesData(mine.answer.held)) continue;
       const isMine = (held: GateHeld): boolean => isAcceptedAs(mine.answer.held, held);
       // It works, and no well-known secret signed it: that needs no request.
       if (accounts.ownSecret) host.ran("known_secret_accepted");
       const answer = await send({ ...ask, account: "changed" });
       if (answer === null) continue;
-      if (!isMine(answer.held)) {
-        const { status } = answer.held;
-        if (GATEWAY.has(status)) host.unread("credential_not_checked");
-        else {
-          host.ran("credential_not_checked");
-          refusing.push({ endpoint, status });
-        }
+      if (isMine(answer.held)) {
+        // Before anything else: the Campaign may end on the way to a proof.
+        host.undecided("credential_not_checked");
+        doubtful = true;
+        await proveChanged(endpoint, plain, mine.answer.held);
         continue;
       }
-      let stranger: Answer | null | undefined;
-      try {
-        // With what is kept for repeats: without this answer the one before says nothing.
-        stranger = await send(ask, 0);
-      } catch (error) {
-        if (!host.isOver(error)) throw error;
-      }
-      if (stranger === null) host.unread("credential_not_checked");
-      else if (stranger !== undefined && isMine(stranger.held)) {
-        host.unread("credential_not_checked");
-        const kept = comparedEvidence("personal_answer_cacheable", stranger.held);
-        await host.report("personal_answer_cacheable", stranger, endpoint.source, kept, isMine);
-      } else {
-        // Refused, or not asked for because the budget is spent: strangers were refused before.
-        const evidence = comparedEvidence("credential_not_checked", answer.held);
-        await host.report("credential_not_checked", answer, endpoint.source, evidence, isMine);
+      const { status } = answer.held;
+      if (GATEWAY.has(status)) host.unread("credential_not_checked");
+      else {
+        // What one endpoint refuses says nothing of another that accepted it once.
+        if (!doubtful) host.ran("credential_not_checked");
+        refusing.push({ endpoint, status });
       }
     }
+  }
+
+  /**
+   * The changed copy was accepted right after account A. It is a Finding if it is two more times, right after a
+   * stranger was refused (D-540): a cache that keeps an answer for a second gives it to whoever asks then, and other
+   * visitors fill it now and then. Where a stranger gets the data as well there is such a cache, which is a Finding of
+   * its own. The credential may be one too, so it goes on, with two strangers in a row that are refused (D-543): that
+   * shows that nobody else fills the cache.
+   */
+  async function proveChanged(endpoint: Endpoint, plain: GateHeld, first: GateHeld): Promise<void> {
+    const ask = plainAsk(endpoint);
+    // With what is kept for repeats: without these answers the first says nothing.
+    const asA = async (): Promise<GateHeld | null> => {
+      const got = await sendAs(a, ask, plain, { kept: 0 });
+      return got?.success === true && givesData(got.answer.held) ? got.answer.held : null;
+    };
+    let mine = first;
+    /** Whether it is what A gets. Null: it says neither yes nor no. */
+    const isGiven = async (held: GateHeld | null): Promise<boolean | null> => {
+      if (held === null || held.status >= 500) return null;
+      if (isAcceptedAs(mine, held)) return true;
+      if (!givesData(held)) return false;
+      // Data, and other than before: a guest's, or that of A has changed since.
+      const now = await asA();
+      if (now === null) return null;
+      if (isAcceptedAs(now, held)) mine = now;
+      return mine === now;
+    };
+    const isMine = (held: GateHeld): boolean => isAcceptedAs(mine, held);
+    let cached = false;
+    let strangers = 0;
+    /** Asks strangers until as many as it takes were refused in a row. False: that did not happen, or is not known. */
+    const strangersAreRefused = async (): Promise<boolean> => {
+      for (let refused = 0; refused < (cached ? 2 : 1); ) {
+        if (strangers >= STRANGERS_MAX) return false;
+        strangers += 1;
+        const stranger = await send(ask, 0);
+        const given = await isGiven(stranger?.held ?? null);
+        if (stranger === null || given === null) return false;
+        refused = given ? 0 : refused + 1;
+        if (given && !cached) {
+          cached = true;
+          await reportKept(endpoint, stranger, isMine);
+        }
+      }
+      return true;
+    };
+    /** The copy that was accepted after a stranger was refused: it stands, unverified, unless an answer says no. */
+    let accepted: Answer | null = null;
+    let proven = false;
+    const reportIt = async (): Promise<void> => {
+      // Beside a cache only the whole proof counts.
+      if (accepted === null || (cached && !proven)) return;
+      const evidence = comparedEvidence("credential_not_checked", accepted.held);
+      await host.report("credential_not_checked", accepted, endpoint.source, evidence, () => proven);
+    };
+    const prove = async (): Promise<void> => {
+      if (!(await strangersAreRefused())) return;
+      const second = await send({ ...ask, account: "changed" }, 0);
+      const isAccepted = await isGiven(second?.held ?? null);
+      if (isAccepted === false && !cached) await askRightAfterA(asA, endpoint);
+      if (second === null || isAccepted !== true) return;
+      accepted = second;
+      const refused = await strangersAreRefused();
+      if (!refused && cached) return;
+      const third = await isGiven(await host.repeat(second.seq));
+      proven = refused && third === true;
+      if (third !== false) return;
+      accepted = null;
+      if (!cached) await askRightAfterA(asA, endpoint);
+    };
+    try {
+      await prove();
+    } finally {
+      // Also where no request is left, or the Campaign was ended: what stands then is not lost (D-541).
+      await reportIt();
+    }
+  }
+
+  /** A cache that keeps answers for a second or so: whoever asks right after A has A's (D-542). */
+  async function askRightAfterA(asA: () => Promise<GateHeld | null>, endpoint: Endpoint): Promise<void> {
+    const mine = await asA();
+    const stranger = mine === null ? null : await send(plainAsk(endpoint), 0);
+    if (mine === null || stranger === null || !isAcceptedAs(mine, stranger.held)) return;
+    // Its repeat has to come right after A as well.
+    await asA();
+    await reportKept(endpoint, stranger, (held) => isAcceptedAs(mine, held));
+  }
+
+  async function reportKept(endpoint: Endpoint, stranger: Answer, isMine: (held: GateHeld) => boolean): Promise<void> {
+    keptForAll.add(endpoint.shape);
+    const evidence = comparedEvidence("personal_answer_cacheable", stranger.held);
+    await host.report("personal_answer_cacheable", stranger, endpoint.source, evidence, isMine);
   }
 
   /**
