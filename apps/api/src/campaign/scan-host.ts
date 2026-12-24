@@ -1584,7 +1584,9 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
           useIds,
           ran,
           unread,
-          isOver: (error) => error instanceof NoRoom,
+          undecided(name) {
+            if (state.checks.get(name) !== "reported") state.checks.set(name, "inconclusive");
+          },
           report,
         });
 
