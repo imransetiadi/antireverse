@@ -4,7 +4,8 @@ import { notFound, redirect } from "next/navigation";
 import { AppNav } from "@/components/app-nav.tsx";
 import { AppShell } from "@/components/app-shell.tsx";
 import { BuildDetail } from "@/features/builds/build-detail.tsx";
-import { loadSetupDone } from "@/features/setup/load.ts";
+import { loadAppHints } from "@/features/setup/load.ts";
+import { ShieldVersionNotice } from "@/features/shield-version/notice.tsx";
 import { shellSwitches } from "@/features/switches/load.ts";
 import {
   ApiError,
@@ -49,10 +50,10 @@ export default async function BuildPage({ params }: PageProps<"/apps/[appId]/bui
   const { key, organization } = await requireSession();
   const { appId, buildId } = await params;
   if (!ID_PATTERNS.app.test(appId) || !ID_PATTERNS.bld.test(buildId)) notFound();
-  // The set-up progress is asked for beside the screen's own data (slice 16).
-  const [{ app, build, findings, assessments }, setupDone] = await Promise.all([
+  // The set-up progress and the Shield versions are asked for beside the screen's own data (slices 16 and 56).
+  const [{ app, build, findings, assessments }, { setupDone, shieldVersions }] = await Promise.all([
     load(key, appId, buildId),
-    loadSetupDone(key, appId),
+    loadAppHints(key, appId),
   ]);
 
   // Slice 18i, step F: the kill switches in force, for the banner and the top bar.
@@ -62,6 +63,7 @@ export default async function BuildPage({ params }: PageProps<"/apps/[appId]/bui
   return (
     <AppShell organization={organization} switches={switches}>
       <AppNav appId={app.id} current="builds" setupDone={setupDone} />
+      <ShieldVersionNotice appId={app.id} versions={shieldVersions} />
       <BuildDetail build={build} appName={app.name} findings={findings} assessments={assessments} />
     </AppShell>
   );
