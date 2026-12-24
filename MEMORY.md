@@ -1039,16 +1039,6 @@ Next step for whoever continues:
 - **Lesson:** a check of two halves has to tie them together. "The sandbox starts" and "the engine runs" were both true while the engine ran outside the sandbox. The check now looks at the engine's own namespaces.
 - Next (ticket 51, "Next slice"; Jev `follow-up-slice` 0.98): a Campaign is refused at creation when the sandbox does not start, and the log and the Console stop saying that the engine runs inside it; the memory limit reads the engine and not its wrapper.
 
-**2026-12-24, slice 58, database injection without an error text**
-
-- Done (ticket 58, D-446 to D-453): class SC-18, migration 0080, `conditions.ts` (the order and the comparison), `tryConditions` in `scan-host.ts`, the example of an optional parameter in `api-description.ts`, three weaknesses and their traps in the reference API. The tests run the queries in a real PostgreSQL in the process.
-- **Rule:** a class that compares answers is tried against answers that change by themselves: a random part, servers in turns, a search by likeness. Each of the three was reported as high before the review.
-- **Rule:** the values of a pair differ in nothing that an application can see without running them. Same words, same length, same first number.
-- **Rule:** a new test comes after the older ones in the budget, or an older Finding is lost on a large API. A test in the slice holds that.
-- **Rule:** what a calculation in a path leads to is checked against the exclusions, not only the path that is sent.
-- **Reviewed:** one independent review, eleven findings, three of them heavy (ticket 58); corrected test first. The corrections were read by nobody else.
-- Next: more requests for a large API (180 end before the conditions at about 45 endpoints that take a value), slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), records of one account by counting, the AI model as the second step.
-
 **2026-12-24, slice 57, more checks for APIs: another website, an old version, a session cookie, a shared cache**
 
 - Done (ticket 57, D-397 to D-399, D-440 to D-445): four classes (SC-14 to SC-17), migration 0079 (`campaign_requests.foreign_origin` and the table of classes), `cookies.ts`, the tests in `scan-host.ts` and `scan-accounts.ts`, four weaknesses and their traps in the reference API.
@@ -1059,6 +1049,16 @@ Next step for whoever continues:
 - **Reviewed:** one independent review, twelve findings, two of them heavy (ticket 57): guesses that ended the Campaign, and any identifier taken for a record.
 - **Lesson:** a change in `apps/api/src` also needs `test/hostile-body.test.ts`: it reads the source and allows only `readWith` for a schema. The tests of the slice were green and CI was not.
 - Next: slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), then records of one account by counting, deeper database tests, the AI model as the second step.
+
+**2026-12-24, slice 58, database injection without an error text**
+
+- Done (ticket 58, D-446 to D-453): class SC-18, migration 0080, `conditions.ts` (the order and the comparison), `tryConditions` in `scan-host.ts`, the example of an optional parameter in `api-description.ts`, three weaknesses and their traps in the reference API. The tests run the queries in a real PostgreSQL in the process.
+- **Rule:** a class that compares answers is tried against answers that change by themselves: a random part, servers in turns, a search by likeness. Each of the three was reported as high before the review.
+- **Rule:** the values of a pair differ in nothing that an application can see without running them. Same words, same length, same first number.
+- **Rule:** a new test comes after the older ones in the budget, or an older Finding is lost on a large API. A test in the slice holds that.
+- **Rule:** what a calculation in a path leads to is checked against the exclusions, not only the path that is sent.
+- **Reviewed:** one independent review, eleven findings, three of them heavy (ticket 58); corrected test first. The corrections were read by nobody else.
+- Next: more requests for a large API (180 end before the conditions at about 45 endpoints that take a value), slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), records of one account by counting, the AI model as the second step.
 
 **2026-12-24, slice 56, the Console says when an App runs an outdated Shield**
 
