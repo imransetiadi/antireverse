@@ -21,15 +21,23 @@ const dayOf = (at: Date): string => at.toISOString().slice(0, 10);
 
 /**
  * Adds `n` newly stored Events to the origin's App, Environment and UTC day of receipt, and records the first receipt of
- * the App Environment for its set-up (slice 39). Call it in the transaction of the insert, with the number of rows the
- * insert returned. Tenant transaction (the origin's Organization).
+ * the App Environment for its set-up (slice 39) and the Shield version that sent the batch (slice 56). Call it in the
+ * transaction of the insert, with the number of rows the insert returned. Tenant transaction (the origin's Organization).
  */
 export async function addRequests(q: Queryable, origin: EventOrigin, n: number): Promise<void> {
   if (n === 0) return;
   await q.query(
     `SELECT usage_add_requests($1::text, $2::text, $3::date, $4::bigint),
-       setup_first_event($1::text, $2::text, $5::timestamptz)`,
-    [origin.appId, origin.environment, dayOf(origin.receivedAt), n, origin.receivedAt.toISOString()],
+       setup_first_event($1::text, $2::text, $5::timestamptz),
+       CASE WHEN $6::text IS NOT NULL THEN shield_version_seen($1::text, $2::text, $6::text, $5::timestamptz) END`,
+    [
+      origin.appId,
+      origin.environment,
+      dayOf(origin.receivedAt),
+      n,
+      origin.receivedAt.toISOString(),
+      origin.shieldVersion ?? null,
+    ],
   );
 }
 

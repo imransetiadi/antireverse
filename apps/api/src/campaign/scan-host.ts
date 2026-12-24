@@ -15,11 +15,20 @@
 // The order: what the system says of a path it does not have; the front page, robots.txt, the sitemap; the creator's
 // list; the usual places of an API description; then every other known endpoint once; private files and operator
 // pages; the tests; and what is left of the endpoints. A description that is read late still counts for what was
-// requested before it: that an endpoint needs a sign-in is judged on the answer that is held. The Findings are classes of `CAMPAIGN_FINDING_TABLE` with evidence from
-// findings-scan.ts.
-import { randomBytes } from "node:crypto";
+// requested before it: that an endpoint needs a sign-in is judged on the answer that is held. The Findings are classes
+// of `CAMPAIGN_FINDING_TABLE` with evidence from findings-scan.ts.
+//
+// Then two questions about the API as a whole (slice 57): whether an earlier version of it still answers without the
+// sign-in, and whether another website may read its answers.
+//
+// With test accounts (slice 55) what asked for a sign-in is asked for again as account A right after the known
+// endpoints (scan-accounts.ts), and the tests of what A opened run as A. Without them nothing here is different.
+import { randomBytes, randomUUID } from "node:crypto";
 import {
+  CAMPAIGN_ACCOUNT_NAMES,
+  CAMPAIGN_SCAN_ACCOUNT_LIMITS,
   CAMPAIGN_SCAN_LIMITS,
+  type CampaignAccountUse,
   type CampaignChecks,
   type CampaignCoverage,
   type CampaignEndpoint,
@@ -28,6 +37,7 @@ import {
   type CampaignIntensity,
   type EndpointReading,
   isPathExcluded,
+  SCAN_ACCOUNT_CLASSES,
   SCAN_DESCRIPTION_PATHS,
   SCAN_FINDING_CLASSES,
   SCAN_HOST_WIDE,
@@ -42,10 +52,13 @@ import { discoverEndpoints, endpointShape, isRecordId } from "./discover.ts";
 import { controlDiffers, judgeModelFinding, WELL_KNOWN_FILES, wellKnownControl } from "./findings-model.ts";
 import {
   asksSignIn,
+  comparedEvidence,
+  givesData,
   isAbsent,
   isAsUnknown,
   isMissing,
   isNeighbour,
+  isOfOldVersion,
   isPage,
   isSameRecord,
   judgeable,
@@ -55,18 +68,29 @@ import {
   SCAN_CANARY,
   SCAN_MARKER,
   type ScanContext,
+  SIGNED_CLASSES,
   type Unknown,
   unknownOf,
   unreadableFor,
 } from "./findings-scan.ts";
 import type { Gate, GateHeld, GateJudged, GateProfile } from "./gate.ts";
+import {
+  type AccountsGiven,
+  type AccountsState,
+  createAccountsState,
+  createSignedPart,
+  farApart,
+  type SignedPart,
+} from "./scan-accounts.ts";
 
 const L = CAMPAIGN_SCAN_LIMITS;
 
-export const SCAN_GATE_PROFILE: GateProfile = Object.freeze({
-  requestsMax: L.requestsMax,
-  wallTimeS: L.wallTimeS,
-  responseBytesMax: L.responseBytesMax,
+const gateProfile = (
+  limits: Pick<typeof L | typeof CAMPAIGN_SCAN_ACCOUNT_LIMITS, "requestsMax" | "wallTimeS" | "responseBytesMax">,
+): GateProfile => ({
+  requestsMax: limits.requestsMax,
+  wallTimeS: limits.wallTimeS,
+  responseBytesMax: limits.responseBytesMax,
   wideReadBytesMax: L.wideReadBytesMax,
   refusalsMax: L.refusalsMax,
   refusalEnd: "refusal_limit",
@@ -75,16 +99,23 @@ export const SCAN_GATE_PROFILE: GateProfile = Object.freeze({
   asked: () => 0,
   facts: bodyFacts,
 });
+export const SCAN_GATE_PROFILE: GateProfile = Object.freeze(gateProfile(CAMPAIGN_SCAN_LIMITS));
+/** With test accounts (D-392). */
+export const SCAN_ACCOUNTS_GATE_PROFILE: GateProfile = Object.freeze(gateProfile(CAMPAIGN_SCAN_ACCOUNT_LIMITS));
 
 /** What the scanner asks its judge for. */
-interface ScanAsk {
+export interface ScanAsk {
   path: string;
   query?: Readonly<Record<string, string>>;
   source: CampaignEndpointSource;
   wide?: boolean;
+  /** Signed in as this test account. */
+  account?: CampaignAccountUse;
+  /** As if by a script of another website (slice 57): the one of `SCAN_FOREIGN_ORIGIN`. */
+  foreignOrigin?: true;
 }
 
-interface Endpoint {
+export interface Endpoint {
   path: string;
   query: readonly { name: string; value?: string | undefined }[];
   source: CampaignEndpointSource;
@@ -102,6 +133,10 @@ interface Endpoint {
   unreadable: boolean;
   /** The plain request. */
   seq?: number;
+  /** The address of a record that a list showed. */
+  record: boolean;
+  /** What test account A got, once it was asked for as A (slice 55). */
+  signed?: { state: "opened" | "refused" | "failed" | "missing" | "no_answer"; seq?: number };
 }
 
 export interface ScanFindingStore {
@@ -130,9 +165,16 @@ export interface ScanState {
   omitted: number;
   /** Findings that could not be stored: the Campaign then does not end as completed. */
   unstored: number;
+  /** The test accounts (slice 55), or null: the Campaign was given none. */
+  readonly accounts: AccountsState | null;
 }
 
-export function createScanState(intensity: CampaignIntensity, queries: "none" | "allowed"): ScanState {
+/** `accounts`: how many were given, the first one's header, and whether its credential has a changed copy. */
+export function createScanState(
+  intensity: CampaignIntensity,
+  queries: "none" | "allowed",
+  accounts?: AccountsGiven,
+): ScanState {
   return {
     intensity,
     queries,
@@ -143,6 +185,7 @@ export function createScanState(intensity: CampaignIntensity, queries: "none" | 
     findings: 0,
     omitted: 0,
     unstored: 0,
+    accounts: accounts === undefined ? null : createAccountsState(accounts),
   };
 }
 
@@ -156,18 +199,31 @@ const mayQuery = (state: Pick<ScanState, "intensity" | "queries">): boolean =>
 /** The gate's judge of a scanner Campaign: the rules above once more, for whatever the scanner asks. */
 export function scanJudge(state: ScanState): (asked: unknown) => GateJudged {
   return (asked) => {
-    const { path, query, source, wide } = asked as ScanAsk;
+    const { path, query, source, wide, account, foreignOrigin } = asked as ScanAsk;
     const names = Object.keys(query ?? {});
     if (scanGuards(path, [...names, ...Object.values(query ?? {})])) return { ok: false, reason: "state_change_guard" };
     if (names.length > 0 && !mayQuery(state)) return { ok: false, reason: "query_not_allowed" };
     if (source === "seed" && !mayTest(state) && !PASSIVE_PATHS.has(path)) return { ok: false, reason: "not_a_link" };
+    // Another account's records and a credential that is not valid are tests.
+    if (account !== undefined && !mayAsk(state, account)) return { ok: false, reason: "malformed_probe" };
+    // So is a request that says it comes from another website (D-399).
+    if (foreignOrigin === true && !mayTest(state)) return { ok: false, reason: "malformed_probe" };
     return {
       ok: true,
       probe: { method: "GET", path, ...(names.length === 0 ? {} : { query: { ...query } }) },
       source,
       wide: wide === true,
+      ...(account === undefined ? {} : { account }),
+      ...(foreignOrigin === true ? { foreignOrigin } : {}),
     };
   };
+}
+
+function mayAsk(state: ScanState, account: CampaignAccountUse): boolean {
+  if (state.accounts === null) return false;
+  if (account === "changed") return mayTest(state) && state.accounts.changed;
+  const index = CAMPAIGN_ACCOUNT_NAMES.indexOf(account);
+  return index < state.accounts.given && (index === 0 || mayTest(state));
 }
 
 export function scanChecks(state: ScanState): CampaignChecks {
@@ -177,7 +233,9 @@ export function scanChecks(state: ScanState): CampaignChecks {
     ran: results.length - inconclusive,
     reported: results.filter((result) => result === "reported").length,
     inconclusive,
-    skipped: SCAN_FINDING_CLASSES.length - results.length,
+    skipped:
+      // Checks that need a test account are none of a Campaign that was given none.
+      SCAN_FINDING_CLASSES.length - (state.accounts === null ? SCAN_ACCOUNT_CLASSES.length : 0) - results.length,
   };
 }
 
@@ -197,26 +255,54 @@ export function scanCoverage(state: ScanState): CampaignCoverage {
     },
     writes: state.writes,
   };
+  const as = { asked: 0, opened: 0, refused: 0, failed: 0 };
+  const askedAsA = new Set(state.endpoints.filter((one) => one.signed !== undefined).map((one) => one.shape));
   for (const endpoint of state.endpoints) {
+    // A made-up record whose place a real one took when account A was asked for it: the same endpoint.
+    if (endpoint.madeUp && endpoint.signed === undefined && askedAsA.has(endpoint.shape)) continue;
+    // What strangers are told does not exist, and account A opened, is behind the sign-in. What wants a sign-in, and
+    // account A is told does not exist, is not there.
+    const asA = endpoint.signed?.state;
+    if (endpoint.signed?.seq !== undefined) as.asked += 1;
+    const to =
+      endpoint.state === "missing" && asA === "opened"
+        ? "sign_in"
+        : endpoint.state === "sign_in" && asA === "missing"
+          ? "missing"
+          : endpoint.state;
     // A guess that the target does not have was never an endpoint.
-    if (endpoint.guess && endpoint.state !== "answered" && endpoint.state !== "sign_in") continue;
+    if (endpoint.guess && to !== "answered" && to !== "sign_in") continue;
     coverage.found[endpoint.source] += 1;
-    if (endpoint.state === "known") coverage.untested.budget += 1;
-    else if (
-      endpoint.state === "excluded" ||
-      endpoint.state === "guarded" ||
-      endpoint.state === "no_answer" ||
-      endpoint.state === "unknown_id"
-    )
-      coverage.untested[endpoint.state] += 1;
+    if (to === "known") coverage.untested.budget += 1;
+    else if (to === "excluded" || to === "guarded" || to === "no_answer" || to === "unknown_id")
+      coverage.untested[to] += 1;
     else {
       coverage.tested += 1;
       if (endpoint.unreadable) coverage.unreadable += 1;
-      if (endpoint.state === "sign_in") coverage.sign_in += 1;
-      if (endpoint.state === "missing") coverage.missing += 1;
+      if (to === "missing") coverage.missing += 1;
+      if (to === "sign_in") {
+        coverage.sign_in += 1;
+        if (asA === "opened" || asA === "refused" || asA === "failed") as[asA] += 1;
+      }
     }
   }
-  return coverage;
+  const { accounts } = state;
+  if (accounts === null) return coverage;
+  const lost = (how: "not_accepted" | "expired") =>
+    CAMPAIGN_ACCOUNT_NAMES.filter((name) => accounts.lost.get(name) === how);
+  return {
+    ...coverage,
+    accounts: {
+      given: accounts.given,
+      ...as,
+      compared: accounts.compared.size,
+      uncompared: accounts.uncompared.size,
+      unproven: accounts.unproven.size,
+      unnamed: accounts.unnamed.size,
+      not_accepted: lost("not_accepted"),
+      expired: lost("expired"),
+    },
+  };
 }
 
 export interface ScanCampaignDeps {
@@ -225,18 +311,23 @@ export interface ScanCampaignDeps {
   exclusions: readonly string[];
   /** The creator's list. */
   endpoints: readonly CampaignEndpoint[];
-  /** The Campaign's gate, created with `scanJudge(state)` and `SCAN_GATE_PROFILE`. */
+  /** The Campaign's gate, created with `scanJudge(state)` and `SCAN_GATE_PROFILE`, or the one with accounts. */
   gate: Gate;
   state: ScanState;
   findings: ScanFindingStore;
 }
+
+/** A path that no system has. */
+const madeUpPath = (): string => `/airverse-${randomBytes(6).toString("hex")}`;
+/** Plain requests for what the answers to account A teach, on top of the plain round's own. */
+const SIGNED_NEW_MAX = 40;
 
 /** The gate ended the Campaign. */
 class Ended extends Error {}
 /** A budget would not hold for another request of this kind. */
 class NoRoom extends Error {}
 
-interface Answer {
+export interface Answer {
   seq: number;
   held: GateHeld;
 }
@@ -247,6 +338,8 @@ const REDIRECT_NAME =
   /^(?:next|url|uri|to|goto|dest|destination|continue|target|forward|callback|return|return_?(?:to|url|uri|path)|redirect|redirect_?(?:to|url|uri)|back|back_?url|success_?url|cancel_?url|service)$/i;
 const GRAPHQL = /(?:^|\/)(?:graphql|gql)\/?$/i;
 const PLACEHOLDER = /^(?:1|00000000-0000-4000-8000-000000000001)$/;
+/** The part of a path that says which version of the API it is: `v2`. */
+const VERSION_PART = /^v([1-9]\d?)$/i;
 /** The first words of an API description. */
 const DESCRIBES = /["']?(?:openapi|swagger)["']?[ \t]{0,8}:/i;
 /** Failures in a row (5xx, no answer) after which a page that worked is asked for: is it the target, or the address? */
@@ -271,13 +364,16 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
   const lists = new Map<string, readonly string[]>();
   /** Shapes of paths that an API description says need a sign-in. */
   const secured = new Set<string>();
+  /** …and that they need none. */
+  const open = new Set<string>();
   /** Endpoints that were answered before a description said so. */
   const late: Endpoint[] = [];
   /** The host sent Strict-Transport-Security once: browsers keep it for all of it. */
   let hsts = false;
   let visits = 0;
   let unknown: Unknown | null = null;
-  let healthy: string | null = null;
+  /** A page that the target answered, one that worked if there is any: what refuses strangers shows that it is up. */
+  let healthy: { path: string; works: boolean } | null = null;
   let failing = 0;
 
   const ended = (): void => {
@@ -294,7 +390,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     failing += 1;
     const room = gate.room();
     if (failing === HEALTH_AFTER && healthy !== null && room.requests > 0 && room.bytes >= 65_536 && room.ms > 0) {
-      await gate.control(healthy);
+      await gate.control(healthy.path);
       ended();
       failing = 0;
     }
@@ -344,6 +440,9 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
   };
   const judged = (name: ScanFindingClass, held: GateHeld): void => (held.withheld ? unread(name) : ran(name));
 
+  const keyOf = (name: ScanFindingClass, path: string): string =>
+    SCAN_HOST_WIDE.has(name) ? name : `${name} ${endpointShape(path)}`;
+
   /** Stores a Finding once for its class and shape, repeats its request and confirms it when `again` holds. */
   async function report(
     name: ScanFindingClass,
@@ -354,7 +453,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
   ): Promise<void> {
     ran(name);
     const path = answer.held.target.split("?")[0] as string;
-    const key = SCAN_HOST_WIDE.has(name) ? name : `${name} ${endpointShape(path)}`;
+    const key = keyOf(name, path);
     if (told.has(key)) return;
     told.add(key);
     state.checks.set(name, "reported");
@@ -390,6 +489,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       secured?: boolean | undefined;
       guess?: boolean;
       madeUp?: boolean;
+      record?: boolean;
     },
   ): void {
     // Where the Rules allow no query, an address is its path: `/search` and `/search?q=` are one.
@@ -400,6 +500,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     // Of links that differ in a value only, one that is not requested does not stand for one that may be.
     const key = `${found.path}?${[...names].sort().join("&")}${to === "guarded" ? " guarded" : ""}`;
     const pathShape = endpointShape(found.path);
+    if (found.secured === false) open.add(pathShape);
     if (found.secured === true && !secured.has(pathShape)) {
       secured.add(pathShape);
       for (const endpoint of state.endpoints) {
@@ -428,6 +529,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       secured: secured.has(pathShape),
       guess: found.guess === true,
       madeUp: found.madeUp === true,
+      record: found.record === true,
       order: state.endpoints.length,
       shape: pathShape,
       state: to,
@@ -464,7 +566,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       if (known.has(key)) continue;
       if (endpoint.source === "listed") {
         if (endpoint.state !== "excluded" && endpoint.state !== "guarded")
-          learn({ path: real, query: endpoint.query, source: "link", guess: true, madeUp: madeUp(real) });
+          learn({ path: real, query: endpoint.query, source: "link", guess: true, madeUp: madeUp(real), record: true });
       } else if (endpoint.state === "known") {
         // Not requested yet: the real address takes the place of the made-up one.
         known.add(key);
@@ -472,7 +574,12 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
         endpoint.madeUp = madeUp(real);
         const words = endpoint.query.flatMap((entry) => [entry.name, entry.value ?? ""]);
         endpoint.state = stateOf(real, words, false);
-      } else if (endpoint.state === "missing" || endpoint.state === "answered") learn({ ...endpoint, path: real });
+      } else if (
+        endpoint.state === "missing" ||
+        endpoint.state === "answered" ||
+        (signed && endpoint.state === "sign_in")
+      )
+        learn({ ...endpoint, path: real, madeUp: madeUp(real), record: true });
     }
   }
 
@@ -486,7 +593,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
         const rest = path.startsWith(`${base}/`) ? path.slice(base.length + 1) : "";
         return rest !== "" && isRecordId(rest);
       });
-      if (!one) learn({ path: `${base}/${id}`, source: "seed", guess: true });
+      if (!one) learn({ path: `${base}/${id}`, source: "seed", guess: true, record: true });
     }
     return known.size > before;
   }
@@ -516,9 +623,29 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       if (!descriptions.includes(path) && descriptions.length < 20) descriptions.push(path);
     if (held.facts !== null && held.facts.ids.length > 0) {
       const base = (held.target.split("?")[0] as string).replace(/\/$/, "");
-      if (!lists.has(base)) lists.set(base, held.facts.ids);
-      useIds(base, held.facts.ids);
+      const { ids } = held.facts;
+      // The list above it once more: a system that reads only the beginning of a path. There is nothing under it.
+      const above = lists.get(base.slice(0, base.lastIndexOf("/")));
+      if (above?.join() === ids.join()) return;
+      if (!lists.has(base)) lists.set(base, ids);
+      useIds(base, ids);
     }
+  }
+
+  /** Session cookies without a flag: an answer that gives one which no Finding names yet (D-444). */
+  const cookiesTold = new Set<string>();
+  let cookieFindings = 0;
+  async function examineCookies(answer: Answer, source: CampaignEndpointSource): Promise<void> {
+    const name = "session_cookie_unprotected";
+    ran(name);
+    const found = judgeScanFinding(name, answer.held);
+    const more = answer.held.cookies.map((cookie) => cookie.name).filter((cookie) => !cookiesTold.has(cookie));
+    if (found === null || more.length === 0 || cookieFindings >= L.sessionCookiesMax) return;
+    // This address has its Finding: the new name is left for the next one that gives it.
+    if (told.has(keyOf(name, answer.held.target.split("?")[0] as string))) return;
+    for (const cookie of more) cookiesTold.add(cookie);
+    cookieFindings += 1;
+    await report(name, answer, source, found, ({ cookies }) => cookies.some((cookie) => more.includes(cookie.name)));
   }
 
   async function examineAs(
@@ -528,6 +655,10 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     context: ScanContext,
   ): Promise<void> {
     for (const name of names) {
+      if (name === "session_cookie_unprotected") {
+        await examineCookies(answer, source);
+        continue;
+      }
       if (unreadableFor(name, answer.held, context)) unread(name);
       if (judgeable(name, answer.held, context)) ran(name);
       const evidence = name === "hsts_missing" && hsts ? null : judgeScanFinding(name, answer.held, context);
@@ -538,7 +669,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
 
   /** Judges a plain answer by every class it can show, and those that a description now says need a sign-in. */
   async function examine(answer: Answer, source: CampaignEndpointSource, context: ScanContext): Promise<void> {
-    await examineAs(PLAIN_CLASSES, answer, source, context);
+    await examineAs(answer.held.account === null ? PLAIN_CLASSES : SIGNED_CLASSES, answer, source, context);
     for (let endpoint = late.shift(); endpoint !== undefined; endpoint = late.shift()) {
       const before = answerOf(endpoint);
       if (before !== null) await examineAs(["declared_auth_missing"], before, endpoint.source, { secured: true });
@@ -566,7 +697,8 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     const nothing = (isMissing(held, unknown) && !front) || (endpoint.guess && isAsUnknown(held, redirect, unknown));
     endpoint.state = nothing ? "missing" : asksSignIn(held, redirect) ? "sign_in" : "answered";
     endpoint.unreadable = held.withheld;
-    if (healthy === null && held.status < 400) healthy = endpoint.path;
+    const works = held.status < 400;
+    if (held.status < 500 && (healthy === null || (works && !healthy.works))) healthy = { path: endpoint.path, works };
     // The system's page for paths it does not have shows nothing of this endpoint.
     if (endpoint.state === "missing" && !front && held.status < 400) return;
     study(answer);
@@ -587,6 +719,12 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     return best;
   };
 
+  /** `plain`, or what account A gets where it asks for a sign-in. */
+  async function readAs(ask: ScanAsk, plain: Answer | null): Promise<Answer | null> {
+    if (signed === null || plain === null || !asksSignIn(plain.held, gate.redirect(plain.seq))) return plain;
+    return (await signed.read(ask, plain.held)) ?? plain;
+  }
+
   /** Scripts and API descriptions the target showed: read further than other answers. */
   async function readWider(): Promise<void> {
     for (;;) {
@@ -595,7 +733,10 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       if (path === undefined || readWide.size >= L.wideReadsMax) return;
       if (readWide.has(path) || !allowed(path)) continue;
       readWide.add(path);
-      const answer = await send({ path, source: "link", wide: true });
+      const answer = await readAs(
+        { path, source: "link", wide: true },
+        await send({ path, source: "link", wide: true }),
+      );
       if (answer === null || isMissing(answer.held, unknown)) continue;
       study(answer);
       await examine(answer, "link", { secured: false });
@@ -624,6 +765,8 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
   }
 
   async function findDescription(): Promise<void> {
+    /** Those that may be there, for someone who is signed in. */
+    const behind: Answer[] = [];
     for (const path of SCAN_DESCRIPTION_PATHS) {
       const { asked, answer: short } = await place(path);
       if (asked) ran("api_description_public");
@@ -635,6 +778,20 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
         readWide.add(path);
         answer = await send({ path, source: "seed", wide: true });
       }
+      if (answer?.held.facts?.description == null) {
+        if (asksSignIn(short.held, gate.redirect(short.seq))) behind.push(short);
+        continue;
+      }
+      readWide.add(path);
+      study(answer);
+      await examine(answer, "seed", { secured: false });
+      return;
+    }
+    if (signed === null) return;
+    for (const { held } of behind) {
+      const path = held.target;
+      if (readWide.size >= L.wideReadsMax) return;
+      const answer = await signed.read({ path, source: "seed", wide: true }, held);
       if (answer?.held.facts?.description == null) continue;
       readWide.add(path);
       study(answer);
@@ -667,6 +824,119 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       const { asked, answer } = await place(path);
       if (asked) ran("operator_page_exposed");
       if (answer !== null) await examine(answer, "seed", { secured: false });
+    }
+  }
+
+  // --- The tests of the API as a whole (slice 57) -----------------------------------------------------------------
+
+  /**
+   * May a script of another website read an answer with the visitor's cookies? Asked first where the plain answer
+   * speaks of other websites, then of what the account opened, then of what refuses strangers — the rule is on its
+   * refusals too — then of what is open, pages last (D-441).
+   */
+  async function askFromElsewhere(): Promise<void> {
+    const kinds: { endpoint: Endpoint; send: Subject["send"] }[][] = [[], [], [], [], []];
+    for (const endpoint of state.endpoints) {
+      const subject = subjectOf(endpoint);
+      const plain = endpoint.state === "sign_in" ? answerOf(endpoint) : null;
+      const held = subject?.base.held ?? plain?.held;
+      if (held === undefined || held.status >= 500) continue;
+      const speaks =
+        held.headers["access-control-allow-credentials"] !== undefined || /\borigin\b/i.test(held.headers.vary ?? "");
+      const kind = speaks ? 0 : held.account !== null ? 1 : subject === null ? 2 : isPage(held) ? 4 : 3;
+      (kinds[kind] as (typeof kinds)[number]).push({ endpoint, send: subject?.send ?? send });
+    }
+    const chosen: (typeof kinds)[number] = [];
+    for (const kind of kinds) chosen.push(...farApart(kind, L.foreignOriginMax - chosen.length));
+    for (const { endpoint, send: ask } of chosen) {
+      const answer = await ask({ ...plainAsk(endpoint), foreignOrigin: true });
+      if (answer === null) continue;
+      ran("cross_origin_readable");
+      const evidence = judgeScanFinding("cross_origin_readable", answer.held);
+      if (evidence === null) continue;
+      await report("cross_origin_readable", answer, endpoint.source, evidence, (repeat) => {
+        return judgeScanFinding("cross_origin_readable", repeat) !== null;
+      });
+      return;
+    }
+  }
+
+  /**
+   * The address of nothing beside `path`: a number or an identifier that no record has in place of the last part, or
+   * a made-up name.
+   */
+  function besideOf(path: string): { path: string; key: string } {
+    const parts = path.replace(/\/$/, "").split("/");
+    const last = parts.at(-1) as string;
+    const above = parts.slice(0, -1).join("/");
+    if (/^\d+$/.test(last)) return { path: `${above}/${SCAN_PAYLOADS.absent}`, key: `${above}/1` };
+    if (isRecordId(last)) return { path: `${above}/${randomUUID()}`, key: `${above}/id` };
+    return { path: `${above}${madeUpPath()}`, key: `${above}/` };
+  }
+
+  /** Whether the address of nothing beside `path` is answered with data: null when that is not known. */
+  const givesAnyone = new Map<string, boolean | null>();
+  async function answersEverything(path: string): Promise<boolean | null> {
+    const beside = besideOf(path);
+    const before = givesAnyone.get(beside.key);
+    if (before !== undefined) return before;
+    if (!allowed(beside.path)) return null;
+    if (gate.room().requests <= L.repeatsKept) throw new NoRoom();
+    const control = await gate.control(beside.path);
+    ended();
+    const held = control.ok ? gate.held(control.seq) : null;
+    if (!("refused" in control)) await watch(held);
+    const all = held === null || held.status >= 500 ? null : givesData(held);
+    givesAnyone.set(beside.key, all);
+    return all;
+  }
+
+  /** Does an earlier version of the API give without a sign-in what this one asks one for? */
+  async function askOldVersions(): Promise<void> {
+    const versioned = state.endpoints.flatMap((endpoint) => {
+      const parts = endpoint.path.split("/");
+      const at = parts.findIndex((part) => VERSION_PART.test(part));
+      const version = Number(VERSION_PART.exec(parts[at] ?? "")?.[1] ?? 0);
+      if (endpoint.state !== "sign_in" || endpoint.signed?.state === "missing" || version < 2) return [];
+      return [{ endpoint, parts, at, version }];
+    });
+    // What an account opened, and what needs no made-up identifier, says more.
+    const rank = ({ endpoint }: (typeof versioned)[number]) =>
+      (endpoint.madeUp ? 2 : 0) + (endpoint.signed?.state === "opened" ? 0 : 1);
+    versioned.sort((one, other) => rank(one) - rank(other));
+    /** Versions that failed: gone, and not worth another request that counts against the target's health. */
+    const down = new Set<string>();
+    for (const { endpoint, parts, at, version } of farApart(versioned, L.oldVersionsMax)) {
+      const mine = signed?.opened(endpoint)?.held ?? null;
+      for (const older of new Set([version - 1, 1])) {
+        // `v` as this address writes it.
+        const base = [...parts.slice(0, at), `${(parts[at] as string)[0]}${older}`].join("/");
+        const path = [base, ...parts.slice(at + 1)].join("/");
+        // One that a description calls open is open on purpose.
+        if (down.has(base) || !allowed(path) || open.has(endpointShape(path))) continue;
+        // One that is known was asked for already. That a description wants a sign-in for it is a Finding of its own.
+        const known = state.endpoints.find((one) => one.path === path && one.seq !== undefined);
+        if (known?.secured === true) continue;
+        const answer =
+          known === undefined ? await send({ ...plainAsk(endpoint), path, source: "seed" }) : answerOf(known);
+        if (answer === null || answer.held.status >= 500) down.add(base);
+        if (answer === null) continue;
+        const { held } = answer;
+        if (known === undefined && !isMissing(held, unknown)) await examine(answer, "seed", { secured: false });
+        if (!isOfOldVersion(held, mine)) {
+          ran("old_version_open");
+          continue;
+        }
+        unread("old_version_open");
+        const all = await answersEverything(path);
+        if (all !== null) ran("old_version_open");
+        if (all !== false) continue;
+        const evidence = comparedEvidence("old_version_open", held);
+        await report("old_version_open", answer, known?.source ?? "seed", evidence, (repeat) =>
+          isOfOldVersion(repeat, mine),
+        );
+        break;
+      }
     }
   }
 
@@ -703,7 +973,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
    * quote), a stack trace, a server error. The first that holds is reported.
    */
   async function judgeError(
-    endpoint: Endpoint,
+    { endpoint }: Subject,
     answer: Answer | null,
     plain: () => Promise<GateHeld | null>,
     quoted: boolean,
@@ -725,15 +995,31 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     }
   }
 
-  async function oddId(endpoint: Endpoint): Promise<void> {
+  async function oddId(subject: Subject): Promise<void> {
+    const { endpoint } = subject;
     const segments = endpoint.path.split("/");
     const last = segments.findLastIndex((segment) => isRecordId(segment));
     if (last === -1) return;
     const path = segments.with(last, SCAN_PAYLOADS.word).join("/");
     if (!allowed(path)) return;
-    const answer = await send({ ...plainAsk(endpoint), path });
+    const answer = await subject.send({ ...plainAsk(endpoint), path });
     // The plain address once more: it may be the target that went down, not the value.
-    await judgeError(endpoint, answer, async () => (await send(plainAsk(endpoint), 0))?.held ?? null, false);
+    await judgeError(subject, answer, async () => (await subject.send(plainAsk(endpoint), 0))?.held ?? null, false);
+  }
+
+  /** What the tests of an endpoint start from: its plain answer, or the one that account A got. */
+  interface Subject {
+    readonly endpoint: Endpoint;
+    readonly base: Answer;
+    /** Sends a test as the one who got `base`. */
+    send(ask: ScanAsk, kept?: number): Promise<Answer | null>;
+  }
+  function subjectOf(endpoint: Endpoint): Subject | null {
+    const opened = signed?.opened(endpoint) ?? null;
+    if (opened !== null && signed !== null)
+      return { endpoint, base: opened, send: (ask, kept) => signed.test(endpoint, ask, kept) };
+    const base = endpoint.state === "answered" ? answerOf(endpoint) : null;
+    return base === null ? null : { endpoint, base, send };
   }
 
   /** The query of a test: every parameter with its own value or a plain one, `name` with the test value. */
@@ -744,22 +1030,23 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     return { ...query, ...over };
   }
 
-  async function quote(endpoint: Endpoint, name: string): Promise<void> {
+  async function quote(subject: Subject, name: string): Promise<void> {
+    const { endpoint } = subject;
     const query = testQuery(endpoint, {});
-    const answer = await send({
+    const answer = await subject.send({
       path: endpoint.path,
       query: { ...query, [name]: `${query[name]}${SCAN_PAYLOADS.quote}` },
       source: endpoint.source,
     });
     await judgeError(
-      endpoint,
+      subject,
       answer,
-      async () => (await send({ path: endpoint.path, query, source: endpoint.source }, 0))?.held ?? null,
+      async () => (await subject.send({ path: endpoint.path, query, source: endpoint.source }, 0))?.held ?? null,
       true,
     );
   }
 
-  async function reflect(endpoint: Endpoint): Promise<void> {
+  async function reflect({ endpoint, send }: Subject): Promise<void> {
     const over = Object.fromEntries(endpoint.query.map(({ name }) => [name, SCAN_MARKER]));
     const answer = await send({ path: endpoint.path, query: testQuery(endpoint, over), source: endpoint.source });
     if (answer !== null) judged("marker_reflected", answer.held);
@@ -770,7 +1057,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     });
   }
 
-  async function redirects(endpoint: Endpoint, name: string): Promise<void> {
+  async function redirects({ endpoint, send }: Subject, name: string): Promise<void> {
     const query = testQuery(endpoint, { [name]: SCAN_CANARY });
     const answer = await send({ path: endpoint.path, query, source: endpoint.source });
     if (answer !== null) ran("open_redirect");
@@ -797,8 +1084,11 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     const kinds: (() => Promise<void>)[][] = Array.from({ length: 5 + L.testedParamsMax }, () => []);
     const shapesDone = new Set<string>();
     for (const endpoint of state.endpoints) {
-      const base = answerOf(endpoint);
-      if (base === null || endpoint.state !== "answered") continue;
+      const subject = subjectOf(endpoint);
+      if (subject === null) continue;
+      const { base } = subject;
+      // What says that something is open to anyone is tested without a sign-in only.
+      const open = base.held.account === null;
       const names = endpoint.query.map((entry) => entry.name);
       const shape = endpointShape(endpoint.path, names);
       if (shapesDone.has(shape)) continue;
@@ -806,21 +1096,21 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       const add = (kind: number, test: () => Promise<void>) => (kinds[kind] as (() => Promise<void>)[]).push(test);
       // An address that fails as it is shows nothing with a test value.
       if (base.held.status >= 500) continue;
-      if (base.held.status === 200) add(0, () => countRecords(endpoint, base));
+      if (open && base.held.status === 200) add(0, () => countRecords(endpoint, base));
       if (mayQuery(state)) {
-        if (GRAPHQL.test(endpoint.path)) add(1, () => introspect(endpoint));
+        if (open && GRAPHQL.test(endpoint.path)) add(1, () => introspect(endpoint));
         names
           .filter((name) => REDIRECT_NAME.test(name))
           .slice(0, 2)
           .forEach((name) => {
-            add(3, () => redirects(endpoint, name));
+            add(3, () => redirects(subject, name));
           });
         names.slice(0, L.testedParamsMax).forEach((name, index) => {
-          add(index === 0 ? 2 : 5 + index, () => quote(endpoint, name));
+          add(index === 0 ? 2 : 5 + index, () => quote(subject, name));
         });
-        if (names.length > 0 && isPage(base.held)) add(4, () => reflect(endpoint));
+        if (names.length > 0 && isPage(base.held)) add(4, () => reflect(subject));
       }
-      add(5, () => oddId(endpoint));
+      add(5, () => oddId(subject));
     }
     return kinds.flat();
   }
@@ -836,14 +1126,43 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     }
   }
 
+  /** The part that is signed in, or null: the Campaign was given no account. */
+  const signed: SignedPart | null =
+    state.accounts === null
+      ? null
+      : createSignedPart({
+          state,
+          accounts: state.accounts,
+          gate,
+          send,
+          async control(account) {
+            if (gate.room().requests <= L.repeatsKept) throw new NoRoom();
+            const control = await gate.control(madeUpPath(), account);
+            ended();
+            const held = control.ok ? gate.held(control.seq) : null;
+            return control.ok && held !== null ? { seq: control.seq, held } : null;
+          },
+          unknown: () => unknown,
+          plainAsk,
+          visitNew: () => visitAll(L.plainRequestsMax + SIGNED_NEW_MAX),
+          async learnFrom(answer, source) {
+            study(answer);
+            await examine(answer, source, { secured: false });
+          },
+          useIds,
+          ran,
+          unread,
+          isOver: (error) => error instanceof NoRoom,
+          report,
+        });
+
   try {
     for (const endpoint of deps.endpoints) learn({ ...endpoint, source: "listed", madeUp: madeUp(endpoint.path) });
     learn({ path: "/", source: "seed", guess: true });
     const front = state.endpoints.find((endpoint) => endpoint.path === "/" && endpoint.state === "known");
     await part(async () => {
       if (mayTest(state)) {
-        const path = `/airverse-${randomBytes(6).toString("hex")}`;
-        const control = await gate.control(path);
+        const control = await gate.control(madeUpPath());
         ended();
         const held = control.ok ? gate.held(control.seq) : null;
         if (control.ok && held !== null) unknown = unknownOf(held, gate.redirect(control.seq));
@@ -862,12 +1181,26 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       for (const path of SCAN_ROOT_PATHS) learn({ path, source: "seed", guess: true });
     }
     await part(() => visitAll(L.plainRequestsMax));
+    if (signed !== null) {
+      await part(signed.round);
+      await part(signed.compare);
+      await part(signed.tryChanged);
+      await part(signed.cacheable);
+    }
     if (mayTest(state)) {
+      await part(askOldVersions);
+      await part(askFromElsewhere);
       await part(privateFiles);
       await part(operatorPages);
       for (const test of plan()) await part(test);
     }
     await part(() => visitAll(Number.POSITIVE_INFINITY));
+    if (signed !== null) {
+      await part(signed.round);
+      await part(signed.compare);
+      await part(signed.cacheable);
+      await part(signed.settle);
+    }
     ended();
     gate.end("checks_complete");
   } catch (error) {

@@ -1,6 +1,7 @@
 // Canary planting (slice 07): after all transforms, the Build's Canaries are appended as plain text (never
-// string-encrypted) to exactly one emitted JavaScript file whose size budget still holds with the
-// statement counted: the engine chooses it (`carriersInTurn`), and without a choice it is the first by path. The statement is one behaviour-neutral expression:
+// string-encrypted) to exactly one emitted JavaScript file whose size budget still holds with the statement counted: the
+// engine chooses it (`carriersInTurn`), and without a choice it is the first by path. The statement is one
+// behaviour-neutral expression:
 // `void {apiKey:"…",internalApi:"…",exportUrl:"…"};` — no binding, no global, no side effect, valid in an ES
 // module and in a script. A skipped file is never planted into, and Canaries are never dropped silently: if no
 // protected file can hold them within budget, planting throws with a clear message. From slice 10 the Clone

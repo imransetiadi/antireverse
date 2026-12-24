@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type Server } from "node:https";
 import { type AddressInfo, createServer as createTcpServer, connect as netConnect, type Socket } from "node:net";
 import type { TLSSocket } from "node:tls";
+import { SCAN_FOREIGN_ORIGIN } from "@antireverse/protocol";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { pinnedRequest, type Resolver, resolvePinned, sameAddress } from "../src/prove/verify.ts";
 
@@ -118,6 +119,43 @@ describe("pinnedRequest", () => {
     expect(seen[0]?.headers.authorization).toBeUndefined();
     expect(seen[0]?.headers["content-length"]).toBeUndefined();
     expect(seen[0]?.headers["transfer-encoding"]).toBeUndefined();
+  });
+
+  it("signs a test account in with one header, and takes no other there (slice 55)", async () => {
+    for (const signIn of [
+      ["authorization", "Bearer made-up-token-1"],
+      ["cookie", `sid=${"m".repeat(4000)}; theme=dark`],
+      ["x-api-key", "made-up-key-1"],
+    ] as const) {
+      expect(await send({ signIn })).toMatchObject({ ok: true, status: 200 });
+      expect(seen.at(-1)?.headers).toMatchObject({ [signIn[0]]: signIn[1], host: HOST, connection: "close" });
+    }
+    const before = seen.length;
+    for (const signIn of [
+      ["host", "elsewhere.example"],
+      ["x-forwarded-for", "10.0.0.1"],
+      ["Authorization", "Bearer made-up-token-1"],
+      ["authorization", "Bearer made-up\r\nx-injected: 1"],
+      ["authorization", "short"],
+      ["authorization", "m".repeat(4097)],
+    ] as const) {
+      const error = await send({ signIn }).catch((thrown: unknown) => thrown);
+      expect(error, signIn[0]).toBeInstanceOf(TypeError);
+      expect(String(error)).not.toContain("made-up");
+    }
+    expect(seen).toHaveLength(before);
+  });
+
+  it("says that it comes from the one made-up website, or from none (slice 57)", async () => {
+    expect(await send({ foreignOrigin: true })).toMatchObject({ ok: true, status: 200 });
+    expect(seen.at(-1)?.headers.origin).toBe("https://airverse-canary.example");
+    expect(await send({ foreignOrigin: true, signIn: ["cookie", "sid=made-up-session-1"] })).toMatchObject({
+      ok: true,
+    });
+    expect(seen.at(-1)?.headers).toMatchObject({ origin: SCAN_FOREIGN_ORIGIN, cookie: "sid=made-up-session-1" });
+    await send({});
+    expect(seen.at(-1)?.headers.origin).toBeUndefined();
+    await expect(send({ headers: { origin: SCAN_FOREIGN_ORIGIN } })).rejects.toThrow(TypeError);
   });
 
   it("sends a HEAD", async () => {

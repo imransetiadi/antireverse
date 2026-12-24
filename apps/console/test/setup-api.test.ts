@@ -1,11 +1,11 @@
 // @vitest-environment node
 // Slice 16: the API client of the set-up endpoint, the proxy the Set up page polls, and the pure set-up state.
-import type { AppSetup } from "@antireverse/protocol";
+import { type AppSetup, EXAMPLE_APP_SHIELD_VERSIONS } from "@antireverse/protocol";
 import { generateSessionToken, newId } from "@antireverse/protocol/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as route from "@/app/api/apps/[appId]/setup/route.ts";
-import { loadSetupDone } from "@/features/setup/load.ts";
+import { loadAppHints } from "@/features/setup/load.ts";
 import { currentStep, doneCount, mergeSetup } from "@/features/setup/setup-state.ts";
 import { ApiError, getAppSetup, NotFoundError } from "@/lib/api.ts";
 import { ROUTES } from "@/lib/routes.ts";
@@ -134,25 +134,32 @@ describe("set-up state", () => {
   });
 });
 
-describe("loadSetupDone", () => {
-  it("counts the done steps of the App's own Environment", async () => {
+describe("loadAppHints", () => {
+  const nothing = { setupDone: null, shieldVersions: null };
+
+  it("counts the done steps of the App's own Environment and has its Shield versions, from one request", async () => {
+    fetchMock.mockImplementation(async () => json(200, { setup: SETUP, shield_versions: EXAMPLE_APP_SHIELD_VERSIONS }));
+    expect(await loadAppHints(key, appId)).toEqual({ setupDone: 1, shieldVersions: EXAMPLE_APP_SHIELD_VERSIONS });
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([`http://api.test:9999/v1/apps/${appId}/setup`]);
+  });
+
+  it("still counts with an API from before slice 56, which names no versions", async () => {
     fetchMock.mockImplementation(async () => json(200, { setup: SETUP }));
-    expect(await loadSetupDone(key, appId)).toBe(1);
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(`http://api.test:9999/v1/apps/${appId}/setup`);
+    expect(await loadAppHints(key, appId)).toEqual({ setupDone: 1, shieldVersions: null });
   });
 
   it("is null, never an error, when the API cannot say", async () => {
     fetchMock.mockImplementationOnce(async () => json(500, { type: "about:blank", title: "Error", status: 500 }));
-    expect(await loadSetupDone(key, appId)).toBeNull();
+    expect(await loadAppHints(key, appId)).toEqual(nothing);
     fetchMock.mockImplementationOnce(async () => json(404, { type: "about:blank", title: "Not Found", status: 404 }));
-    expect(await loadSetupDone(key, appId)).toBeNull();
+    expect(await loadAppHints(key, appId)).toEqual(nothing);
     fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
-    expect(await loadSetupDone(key, appId)).toBeNull();
+    expect(await loadAppHints(key, appId)).toEqual(nothing);
   });
 
   it("goes to sign-in when the API no longer accepts the key", async () => {
     fetchMock.mockImplementation(async () => json(401, { type: "about:blank", title: "Unauthorized", status: 401 }));
-    const error = await loadSetupDone(key, appId).catch((caught: unknown) => caught);
+    const error = await loadAppHints(key, appId).catch((caught: unknown) => caught);
     expect(String((error as { digest?: string }).digest)).toContain("/sign-in?reason=expired");
   });
 });

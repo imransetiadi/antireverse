@@ -503,6 +503,18 @@ A decision is recorded when it is **hard to reverse**, **surprising without cont
 | D-385 | The seven classes that host code verified for the AI engine keep their ids and texts and are shared; ten new ones are `SC-01` to `SC-10`; the AI model's list stays at twelve (Jev `extend_shared` 0.75, 0.70) | One table of Findings in the database and the Console; what a model may report does not grow unseen | accepted |
 | D-386 | Under Rules that do not allow query strings the scanner sends none, a link's own neither (Jev `no_query_at_all` 0.99, 0.99) | The person signed "Query strings: Not allowed". The words mean the same for every engine | accepted |
 | D-387 | The Events of a batch refused with 401 or 403 count as dropped in `shield.stats()` (Jev `count_as_dropped_here` 0.98, 0.98) | They were in no count. A test waited for that count until its loop ran out: 2.1 s on Linux, 4.8 s or more of 5 s on Windows, where it failed at last | accepted |
+| D-388 | Slice 55: the next part of the engine is test accounts (Jev `test_accounts` 0.79, 0.76) | Most of an API is behind a sign-in, and so is one customer reading the records of another | accepted |
+| D-389 | The credentials of test accounts are kept in the memory of the API process only (Jev `memory_only` 0.92, 0.90) | What is not stored cannot leak from a database, a backup or an export. The price: a restart refuses a queued Campaign | accepted |
+| D-390 | The signed Rules of Engagement must allow test accounts, in a field of their own (`accounts`), as with query strings (Jev `signed_field` 1.00, 1.00) | Signing in to a system is more than visiting it; nothing signed before says yes to it | accepted |
+| D-391 | A record of another account is reported only when A's list or profile shows it, the whole of B's does not, and nobody gets it without a sign-in (Jev `list_proof` 0.99, 0.99) | Two answers that are alike prove nothing: many records are shared | accepted |
+| D-392 | With test accounts a Campaign has 300 requests, 25 minutes and 6 MB (Jev `r300_25min` 0.75, 0.70) | Each endpoint is asked for up to three times. The rate stays one a second | accepted |
+| D-393 | Three new classes, SC-11 to SC-13; "a function for administrators that an ordinary account can open" is none of them (Jev `without_operator` 0.81, 0.77) | It would rest on a word in the address | accepted |
+| D-394 | Whether a credential is checked is tried with a changed copy of a token, key or cookie on at most three endpoints, never with HTTP Basic (Jev `tokens_and_cookies_three` 0.62, 0.54; asked again 0.40, 0.28) | A changed password may lock the account. Low both times: told to the owner; it can be taken out by itself | accepted |
+| D-395 | The launch form takes the header's name as text with suggestions and the value in a field that hides it; after a refusal the name is back, the value is not, and an account that was given is asked for until it is given again (Jev `header_text_kept` 0.60, 0.52) | A Campaign launched without its accounts by accident tests nothing behind the sign-in and uses up one of three a day | accepted |
+| D-396 | A password, token or session of fewer than eight characters is refused at launch (Jev `refuse_short_secret` 0.92, 0.90) | It could not be told from other text of an answer, so it could not be kept out of what is stored | accepted |
+| D-397 | Slice 57: the next part of the engine is more checks for APIs that host code can prove (Jev `api_config_checks` 0.93, 0.92) | They need no model and no new right | accepted |
+| D-398 | Four checks: another website that may read, an old version, a session cookie, a shared cache (Jev `cors_version_cookie_cache` 0.61, 0.53) | Tokens in addresses are left out: the redaction would have to change | accepted |
+| D-399 | A request may say that it comes from another website: one fixed, made-up address, written by the transport, at `safe-active` only, marked in the log (Jev `fixed_origin_safe_active` 0.90, 0.88) | A header that an engine may choose is a way around the gate | accepted |
 | D-400 | The nineteen findings of the two reviews are corrected in two pull requests, both before 0.3.1 is proposed: 53a wrong code and broken pages (names, TypeScript, printer, loading, hashes, lines, label), 53b the file that carries what is planted (Jev `code_and_loading_then_holder` 0.62, 0.56) | A reviewer reads each part whole; the second part is a design of its own. Ticket 53 | accepted |
 | D-401 | (Replaced by D-409 in the same slice.) What imports a file that registers a worklet counts as the worklet's as well, with all it imports, unless that file asks first whether it runs in one (Jev `importers_unless_it_asks` 0.79, 0.76) | `addModule` with an address that is computed is not seen, and a worklet has nothing to decode strings with; a file that asks may be imported by the whole app, whose strings must not become plain. Ticket 53 | accepted |
 | D-402 | What is declared inside `declare global`, a declared module or namespace keeps its name in the whole file, a class of that name too (Jev `name_stays_in_the_file` 0.76, 0.70) | It adds to a type outside the file. Ticket 53 | accepted |
@@ -522,6 +534,17 @@ A decision is recorded when it is **hard to reverse**, **surprising without cont
 | D-417 | Where no file holds the Canaries with a marker counted, the marker gives way, after all files were asked. **Against Jev's pick** `at_once_in_that_file` (0.41, confidence 0.29, one requirement contradicted; this option 0.34) | At once moves the Canaries in bundles that work today, to files where the marker lists nothing: measured on 2,074 bundles. Ticket 53 | replaced by D-435 |
 | D-418 | The planting is told which file the engine chose (Jev `tell_the_planter_which_file` 0.78, 0.74) | It began again at the first path and could take another; the chosen one had given up its strings for nothing. Ticket 53 | accepted |
 | D-419 | Before the marker loses its list, the spare bytes give way (Jev `try_without_spare_bytes_first` 0.95, 0.94) | Most ids do not need them. Ticket 53 | accepted |
+| D-420 | Slice 56 before slice 49: the Console tells of an outdated Shield (Jev `console_tells_of_an_outdated_shield` 0.51, **confidence 0.43**, over `carrier_is_a_file_that_pages_load` 0.44; about the order only) | 0.3.0 closed two holes in Shield, and nobody who does not read the change log learns of it. Ticket 56 | accepted |
+| D-421 | A row per App Environment and Shield version, with first and last time seen, renewed after ten minutes, ten at most (Jev `row_per_version` 0.98, 0.98) | Most batches write nothing. Ticket 56 | accepted |
+| D-422 | A version runs when it was seen within one hour before the latest report (Jev `one_hour_before_the_latest` 0.41, **confidence 0.31**) | An App without visitors was warned with no end after its upgrade | replaced by D-427 |
+| D-423 | A warning for a version with a known hole, a quiet line for any other older one, nothing for one that the Console does not know (Jev `warn_for_holes_mention_newer` 0.78, 0.74) | Ticket 56 | accepted |
+| D-424 | The warning stands on the pages of the App, in the list of Apps and on the set-up page (Jev `app_pages_list_and_setup` 0.63, 0.57, over `banner_everywhere` 0.21) | Ticket 56 | accepted |
+| D-425 | A route per App for the versions (Jev `route_per_app` 0.77, 0.72) | The list of Apps took 70 % longer | replaced by D-430 |
+| D-426 | The Console holds a list of the releases that closed a hole in Shield, and a test compares it with the entries marked **Security** in the change log (Jev `constant_checked_by_the_change_log` 0.94, 0.93) | No server asks anybody which version is newest. Ticket 56 | accepted |
+| D-427 | A version runs when it was seen within the last hour; when none was, the one seen last does (Jev `last_hour_or_else_the_latest` 0.60, 0.53) | Goes by the clock, so an old version ends without anybody visiting, and a report from an API process whose clock is ahead hides no other. Ticket 56 | accepted |
+| D-428 | Of the versions that a batch names, only three plain numbers are kept (Jev `plain_numbers_only` 0.69, 0.64) | The holder of a Shield key chose the text, and the Console says it in a warning. Shield was never published otherwise. Ticket 56 | accepted |
+| D-429 | The warning has one line for each Environment and one for each hole (Jev `one_line_per_environment` 0.89, 0.87) | Its height is bounded, whatever a sender names. Ticket 56 | accepted |
+| D-430 | The Shield versions come with the answer of `GET /v1/apps/:appId/setup` (Jev `in_the_setup_answer` 0.89, 0.87) | Every page of an App and the list of Apps ask for that answer anyway: no further request, no further rule of access. Ticket 56 | accepted |
 | D-431 | Before 0.3.1 is put to the owner, the case found where it fails and 0.3.0 did not is corrected; the other findings are named (Jev `fix_data_only_bundle_then_ask` 0.83, 0.80) | A bundle of small files of messages ended with exit code 1. Ticket 53 | accepted |
 | D-432 | A file that comes out of Harden with the text that it had holds the Canaries as a last resort (Jev `as_a_last_resort` 0.91, 0.89) | Its review found the marker and `--integrity` still weaker than in 0.3.0 | replaced by D-434 |
 | D-433 | What `--integrity` and the marker leave out is corrected in the same slice (Jev `correct_both_now` 0.96, 0.95) | A protection that is weaker than in the release before is not a limit to be named. Ticket 53 | accepted |
@@ -530,6 +553,12 @@ A decision is recorded when it is **hard to reverse**, **surprising without cont
 | D-436 | With `--integrity` a `#!` line stands in front of the wrapper (Jev `line_in_front_of_the_wrapper` 0.80, 0.77) | Inside the function that a module is wrapped in it is a syntax error, and the build ended well. Ticket 53 | accepted |
 | D-437 | A small file that carries the Canaries and has no room for the integrity marker is a named limit of 0.3.1; the rule goes into slice 49, which chooses the carrier anew (Jev `name_it_and_put_it_in_the_carrier_slice` 0.87, 0.84) | It moves the carrier in builds that work, and 0.3.0 had the gap more often. The owner is told on the card. Ticket 53 | accepted |
 | D-438 | An empty script file counts as protected like any other (Jev `same_rule_as_every_file` 0.99, 0.99) | Code written into it is seen. Ticket 53 | accepted |
+| D-440 | A signed-in answer that a shared cache may keep is reported for each route, ten at most, after the more severe tests (Jev `each_route_late_capped` 0.79, 0.76) | The owner corrects it route by route | accepted |
+| D-441 | Who may read from another website is asked on refusals too: first what the account opened, then what refuses strangers, then what is open (Jev `refusals_too` 0.71, 0.65) | The rule is on the refusals as well, and most Campaigns have no account | accepted |
+| D-442 | An old version is proven by records with identifiers, or by the names that account A gets from the new version (Jev `records` 0.85, 0.82) | A page that says "retired" answers 200 as well | accepted, stricter by D-445 |
+| D-443 | A changed credential is tried right after account A was asked for the same, and a request without a sign-in follows only where it was accepted (Jev `a_changed_stranger` 0.54, **confidence 0.45, low**; followed) | A cache that keeps an answer for a minute is told from a credential that nobody checks, with fewer requests than the other order | accepted |
+| D-444 | A Finding names every session cookie without a flag of its answer; another answer is reported only for a new name, five at most (Jev `by_cookie_name` 0.94, 0.93) | Once for the host, a harmless cookie hid the real one | accepted |
+| D-445 | One object of an old version is a proof only where the address names it, or where account A gets the same names, as full, from the new version (Jev `named_or_like_a` 0.75, 0.70) | A retirement note and a guest's cart have an identifier too | accepted |
 | D-439 | What Harden plants goes into a file that loads with a page, the largest of them (Jev `loaded_at_once_then_largest` 0.79, 0.76) | The first by path was often a chunk that few visitors load: the beacon did not run on a copied site, and Guard did not see the marker. Ticket 49 | accepted |
 | D-460 | The strings of a file give way when it is its turn to carry, not after all files were asked (Jev `one_walk` 0.46, **confidence 0.35**, over `two_walks_as_today` 0.35) | Two walks passed over the entry of a site for a chunk that loads later. Ticket 49 | accepted |
 | D-461 | A file without room for the marker carries after one that has it (Jev `most_pages_then_largest` 0.90, 0.88; the pages are no longer counted, D-462) | Ticket 49 | accepted |
@@ -1036,6 +1065,40 @@ Next step for whoever continues:
 - **Lesson:** when a second exception to a rule is being written, look at the rule. One changed line took three exceptions away.
 - Next: 0.3.1 is proposed to the owner on a card, then slice 49 (the carrier: a file that the pages load, and with room for the marker, D-437).
 
+**2026-12-24, slice 57, more checks for APIs: another website, an old version, a session cookie, a shared cache**
+
+- Done (ticket 57, D-397 to D-399, D-440 to D-445): four classes (SC-14 to SC-17), migration 0079 (`campaign_requests.foreign_origin` and the table of classes), `cookies.ts`, the tests in `scan-host.ts` and `scan-accounts.ts`, four weaknesses and their traps in the reference API.
+- **Rule:** the text of a class stands in the protocol and in the last migration that replaces `campaign_finding_classes()`. Change both; a test compares them.
+- **Rule:** a guess of the scanner must not end the Campaign. What it asks for on its own idea may be broken: one failure is enough to leave that place alone.
+- **Rule:** the control request of a check lies beside the address it tests, not somewhere above it: systems that answer every name do so in one place.
+- **Rule:** a check that needs two answers says "inconclusive" when one is missing. Not "clean", and not "found".
+- **Reviewed:** one independent review, twelve findings, two of them heavy (ticket 57): guesses that ended the Campaign, and any identifier taken for a record.
+- **Lesson:** a change in `apps/api/src` also needs `test/hostile-body.test.ts`: it reads the source and allows only `readWith` for a schema. The tests of the slice were green and CI was not.
+- Next: slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), then records of one account by counting, deeper database tests, the AI model as the second step.
+
+**2026-12-24, slice 56, the Console says when an App runs an outdated Shield**
+
+- Done (ticket 56, D-420 to D-430): migration 0078 (`shield_versions`, `shield_version_seen`), written with the query that meters a batch; `shield_versions` in the answer of the set-up route; `features/shield-version` in the Console; `SHIELD_SECURITY_RELEASES` beside `RELEASED_VERSION`, held to the change log by a test.
+- **Reviewed:** one independent review, nine findings, corrected test first; the corrections were read by nobody else.
+- When a release is recorded that closed a hole in Shield, its version goes into `SHIELD_SECURITY_RELEASES` with a sentence for the customer; `shield-version.test.tsx` fails until it does.
+- **Lesson:** a rule that says "running" by comparing reports with each other never ends for an App that nobody visits. Ask what the rule says three days later with no further input.
+- **Lesson:** text that a key holder chooses and the Console repeats in a sentence of its own is a message to the customer. Keep the shape that real senders use, not everything that the format allows.
+- **Lesson:** one more request for each row of a list costs other customers too, since requests of one Organization wait for each other on a small pool. Look first for an answer that the page asks for already.
+- **Lesson:** after a migration run the whole `api` project once; the file that lists the migrations belongs to no slice.
+- On the way: `notifier-email.test.ts` gave a mail 50 ms to be delivered and made `main` red on a busy runner; it waits for the mail now. The rule it proves still fails when it is broken.
+
+**2026-12-24, slice 55, test accounts: a Campaign that tests behind the sign-in**
+
+- Done (ticket 55, D-388 to D-396): `campaign-accounts.ts` in the protocol, the field `accounts` of the signed Rules, migration 0077, `credentials.ts` and `scan-accounts.ts` in `apps/api/src/campaign/`, the accounts in the launch form and on a Campaign's page, two users and eight weaknesses more in the reference API.
+- **Rule:** only the request gate holds a credential. The scanner says "as A". Whatever reads an answer of a target reads it after `mask`; nothing may read `response.body` or `response.headers` before.
+- **Rule:** what one account gets is reported only with a proof that it is not everybody's. A new check that compares answers uses `isSameAnswer` (values, not names) and a list that is whole; what it cannot prove it counts, and the coverage says so.
+- **Rule:** a sentence about what was tested is made from what was sent and answered, not from what was planned.
+- **Lesson:** a list of spellings is never complete. The first mask wrote a credential in the ways it knew and looked for each; the review found many more, and a body that took it 12 seconds. It now undoes the escapes of the answer once and looks for pieces of twelve characters: shorter code, one pass, and it finds what is cut or split too.
+- **Rule:** a limit on the length of an input stops the reading (`abort: true` in zod). Without it zod goes on to the patterns and rules of the whole object, with the text of any length: 100 KB took 12 seconds.
+- **Lesson:** "refused" and "not a success" are two things. Everything that was not 401 counted as "account A got in", so a rejected key looked like a tested API.
+- **Lesson:** a form that gives back what was typed gives back what was typed in the wrong field.
+- Next: slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), then CORS, records of one account, deeper database tests, the AI model as the second step.
+
 **2026-12-24, slice 53b, the file that carries what is planted**
 
 - PR 102 (53a) merged when all checks were green. One Windows job was run a second time: its red test was Shield's, and slice 52 corrected what it had found (D-387).
@@ -1073,7 +1136,7 @@ Next step for whoever continues:
 - **Rule:** whatever reads an answer of a target in the API's process gets a case in `campaign-scan-cost.test.ts`. The independent review held the process for two minutes with 64 KB: each step was bounded, their product was not. Bound the work of one answer, not of one step, and read what a document shares (`$ref`, an alias) once.
 - **Lesson:** a client that copies the fields it knows drops a new one without a word. The unit tests of the form, the action and the API were green; only the journey in a browser showed that the list never left the Console. `campaigns-api.test.ts` now compares the request with every field of the protocol's schema.
 - **Lesson:** a test that fails once on a slow machine may have been slow always. The Windows job took 4.8 of 5 seconds in every green run before; the reason was a real gap in Shield's statistics (D-387). Look at how long the test took when it was green before calling it a flake.
-- Next (ticket 52, "Left for later slices"): test accounts, CORS, more checks, the AI model as the second step.
+- Next (ticket 52, "Left for later slices"): test accounts (slice 55), CORS, more checks, the AI model as the second step.
 
 **2026-12-23, slice 47, a page that a bundler made still works after Harden**
 

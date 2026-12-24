@@ -1,11 +1,16 @@
-import { CAMPAIGN_SCAN_LIMITS, CampaignCoverageSchema, SCAN_FINDING_CLASSES } from "@antireverse/protocol";
+import {
+  CAMPAIGN_SCAN_LIMITS,
+  CampaignCoverageSchema,
+  SCAN_ACCOUNT_CLASSES,
+  SCAN_FINDING_CLASSES,
+} from "@antireverse/protocol";
 import { API_TRAPS, API_WEAKNESSES, createReferenceApi } from "@antireverse/range/api";
 import { describe, expect, it } from "vitest";
 import { HOST, type ScanOptions, scan } from "./campaign-scan-helpers.ts";
 
 const RULES: ScanOptions = { exclusions: ["/v1/internal"] };
 const against = (api: ReturnType<typeof createReferenceApi>, options: ScanOptions = {}) =>
-  scan((target) => api.answer("GET", target), { ...RULES, ...options });
+  scan((target, _n, headers) => api.answer("GET", target, headers), { ...RULES, ...options });
 const words = (findings: { class: string; path: string }[]) => findings.map((f) => `${f.class} ${f.path}`).sort();
 
 describe("the scanner on the reference API (slice 52)", () => {
@@ -15,9 +20,11 @@ describe("the scanner on the reference API (slice 52)", () => {
     expect(words(run.findings)).toEqual(words([...API_WEAKNESSES]));
     expect(run.findings.filter((finding) => finding.state !== "confirmed")).toEqual([]);
     expect(run.end).toBe("checks_complete");
+    // Three checks need a test account (slice 55): they are none of this Campaign's.
+    const checks = SCAN_FINDING_CLASSES.length - SCAN_ACCOUNT_CLASSES.length;
     expect(run.checks).toEqual({
-      ran: SCAN_FINDING_CLASSES.length,
-      reported: SCAN_FINDING_CLASSES.length,
+      ran: checks,
+      reported: checks,
       inconclusive: 0,
       skipped: 0,
     });
@@ -70,12 +77,12 @@ describe("the scanner on the reference API (slice 52)", () => {
     const { found, tested, untested, writes, sign_in } = CampaignCoverageSchema.parse(run.coverage);
     const total = Object.values(found).reduce((sum, n) => sum + n, 0);
     expect(tested + Object.values(untested).reduce((sum, n) => sum + n, 0)).toBe(total);
-    expect(found.description).toBe(17);
+    expect(found.description).toBe(21);
     expect(untested).toEqual({ budget: 0, excluded: 1, guarded: 2, no_answer: 0, unknown_id: 0 });
     // POST and DELETE of the description.
     expect(writes).toBe(3);
-    // One answers 401, one with status 200 and a refusal.
-    expect(sign_in).toBe(2);
+    // Three answer 401, one with status 200 and a refusal.
+    expect(sign_in).toBe(4);
   });
 
   it("asks for a real record: the list's first number takes the place of a made-up one", async () => {
@@ -135,7 +142,8 @@ describe("the scanner on the reference API (slice 52)", () => {
   it("without queries in the signed Rules none is sent, a link's own neither", async () => {
     const run = await against(createReferenceApi({ host: HOST }), { queries: "none" });
     expect(run.targets.filter((target) => target.includes("?"))).toEqual([]);
-    expect(run.targets.filter((target) => target === "/login")).toHaveLength(1);
+    // The repeat that confirms its cookie is another.
+    expect(run.rows.filter((row) => row.target === "/login" && row.source !== "repeat")).toHaveLength(1);
     const classes = run.findings.map((finding) => finding.class);
     expect(classes).toContain("records_enumerable");
     for (const name of ["database_error", "marker_reflected", "open_redirect", "graphql_introspection"])

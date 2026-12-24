@@ -1280,6 +1280,12 @@ export const en = {
   "roe.form.queries": "Allow query strings",
   "roe.form.queries.help":
     "A Campaign may then add query strings to its GET and HEAD requests: fixed test values, the parameters you list or the target shows, and short text an AI model chooses. Left unticked, such a Campaign sends none and does not test how the target treats query values.",
+  "roe.accounts": "Test accounts",
+  "roe.accounts.allowed": "Allowed",
+  "roe.accounts.none": "Not allowed",
+  "roe.form.accounts": "Allow test accounts",
+  "roe.form.accounts.help":
+    "A Campaign may then sign in to the target with one or two test accounts that its creator gives, and test what needs an account, with GET and HEAD requests only. Left unticked, a Campaign tests only what answers without one.",
   "roe.window": "Window",
   "roe.contacts": "Contacts",
   "roe.signedBy": "Signed by",
@@ -1452,6 +1458,33 @@ export const en = {
     "Leak found: Harden exits with code 3 and registers nothing when the bundle would leak a secret or a source map. Read the report it prints.",
   "setup.trouble.harden.reach": "API out of reach: {apiUrl} must be reachable from where the command runs.",
   "apps.col.setup": "Set up",
+
+  // The Shield versions of an App (slice 56): the notice on its pages, the word in the list, the list on Set up.
+  "shieldVersion.title": "Upgrade Shield",
+  "shieldVersion.exposed": "{environment} runs Shield {versions}, with a known security hole.",
+  "shieldVersion.exposed.more": "{environment} runs Shield {versions} and {count} more, with a known security hole.",
+  "shieldVersion.closed": "Closed in {version}: {what}",
+  "shieldVersion.hole.0.3.0":
+    "on Windows, a Rule on a path could be passed by with another name of the same file. On every system, a virtual patch about a name in the query could be passed by with an encoded bracket.",
+  "shieldVersion.how": "How to upgrade",
+  "shieldVersion.link.for": "Upgrade Shield in {app}: it has a known security hole",
+  "shieldVersion.list": "Shield versions",
+  "shieldVersion.lead":
+    "What the servers of {app} said about themselves with their Events. A version counts as running when it was seen within the last hour. When none was, the one seen last does.",
+  "shieldVersion.caption": "Shield versions that {app} reported",
+  "shieldVersion.col.environment": "Environment",
+  "shieldVersion.col.version": "Version",
+  "shieldVersion.col.first": "First seen",
+  "shieldVersion.col.last": "Last seen",
+  "shieldVersion.col.state": "State",
+  "shieldVersion.state.hole": "Runs now, with a known security hole",
+  "shieldVersion.state.older": "Runs now. {version} is available",
+  "shieldVersion.state.newest": "Runs now, the newest version this Console knows",
+  "shieldVersion.state.newer": "Runs now",
+  "shieldVersion.state.gone": "No longer seen",
+  "shieldVersion.install": "Install the newest Shield in your server project",
+  "shieldVersion.install.help":
+    "Then deploy your server again. Guard and Harden share the version number: upgrade them together with Shield. An old version counts as running until a server with the new one has reported and about an hour has passed since the last report of the old one.",
   // Audit log (slice 18a): the reason of a sensitive change, and Settings → Audit log (SCR-13).
   "nav.members": "Members",
   "nav.keys": "API keys",
@@ -2000,6 +2033,10 @@ export const en = {
   "campaign.requests.source.description": "From the API description",
   "campaign.requests.source.script": "From a script of the target",
   "campaign.requests.source.listed": "Listed by the creator",
+  "campaign.requests.account.A": "Signed in as test account A",
+  "campaign.requests.account.B": "Signed in as test account B",
+  "campaign.requests.account.changed": "With a changed credential that is not valid",
+  "campaign.requests.foreign-origin": "As if by a script of another website, {origin}",
   "campaign.checks.listed": "The creator listed {count} endpoints to test.",
   "campaign.checks.listed.one": "The creator listed 1 endpoint to test.",
   "ops.model.title": "Model spending",
@@ -2126,6 +2163,8 @@ export const en = {
     "No request was sent, so nothing was tested: every probe was refused (the Rules of Engagement may exclude the paths), or the engine asked for none.",
   "campaign.end.rules_too_old": "The Rules of Engagement were signed more than {days} days ago.",
   "campaign.end.campaigns_disabled": "Campaigns are switched off on this API.",
+  "campaign.end.credentials_lost":
+    "The API restarted before this Campaign began, and the values of its test accounts were in memory only. Launch a new Campaign and enter them again.",
   "campaign.end.target_not_reachable":
     "The host did not resolve, or an address it resolves to is not public. No request was sent.",
   "campaign.end.refusal_limit": "{refusals} probes were refused, so the Campaign was ended.",
@@ -2188,6 +2227,8 @@ export const en = {
     "At most {requests} GET or HEAD requests, {rate} per second, for at most {minutes} minutes. No request bodies, cookies or credentials. Redirects are never followed.",
   "campaign.effect.scanner":
     "Airverse learns the endpoints of the target from its pages, scripts and API description, adds those you list, and tests each one. At most {requests} GET or HEAD requests, {rate} per second, for at most {minutes} minutes. No request bodies, cookies or credentials. Redirects are never followed.",
+  "campaign.effect.scanner.accounts":
+    "With a test account: at most {requests} requests, for at most {minutes} minutes. Its value is sent with the requests that test what needs an account. At up to {changed} endpoints Airverse also tries a changed copy of a token or cookie, to see whether the target checks it.",
   "campaign.back": "All Campaigns",
   "campaign.title": "Campaign against {host}",
   "campaign.facts": "Status and counts",
@@ -2200,6 +2241,9 @@ export const en = {
   "campaign.fact.staging.value": "Declared a staging or test system by {key}. Not verified.",
   "campaign.fact.production.value":
     "Declared a production system by {key}, who typed the second phrase to accept the test. Not verified.",
+  "campaign.fact.accounts": "Test accounts",
+  "campaign.fact.accounts.one": "{name} in the header {header}",
+  "campaign.fact.accounts.value": "{accounts}. Their values are not stored.",
   "campaign.fact.created": "Created",
   "campaign.fact.started": "Started",
   "campaign.fact.finished": "Ended",
@@ -2244,6 +2288,8 @@ export const en = {
   "campaign.evidence.note":
     "Only the text around what the check matched is kept, redacted before it was stored: keys, tokens, email addresses, card numbers and cookie values are replaced. Nothing else of a response is stored.",
   "campaign.evidence.request": "Request",
+  "campaign.evidence.account": "Sent as",
+  "campaign.evidence.foreign-origin": "Sent from",
   "campaign.evidence.status": "Response status",
   "campaign.evidence.headers": "Response headers",
   "campaign.evidence.headers.none": "None kept",
@@ -2305,6 +2351,24 @@ export const en = {
   "campaign.new.endpoints.left.unusable": "{count} that are no path of {host}",
   "campaign.new.endpoints.noQueries":
     "The signed Rules of Engagement do not allow query strings, so parameters after a ? are left out and not tested.",
+  "campaign.new.accounts": "Test accounts (optional)",
+  "campaign.new.accounts.help":
+    "With account A, the endpoints that need an account are tested too. With B as well, Airverse tests whether B can read the records of A. Use two accounts of the same role that were made for testing. Their values are sent to the target only, stay in memory until the Campaign ends and are never stored.",
+  "campaign.new.accounts.name": "Account {name}",
+  "campaign.new.accounts.header": "Header of account {name}",
+  "campaign.new.accounts.header.help":
+    "The request header that signs in: Authorization, Cookie or the one that carries an API key.",
+  "campaign.new.accounts.value": "Value of account {name}",
+  "campaign.new.accounts.value.help":
+    "All of the header's value: Bearer and the token, name=value for a cookie, or the key alone. A token, password or session of fewer than 8 characters is not taken: it could not be kept out of what is stored.",
+  "campaign.new.accounts.scheme":
+    "There is no scheme before this value. Most targets expect Bearer, a space and the token.",
+  "campaign.new.accounts.again":
+    "The values of the test accounts are not kept. Enter them again, or empty the headers to launch without them.",
+  "campaign.new.accounts.missing":
+    "What was given for account {name} is not kept. Enter its header and value again, or open this page again to launch without it.",
+  "campaign.new.accounts.notAllowed":
+    "The signed Rules of Engagement do not allow test accounts, so what needs an account is not tested. To test it, sign a version with the box Allow test accounts ticked.",
   "campaign.new.rules.title": "The Rules of Engagement that apply",
   "campaign.new.rules.signed": "Signed {time} UTC",
   "campaign.new.rules.window": "Window",
@@ -2359,6 +2423,18 @@ export const en = {
     "Nothing was launched. {count} lines are not paths of {host}. Write one path a line, such as /v1/orders/1.",
   "error.campaign.endpoints.long":
     "Nothing was launched. The list is longer than {max} characters. Give the paths only.",
+  "error.campaign.accounts.header":
+    "Nothing was launched. Name the header that signs in: Authorization, Cookie or the one that carries an API key.",
+  "error.campaign.accounts.value":
+    "Nothing was launched. Enter the whole value of the header on one line: {min} to {max} plain characters, without the header's name; for a cookie name=value. The token, the password or the session in it needs at least {min} characters.",
+  "error.campaign.accounts.again":
+    "Nothing was launched. Enter the value of this header, or empty the header to launch without the account.",
+  "error.campaign.accounts.missing":
+    "Nothing was launched. This account was given before and not kept. Enter its header and value again, or open this page again to launch without it.",
+  "error.campaign.accounts.same": "Nothing was launched. Give two different accounts: these are the same.",
+  "error.campaign.accounts.first": "Nothing was launched. Give account A first: B is what it is compared with.",
+  "error.campaign.accounts.notAllowed":
+    "Nothing was launched. The signed Rules of Engagement do not allow test accounts. Sign a version that allows them, or empty the headers.",
   "error.campaign.confirm": "Nothing was launched. Type the phrase of the chosen target exactly as it is shown.",
   "error.campaign.staging":
     "Nothing was launched. Declare whether the target is a staging or test system or a production system.",

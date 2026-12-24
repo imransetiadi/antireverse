@@ -368,7 +368,8 @@ describe("migration 0045: a model Campaign's Findings, request sources and conse
         ),
       );
       expect(rows).toEqual(
-        // The AI engine's twelve and the scanner's ten (slice 52).
+        // The AI engine's twelve, the scanner's ten (slice 52), three with test accounts (slice 55), and four more
+        // (slice 57).
         Object.entries(CAMPAIGN_FINDING_TABLE)
           .map(([name, entry]) => ({
             class: name,
@@ -380,7 +381,7 @@ describe("migration 0045: a model Campaign's Findings, request sources and conse
           }))
           .sort((a, b) => a.check_id.localeCompare(b.check_id)),
       );
-      expect(rows).toHaveLength(22);
+      expect(rows).toHaveLength(29);
       // The request role reads it and cannot change it: it is a function of the database owner's.
       expect(
         await sqlState(

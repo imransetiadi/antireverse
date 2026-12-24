@@ -15,7 +15,9 @@
 //   - the audit log naming the system as the actor of the refusal;
 //   - the operator's switches on /ops: suspend and resume this Organization, stop all and enable again, each with a
 //     reason, and the tenant list saying so and offering no "New Campaign" meanwhile;
-//   - Settings → Usage saying that Campaigns are not metered.
+//   - Settings → Usage saying that Campaigns are not metered;
+//   - test accounts (slice 55), in a journey of their own: allowed in the signed Rules, given at the launch, asked for
+//     again after a refusal, and shown nowhere.
 // A Campaign that runs — requests through the gate, Findings with redacted evidence, the request log with refusals, a
 // stop of a running Campaign within its deadline, every scope-escape and never-destructive case — is covered by the
 // HTTP end-to-end tests (campaign.http.test.ts, campaign-scope.http.test.ts, campaign-never-destructive.http.test.ts),
@@ -24,6 +26,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import {
   AUDIT_REASON_HEADER,
+  CAMPAIGN_SCANNER_ACCOUNTS_NOTICE,
   CAMPAIGN_SCANNER_NOTICE,
   CampaignReportResponseSchema,
   CampaignResponseSchema,
@@ -149,6 +152,11 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
     },
   });
   expect(signed.status).toBe(201);
+
+  // Slice 55: these Rules do not allow test accounts, and the form says so in place of the fields.
+  await page.reload();
+  await expect(page.getByTestId("campaign-accounts-not-allowed")).toBeVisible();
+  await expect(page.getByLabel("Header of account A")).toHaveCount(0);
 
   // 4. The form: the two targets with their phrases, the intensity limited to the signed one, the summary, the effect.
   await page.reload();
@@ -402,4 +410,100 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   await page.goto("/prove/campaigns");
   await expect(page.getByTestId("campaigns-blocked")).toHaveCount(0);
   await expect(page.getByTestId("campaign-new")).toBeVisible();
+});
+
+// Slice 55: test accounts. The values below are made up; none may come back to a page, an answer or the report.
+test("campaigns: test accounts are allowed in the signed Rules, given at the launch and never shown again", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const host = "accounts.campaign-e2e.io";
+  const phrase = `I authorise a test of ${host}`;
+  const [valueA, valueB] = ["Bearer made-up-value-of-a", "made-up-value-of-b"];
+  const address = await signIn(page);
+  await page.getByLabel("Organization name").fill("Acme Accounts");
+  await page.getByRole("button", { name: "Create organization" }).click();
+  const adminKey = (await page.getByTestId("admin-key").textContent()) ?? "";
+  await page.getByRole("link", { name: "Continue" }).click();
+  await verifiedTarget(adminKey, host);
+
+  // 1. The Rules: a box of its own, unticked at first, kept by a refusal, and shown on the signed version.
+  await page.goto("/prove/rules-of-engagement/new");
+  const allow = page.getByRole("checkbox", { name: "Allow test accounts" });
+  await expect(allow).not.toBeChecked();
+  await page.getByRole("checkbox", { name: host }).check();
+  await page.getByRole("radio", { name: "safe-active" }).check();
+  await allow.check();
+  for (const day of await page.locator('input[name="days"]').all()) await day.check();
+  await page.getByRole("checkbox", { name: "All day" }).check();
+  await page.locator("#roe-contacts").fill("security@campaign-e2e.io");
+  await page.getByTestId("roe-reason").fill("Rules for the journey with test accounts");
+  await page.locator("#roe-confirm").fill("I authorise full testing");
+  await page.getByTestId("roe-sign").click();
+  await expect(page.getByTestId("error-summary")).toBeVisible();
+  await expect(allow).toBeChecked();
+  await page.locator("#roe-confirm").fill("I authorise safe-active testing");
+  await page.getByTestId("roe-sign").click();
+  await page.waitForURL(/\/prove\/rules-of-engagement$/);
+  await expect(page.getByTestId("roe-current").getByTestId("roe-accounts")).toHaveText("Allowed");
+
+  // 2. The launch: a refusal for another reason keeps the headers and not the values, and says so.
+  await page.goto("/prove/campaigns/new");
+  await stepUpHere(page, address);
+  await page.getByLabel("Header of account A").fill("Authorization");
+  await page.getByLabel("Value of account A").fill("made-up-value-of-a");
+  await expect(page.getByText("There is no scheme before this value.")).toBeVisible();
+  await page.getByLabel("Value of account A").fill(valueA);
+  await expect(page.getByText("There is no scheme before this value.")).toHaveCount(0);
+  await page.getByLabel("Header of account B").fill("X-Api-Key");
+  await page.getByLabel("Value of account B").fill(valueB);
+  await launch(page, host, "a wrong phrase", "Test behind the sign-in");
+  await expect(page.getByTestId("campaign-confirm-error")).toBeVisible();
+  await expect(page.getByTestId("campaign-accounts-again")).toBeVisible();
+  await expect(page.getByLabel("Header of account A")).toHaveValue("Authorization");
+  await expect(page.getByLabel("Header of account B")).toHaveValue("X-Api-Key");
+  for (const name of ["A", "B"]) await expect(page.getByLabel(`Value of account ${name}`)).toHaveValue("");
+  expect(await page.content()).not.toContain("made-up-value");
+
+  // 3. Launched again without the values, nothing starts: a Campaign never leaves an account out unseen.
+  await launch(page, host, phrase, "Test behind the sign-in");
+  await expect(page.getByTestId("campaign-account-a-value-error")).toContainText("Enter the value of this header");
+  await expect(page.getByTestId("campaign-account-b-value-error")).toBeVisible();
+  // The same without client-side script.
+  const plain = withoutScan(
+    await browser.newContext({ javaScriptEnabled: false, storageState: await page.context().storageState() }),
+  );
+  try {
+    const still = await plain.newPage();
+    await still.goto("/prove/campaigns/new");
+    await still.getByLabel("Header of account A").fill("Authorization");
+    await still.getByLabel("Value of account A").fill(valueA);
+    await launch(still, host, "a wrong phrase", "Without script");
+    await expect(still.getByTestId("campaign-confirm-error")).toBeVisible();
+    await expect(still.getByTestId("campaign-accounts-again")).toBeVisible();
+    await expect(still.getByLabel("Header of account A")).toHaveValue("Authorization");
+    expect(await still.content()).not.toContain("made-up-value");
+  } finally {
+    await plain.close();
+  }
+  expect(ListCampaignsResponseSchema.parse((await api(adminKey, "/v1/campaigns")).body).campaigns).toHaveLength(0);
+
+  // 4. With them it launches. The page names the accounts by their headers; no page, answer or report holds a value.
+  await page.getByLabel("Value of account A").fill(valueA);
+  await page.getByLabel("Value of account B").fill(valueB);
+  await launch(page, host, phrase, "Test behind the sign-in");
+  await page.waitForURL(/\/prove\/campaigns\/cmp_[0-9a-f]{24}$/);
+  await expect(page.getByTestId("campaign-status")).toHaveAttribute("data-status", "refused", { timeout: 20_000 });
+  await expect(page.getByTestId("campaign-accounts")).toHaveText(
+    "A in the header authorization, B in the header x-api-key. Their values are not stored.",
+  );
+  await expect(page.getByTestId("campaign-notice-text").first()).toHaveText(CAMPAIGN_SCANNER_ACCOUNTS_NOTICE);
+  const id = page.url().split("/").at(-1) as string;
+  for (const path of ["", "/requests", "/findings", "/report"]) {
+    const answer = await api(adminKey, `/v1/campaigns/${id}${path}`);
+    expect(answer.status, path).toBe(200);
+    expect(JSON.stringify(answer.body), path).not.toContain("made-up-value");
+  }
+  expect(await page.content()).not.toContain("made-up-value");
 });

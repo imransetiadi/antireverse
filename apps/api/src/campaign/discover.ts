@@ -7,6 +7,7 @@
 // only bounded patterns, each part of a page read once: a page of 512 KB of open forms costs what it is long. What
 // comes out are proposals: the scanner's rules and the request gate judge each one.
 import { CAMPAIGN_SCAN_LIMITS, canonicalCampaignPath, mediaTypeToken, scanGuards } from "@antireverse/protocol";
+import { PREFIXED_ID } from "./body-facts.ts";
 import type { GateHeld } from "./gate.ts";
 import { linkCandidates, sameHostLink } from "./links.ts";
 import { redactText } from "./redact.ts";
@@ -193,7 +194,8 @@ const LONG_ID =
   /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,64}|[0-9A-HJKMNP-TV-Z]{26})$/i;
 
 /** Whether a segment of a path is an identifier of a record. */
-export const isRecordId = (segment: string): boolean => NUMBER.test(segment) || LONG_ID.test(segment);
+export const isRecordId = (segment: string): boolean =>
+  NUMBER.test(segment) || LONG_ID.test(segment) || PREFIXED_ID.test(segment);
 
 /** The shape of an address: `/orders/17` and `/orders/18` are one endpoint, as are two values of one parameter. */
 export function endpointShape(path: string, names: readonly string[] = []): string {

@@ -15,7 +15,9 @@ vi.mock("@/app/actions.ts", () => ({
   createAlertChannelAction: vi.fn(),
   createTargetAction: vi.fn(),
 }));
-vi.mock("@/features/setup/load.ts", () => ({ loadSetupDone: vi.fn(async () => null) }));
+vi.mock("@/features/setup/load.ts", () => ({
+  loadAppHints: vi.fn(async () => ({ setupDone: null, shieldVersions: null })),
+}));
 const guard = vi.hoisted(() => ({ session: null as unknown }));
 vi.mock("@/lib/guard.ts", () => ({
   requireSession: vi.fn(async () => guard.session),
@@ -53,7 +55,10 @@ import TargetsPage from "@/app/prove/targets/page.tsx";
 import AlertSettingsPage from "@/app/settings/alerts/page.tsx";
 import AllowlistPage from "@/app/settings/allowlist/page.tsx";
 import DataControlsPage from "@/app/settings/data/page.tsx";
+import { loadAppHints } from "@/features/setup/load.ts";
 import * as api from "@/lib/api.ts";
+import { RELEASED_VERSION } from "@/lib/released-version.ts";
+import { ROUTES } from "@/lib/routes.ts";
 
 const organization = { id: "org_0123456789abcdef01234567", name: "Acme", created_at: "2026-11-01T00:00:00.000Z" };
 const as = (role: "member" | "viewer") => {
@@ -129,6 +134,30 @@ describe("a Member without a grant", () => {
     render(await AppsPage());
     expect(screen.queryByTestId("no-app-access")).toBeNull();
     expect(screen.getByRole("link", { name: "New App" })).toBeTruthy();
+  });
+
+  // Slice 56: whoever may see the App may see that its Shield has a known hole.
+  it("sees in the list of Apps which one runs a Shield with a known hole, and no word at the others", async () => {
+    const app = (n: number) => ({
+      id: `app_0123456789abcdef0123456${n}`,
+      name: `Shop ${n}`,
+      created_at: "2026-11-01T00:00:00.000Z",
+    });
+    vi.mocked(api.listApps).mockResolvedValue({ apps: [app(1), app(2), app(3)] } as never);
+    const at = "2026-12-24T08:00:00.000Z";
+    vi.mocked(loadAppHints).mockImplementation(async (_key, appId) => {
+      const version = appId === app(2).id ? "0.2.0" : RELEASED_VERSION;
+      const reported = {
+        environment: "production" as const,
+        versions: [{ version, first_seen_at: at, last_seen_at: at }],
+      };
+      return { setupDone: 1, shieldVersions: appId === app(3).id ? null : [reported] };
+    });
+    render(await AppsPage());
+    const links = screen.getAllByTestId("app-shield-upgrade");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([ROUTES.shieldVersions(app(2).id)]);
+    expect(links[0]?.closest("tr")?.textContent).toContain("Shop 2");
+    vi.mocked(loadAppHints).mockImplementation(async () => ({ setupDone: null, shieldVersions: null }));
   });
 
   it("is not offered a New App beside the Apps they have", async () => {

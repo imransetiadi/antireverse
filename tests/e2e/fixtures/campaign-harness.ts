@@ -59,6 +59,8 @@ export interface Hit {
   userAgent: string | undefined;
   campaign: string | undefined;
   cookie: boolean;
+  /** The website the request says it comes from; undefined for almost all of them (slice 57). */
+  origin?: string | undefined;
   bodyBytes: number;
   /** Whether the client dropped the connection before the response ended. */
   aborted: boolean;
@@ -123,6 +125,7 @@ export async function startTarget(): Promise<Target> {
       userAgent: req.headers["user-agent"],
       campaign: [req.headers["x-airverse-campaign"]].flat()[0],
       cookie: req.headers.cookie !== undefined || req.headers.authorization !== undefined,
+      origin: req.headers.origin,
       bodyBytes: 0,
       aborted: false,
     };
@@ -386,6 +389,8 @@ export interface RoeOptions {
   window?: { days: string[]; from: string; to: string };
   /** Slice 15b (O-2): whether the Rules allow query strings. Left out: not sent at all, as before the field. */
   queries?: "none" | "allowed";
+  /** Slice 55: whether the Rules allow test accounts. Left out: not sent at all. */
+  accounts?: "none" | "allowed";
 }
 
 export async function signRoe(h: Harness, org: Org, roe: RoeOptions = {}): Promise<string> {
@@ -400,6 +405,7 @@ export async function signRoe(h: Harness, org: Org, roe: RoeOptions = {}): Promi
       window: roe.window ?? { days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], from: "00:00", to: "24:00" },
       contacts: ["security@acme-shop.io"],
       ...(roe.queries === undefined ? {} : { queries: roe.queries }),
+      ...(roe.accounts === undefined ? {} : { accounts: roe.accounts }),
       confirm: confirmationPhrase(intensity),
     },
   });

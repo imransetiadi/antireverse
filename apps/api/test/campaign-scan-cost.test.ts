@@ -1,7 +1,10 @@
-import { readApiDescription } from "@antireverse/protocol";
+import { CampaignAccountSchema, campaignSecrets, readApiDescription } from "@antireverse/protocol";
 import { describe, expect, it } from "vitest";
 import { bodyFacts } from "../src/campaign/body-facts.ts";
+import { openCookies } from "../src/campaign/cookies.ts";
+import { createCredentials } from "../src/campaign/credentials.ts";
 import { discoverEndpoints } from "../src/campaign/discover.ts";
+import { isKeptForAll } from "../src/campaign/findings-scan.ts";
 import type { GateHeld } from "../src/campaign/gate.ts";
 import { HOST } from "./campaign-scan-helpers.ts";
 
@@ -34,6 +37,9 @@ const held = (body: string, type = "text/html"): GateHeld => ({
   bodyBytes: body.length,
   locationHost: null,
   facts: null,
+  account: null,
+  cookies: [],
+  foreignOrigin: false,
 });
 
 describe("the longest time one answer may hold the process", () => {
@@ -59,6 +65,85 @@ describe("the longest time one answer may hold the process", () => {
       [..."password"].map((c, i) => ((n >> i) & 1 ? `${c}-` : c)).join("") + "_".repeat(n >> 8);
     const text = `{${fill((n) => `${n === 0 ? "" : ","}"${spelled(n)}":"abcd"`)}}`;
     expect(took(() => expect(bodyFacts(text, HOST).json).toBe("object"))).toBeLessThan(BOUND_MS);
+  });
+
+  it("cookies and what an answer says of caches, as long as headers may be and far longer (slice 57)", () => {
+    for (const cookie of [
+      `sid=${"a".repeat(BYTES)}`,
+      `sid=a${"; ".repeat(BYTES / 2)}`,
+      `sid=${"a".repeat(20)}; expires=${" 1:1:1 Jan".repeat(BYTES / 10)}`,
+      `${"sess".repeat(BYTES / 4)}=${"a".repeat(20)}`,
+      `${"aA".repeat(64)}=${"a".repeat(20)}`,
+      `sid=${'"'.repeat(BYTES)}`,
+    ])
+      expect(took(() => openCookies({ "set-cookie": Array.from({ length: 4 }, () => cookie) }))).toBeLessThan(BOUND_MS);
+    const names = Array.from({ length: 50 }, (_, n) => `${"a1_".repeat(40)}session${n}=${"a".repeat(20)}`);
+    expect(took(() => openCookies({ "set-cookie": names }))).toBeLessThan(BOUND_MS);
+    const headers = { "cache-control": "public,".repeat(BYTES / 7), vary: " ,".repeat(BYTES / 2) };
+    expect(took(() => isKeptForAll({ ...held(""), headers }, "authorization"))).toBeLessThan(BOUND_MS);
+  });
+
+  it("lists of records, one long one and many in each other (slice 55)", () => {
+    const flat = `[${fill((n) => `${n === 0 ? "" : ","}{"id":${n}}`)}]`;
+    expect(took(() => expect(bodyFacts(flat, HOST).records?.whole).toBe(false))).toBeLessThan(BOUND_MS);
+    const beside = `{${fill((n) => `${n === 0 ? "" : ","}"k${n}":{"next":[],"total":[{"id":1}]}`)}}`;
+    expect(took(() => bodyFacts(beside, HOST))).toBeLessThan(BOUND_MS);
+    const deep = fill(() => '{"data":[{"id":1,"data":');
+    expect(took(() => bodyFacts(deep, HOST))).toBeLessThan(BOUND_MS);
+  });
+
+  it("a body that says a long credential almost, again and again (slice 55)", () => {
+    for (const value of [
+      `Bearer ${"a".repeat(4000)}`,
+      `Bearer ${"ab+/".repeat(1000)}`,
+      `Bearer ${"a.b=".repeat(1000)}`,
+    ]) {
+      const credentials = createCredentials([
+        { header: "authorization", value },
+        { header: "cookie", value: Array.from({ length: 300 }, (_, n) => `c${n}=${"v".repeat(8)}${n}`).join("; ") },
+      ]);
+      for (const part of [value.slice(0, -1), value.slice(8, 1000), "a", "ab+/", "vvvvvvvv"])
+        expect(
+          took(() => credentials.mask(Buffer.from(fill(() => part)))),
+          part.slice(0, 12),
+        ).toBeLessThan(BOUND_MS);
+    }
+  });
+
+  it("a body of one letter, for credentials that are nearly all that letter (slice 55, independent review)", () => {
+    for (const between of ["/", "/+'", "|", "="]) {
+      const value = `Bearer ${"a".repeat(300)}${between}${"a".repeat(3770)}`;
+      const credentials = createCredentials([
+        { header: "authorization", value },
+        { header: "authorization", value: `${value}b` },
+      ]);
+      for (const part of ["a", "%61", "\\", "&", "\\u0061", "%25", "&#x61;"])
+        expect(
+          took(() => credentials.mask(Buffer.from(fill(() => part)))),
+          `${between} ${part}`,
+        ).toBeLessThan(BOUND_MS);
+    }
+  });
+
+  it("a credential given at the launch, of any length (slice 55, found by the static analysis)", () => {
+    for (const part of ["=!", "=", 'a="b" ', '="', "a=b;", "a=b,"])
+      for (const [header, before] of [
+        ["authorization", 'Token token="x" '],
+        ["cookie", "a="],
+      ] as const) {
+        const value = `${before}${fill(() => part, 128 * 1024)}"x`;
+        const given = `${header} ${part}`;
+        expect(
+          took(() => campaignSecrets(header, value)),
+          given,
+        ).toBeLessThan(BOUND_MS);
+        let read: { success: boolean } | undefined;
+        expect(
+          took(() => (read = CampaignAccountSchema.safeParse({ header, value }))),
+          given,
+        ).toBeLessThan(BOUND_MS);
+        expect(read?.success, given).toBe(false);
+      }
   });
 
   it("a page of forms that never end", () => {

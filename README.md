@@ -163,7 +163,7 @@ Two kinds of people use it:
 2. Add Shield to an Express or plain Node `http` server with the key the Console shows.
 3. Every request to that server appears in the Console's live feed within seconds.
 
-After you create an App, the Console shows its three set-up steps (**Add Shield**, **Add Guard**, **Harden your build**) with the App's real values, and a link, **Open the Set up page**, to the App's **Set up** page. That page shows the same steps and marks each one **Done** live, as Airverse sees it work ("First protected request received" for Shield); the Apps list shows **Set up: n of 3** until all three are done. [docs/getting-started.md](docs/getting-started.md) walks through it.
+After you create an App, the Console shows its three set-up steps (**Add Shield**, **Add Guard**, **Harden your build**) with the App's real values, and a link, **Open the Set up page**, to the App's **Set up** page. That page shows the same steps and marks each one **Done** live, as Airverse sees it work ("First protected request received" for Shield); the Apps list shows **Set up: n of 3** until all three are done. It also lists the Shield versions that the App's servers report; while one runs that has a known security hole, every page of the App and the Apps list say **Upgrade Shield**. [docs/getting-started.md](docs/getting-started.md) walks through it.
 
 Then, to block: open the App's **Policy** page, add a Rule (for example `/api/admin/**`), promote it to Enforce and confirm. Shields with the policy public key apply it within 15 seconds; matching requests get `403 {"error":"request_blocked"}` and appear as *Blocked* in the feed. Roll back from the history in one action.
 
@@ -387,7 +387,7 @@ Before Airverse may test a host, prove you own it under **Prove → Targets**: a
 
 ## Pentest Campaigns
 
-A Campaign is a scoped test that Airverse runs against a host **you own**, under the Rules of Engagement you signed. The engine is **the scanner** (slice 52): it learns the endpoints of the host, tests each one with fixed checks, and reports only what the API's own code verified in a response. It uses no AI model and sends nothing to anybody but the host. The product says on every result what that is worth: "Automated checks of the endpoints that were listed or found, without a sign-in. They can miss weaknesses. This is not a full penetration test."
+A Campaign is a scoped test that Airverse runs against a host **you own**, under the Rules of Engagement you signed. The engine is **the scanner** (slice 52): it learns the endpoints of the host, tests each one with fixed checks, and reports only what the API's own code verified in a response. It uses no AI model and sends nothing to anybody but the host. The product says on every result what that is worth: "Automated checks of the endpoints that were listed or found, without a sign-in. They can miss weaknesses. This is not a full penetration test." With test accounts of the host (slice 55) it also tests what is behind the sign-in, and says so.
 
 **Switch it on (operator).** Campaigns are off unless the API is started with `AR_PROVE_CAMPAIGNS=1` (in the packaged deployment: a line in `deploy/.env`). Without it, creating a Campaign answers 403.
 
@@ -400,26 +400,36 @@ A Campaign is a scoped test that Airverse runs against a host **you own**, under
 
 1. Choose the Target and an intensity: `passive` or `safe-active`, never above the signed one. `passive` asks only for `/`, `robots.txt`, `sitemap.xml`, what the target shows and what you list: no guessed path, no made-up identifier and no test value.
 2. Give the **endpoints to test**, if the host is an API that shows nothing about itself: one path a line (`/v1/orders/1`, `GET /v1/search?q=`), or paste its OpenAPI or Swagger document (JSON or YAML). Use identifiers that exist: more can be tested behind a real record. The form says how many endpoints it read and what it leaves out. Without a list the scanner tests what it finds, which can be nothing but the front page. The API takes the same as `endpoints`, at most 200.
-3. Type the phrase `I authorise a test of <host>`.
-4. Declare what the target is: "A staging or test system", or "A production system" (slice 27), which also needs a second typed phrase, `I accept a test against production at <host>`. The declaration is stored with the Campaign and its audit entry; nothing verifies it. A Campaign sends only GET and HEAD requests either way.
-5. Give a reason. It is written to the audit log.
+3. Give one or two **test accounts**, if the host has a sign-in and the signed Rules say "Allow test accounts" (next paragraph).
+4. Type the phrase `I authorise a test of <host>`.
+5. Declare what the target is: "A staging or test system", or "A production system" (slice 27), which also needs a second typed phrase, `I accept a test against production at <host>`. The declaration is stored with the Campaign and its audit entry; nothing verifies it. A Campaign sends only GET and HEAD requests either way.
+6. Give a reason. It is written to the audit log.
+
+**Test accounts (slice 55).** An account is the request header that signs in and its whole value: `Authorization` with `Bearer eyJ…`, `Cookie` with `session=…`, or the header of an API key. With account A, every endpoint that asks for a sign-in is requested again as A, its answers teach new endpoints and real identifiers, and the tests that exist run signed in as A. With account B as well, the records of A are requested as B: whether one customer can read the records of another. A record is reported only when A's own list or profile shows it, B's does not, and nobody gets it without a sign-in.
+
+- Use two ordinary accounts of the same role that were made for testing: no administrator, no customer, no real data. Give a session or token that lasts 25 minutes; when the target stops accepting it, the report says so.
+- **The values are never stored.** They are in the memory of the API process until the Campaign ends. The database, the log, the audit log, the report and every answer of the API name the header only, and the value is taken out of whatever the target answers before anything else reads it. A restart loses them: a Campaign that had not started is then refused and has to be launched again.
+- A token, password or session of fewer than eight characters is refused: it could not be told from other text when the target repeats it. Give the test account a longer one.
+- On at most three endpoints Airverse sends a **changed copy** of a token, key or cookie, to see whether the target checks it at all. It never does that with HTTP Basic, where a changed copy is a wrong password and could lock the account.
+- The API takes them as `accounts: [{ "header": "authorization", "value": "Bearer …" }]`, at most two, with 409 `campaign-accounts-not-allowed` when the signed Rules do not allow them.
 
 **Query strings.** Values in a query are tested only where the signed Rules of Engagement say "Allow query strings". Without it a Campaign sends no query at all, not even that of a link, and it does not look for database errors, reflected values, open redirects or GraphQL introspection.
 
-**What it looks for:** a sign-in that the API description declares and the endpoint does not ask for; records that anyone can read by counting; secret fields, or the email addresses of several people, in an open response; database errors after a quote; server errors and stack traces on unexpected values; open redirects and reflected markers; private files and directory listings; pages for operators (metrics, environment, debug); a public API description or GraphQL schema; missing security headers, missing HSTS and server versions. [Ticket 52](tickets/52-campaign-scanner.md) has the exact condition of each.
+**What it looks for:** a sign-in that the API description declares and the endpoint does not ask for; records that anyone can read by counting; secret fields, or the email addresses of several people, in an open response; database errors after a quote; server errors and stack traces on unexpected values; open redirects and reflected markers; private files and directory listings; pages for operators (metrics, environment, debug); a public API description or GraphQL schema; missing security headers, missing HSTS and server versions; an answer that any website may read with the visitor's cookies (CORS); an old version of the API that gives without a sign-in what the new one asks one for; a session cookie without `Secure` or `HttpOnly`. With test accounts also: a record of another account that is readable; a credential that is not checked; a password or key in a signed-in response; a signed-in response that a shared cache may keep. [Ticket 52](tickets/52-campaign-scanner.md), [ticket 55](tickets/55-test-accounts.md) and [ticket 57](tickets/57-api-checks.md) have the exact condition of each.
 
-**What it does not do:** it does not sign in, so nothing behind a sign-in is tested; it sends no operation that writes, and counts those it saw; it does not request an address whose name suggests a change (`logout`, `delete`, `restart` …); it does not test CORS; it does not know what your application is for.
+**What it does not do:** it does not sign in by itself, so without a test account nothing behind a sign-in is tested; it sends no operation that writes, and counts those it saw; it does not request an address whose name suggests a change (`logout`, `delete`, `restart` …); it tries one made-up website for CORS and guesses old versions only in the path (`/v2/…`); it does not know what your application is for.
 
 **What a Campaign sends.** These limits are fixed in code:
 
 | Limit | Value |
 |---|---|
-| Methods | GET and HEAD only; never a body, a cookie or a credential |
-| Requests | At most 180, the request for the ownership file included when the file is the proof |
+| Methods | GET and HEAD only; never a body. A cookie or credential only when you gave a test account, and then only that |
+| Requests | At most 180, or 300 with a test account; the request for the ownership file included when the file is the proof |
 | Rate | One request per second, one at a time |
-| Time | At most 15 minutes |
-| Response data | 64 KB of body read per response, 512 KB of an API description or a script (at most eight of these), about 4 MB in all. One response may make its connection read at most that much body, 16 KB of headers and 80 KB of TLS and framing overhead; beyond that the connection is cut, at most one network read (64 KB) late |
+| Time | At most 15 minutes, or 25 with a test account |
+| Response data | 64 KB of body read per response, 512 KB of an API description or a script (at most eight of these), about 4 MB in all, or 6 MB with a test account. One response may make its connection read at most that much body, 16 KB of headers and 80 KB of TLS and framing overhead; beyond that the connection is cut, at most one network read (64 KB) late |
 | What is asked | Addresses of the host that it showed or that you listed, a fixed list of usual places, and fixed test values. Paths that the Rules exclude and addresses that suggest a change are never requested |
+| Headers | Fixed. On at most three endpoints, and their repeat, a request says that it comes from `https://airverse-canary.example`, a website that does not exist; the log marks it |
 | Where | HTTPS on port 443, to the one address resolved at the start; redirects are never followed |
 | Running at once | One per Organization and one per server |
 | Created | 5 per Organization and 3 per Target in 24 hours |
@@ -432,10 +442,10 @@ Every request carries `User-Agent: Airverse-Campaign/1` and `X-Airverse-Campaign
 
 - **Findings** have a severity and redacted evidence. A Finding is *Unverified* until one repeat confirms it.
 - **Evidence is small on purpose.** Of a response, a Finding keeps the status, a short list of headers (of a Content-Security-Policy only that it was sent) and at most 200 characters of the body around what the check matched. Nothing else of a response body is stored: no longer excerpt, no hash, nothing in the request log or the audit log. A Finding's title and severity are the check's own, never text taken from a response.
-- **Coverage** says how many endpoints were known and from where, how many were tested, how many asked for a sign-in, how many gave an answer that is no plain text, and what was not tested and why. Read it before the Findings: "0 findings" over three tested endpoints says little. When most endpoints are missing from it, launch the next Campaign with a list.
+- **Coverage** says how many endpoints were known and from where, how many were tested, how many asked for a sign-in, what the test accounts opened of them and which records could not be compared, how many gave an answer that is no plain text, and what was not tested and why. Read it before the Findings: "0 findings" over three tested endpoints says little. When most endpoints are missing from it, launch the next Campaign with a list.
 - **The report** says how many checks ran, reported a finding, were inconclusive or were skipped. It never says "no vulnerabilities found".
 - **The scanner stops before its budget ends**, completes, and says what it did not reach. At most 50 Findings are kept; more are counted.
-- **Inconclusive** means the check got an answer it could not read: a body cut at 64 KB, one that is not plain UTF-8 text, or one in which something was redacted and the check found nothing (what it looks for may be what was redacted). A body sent with a `Content-Encoding` (gzip, br), with a declared charset other than UTF-8 or US-ASCII, or with bytes that are not valid UTF-8 is not decoded or guessed at; the check is counted as inconclusive, never as "ran, nothing reported".
+- **Inconclusive** means the check got an answer it could not read: a body cut at 64 KB, one that is not plain UTF-8 text, or one in which something was redacted and the check found nothing (what it looks for may be what was redacted). A body sent with a `Content-Encoding` (gzip, br), with a declared charset other than UTF-8 or US-ASCII, or with bytes that are not valid UTF-8 is not decoded or guessed at; the check is counted as inconclusive, never as "ran, nothing reported". So is a check that compares two answers when one of them did not come.
 - **The request log shows what each connection really read**, in bytes, failed requests included. The number is never rounded down to a limit. A request marked *Read limit passed* means the target sent more than one request may read; that Campaign ends as failed, on its byte budget.
 - **A Campaign ends** as completed, stopped, refused (a start check failed, with the reason), failed or interrupted (the API restarted; it is never resumed). A Campaign that tested nothing never reads as completed: when every probe was refused by the Rules it ends as failed with the reason *nothing sent*, and when no request got a response (nothing listens at the address, or the certificate is not valid for the host) as failed with *nothing answered*. If a Finding was reported and not stored, for any reason, the Campaign ends as failed and the report says how many.
 
@@ -674,7 +684,7 @@ Shield, Guard and Harden are published together, with one version (`@antireverse
 1. **Before.** The packages have a version of their own as soon as their code differs from the published one, and `CHANGELOG.md` has a section for it: tests ask for both. What CI does can be tried in a clean clone with the commands below.
 2. **Build.** On GitHub, Actions → *Release SDK* → *Run workflow*, on `main`. The first job builds the three tarballs and asks npm that the version is not there yet. It publishes nothing.
 3. **Approve.** The second job waits for the owner (the environment `npm-release`). Once approved it publishes exactly those tarballs with provenance, and compares what npm then holds. This cannot be taken back: a published version is used up for good.
-4. **Record.** Actions → *Release record*, with the number of that run and the version, prints the files of `releases/<version>/`. Commit them, then run `npx vitest run --project sdk tools/sdk/test/release.test.ts`: it lists every line of the README, the guides, the Console and the skill that must move to the new version.
+4. **Record.** Actions → *Release record*, with the number of that run and the version, prints the files of `releases/<version>/`. Commit them, then run `npx vitest run --project sdk tools/sdk/test/release.test.ts`: it lists every line of the README, the guides, the Console and the skill that must move to the new version. Where `CHANGELOG.md` marks an entry of Shield with **Security**, the version also goes into `SHIELD_SECURITY_RELEASES` of the Console with a sentence on what the hole was, so that Apps on an older Shield are told: `npx vitest run --project console apps/console/test/shield-version.test.tsx` fails until it does.
 
 By hand, and to try a release out, these prepare and check. None of them publishes:
 

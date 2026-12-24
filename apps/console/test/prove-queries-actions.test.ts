@@ -75,3 +75,17 @@ describe("signRulesOfEngagementAction and query strings", () => {
     expect(api.signRulesOfEngagement).not.toHaveBeenCalled();
   });
 });
+
+// Slice 55 (D-390): the same for test accounts.
+describe("signRulesOfEngagementAction and test accounts", () => {
+  it("sends accounts: allowed only when the box is ticked, and keeps the tick after a refusal", async () => {
+    await expect(signRulesOfEngagementAction(null, form({ ...fields, accounts: "on" }))).rejects.toThrow(/^REDIRECT /);
+    await expect(signRulesOfEngagementAction(null, form(fields))).rejects.toThrow(/^REDIRECT /);
+    const [ticked, unticked] = vi.mocked(api.signRulesOfEngagement).mock.calls.map((call) => call[1]);
+    expect(ticked).toMatchObject({ accounts: "allowed" });
+    expect(ticked).not.toHaveProperty("queries");
+    expect(unticked).not.toHaveProperty("accounts");
+    const state = await signRulesOfEngagementAction(null, form({ ...fields, accounts: "on", confirm: "wrong" }));
+    expect(state).toMatchObject({ ok: false, values: { accounts: true } });
+  });
+});

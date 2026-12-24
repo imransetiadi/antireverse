@@ -1,0 +1,588 @@
+// The part of a scanner Campaign that is signed in (slice 55): what asked for a sign-in is asked for again as test
+// account A, the records of A are asked for as account B, and a credential that is not valid is tried on a few
+// endpoints. Everything goes through the scanner's own `send`, so the gate judges, spaces, counts and logs it like any
+// other request; this file says `account: "A"` and never sees a credential.
+//
+// A record of another account is reported only with proof that it is A's alone (D-391): the list — or the profile — of
+// A shows it, the whole of B's does not, and nobody gets it without a sign-in.
+import {
+  CAMPAIGN_SCAN_ACCOUNT_LIMITS,
+  type CampaignAccountName,
+  type CampaignEndpointSource,
+  type ScanFindingClass,
+} from "@antireverse/protocol";
+import type { RecordsShown } from "./body-facts.ts";
+import { isRecordId } from "./discover.ts";
+import {
+  asksSignIn,
+  comparedEvidence,
+  givesData,
+  holdsMostOf,
+  holdsPrivate,
+  isAcceptedAs,
+  isKeptForAll,
+  isMissing,
+  isSameAnswer,
+  type Unknown,
+  unknownOf,
+} from "./findings-scan.ts";
+import type { Gate, GateHeld } from "./gate.ts";
+import type { Answer, Endpoint, ScanAsk, ScanState } from "./scan-host.ts";
+
+/** Endpoints asked for as account A. */
+const SIGNED_MAX = 90;
+/** Requests as account B. */
+const CROSSED_MAX = 45;
+/** Requests in a row that were no success, after which it is asked whether the credential works (still). */
+const REFUSED_MAX = 5;
+/** …of an account that never had one: a 403 may be the rights of the account, a 400 the address. */
+const DOUBTFUL_MAX = 10;
+/** …and the most of one whose credential was found to work each time it was asked. */
+const PATIENCE_MAX = 20;
+
+/** Pages that show the account that asks for them. */
+const SELF = /^(?:me|self|profile|account|whoami|current|current-?user|userinfo|user)$/i;
+/** Collections whose records are people: the identifier of a profile is one of theirs. */
+const PEOPLE =
+  /^(?:users?|accounts?|customers?|members?|profiles?|people|persons?|clients?|employees?|patients?|students?|subscribers?)$/i;
+
+/** What the report says of the accounts, beside the state of each endpoint. */
+export interface AccountsState {
+  /** How many were given. */
+  readonly given: number;
+  /** The credential of A has a copy that is not valid and is no password. */
+  readonly changed: boolean;
+  /** The name of the header that signs A in. */
+  readonly header: string;
+  /** Shapes of A's records that were asked for as B. */
+  readonly compared: Set<string>;
+  /** …that were not, because a budget was spent. */
+  readonly uncompared: Set<string>;
+  /** …of which nothing showed that they are A's alone. */
+  readonly unproven: Set<string>;
+  /** Lists of A whose entries have no identifier that is known as one. */
+  readonly unnamed: Set<string>;
+  /** Accounts that were never answered with a success, or no longer. */
+  readonly lost: Map<CampaignAccountName, "not_accepted" | "expired">;
+}
+
+/** What the scanner knows of the accounts when it starts. */
+export type AccountsGiven = Pick<AccountsState, "given" | "changed" | "header">;
+
+export const createAccountsState = (accounts: AccountsGiven): AccountsState => ({
+  ...accounts,
+  compared: new Set(),
+  uncompared: new Set(),
+  unproven: new Set(),
+  unnamed: new Set(),
+  lost: new Map(),
+});
+
+/** What this part uses of the scanner. */
+export interface AccountsHost {
+  state: ScanState;
+  accounts: AccountsState;
+  gate: Gate;
+  send(ask: ScanAsk, kept?: number): Promise<Answer | null>;
+  /** A made-up path as account A; null: not asked for or not answered. */
+  control(account: CampaignAccountName): Promise<Answer | null>;
+  /** What the target says of a path it does not have, without a sign-in. */
+  unknown(): Unknown | null;
+  plainAsk(endpoint: Endpoint): ScanAsk;
+  /** The plain request of every endpoint that is new. */
+  visitNew(): Promise<void>;
+  learnFrom(answer: Answer, source: CampaignEndpointSource): Promise<void>;
+  /** Real identifiers for the made-up ones under `base`. */
+  useIds(base: string, ids: readonly string[]): void;
+  ran(name: ScanFindingClass): void;
+  /** It was tried and says nothing. */
+  unread(name: ScanFindingClass): void;
+  /** Whether `send` threw this because a budget has no room for another request. */
+  isOver(error: unknown): boolean;
+  report(
+    name: ScanFindingClass,
+    answer: Answer,
+    source: CampaignEndpointSource,
+    evidence: ReturnType<typeof comparedEvidence>,
+    again: (repeat: GateHeld) => boolean,
+  ): Promise<void>;
+}
+
+export interface SignedPart {
+  /** Asks for what refused a request without a sign-in as account A, and for what that teaches. */
+  round(): Promise<void>;
+  /** The records of A as B. Again after a later round: what was compared is not asked for twice. */
+  compare(): Promise<void>;
+  /** The credential that is not valid. */
+  tryChanged(): Promise<void>;
+  /** The answers to A alone that a cache may keep for everyone (slice 57). After what is worse: they may be many. */
+  cacheable(): Promise<void>;
+  /** One request as A to an address that refused the plain one (`plain`). Null: refused, not answered, or A is lost. */
+  read(ask: ScanAsk, plain: GateHeld): Promise<Answer | null>;
+  /** A test value as A on an endpoint that A opened. */
+  test(endpoint: Endpoint, ask: ScanAsk, kept?: number): Promise<Answer | null>;
+  /** The answer that the tests of an endpoint start from, if it is A's. */
+  opened(endpoint: Endpoint): Answer | null;
+  /** At the end: did an account ever work, and does it still, if the last answers refused it? */
+  settle(): Promise<void>;
+}
+
+interface Account {
+  readonly name: CampaignAccountName;
+  /** It got a success where a request without a sign-in did not. */
+  accepted: boolean;
+  asked: boolean;
+  /** A request that it answered: what shows later whether it still works. */
+  works: ScanAsk | null;
+  /** Answers in a row that were no success. */
+  refused: number;
+  /** One of them said 401 or led to a sign-in: not only that this account may not. */
+  unknown: boolean;
+  /** How many of them it takes to ask whether the credential works. */
+  patience: number;
+  /** What was noted of those answers: taken back if the credential turns out to have failed. */
+  undo: (() => void)[];
+}
+
+const lastOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
+const trimmed = (path: string): string => path.replace(/\/$/, "");
+
+/**
+ * At most `max` of them: those that differ in the first part of their path, then in the second, and so on. Of two that
+ * do not, the first.
+ */
+export function farApart<T extends { endpoint: Endpoint }>(all: readonly T[], max: number): T[] {
+  const taken: T[] = [];
+  const begins = ({ endpoint }: T, parts: number) => endpoint.shape.split("/", parts + 1).join("/");
+  for (let parts = 1; parts <= 6; parts++)
+    for (const one of all) {
+      if (taken.length >= max) return taken;
+      if (!taken.some((other) => begins(other, parts) === begins(one, parts))) taken.push(one);
+    }
+  return taken;
+}
+
+export function createSignedPart(host: AccountsHost): SignedPart {
+  const { state, accounts, gate, send, plainAsk } = host;
+  const tests = state.intensity !== "passive";
+  const accountOf = (name: CampaignAccountName): Account => ({
+    name,
+    accepted: false,
+    asked: false,
+    works: null,
+    refused: 0,
+    unknown: false,
+    patience: REFUSED_MAX,
+    undo: [],
+  });
+  const [a, b] = [accountOf("A"), accountOf("B")];
+  const lost = (account: Account): boolean => accounts.lost.has(account.name);
+
+  /** The lists account A was shown, by their path, and what B was: null when B got none. */
+  const listsOfA = new Map<string, { endpoint: Endpoint; ids: ReadonlySet<string> }>();
+  const shownToB = new Map<string, GateHeld | null>();
+  /** The pages that show account A itself. */
+  const selves: { endpoint: Endpoint; held: GateHeld }[] = [];
+  let signed = 0;
+  let crossed = 0;
+  let unknownOfA: Unknown | null | undefined;
+
+  const answerAt = (seq: number | undefined): Answer | null => {
+    const held = seq === undefined ? null : gate.held(seq);
+    return held === null ? null : { seq: seq as number, held };
+  };
+  const plainOf = (endpoint: Endpoint): GateHeld | null => answerAt(endpoint.seq)?.held ?? null;
+  const signedOf = (endpoint: Endpoint): Answer | null =>
+    endpoint.signed?.state === "opened" ? answerAt(endpoint.signed.seq) : null;
+  const refuses = ({ seq, held }: Answer): boolean => asksSignIn(held, gate.redirect(seq));
+
+  /** An answer that gives something, and says nothing else in its text. */
+  const isSuccess = ({ held }: Answer, refused: boolean): boolean =>
+    !refused && held.status < 300 && held.facts?.denies !== true;
+
+  /**
+   * One request as `account`, and what its answer says of the credential. `plain`: the answer without a sign-in.
+   * `undo`: takes back what the caller notes of an answer that is no success. `test`: the request holds a test value,
+   * which an application may well answer with an error.
+   */
+  async function sendAs(
+    account: Account,
+    ask: ScanAsk,
+    plain: GateHeld,
+    how: { kept?: number | undefined; undo?: () => void; test?: boolean } = {},
+  ): Promise<{ answer: Answer; refused: boolean; success: boolean } | null> {
+    if (lost(account)) return null;
+    const answer = await send({ ...ask, account: account.name }, how.kept);
+    if (answer === null) return null;
+    const { held } = answer;
+    const refused = refuses(answer);
+    const success = isSuccess(answer, refused);
+    account.asked = true;
+    if (success) {
+      // What strangers get as well shows nothing of the credential.
+      if (plain.status >= 300 || asksSignIn(plain, null) || (givesData(held) && !givesData(plain))) {
+        account.accepted = true;
+        account.works ??= { ...ask, account: account.name };
+        account.refused = 0;
+        account.undo = [];
+      }
+    } else if (held.status !== 404 && held.status !== 410 && held.status < 500 && (refused || how.test !== true)) {
+      account.refused += 1;
+      account.unknown ||= refused && held.status !== 403;
+      if (how.undo !== undefined) account.undo.push(how.undo);
+      if (account.refused >= (account.accepted || account.unknown ? account.patience : DOUBTFUL_MAX))
+        await recheck(account);
+    }
+    return { answer, refused, success };
+  }
+
+  /** Not answered with a success several times in a row: was it ever, and is it still? */
+  async function recheck(account: Account): Promise<void> {
+    const again = account.works === null ? null : await send(account.works, 0);
+    if (again !== null && isSuccess(again, refuses(again))) {
+      account.refused = 0;
+      account.undo = [];
+      account.patience = Math.min(PATIENCE_MAX, account.patience * 2);
+      return;
+    }
+    accounts.lost.set(account.name, account.accepted ? "expired" : "not_accepted");
+    for (const undo of account.undo) undo();
+  }
+
+  // --- As account A -----------------------------------------------------------------------------------------------
+
+  /**
+   * The next endpoint to ask for as A: what wants a sign-in first, then what may hide behind a 404, a 400, an empty
+   * list or a redirect.
+   */
+  function next(): Endpoint | undefined {
+    const real = new Set(
+      state.endpoints
+        .filter((one) => !one.madeUp && one.state !== "excluded" && one.state !== "guarded")
+        .map((one) => one.shape),
+    );
+    let best: Endpoint | undefined;
+    let least = Number.POSITIVE_INFINITY;
+    for (const endpoint of state.endpoints) {
+      if (endpoint.signed !== undefined) continue;
+      const plain = plainOf(endpoint);
+      const status = plain?.status ?? 0;
+      let kind: number;
+      if (endpoint.state === "sign_in") kind = 0;
+      else if (
+        endpoint.state === "missing" &&
+        status >= 400 &&
+        (endpoint.record || (!endpoint.guess && endpoint.source !== "script"))
+      )
+        kind = 1;
+      else if (endpoint.state === "answered" && status >= 400 && status < 500 && status !== 405) kind = 2;
+      else if (
+        endpoint.state === "answered" &&
+        plain !== null &&
+        ((status >= 300 && status < 400) || (status === 200 && plain.facts?.json != null && !givesData(plain)))
+      )
+        kind = 3;
+      else continue;
+      // A real record of the shape says more than a made-up one.
+      if (endpoint.madeUp && real.has(endpoint.shape)) continue;
+      const rank =
+        (kind * 2 + (endpoint.madeUp ? 1 : 0)) * 1e6 + endpoint.path.split("/").length * 1e4 + endpoint.order;
+      if (rank < least) [best, least] = [endpoint, rank];
+    }
+    return best;
+  }
+
+  /** What the target says to account A of a path it does not have. */
+  async function unknownAsA(): Promise<Unknown | null> {
+    if (unknownOfA !== undefined) return unknownOfA;
+    const open = host.unknown();
+    // Asked for again only where the answer without a sign-in says nothing.
+    if (open === null || open.status === 404 || open.status === 410) unknownOfA = open;
+    else {
+      const control = await host.control(a.name);
+      unknownOfA = control === null ? null : unknownOf(control.held, gate.redirect(control.seq));
+    }
+    return unknownOfA;
+  }
+
+  async function visitAs(endpoint: Endpoint, plain: GateHeld): Promise<void> {
+    const undo = (): void => {
+      endpoint.signed = { state: "no_answer" };
+    };
+    const got = await sendAs(a, plainAsk(endpoint), plain, { undo });
+    if (got === null || (lost(a) && !got.success)) {
+      undo();
+      return;
+    }
+    const { answer, refused, success } = got;
+    const { seq, held } = answer;
+    const nothing = !refused && isMissing(held, await unknownAsA());
+    endpoint.signed = { seq, state: refused ? "refused" : nothing ? "missing" : success ? "opened" : "failed" };
+    if (refused || nothing) return;
+    if (success) {
+      // It answers strangers with an error or leads them away: it is behind the sign-in, whatever it told them.
+      if (endpoint.state === "answered" && plain.status >= 300) endpoint.state = "sign_in";
+      note(endpoint, held, plain);
+    }
+    await host.learnFrom(answer, endpoint.source);
+    if (selves.length > 0) useSelf();
+  }
+
+  /** The lists and the profile of A, where strangers do not get them as well: those show nothing of A's alone. */
+  function note(endpoint: Endpoint, held: GateHeld, plain: GateHeld): void {
+    const { facts } = held;
+    const path = trimmed(endpoint.path);
+    if (facts === null || givesData(plain)) return;
+    if (facts.records !== null && !listsOfA.has(path)) {
+      listsOfA.set(path, { endpoint, ids: new Set(facts.records.ids) });
+      if (facts.records.size > 0 && facts.records.ids.length === 0) accounts.unnamed.add(endpoint.shape);
+    }
+    if (SELF.test(lastOf(path)) && facts.own.length > 0 && givesData(held)) {
+      selves.push({ endpoint, held });
+      useSelf();
+    }
+  }
+
+  /** The profile of A gives a real identifier to `/customers/{id}` and its like. */
+  function useSelf(): void {
+    const ids = selves.flatMap(({ held }) => held.facts?.own ?? []).filter(isRecordId);
+    const bases = new Set<string>();
+    for (const { path, madeUp } of state.endpoints) {
+      if (!madeUp) continue;
+      const parts = path.split("/");
+      parts.forEach((part, at) => {
+        if (PEOPLE.test(part) && at < parts.length - 1) bases.add(parts.slice(0, at + 1).join("/"));
+      });
+    }
+    // A list of these people says better which ones there are.
+    for (const base of bases) if (!listsOfA.has(base)) host.useIds(base, ids);
+  }
+
+  async function round(): Promise<void> {
+    while (!lost(a) && signed < SIGNED_MAX) {
+      await host.visitNew();
+      const endpoint = next();
+      const plain = endpoint === undefined ? null : plainOf(endpoint);
+      if (endpoint === undefined || plain === null) return;
+      signed += 1;
+      await visitAs(endpoint, plain);
+    }
+  }
+
+  // --- The records of A as B --------------------------------------------------------------------------------------
+
+  /** What B is shown at an address of A's list or profile. Once for each. */
+  async function toB(endpoint: Endpoint): Promise<GateHeld | null> {
+    const path = trimmed(endpoint.path);
+    const before = shownToB.get(path);
+    if (before !== undefined) return before;
+    const plain = plainOf(endpoint);
+    crossed += 1;
+    const got = plain === null ? null : await sendAs(b, { path: endpoint.path, source: endpoint.source }, plain);
+    const held = got?.success === true ? got.answer.held : null;
+    shownToB.set(path, held);
+    return held;
+  }
+
+  const wholeList = (held: GateHeld | null): RecordsShown | null =>
+    held === null || held.status !== 200 || held.truncated || held.facts?.records?.whole !== true
+      ? null
+      : held.facts.records;
+
+  /**
+   * Whether the record in an address is A's alone, by a list that shows it or by A's profile. Null: the address names
+   * no record. `mine`: what A got there.
+   */
+  async function isOfA(path: string, mine: GateHeld): Promise<"list" | "profile" | "unproven" | null> {
+    const parts = trimmed(path).split("/");
+    for (let at = parts.length - 1; at > 0; at--) {
+      const id = parts[at] as string;
+      const base = parts.slice(0, at).join("/");
+      const list = listsOfA.get(base);
+      if (list?.ids.has(id)) {
+        const theirs = wholeList(await toB(list.endpoint));
+        return theirs !== null && !theirs.ids.includes(id) ? "list" : "unproven";
+      }
+      if (!PEOPLE.test(lastOf(base))) continue;
+      const self = selves.find(({ held }) => held.facts?.own.includes(id));
+      if (self === undefined) continue;
+      // A page about A that anyone signed in may see shows less than A's own, and nothing private.
+      const last = at === parts.length - 1;
+      if (last && !(holdsMostOf(self.held, mine) && holdsPrivate(mine))) return "unproven";
+      const theirs = (await toB(self.endpoint))?.facts?.own ?? [];
+      return theirs.length === 0 || theirs.includes(id) ? "unproven" : last ? "profile" : "list";
+    }
+    return isRecordId(parts.at(-1) as string) ? "unproven" : null;
+  }
+
+  /** What A got of an endpoint that gives strangers nothing, or null. */
+  function onlyOfA(endpoint: Endpoint): { mine: Answer; plain: GateHeld } | null {
+    const mine = signedOf(endpoint);
+    const plain = plainOf(endpoint);
+    return mine === null || plain === null || givesData(plain) || !givesData(mine.held) ? null : { mine, plain };
+  }
+
+  /** The address holds a record that A's lists or profile may show. No request is sent. */
+  function namesRecord(path: string): boolean {
+    const parts = trimmed(path).split("/");
+    return (
+      isRecordId(parts.at(-1) as string) ||
+      parts.some(
+        (part, at) =>
+          at > 0 &&
+          (listsOfA.get(parts.slice(0, at).join("/"))?.ids.has(part) === true ||
+            (PEOPLE.test(parts[at - 1] as string) && selves.some(({ held }) => held.facts?.own.includes(part)))),
+      )
+    );
+  }
+
+  async function compareOne(endpoint: Endpoint): Promise<void> {
+    const { shape } = endpoint;
+    const got = accounts.compared.has(shape) ? null : onlyOfA(endpoint);
+    if (got === null) return;
+    const { mine, plain } = got;
+    const by = await isOfA(endpoint.path, mine.held);
+    if (by === null) return;
+    // Of an address under a record (`/customers/7/orders`) only records can show whose it is.
+    const { own = [], records = null } = mine.held.facts ?? {};
+    const named = own.length > 0 || (records?.ids.length ?? 0) > 0 || isRecordId(lastOf(trimmed(endpoint.path)));
+    if (by === "unproven" || !named) {
+      accounts.unproven.add(shape);
+      return;
+    }
+    if (lost(b)) return;
+    crossed += 1;
+    const undo = (): void => {
+      accounts.compared.delete(shape);
+    };
+    const asB = await sendAs(b, plainAsk(endpoint), plain, { undo });
+    if (asB === null || (lost(b) && !asB.success)) return;
+    accounts.compared.add(shape);
+    accounts.unproven.delete(shape);
+    host.ran("object_access_crossed");
+    const isIt = (held: GateHeld): boolean =>
+      isSameAnswer(mine.held, held) && (by === "list" || holdsPrivate(mine.held, held));
+    if (!asB.success || !isIt(asB.answer.held)) return;
+    const evidence = comparedEvidence("object_access_crossed", asB.answer.held);
+    await host.report("object_access_crossed", asB.answer, endpoint.source, evidence, isIt);
+  }
+
+  async function compare(): Promise<void> {
+    if (accounts.given < 2 || !tests) return;
+    const all = [...state.endpoints];
+    // What an earlier round left may be compared now.
+    accounts.uncompared.clear();
+    let at = 0;
+    try {
+      for (; at < all.length && crossed < CROSSED_MAX && !lost(b); at++) await compareOne(all[at] as Endpoint);
+    } finally {
+      // Wherever it stopped, the report says what was left.
+      for (const endpoint of all.slice(at))
+        if (
+          !accounts.compared.has(endpoint.shape) &&
+          !accounts.unproven.has(endpoint.shape) &&
+          onlyOfA(endpoint) !== null &&
+          namesRecord(endpoint.path)
+        )
+          accounts.uncompared.add(endpoint.shape);
+    }
+  }
+
+  // --- A credential that is not valid -----------------------------------------------------------------------------
+
+  /** The endpoints to try it on. */
+  function forChanged(): { endpoint: Endpoint; mine: Answer }[] {
+    const all = state.endpoints.flatMap((endpoint) => {
+      const mine = endpoint.state === "sign_in" ? signedOf(endpoint) : null;
+      return mine === null || !givesData(mine.held) ? [] : [{ endpoint, mine }];
+    });
+    return farApart(all, CAMPAIGN_SCAN_ACCOUNT_LIMITS.changedMax);
+  }
+
+  /**
+   * Whether a changed copy of the credential is accepted. Asked for right after account A, so that a cache that
+   * answers without looking at the credential has its answer still, however short it keeps one; whoever gets that
+   * answer without a sign-in then has it from there (D-443).
+   */
+  async function tryChanged(): Promise<void> {
+    if (!accounts.changed || !tests) return;
+    for (const { endpoint } of forChanged()) {
+      const ask = plainAsk(endpoint);
+      const plain = plainOf(endpoint);
+      const mine = plain === null ? null : await sendAs(a, ask, plain);
+      if (lost(a)) return;
+      if (mine?.success !== true || !givesData(mine.answer.held)) continue;
+      const isMine = (held: GateHeld): boolean => isAcceptedAs(mine.answer.held, held);
+      const answer = await send({ ...ask, account: "changed" });
+      if (answer === null) continue;
+      if (!isMine(answer.held)) {
+        host.ran("credential_not_checked");
+        continue;
+      }
+      let stranger: Answer | null | undefined;
+      try {
+        // With what is kept for repeats: without this answer the one before says nothing.
+        stranger = await send(ask, 0);
+      } catch (error) {
+        if (!host.isOver(error)) throw error;
+      }
+      if (stranger === null) host.unread("credential_not_checked");
+      else if (stranger !== undefined && isMine(stranger.held)) {
+        host.unread("credential_not_checked");
+        const kept = comparedEvidence("personal_answer_cacheable", stranger.held);
+        await host.report("personal_answer_cacheable", stranger, endpoint.source, kept, isMine);
+      } else {
+        // Refused, or not asked for because the budget is spent: strangers were refused before.
+        const evidence = comparedEvidence("credential_not_checked", answer.held);
+        await host.report("credential_not_checked", answer, endpoint.source, evidence, isMine);
+      }
+    }
+  }
+
+  const keptForAll = new Set<string>();
+  async function cacheable(): Promise<void> {
+    for (const endpoint of [...state.endpoints]) {
+      const mine = onlyOfA(endpoint)?.mine;
+      if (mine === undefined) continue;
+      host.ran("personal_answer_cacheable");
+      if (keptForAll.has(endpoint.shape) || !isKeptForAll(mine.held, accounts.header)) continue;
+      if (keptForAll.size >= CAMPAIGN_SCAN_ACCOUNT_LIMITS.cacheableMax) return;
+      keptForAll.add(endpoint.shape);
+      const evidence = comparedEvidence("personal_answer_cacheable", mine.held);
+      await host.report(
+        "personal_answer_cacheable",
+        mine,
+        endpoint.source,
+        evidence,
+        (repeat) => givesData(repeat) && isKeptForAll(repeat, accounts.header),
+      );
+    }
+  }
+
+  return {
+    round,
+    compare,
+    tryChanged,
+    cacheable,
+    async read(ask, plain) {
+      const got = await sendAs(a, ask, plain);
+      return got?.success === true ? got.answer : null;
+    },
+    async test(endpoint, ask, kept) {
+      const plain = plainOf(endpoint);
+      return plain === null ? null : ((await sendAs(a, ask, plain, { kept, test: true }))?.answer ?? null);
+    },
+    opened(endpoint) {
+      if (lost(a) || !a.accepted) return null;
+      // An error that is no refusal may be the answer to a value that is missing: it is worth the tests as well.
+      const { signed: got } = endpoint;
+      const tested = got?.state === "opened" || (got?.state === "failed" && endpoint.state !== "answered");
+      const answer = tested ? answerAt(got.seq) : null;
+      return answer !== null && answer.held.status < 500 ? answer : null;
+    },
+    async settle() {
+      for (const account of [a, b])
+        if (!lost(account) && account.asked && (account.refused > 0 || !account.accepted)) await recheck(account);
+    },
+  };
+}

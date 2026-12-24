@@ -1,17 +1,21 @@
 import {
   type AuthorizeResult,
   CAMPAIGN_FINDING_TABLE,
+  type CampaignAccount,
   type CampaignEndpoint,
   type CampaignEndReason,
   type CampaignEvidence,
   type CampaignIntensity,
   isPathExcluded,
+  SCAN_FOREIGN_ORIGIN,
   type ScanFindingClass,
 } from "@antireverse/protocol";
+import { createCredentials } from "../src/campaign/credentials.ts";
 import { createGate, type GateRecord, type GateSend } from "../src/campaign/gate.ts";
 import {
   createScanState,
   runScanCampaign,
+  SCAN_ACCOUNTS_GATE_PROFILE,
   SCAN_GATE_PROFILE,
   scanChecks,
   scanCoverage,
@@ -36,6 +40,8 @@ export interface ScanOptions {
   queries?: "none" | "allowed";
   exclusions?: string[];
   endpoints?: CampaignEndpoint[];
+  /** The test accounts of the launch (slice 55). */
+  accounts?: CampaignAccount[];
   /** Milliseconds each request takes. */
   takes?: number;
   /** Ends the Campaign after this many requests, as the owner's stop does. */
@@ -52,10 +58,24 @@ export interface KeptFinding {
   evidence: CampaignEvidence;
 }
 
-export async function scan(answer: (target: string, n: number) => FakeAnswer | null, options: ScanOptions = {}) {
+export async function scan(
+  answer: (target: string, n: number, headers: Readonly<Record<string, string>>) => FakeAnswer | null,
+  options: ScanOptions = {},
+) {
   const intensity = options.intensity ?? "safe-active";
   const exclusions = options.exclusions ?? [];
-  const state = createScanState(intensity, options.queries ?? "allowed");
+  const credentials = options.accounts === undefined ? undefined : createCredentials(options.accounts);
+  const state = createScanState(
+    intensity,
+    options.queries ?? "allowed",
+    credentials === undefined
+      ? undefined
+      : {
+          given: credentials.names.length,
+          changed: credentials.header("changed") !== null,
+          header: credentials.header("A")?.[0] ?? "",
+        },
+  );
   let clock = 1_000_000;
   const sent: GateSend[] = [];
   const rows: GateRecord[] = [];
@@ -65,7 +85,8 @@ export async function scan(answer: (target: string, n: number) => FakeAnswer | n
   const gate = createGate({
     campaign: { id: "cmp_0123456789abcdef01234567", host: HOST, roeId: ROE, intensity },
     judge: scanJudge(state),
-    profile: SCAN_GATE_PROFILE,
+    profile: credentials === undefined ? SCAN_GATE_PROFILE : SCAN_ACCOUNTS_GATE_PROFILE,
+    credentials,
     control: async () => ({ killed: false, suspended: false, stopRequested: false, deletionPending: false }),
     authorize: async ({ path }): Promise<AuthorizeResult> =>
       isPathExcluded(path, exclusions) ? { allowed: false, reason: "path_excluded" } : { allowed: true, roe_id: ROE },
@@ -73,7 +94,12 @@ export async function scan(answer: (target: string, n: number) => FakeAnswer | n
       sent.push(send);
       clock += options.takes ?? 20;
       if (options.stopAfter === sent.length) controller.abort("owner_stop");
-      const given = answer(send.target, sent.length);
+      const given = answer(send.target, sent.length, {
+        ...send.headers,
+        ...(send.signIn === undefined ? {} : { [send.signIn[0]]: send.signIn[1] }),
+        // As the transport writes it (verify.ts).
+        ...(send.foreignOrigin === true ? { origin: SCAN_FOREIGN_ORIGIN } : {}),
+      });
       if (given === null) return { ok: false, reason: "timeout", bytesRead: 100 };
       const whole = Buffer.from(given.body ?? "");
       const body = whole.subarray(0, send.bodyBytesMax);

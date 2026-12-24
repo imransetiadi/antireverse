@@ -116,13 +116,14 @@ describe("api client — Campaigns", () => {
     expect(headers.get(AUDIT_REASON_HEADER)).toBe(encodeURIComponent(REASON));
   });
 
-  it("sends every field the protocol has for a new Campaign, the listed endpoints among them (slice 52)", async () => {
+  it("sends every field the protocol has for a new Campaign, the listed endpoints (slice 52) and the test accounts (slice 55) among them", async () => {
     const whole: Required<CreateCampaignRequest> = {
       ...request,
       staging: false,
       production_confirm: "I accept a test against production at shop.acme-shop.io",
       model_processing: true,
       endpoints: [{ path: "/v1/orders/1" }, { path: "/v1/search", query: [{ name: "q" }] }],
+      accounts: [{ header: "authorization", value: "Bearer made-up-a" }],
     };
     expect(Object.keys(whole).sort()).toEqual(Object.keys(CreateCampaignRequestSchema.shape).sort());
     fetchMock.mockResolvedValueOnce(json(202, { campaign: queued }));

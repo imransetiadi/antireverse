@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ADMIN_KEY_PATTERN, ENVIRONMENTS, ID_PATTERNS, LIMITS, SHIELD_KEY_PATTERN } from "./constants.ts";
 import { StoredEventSchema } from "./events.ts";
 import { nameText } from "./shared.ts";
+import { EnvironmentShieldVersionsSchema } from "./shield-versions.ts";
 
 /** The name of an Organization or an App as a client sends it: the one rule of names (`nameText`). */
 const NameInputSchema = nameText(LIMITS.nameMax);
@@ -81,7 +82,11 @@ const AppSetupSchema = z.object({
 export type AppSetup = z.infer<typeof AppSetupSchema>;
 
 /** 200 of `GET /v1/apps/:appId/setup`. */
-export const AppSetupResponseSchema = z.object({ setup: AppSetupSchema });
+export const AppSetupResponseSchema = z.object({
+  setup: AppSetupSchema,
+  /** The Shield versions that each Environment of the App reported (slice 56). An API from before does not say. */
+  shield_versions: z.array(EnvironmentShieldVersionsSchema).optional(),
+});
 export type AppSetupResponse = z.infer<typeof AppSetupResponseSchema>;
 
 /** 200 of `GET /v1/apps`, newest first. */

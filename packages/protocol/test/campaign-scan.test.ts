@@ -8,7 +8,9 @@ import {
   type CampaignCoverage,
   CampaignCoverageSchema,
   CampaignEndpointSchema,
+  CampaignEvidenceSchema,
   CampaignFindingSchema,
+  CampaignRequestSchema,
   CreateCampaignRequestSchema,
   campaignEngineKind,
   campaignNotice,
@@ -22,6 +24,7 @@ import {
   CAMPAIGN_SCAN_LIMITS,
   SCAN_DESCRIPTION_PATHS,
   SCAN_FINDING_CLASSES,
+  SCAN_FOREIGN_ORIGIN,
   SCAN_GUARD_WORDS,
   SCAN_HOST_WIDE,
   SCAN_ONLY_CLASSES,
@@ -52,7 +55,7 @@ describe("the three engines", () => {
   it("are told apart by the tag a Campaign was created with, each with its own notice", () => {
     const model = modelEngineTag("claude-opus-5-5");
     expect([STAND_IN_ENGINE, SCANNER_ENGINE, model].map(campaignEngineKind)).toEqual(["stand-in", "scanner", "model"]);
-    expect([STAND_IN_ENGINE, SCANNER_ENGINE, model].map(campaignNotice)).toEqual([
+    expect([STAND_IN_ENGINE, SCANNER_ENGINE, model].map((engine) => campaignNotice(engine))).toEqual([
       CAMPAIGN_STAND_IN_NOTICE,
       CAMPAIGN_SCANNER_NOTICE,
       CAMPAIGN_MODEL_NOTICE,
@@ -103,12 +106,12 @@ describe("the classes of Finding", () => {
     const ids = Object.values(CAMPAIGN_FINDING_TABLE).map((entry) => entry.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(SCAN_ONLY_CLASSES.map((name) => CAMPAIGN_FINDING_TABLE[name].id)).toEqual(
-      Array.from({ length: 10 }, (_, n) => `SC-${String(n + 1).padStart(2, "0")}`),
+      Array.from({ length: 17 }, (_, n) => `SC-${String(n + 1).padStart(2, "0")}`),
     );
   });
 
   it("the scanner reports only what the host verified itself", () => {
-    expect(SCAN_FINDING_CLASSES).toHaveLength(17);
+    expect(SCAN_FINDING_CLASSES).toHaveLength(24);
     for (const name of SCAN_FINDING_CLASSES) {
       const entry = CAMPAIGN_FINDING_TABLE[name];
       expect(entry.kind).toBe("host-verified");
@@ -116,6 +119,39 @@ describe("the classes of Finding", () => {
       expect(entry.description).toMatch(/\.$/);
     }
     for (const name of SCAN_HOST_WIDE) expect(SCAN_FINDING_CLASSES).toContain(name);
+  });
+
+  it("the four of slice 57: an id and a severity each, one of them only with a test account", () => {
+    const added = [
+      "cross_origin_readable",
+      "old_version_open",
+      "session_cookie_unprotected",
+      "personal_answer_cacheable",
+    ] as const;
+    expect(added.map((name) => [CAMPAIGN_FINDING_TABLE[name].id, CAMPAIGN_FINDING_TABLE[name].severity])).toEqual([
+      ["SC-14", "medium"],
+      ["SC-15", "high"],
+      ["SC-16", "low"],
+      ["SC-17", "medium"],
+    ]);
+    // One setting of the host: reported once for it. Of cookies each has its own (D-444).
+    expect(added.map((name) => SCAN_HOST_WIDE.has(name))).toEqual([true, false, false, false]);
+    // What the owner has to know to judge it: it is about cookies that browsers send to other sites' requests.
+    expect(CAMPAIGN_FINDING_TABLE.cross_origin_readable.description).toContain("SameSite=None");
+  });
+
+  it("the other website is one that nobody owns, and an origin as a browser writes it", () => {
+    expect(SCAN_FOREIGN_ORIGIN).toBe("https://airverse-canary.example");
+    expect(new URL(SCAN_FOREIGN_ORIGIN).origin).toBe(SCAN_FOREIGN_ORIGIN);
+  });
+
+  it("a request and the evidence say that they came as if from another website, or nothing of it", () => {
+    for (const schema of [CampaignRequestSchema.shape.foreign_origin, CampaignEvidenceSchema.shape.foreign_origin]) {
+      expect(schema.safeParse(true).success).toBe(true);
+      expect(schema.safeParse(undefined).success).toBe(true);
+      expect(schema.safeParse(false).success).toBe(false);
+      expect(schema.safeParse(SCAN_FOREIGN_ORIGIN).success).toBe(false);
+    }
   });
 
   it("a Finding's schema knows every class of the table and no other", () => {
@@ -174,6 +210,26 @@ describe("addresses that look as if they changed something", () => {
     for (const value of ["user/delete", "site/logout", "delete:5", "remove,5", "a+delete", "user delete"])
       expect(scanGuards("/index.php", ["r", value]), value).toBe(true);
     expect(scanGuards("/index.php", ["r", "site/index"])).toBe(false);
+  });
+
+  it("sees what ends a session, changes a key or closes something (slice 55, independent review)", () => {
+    for (const path of [
+      "/connect/endsession",
+      "/oidc/end-session",
+      "/session/end",
+      "/sessions/7/end/",
+      "/v1/tokens/rotate",
+      "/v1/token/refresh",
+      "/v1/keys/regenerate",
+      "/account/close",
+      "/invites/7/accept",
+      "/v1/cart/checkout",
+      "/users/7/impersonate",
+    ])
+      expect(scanGuards(path), path).toBe(true);
+    for (const path of ["/v1/sessions", "/end-users", "/trends", "/closed", "/v1/acceptance", "/weekend"])
+      expect(scanGuards(path), path).toBe(false);
+    expect(scanGuards("/v1/reports", ["start", "end"])).toBe(false);
   });
 
   it("the names and values of a query count too", () => {
