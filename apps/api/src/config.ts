@@ -7,7 +7,7 @@ export interface Config {
   dataDir: string;
   /** A PostgreSQL server (AR_DATABASE_URL, slice 28a). Set: the data lives there, and the data directory holds only the secret key files. */
   databaseUrl?: string;
-  /** `AR_ACCEPT_NEWER_DATABASE` (slice 64): start on a database that a newer version migrated up to exactly this one. */
+  /** `AR_ACCEPT_NEWER_DATABASE` (slice 64): the newest migration of the database that this version does not have. */
   acceptNewerDatabase?: string;
 }
 

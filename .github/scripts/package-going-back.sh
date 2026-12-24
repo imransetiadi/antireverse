@@ -43,9 +43,12 @@ if refusal=$(timeout 60 docker compose -f deploy/compose.yml --env-file deploy/.
 fi
 grep -F "AR_ACCEPT_NEWER_DATABASE=$NEWEST" <<<"$refusal" || fail "it does not name the way on: $refusal"
 
+if timeout 60 docker compose -f deploy/compose.yml --env-file deploy/.env run --rm -T --no-deps \
+  -e AR_ACCEPT_NEWER_DATABASE=9998_another.sql api > /dev/null 2>&1; then fail "the name of another migration started it"; fi
+
 echo "== with the setting it names"
 AR_ACCEPT_NEWER_DATABASE=$NEWEST compose up -d --no-build --wait --wait-timeout 180 api
-compose logs --no-log-prefix api | grep "that a newer one migrated" || fail "it does not warn"
+compose logs --no-log-prefix api | grep "with 1 migration that it does not know" || fail "it does not warn"
 [ "$(status "$before")" = 200 ] || fail "what was there before the upgrade is gone"
 [ "$(status "$after")" = 200 ] || fail "what was written after the upgrade is gone"
 organization meanwhile "on the older version again"

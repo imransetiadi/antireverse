@@ -4,8 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { generateKey, hashKey, newId } from "@antireverse/protocol/server";
+import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type Db, MIGRATIONS_DIRECTORY, openDb, type Queryable } from "../src/db/db.ts";
+import type { SqlEngine } from "../src/db/engine.ts";
+import { migrate } from "../src/db/migrate.ts";
 
 // PGlite compiles PostgreSQL on start-up: about a second on an idle machine, several under load.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -382,8 +385,51 @@ describe("data directory", () => {
       const { rows } = await db.tx({ organizationId: organization }, (q) => q.query("SELECT name FROM organizations"));
       await db.close();
       expect(rows).toEqual([{ name: "before the upgrade" }]);
-      expect(warnings).toEqual([expect.stringMatching(/2 migrations.*9999_newest\.sql/)]);
+      expect(warnings).toEqual([expect.stringMatching(/2 migrations.*9999_newest\.sql.*Exports.*retention.*Console/)]);
     });
+  });
+
+  it("looks before it writes: of a database of another branch nothing changes, and it is not called newer", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "ar-branch-"));
+    const dataDir = join(directory, "pg");
+    const own = readdirSync(MIGRATIONS_DIRECTORY).filter((name) => name.endsWith(".sql"));
+    const last = own.sort().at(-1) as string;
+    const foreign = "0002_of_another_branch.sql";
+    // As it is before this version's last migration, for whoever looks at the record alone.
+    const db = await openDb({ dataDir });
+    await db.owner((q) => q.query("DELETE FROM schema_migrations WHERE version = $1", [last]));
+    await db.owner((q) => q.query("INSERT INTO schema_migrations (version, checksum) VALUES ($1, 'x')", [foreign]));
+    await db.close();
+    try {
+      const refusal = String(await openDb({ dataDir }).catch((error: Error) => error.message));
+      expect(refusal).toContain(`AR_ACCEPT_NEWER_DATABASE=${foreign}`);
+      expect(refusal).toContain("another branch");
+      expect(refusal).not.toContain("a newer version of Airverse");
+      const pg = await PGlite.create(dataDir);
+      const { rows } = await pg.query<{ version: string }>("SELECT version FROM schema_migrations ORDER BY version");
+      await pg.close();
+      expect(rows.map(({ version }) => version)).toEqual([...own.slice(0, -1), foreign].sort());
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["ahead of this version", ["0001_a.sql", "0002_b.sql", "0003_c.sql"], /migrated by a newer version/],
+    ["with one in between", ["0001_a.sql", "0002_b.sql", "0001_z.sql"], /another branch/],
+    ["later, but without one of ours", ["0001_a.sql", "0003_c.sql"], /another branch/],
+  ])("says whose a database is that holds an unknown migration: %s", async (_name, recorded, says) => {
+    const directory = mkdtempSync(join(tmpdir(), "ar-whose-"));
+    for (const file of ["0001_a.sql", "0002_b.sql"]) writeFileSync(join(directory, file), "SELECT 1;");
+    const pg = await PGlite.create();
+    try {
+      await pg.exec("CREATE TABLE schema_migrations (version text PRIMARY KEY, checksum text NOT NULL)");
+      for (const version of recorded) await pg.query("INSERT INTO schema_migrations VALUES ($1, 'x')", [version]);
+      await expect(migrate(pg as unknown as SqlEngine, directory)).rejects.toThrow(says);
+    } finally {
+      await pg.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("says nothing about a setting for a newer database when it is not newer", async () => {

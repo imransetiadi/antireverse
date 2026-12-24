@@ -117,7 +117,7 @@ export interface StartApiOptions {
   dataDir?: string;
   /** A PostgreSQL server instead of PGlite (slice 28a). `dataDir` then only locates the secret key files. */
   databaseUrl?: string;
-  /** `AR_ACCEPT_NEWER_DATABASE` (slice 64): the newest migration of a database that a newer version has migrated. */
+  /** `AR_ACCEPT_NEWER_DATABASE` (slice 64): the newest migration of the database that this version does not have. */
   acceptNewerDatabase?: string;
   /**
    * Signs Policy Bundles. Default: the key of `signing-key.json` beside the data directory, created on
