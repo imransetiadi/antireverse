@@ -531,7 +531,7 @@ A decision is recorded when it is **hard to reverse**, **surprising without cont
 | D-414 | Harden measures the room of the integrity marker with 12 spare bytes, `SPARE_BYTES` (Jev `spare_bytes` 0.76, 0.71) | The Build id is new at every run and weighs up to 7 bytes more than its stand-in; the marker listed one file fewer for some ids. Ticket 53 | accepted |
 | D-415 | The strings of the file that carries the Canaries give way to the marker only where the file still holds the Canaries without them (Jev `stay_unless_the_lighter_file_holds_them` 0.81, 0.77) | A minified file without encrypted strings is its own source, and nothing is planted into such a file. Ticket 53 | accepted |
 | D-416 | A file is asked for room without one encrypted string before it is hardened again (Jev `ask_the_version_without_strings_first` 0.96, 0.95) | One gzip in place of up to six passes for each of thousands of files. Ticket 53 | accepted |
-| D-417 | Where no file holds the Canaries with a marker counted, the marker gives way, after all files were asked. **Against Jev's pick** `at_once_in_that_file` (0.41, confidence 0.29, one requirement contradicted; this option 0.34) | At once moves the Canaries in bundles that work today, to files where the marker lists nothing: measured on 2,074 bundles. Ticket 53 | accepted |
+| D-417 | Where no file holds the Canaries with a marker counted, the marker gives way, after all files were asked. **Against Jev's pick** `at_once_in_that_file` (0.41, confidence 0.29, one requirement contradicted; this option 0.34) | At once moves the Canaries in bundles that work today, to files where the marker lists nothing: measured on 2,074 bundles. Ticket 53 | replaced by D-435 |
 | D-418 | The planting is told which file the engine chose (Jev `tell_the_planter_which_file` 0.78, 0.74) | It began again at the first path and could take another; the chosen one had given up its strings for nothing. Ticket 53 | accepted |
 | D-419 | Before the marker loses its list, the spare bytes give way (Jev `try_without_spare_bytes_first` 0.95, 0.94) | Most ids do not need them. Ticket 53 | accepted |
 | D-420 | Slice 56 before slice 49: the Console tells of an outdated Shield (Jev `console_tells_of_an_outdated_shield` 0.51, **confidence 0.43**, over `carrier_is_a_file_that_pages_load` 0.44; about the order only) | 0.3.0 closed two holes in Shield, and nobody who does not read the change log learns of it. Ticket 56 | accepted |
@@ -545,6 +545,14 @@ A decision is recorded when it is **hard to reverse**, **surprising without cont
 | D-428 | Of the versions that a batch names, only three plain numbers are kept (Jev `plain_numbers_only` 0.69, 0.64) | The holder of a Shield key chose the text, and the Console says it in a warning. Shield was never published otherwise. Ticket 56 | accepted |
 | D-429 | The warning has one line for each Environment and one for each hole (Jev `one_line_per_environment` 0.89, 0.87) | Its height is bounded, whatever a sender names. Ticket 56 | accepted |
 | D-430 | The Shield versions come with the answer of `GET /v1/apps/:appId/setup` (Jev `in_the_setup_answer` 0.89, 0.87) | Every page of an App and the list of Apps ask for that answer anyway: no further request, no further rule of access. Ticket 56 | accepted |
+| D-431 | Before 0.3.1 is put to the owner, the case found where it fails and 0.3.0 did not is corrected; the other findings are named (Jev `fix_data_only_bundle_then_ask` 0.83, 0.80) | A bundle of small files of messages ended with exit code 1. Ticket 53 | accepted |
+| D-432 | A file that comes out of Harden with the text that it had holds the Canaries as a last resort (Jev `as_a_last_resort` 0.91, 0.89) | Its review found the marker and `--integrity` still weaker than in 0.3.0 | replaced by D-434 |
+| D-433 | What `--integrity` and the marker leave out is corrected in the same slice (Jev `correct_both_now` 0.96, 0.95) | A protection that is weaker than in the release before is not a limit to be named. Ticket 53 | accepted |
+| D-434 | A file that went through the passes of Harden counts as protected, also when its text is the same afterwards (Jev `one_rule_protected_when_it_went_through` 0.71, 0.65, over `three_exceptions` 0.24) | "The text differs" was a sign for "protected" only while Harden printed white space of its own. Ticket 53 | accepted |
+| D-435 | The step in which the marker gives way to the Canaries (D-417) is taken out (Jev `remove_it` 0.69, 0.61) | Reached in none of 9,408 runs since D-434. Ticket 53 | accepted |
+| D-436 | With `--integrity` a `#!` line stands in front of the wrapper (Jev `line_in_front_of_the_wrapper` 0.80, 0.77) | Inside the function that a module is wrapped in it is a syntax error, and the build ended well. Ticket 53 | accepted |
+| D-437 | A small file that carries the Canaries and has no room for the integrity marker is a named limit of 0.3.1; the rule goes into slice 49, which chooses the carrier anew (Jev `name_it_and_put_it_in_the_carrier_slice` 0.87, 0.84) | It moves the carrier in builds that work, and 0.3.0 had the gap more often. The owner is told on the card. Ticket 53 | accepted |
+| D-438 | An empty script file counts as protected like any other (Jev `same_rule_as_every_file` 0.99, 0.99) | Code written into it is seen. Ticket 53 | accepted |
 | D-440 | A signed-in answer that a shared cache may keep is reported for each route, ten at most, after the more severe tests (Jev `each_route_late_capped` 0.79, 0.76) | The owner corrects it route by route | accepted |
 | D-441 | Who may read from another website is asked on refusals too: first what the account opened, then what refuses strangers, then what is open (Jev `refusals_too` 0.71, 0.65) | The rule is on the refusals as well, and most Campaigns have no account | accepted |
 | D-442 | An old version is proven by records with identifiers, or by the names that account A gets from the new version (Jev `records` 0.85, 0.82) | A page that says "retired" answers 200 as well | accepted, stricter by D-445 |
@@ -1031,6 +1039,16 @@ Next step for whoever continues:
 - **Lesson:** a check of two halves has to tie them together. "The sandbox starts" and "the engine runs" were both true while the engine ran outside the sandbox. The check now looks at the engine's own namespaces.
 - Next (ticket 51, "Next slice"; Jev `follow-up-slice` 0.98): a Campaign is refused at creation when the sandbox does not start, and the log and the Console stop saying that the engine runs inside it; the memory limit reads the engine and not its wrapper.
 
+**2026-12-24, slice 53c, a file in which nothing changes**
+
+- PR 104 (53b) merged when all checks were green. One more reviewer read what only its author had read: nothing worse than 0.3.0 but one case, corrected here (ticket 53, D-431 to D-438).
+- Done: `engine.ts` (`skipped` only for a file that was left as it was; the search for the carrier has three steps), `docs/harden.md` names what was left; tests in `budget.test.ts`, `canaries.test.ts` and `cli-files.test.ts`.
+- **Lesson:** a sign that stands for something else goes wrong when the thing it was read from changes. "The text differs" meant "protected" until the printer wrote like a minifier. Two slices worked around the consequences (D-415, D-417) before anybody asked what the flag means.
+- **Reviewed:** one independent review of the final rule, seven findings, none that should stop a release. A `#!` line inside the wrapper of `--integrity` stopped the script; corrected test first. The rest is in the ticket.
+- **Lesson:** a rule that lets more files through a pass brings that pass inputs that it never saw. Try the odd ones on purpose: empty, comments alone, a `#!` line, a worker, a file whose hash a page holds.
+- **Lesson:** when a second exception to a rule is being written, look at the rule. One changed line took three exceptions away.
+- Next: 0.3.1 is proposed to the owner on a card, then slice 49 (the carrier: a file that the pages load, and with room for the marker, D-437).
+
 **2026-12-24, slice 57, more checks for APIs: another website, an old version, a session cookie, a shared cache**
 
 - Done (ticket 57, D-397 to D-399, D-440 to D-445): four classes (SC-14 to SC-17), migration 0079 (`campaign_requests.foreign_origin` and the table of classes), `cookies.ts`, the tests in `scan-host.ts` and `scan-accounts.ts`, four weaknesses and their traps in the reference API.
@@ -1075,7 +1093,7 @@ Next step for whoever continues:
 - **Lesson:** where one function chooses and another acts, the second is told the choice. Two walks with nearly the same rule differ in the one case that nobody wrote down.
 - **Lesson:** a broken rule that no test turns red can say that the rule stands twice. The spare bytes were counted in three steps; the last step alone does it, and the code is shorter.
 - Jev on the final diff: review `review` for low confidence only (composite 0.77, safe to apply 0.69), gate `escalate` (composite 0.71, safe to apply 0.48). The owner is told with the pull request.
-- Next: 0.3.1 is proposed to the owner on a card, then slice 49.
+- Next: 53c, above.
 
 **2026-12-24, slice 53a, what two reviews found before 0.3.1**
 
