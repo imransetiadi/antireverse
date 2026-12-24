@@ -12,6 +12,7 @@
 import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
 import type { File } from "@babel/types";
+import { noteStackOverflow } from "../stack.ts";
 
 const traverse = _traverse as unknown as typeof import("@babel/traverse").default;
 
@@ -60,9 +61,10 @@ function awaitsAsAName(ast: File): boolean {
 
 /**
  * True when only a module can run `code`: it has `import` or `export`, awaits at its top, or asks for `import.meta`.
- * `eval` runs none of these (the second review of slice 47: such a file was wrapped, and its page stopped).
+ * `eval` runs none of these (the second review of slice 47: such a file was wrapped, and its page stopped). `path`: the
+ * name of the text, for the list of stack.ts.
  */
-export function containsEsm(code: string): boolean {
+export function containsEsm(code: string, path = ""): boolean {
   const words = /(^|[\s;}])(import|export)\b/;
   try {
     let script: File;
@@ -81,9 +83,10 @@ export function containsEsm(code: string): boolean {
       }
     }
     return awaitsAsAName(script);
-  } catch {
+  } catch (error) {
     // A text too deep to read or to walk (thousands of `+` in a row; the fourth review: it was taken for a module):
-    // what its words say.
+    // what its words say. It is counted: on a larger stack it is read (slice 48c).
+    noteStackOverflow(error, path);
     return words.test(code) || /\bawait\b/.test(code);
   }
 }
@@ -97,8 +100,8 @@ export function containsEsm(code: string): boolean {
  * declares would be names of the whole page, and two such files, with the short names that Harden gives, would call
  * each other's functions. (A module is strict anyway.)
  */
-export function applyIntegrity(code: string, options: { module?: boolean } = {}): string {
-  if (containsEsm(code)) {
+export function applyIntegrity(code: string, options: { module?: boolean; path?: string } = {}): string {
+  if (containsEsm(code, options.path)) {
     throw new Error(
       "harden: --integrity needs already-bundled, non-ESM code (no import/export, no top-level await, no import.meta). Bundle the output first, then apply integrity.",
     );

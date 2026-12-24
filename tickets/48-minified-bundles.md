@@ -1,6 +1,6 @@
 # 48. A minified bundle is accepted, and fast
 
-**Status:** 48a built 2026-12-23, D-334 to D-350 (and D-313, decided with slice 47), reviewed and corrected. 48b (strings) built 2026-12-24, D-352 to D-360, reviewed and corrected, below. 48c (files nested too deep) follows.
+**Status:** 48a built 2026-12-23, D-334 to D-350 (and D-313, decided with slice 47), reviewed and corrected. 48b (strings) built 2026-12-24, D-352 to D-360, reviewed and corrected, below. 48c (files nested too deep) built 2026-12-24, D-361 to D-367, at the end, reviewed and corrected.
 
 **Goal:** what customers ship is minified, and Harden refused it. Ticket 47 left this as its first limit. Measured on a minified chunk of Webpack (217 KB, gzip 67.9 KB) and one of Next.js (113 KB) before this slice:
 
@@ -143,7 +143,7 @@ Requirements contradicted: only the one named under D-339.
 
 - **In a minified build Harden renames next to nothing**: the names are the minifier's and stay. With the `light` profile such a build gets only what is planted. The report shows `0 names`; it does not warn.
 - A string in backticks with an expression or a tag stays plain (48b). So does every string of a file whose encrypted strings do not fit the budget: all or none, until 48b.
-- A file nested some thousand deep still ends the run with `parse error: Maximum call stack size exceeded` (48c, D-337 and D-355).
+- A file nested some thousand deep still ends the run with `parse error: Maximum call stack size exceeded` (until 48c, at the end of this ticket).
 - Babel's crawl is taken as the truth of which identifier stands for which binding. Where it is wrong the renaming is wrong; two such places were found and their names stay (a catch pattern, a rest parameter that is a pattern). The generated scripts are 55 shapes that I thought of, not all of JavaScript.
 - TypeScript: the rules for types hold for type annotations and for the names that stay. A type written elsewhere (a type parameter's constraint, `as`, a type argument) is read by Babel in the scope it stands in; in the signature of a function that can differ from what the compiler sees (`<T extends typeof config>` with a `var config` in the body). `.tsx`, decorators and `accessor` fields were not tried; an `accessor` field does not parse. The table of D-350 was measured with the compiler 7.0.2 and is not taken from its specification.
 - **The correction has not been read by an independent reviewer** (D-351). It is in the scope of the review before 0.3.1.
@@ -255,3 +255,98 @@ One independent reviewer read the diff, ran what it reported (256 generated bund
 | 7 | A string in an ambient declaration was encrypted (`declare const mode = "production"`, and what stands in `declare module`, `declare global`, a declared namespace or class): the compiler takes a literal there (TS1254) and Harden could not read its own output. Partly older than this slice | Such a string stays: nothing of a declaration runs, there is nothing to hide in it. One more shape through the compiler (268), and the text of five places |
 
 After the correction each new rule was broken on purpose (24 changes): 18 turned a test red. Six change nothing in what is written and are there for the cost and for the reader: the second walk passes over a file that the first already asked, and over a file without strings; a file that was taken again is not asked a second time for the marker; a holder whose marker is whole is not taken again; one string is not tried where one is known to be too many; a declaration file is already a skipped file. The reviewer's scripts were run again: 0 of 48 and 0 of 256 bundles list fewer files than the release before, 0 of 196 files keep every string plain although one fits, 0 of 660 runs are over the budget or differ from run to run.
+
+## 48c. A file nested too deep
+
+**Status:** built 2026-12-24, D-355, D-361 to D-366. Reviewed by one independent reviewer and corrected (at the end of this section).
+
+**Why**
+
+A file whose syntax is nested deep ended the run with `parse error: Maximum call stack size exceeded`. The parser, the passes and the printer of Babel walk a tree by calling themselves, and the stack of the thread that Node starts with is about one megabyte. The message named neither the cause nor a way out, and "parse error" was wrong: the file is good JavaScript.
+
+Measured with the command in a fresh process (Node 22.23.5, Linux), all by the reviewer and four shapes again by me:
+
+| Shape | The first thread reads | and stops at |
+|---|---|---|
+| Terms joined by `+` | 1,320 | 1,350 |
+| `&&`, `? :` | 1,280, 1,370 | 1,320, 1,410 |
+| `else if` | 1,740 | 1,790 |
+| Calls inside calls, arrays inside arrays | 370, 395 | 390, 410 |
+| A chain `a.b().b()…` | 650 | 680 |
+
+A process that has run for a while reads about twice that, because compiled code takes less stack. The first version of this table was measured so and was wrong for the command.
+
+Minified bundles with 2,000 to 5,000 terms joined by `+` exist: a template compiled to a concatenation.
+
+**What is built**
+
+1. **The command does its computation again in a thread with a larger stack** (D-355, D-361). The computation is one function of plain data (`compute` in `src/deep.ts`): the engine for the whole bundle and, with `--integrity`, the wrapper of each file. When it met a stack overflow, the same function is called again in a worker thread with a stack of 64 MB, with the same input, seed and Build id, and its result comes back as a message. Reading the folder, the notes, the checks, writing, registering and the report happen once, in the first thread. One line on the error output says that the bundle is read again and names the files.
+2. **Every stack overflow that is caught counts, by the name of its text** (`src/stack.ts`, D-364). The engine never throws, so it catches one in several places: where a file is hardened, and in two places that answer by a guess for a text too deep to walk (which files a script loads; whether a text is a module). Each of them puts it on a list, and the command reads the bundle again when the list grew, also where no file of the result says so: a file that is left as it is with `--map`, a script file that is not protected and a script written inside a page are read only for what they load, and the guess is not the answer of a larger stack. The note names the file, or the page of the script.
+3. **A file that is to be protected never goes out on a guess** (D-365). Where it filled the stack in any reading, also only in the one that asks how files load each other, the engine gives it the result of a file that is too deep. A page, or a file that is left as it is, is another matter (D-366): where one stays unread, because it is too deep for the thread as well or because the system gives no thread, the run goes on as the release before did, and a line on the error output says what is not known, what may not work and what to do. `--map` stays a way out.
+4. **A file still too deep fails the run in plain words** (D-362): exit code 1, nothing written or registered, and a message with the file, the cause and the two ways out (split the expression, or `--map`).
+5. **The engine stays synchronous** and returns what it returned. A file that ended with a stack overflow has `tooDeep: true` beside its error, and the error says "nested too deep for the stack of this thread" where it said "parse error". Who calls `harden` or `hardenBundle` from their own code decides what to do with that; the thread is the command's.
+6. **A stack overflow in a reading of a file ends the reading.** A file that is no module is read as a script and, where that fails, as a module. A script too deep failed the first reading, and the second answered for it: with `'with' in strict mode` for a script that only a script can be, and at the edge of the stack possibly as the module that it is not, with its top-level names renamed. The same holds for the second reading: a module that awaits at its top fails as a script at once, and the reading as a module is the one that fills the stack. Both are in the release before as well.
+
+What the thread reads with a stack of 64 MB, and what the whole command takes:
+
+| Shape | The thread reads | The command, 16,000 levels |
+|---|---|---|
+| Terms joined by `+` | about 89,000 | 2 s (`"a"+"a"…`), 4 s (seven short texts), 12 s (every text another) |
+| `&&` | about 90,000 | 1 s |
+| `? :` | 64,000 (more not tried) | 1 s |
+| `else if` | 32,000 (more not tried to the end) | 20 s (32,000: 67 s) |
+| Calls, arrays | about 26,000 and 28,000 | 1 s |
+| A chain of calls | about 45,000 | 1 s |
+
+4,000 levels, what a large compiled template has, take 1 to 2 s for `+` and `else if`.
+
+**Decisions**
+
+| | Decision | Jev |
+|---|---|---|
+| D-355 | Again in a thread with a larger stack when a file ended with a stack overflow; the engine stays synchronous (decided with 48b) | `again_in_a_thread_when_too_deep` 0.84 (0.81) |
+| D-361 | What is done again: the computation, with the same input, seed and Build id; everything else happens once in the first thread | `computation_again_in_thread` 1.00 (1.00); the whole command again 0, only the deep files 0 |
+| D-362 | A file too deep for the thread fails the run, with the cause and the ways out | `run_fails_with_plain_words_and_the_way_out` 0.93 (0.92); left as it is with a warning 0 |
+| D-363 | The compiled-output test job: a link named `node_modules` beside its build folder, so that a thread that Node starts on a compiled file finds what the file imports | `link_beside_the_build_folder` 0.87 (0.85); the link and a step for the packed command 0.11; leave the test file out 0.02 |
+| D-365 | After the review: a file that is to be protected and filled the stack only while it was read for how it loads | `engine_says_too_deep` 0.99 (0.99) |
+| D-366 | After the review: a page or a file left as it is that stays unread | `go_on_and_warn_truthfully` 0.97 (0.96); fail the run 0; careful for the whole bundle 0.01 |
+| D-364 | A stack overflow that is met only while a text is read for what it loads (a file left as it is with `--map`, a script in a page): the bundle is read again all the same, and the note names the text | `read_again_and_name_the_text` 0.54, **confidence 0.46, low**; only for a file whose protection ended so 0.25; not for files left as they are 0.15; as built with a note that names nothing 0.02. Followed; the owner is told with the pull request |
+
+Requirements contradicted: one, with D-364: "users who left a deep file as it is with `--map` still get a successful run" (the documents of 0.3.0 told them to). Reading again adds a way to fail that the release before did not have: the thread. Met by item 3 above: where every file that is to be protected was read, a thread that fails does not fail the run. Measured for such a bundle: the second reading takes 0.4 to 0.8 s whatever the file is (4,000 to 200,000 terms, 20,000 or 400,000 arrays), because a file that is left as it is is only parsed, and the result was the same bytes with and without it in six of six cases.
+
+On D-363 I did more than Jev picked and say so: the packed command is also asked to read a file 20,000 levels deep in the workflow "Compatibility" (`tools/sdk/compat/installed.mjs`). The reason: how large the stack of a thread can be made is the system's and the Node line's business, and the compiled-output job runs on Linux with one Node line only; that workflow runs on Node 22.12, 22, 24 and 26 and on Windows.
+
+**Tested** (`packages/harden/test/deep.test.ts`, 28 tests, and `deep-wrapper.test.ts`, 2; written first, and seen failing except those that say what must stay as it was)
+
+- The engine: the file says `tooDeep` and "nested too deep", is passed through unchanged, and a file with a syntax error is still a parse error; neither reading of a file is answered for by the other; a file that was too deep only while it was read for how it loads is too deep; 71 depths around the edge of the stack, each read whole or too deep; every stack overflow of the engine is on the list once.
+- The computation: the thread reads what the first thread cannot, with the same bytes thread after thread; a bundle that the first thread reads is the same bytes in both, wrapped and refused by the wrapper too; a text 400,000 deep ends in the thread with the file's error and no exception; a page, a file left as it is and a script that is not protected are named; which files are wrapped, and nothing where the command stops before the wrapper; a file whose wrapper met a stack overflow is too deep whatever the wrapper guessed; a thread that ends with an error rejects with it.
+- The command: exit 0, one note, one document with `--json`; one seed, given or derived, and one Build id, registered once, in the marker, the Canaries and the Manifest; `--integrity`; a file too deep for the thread fails the run and nothing is written; `--map` works, and what stays unknown is said; no thread for a bundle without such a file; the thread gets the whole job (sources, pages, file names, profile, allowlist, map); a thread that fails, with and without a protected file that is too deep.
+- Rules broken on purpose: 52 changes by me and 52 by the reviewer. What no test notices: a stack of 48 MB where the constant says 64, and the listener for a thread that ends without a word (no input is known that does that).
+- On Node 22.12.0 as well: there the module is read as TypeScript only with a flag, which the test project gives its processes (`vitest.config.ts`, Jev `flag_in_the_test_configuration` 0.98, 0.98; CI found it). The published file is JavaScript and needs none.
+- The compiled run (`tools/sdk/vitest.dist.config.ts`): the same tests on the compiled files, the thread started on the compiled `deep.js`. The load guard reaches a thread that is started on a file (tried: a source module imported there is refused).
+- The packed command, installed from the tarballs into a folder with a space in its name: reads a file 10,000 arrays deep, says so, and the bundle runs as before (`installed.mjs`, a step of its own).
+- By the reviewer: 1,500 generated bundles through the engine and 600 folders through the command, against the release before: no byte differs and no thread is started (500 and 200 of them again after the correction); 500 bundles in the first thread and in the other: no byte differs (200 again); 25 shapes at three times the depth of the first thread's edge through the command: all protected, and what can be run prints the same.
+
+**Honest limits**
+
+- Reading again costs the time of the first reading, and the deep file itself is slow: for terms joined by `+` and for `else if` the time grows with the square of their number (64,000 `"a"+"a"…` take 25 s, 64,000 of seven short texts 84 s). Nothing is said while it runs, after the one note.
+- Beyond some 25,000 levels the run fails for calls and arrays, beyond some 11,000 for functions inside functions. The stack is not a setting.
+- A text that is read only for what it loads and is too deep for the thread as well stays unread. What it loads can then break, as in the release before: a library that a worker loads with `importScripts` while a page loads it as a module has its functions renamed, and a script that it adds to a worklet has strings that nothing decodes there. Harden says that this may be so and does not know whether it is. Such a text is read twice at every run, and the lines are printed at every run.
+- The list is one for the thread. Two computations at the same time in one thread do not exist today (the engine is synchronous); if they did, each would see the other's.
+- What comes back from the thread is a copy: twice the memory of the result for a moment.
+- On a system that refuses a thread of that size the run ends with "the bundle could not be read with a larger stack" and what the system said. Seen on none; Windows and the four Node lines are asked by CI.
+
+**The review of 48c, and what was done**
+
+One independent reviewer read the diff, ran 52 changes of the code against the tests and the comparisons named above. Six findings, all reproduced by me and corrected test first:
+
+| | Finding | Correction |
+|---|---|---|
+| 1 | **Wrong output with exit code 0.** Within about 16 levels at the edge of the thread's own stack a file overflowed the reading that asks how it loads and passed the rest: a script of a worklet got strings that it cannot decode. The release before ended that run with exit code 1 | D-365: such a file is too deep, in the engine. The reviewer's scan of 31 depths: 8 were wrong, now none |
+| 2 | A deep module that awaits at its top was still reported with the syntax error of its first reading | The second reading ends the reading as well (`babel.ts`) |
+| 3 | "The first reading stands" was not safe, and its line said that it was: a module in a circle of imports stopped (the file itself was unread), a worker's library was renamed, a worklet's script had encrypted strings. The bytes are those of the release before, the untrue line was new | A protected file that is unread fails the run (D-365); for the rest the line says what may not work (D-366) |
+| 4 | Where the thread could not read such a text either, nothing said so | The same line |
+| 5 | The numbers of the first thread and of the thread were two to three times too high here, in `docs/harden.md` and in `CHANGELOG.md` | Measured again with the command; corrected |
+| 6 | Tests that would not have noticed: the thread given another job, a false line beside a true one, the seed that Harden derives, and titles that said more than the test | Tests of the whole job, of every line, of the derived seed; a depth of 10,000 instead of 20,000, which was near the thread's limit |
+
+The correction has been read by no second reviewer. Jev on the corrected diff: review `escalate` (composite 0.73, safe to apply 0.52), gate `escalate` (composite 0.78, safe to apply 0.53, 11 of 11 claims verified). The review of everything unread (slice 47, the corrections of 48a, 48b and 48c) is the next piece of work, before any new slice (D-367, Jev `merge_when_green_and_review_all_unread_next` 0.80, 0.77).

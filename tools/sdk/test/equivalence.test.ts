@@ -1,7 +1,16 @@
 // Slice 23, criterion 5: the compiled output behaves like the source. The whole suites of protocol, shield-node and
 // harden run twice — on the source as always, and on the compiled output through the redirect of
 // src/dist-plugin.ts — and the two runs are compared test by test.
-import { cpSync, existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, relative } from "node:path";
@@ -87,6 +96,11 @@ async function settled(mode: Mode): Promise<{ result: ExecResult; report: Report
 
 beforeAll(async () => {
   await buildAll(layout);
+  // The dependencies of the compiled files, for a thread that Node itself starts on one of them (slice 48c, Jev
+  // link_beside_the_build_folder, 0.87). Vitest finds what a compiled file imports from the repository; Node walks up
+  // from the file, and in an installed package finds node_modules there. Here a link beside the build folder stands
+  // for it: not inside the build folder, so what is packed does not change.
+  symlinkSync(join(REPO_ROOT, "node_modules"), join(realpathSync(base), "eq/node_modules"), "junction");
   // One after the other: both suites hold tests with a wall-clock budget, which two runs at once can push over it.
   const sourceRun = await settled("source");
   const distRun = await settled("compiled");

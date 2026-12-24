@@ -24,6 +24,7 @@ import { createManglePass } from "./passes/mangle.ts";
 import { createStringsPass } from "./passes/strings.ts";
 import { mulberry32 } from "./rng.ts";
 import { type Loading, loadingOf } from "./scripts.ts";
+import { isStackOverflow, noteStackOverflow } from "./stack.ts";
 import type { FileResult, HardenOptions, HardenResult, Pass, TransformSummary } from "./types.ts";
 
 /** Default overhead ceilings (percent). Balanced holds size ≤ 35% and run ≤ 15% per PERFORMANCE.md. */
@@ -121,6 +122,9 @@ function plainStrings(path: string, code: string, loading: Loading): string | un
  * badly as those of a real one.
  */
 const NO_BUILD = "bld_5f3a9c1e7b2d4a6f8c0e1b3d";
+/** What a file says that ended with a stack overflow (slice 48c). */
+export const TOO_DEEP =
+  "nested too deep for the stack of this thread: the text is read in a thread with a larger stack (the command does so), or with the expression split, or left as it is with a protection map";
 const ROOM_FOR_PLANTED = "string encryption skipped: the file needed the room for what is planted";
 
 /** In the estimate of how many strings fit, what one string weighs beside its length: its line in the decoder. */
@@ -193,6 +197,11 @@ function withSomeStrings(
   return best;
 }
 
+/** What becomes of a file that is nested too deep: it says so, and its code is as it was. */
+export function tooDeepResult(path: string, code: string): FileResult {
+  return { path, code, skipped: true, error: TOO_DEEP, tooDeep: true, renamed: 0, stringsEncrypted: 0 };
+}
+
 function hardenOne(
   path: string,
   code: string,
@@ -208,6 +217,9 @@ function hardenOne(
   if (options.protectionMap?.[path] === "skip" || isDeclarationFile(path)) {
     return { path, code, skipped: true, renamed: 0, stringsEncrypted: 0 };
   }
+  // It filled the stack while it was read for how it loads. The passes take another stack than that reading, and at
+  // the edge the file came through them: a script of a worklet with strings that it cannot decode (slice 48c).
+  if (loading.tooDeep.has(path)) return tooDeepResult(path, code);
 
   const sizePct = options.budget?.sizePct ?? DEFAULT_BUDGET.sizePct;
   const encrypts = options.profile === "balanced" || options.profile === "maximum";
@@ -309,6 +321,13 @@ function hardenOne(
     };
   } catch (error) {
     // A file that will not parse is reported and passed through unchanged; the engine never throws.
+    // So is a file that is nested too deep (slice 48c), in its own words: it is good JavaScript, and the stack of
+    // this thread was full, in the parser, a pass or the printer. It is counted, as every stack overflow that is
+    // caught (stack.ts): this result may be put aside, where a file is taken a second time.
+    if (isStackOverflow(error)) {
+      noteStackOverflow(error, path);
+      return tooDeepResult(path, code);
+    }
     const message = error instanceof Error ? error.message : String(error);
     return { path, code, skipped: true, error: `parse error: ${message}`, renamed: 0, stringsEncrypted: 0 };
   }

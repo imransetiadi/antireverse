@@ -10,6 +10,8 @@
 //   - The run exits non-zero on any failure: a parse error, an equivalence failure, a budget that even
 //     mangle-only cannot satisfy, Canaries (with the Clone Beacon, when on) that fit no file's budget, or a
 //     register error.
+//   - A file nested too deep (slice 48c): the computation is done again in a thread with a larger stack (deep.ts),
+//     with a note on the error output; a file too deep for that thread as well is such a failure.
 //   - Clone Beacon (slice 10): `--origin` needs `--register`; origins are validated with the other --register
 //     arguments, before any work (exit 2); the token is derived locally from the seed, App and version.
 //   - Integrity marker (slice 21a): with --register one more statement is planted with the Canaries: the Build id and
@@ -74,7 +76,8 @@ import { type AssessmentFile, assessmentUploadProblem, consoleBuildUrl, requestA
 import { beaconEndpointUrl } from "./beacon.ts";
 import type { PlantedMarker } from "./canaries.ts";
 import { readComponents } from "./components.ts";
-import { type BundleLeakScan, hardenBundle } from "./engine.ts";
+import { type Computation, type Computed, compute, computeInThread, DEEP_STACK_MB } from "./deep.ts";
+import type { BundleLeakScan } from "./engine.ts";
 import { checkEquivalence } from "./equivalence.ts";
 import {
   defaultWaitSeconds,
@@ -97,7 +100,6 @@ import { staleHashes } from "./hashes.ts";
 import { DEFAULT_ALLOWLIST_PATH, type LeakFinding, loadAllowlist } from "./leaks/scan.ts";
 import { readLogic } from "./logic.ts";
 import { buildManifest } from "./manifest.ts";
-import { applyIntegrity } from "./passes/integrity.ts";
 import { registerBuild } from "./register.ts";
 import { readRoutes } from "./routes.ts";
 import { readJsonText, utf8OrNull, utf16OrNull } from "./text.ts";
@@ -117,6 +119,8 @@ export interface CliIo {
   sleep?: (ms: number) => Promise<void>;
   /** The abort signal of one RRS gate poll. Default: AbortSignal.timeout. */
   timeout?: (ms: number) => AbortSignal;
+  /** The computation again, for a bundle with a file nested too deep (slice 48c). Default: a thread with a larger stack. */
+  inThread?: (job: Computation) => Promise<Computed>;
 }
 
 /**
@@ -762,9 +766,9 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
       io.stderr(`harden: --map: no file of the bundle is named ${JSON.stringify(entry)}\n`);
   }
 
-  const result = hardenBundle(
-    { sources, extraFiles: bundleFiles.extraFiles, fileNames: bundleFiles.fileNames },
-    {
+  const job: Computation = {
+    input: { sources, extraFiles: bundleFiles.extraFiles, fileNames: bundleFiles.fileNames },
+    options: {
       profile,
       seed,
       allow: allowLoad.allow,
@@ -785,7 +789,42 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
       // The integrity marker names the Build this run registers (slice 21a): only with --register.
       ...(flags.register && !flags.noIntegrityMarker ? { integrityMarker: { buildId } } : {}),
     },
-  );
+    integrity: flags.integrity === true,
+  };
+  // The computation: the engine for the whole bundle and, with --integrity, the wrapper of each file. A file nested
+  // some thousand levels deep fills the stack of this thread (slice 48c): the same computation is then done again in
+  // a thread with a larger stack, with the same input, seed and Build id. Everything around it happens once, here.
+  let computed: Computed = compute(job);
+  if (computed.tooDeep) {
+    // The files, and the pages of the scripts, that were too deep here.
+    io.stderr(
+      `harden: ${computed.deep.join(", ")}: nested very deep; the bundle is read again with a larger stack, which takes longer.\n`,
+    );
+    const failed = () => computed.result.files.some((f) => f.tooDeep === true);
+    let but = `also with a stack of ${DEEP_STACK_MB} MB`;
+    try {
+      computed = await (io.inThread ?? computeInThread)(job);
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      if (failed()) {
+        io.stderr(
+          `harden: the bundle could not be read with a larger stack (${why}). Nothing was written or registered.\n`,
+        );
+        return 1;
+      }
+      but = `and a larger stack could not be used (${why})`;
+    }
+    // Every file that is protected was read, and a page or a file that is left as it is was not. The release before
+    // went on and said nothing. The run goes on (leaving a file as it is must stay a way out) and says what may
+    // follow: a library of a worker had its functions renamed, and a script of a worklet had strings that it cannot
+    // decode (Jev go_on_and_warn_truthfully, 0.97).
+    if (computed.tooDeep && !failed()) {
+      io.stderr(
+        `harden: ${computed.deep.join(", ")}: nested too deep to read, ${but}. What is loaded from there is not known: a file loaded from there as a classic script, in a worker or in a worklet may not work after Harden. Leave such a file as it is with --map as well, and check the output with --test.\n`,
+      );
+    }
+  }
+  const result = computed.result;
 
   // Leaks fail the run with exit code 3: nothing is written and nothing is registered.
   if (result.leakScan.status === "failed") {
@@ -803,10 +842,18 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     return EXIT_LEAKS;
   }
 
-  // Parse errors fail the run: nothing is written and nothing is registered.
+  // Parse errors fail the run: nothing is written and nothing is registered. So does a file that is nested too deep
+  // for the larger stack as well (Jev run_fails_with_plain_words_and_the_way_out, 0.93): the file, the cause and the
+  // ways out.
   const broken = result.files.filter((f) => f.error !== undefined);
   if (broken.length > 0) {
-    for (const f of broken) io.stderr(`harden: ${f.path}: ${f.error}\n`);
+    for (const f of broken) {
+      io.stderr(
+        f.tooDeep === true
+          ? `harden: ${f.path}: nested too deep for Harden to read, also with a stack of ${DEEP_STACK_MB} MB. Split the expression that is so deep (tens of thousands of terms in a row, or calls inside calls), or leave the file as it is with --map. Nothing was written or registered.\n`
+          : `harden: ${f.path}: ${f.error}\n`,
+      );
+    }
     return 1;
   }
 
@@ -831,15 +878,12 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
   let integrity = false;
   if (flags.integrity) {
     integrity = true;
-    for (const f of result.files) {
-      if (f.skipped) continue;
-      try {
-        codeByPath.set(f.path, applyIntegrity(f.code, { module: f.module === true }));
-      } catch (error) {
-        io.stderr(`harden: ${f.path}: ${error instanceof Error ? error.message : String(error)}\n`);
-        return 1;
-      }
+    // Wrapped with the computation, in the thread that did it (slice 48c).
+    if (computed.refused !== undefined) {
+      io.stderr(`harden: ${computed.refused.path}: ${computed.refused.message}\n`);
+      return 1;
     }
+    for (const [path, code] of Object.entries(computed.wrapped ?? {})) codeByPath.set(path, code);
   }
 
   const protectedFiles = Object.fromEntries(codeByPath);

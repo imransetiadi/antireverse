@@ -5,6 +5,7 @@ import { generate } from "@babel/generator";
 import type { ParserPlugin } from "@babel/parser";
 import { parse } from "@babel/parser";
 import type { File } from "@babel/types";
+import { isStackOverflow } from "./stack.ts";
 
 /** Babel parser plugins to enable for a path, chosen by its extension. */
 function pluginsFor(path: string): ParserPlugin[] {
@@ -44,7 +45,9 @@ export function parseAsLoaded(code: string, path: string, isModule: boolean, isC
       const ast = parse(code, { sourceType: "script", plugins: pluginsFor(path) });
       LOADED_BY_A_PAGE.add(ast);
       return ast;
-    } catch {
+    } catch (error) {
+      // A script too deep for the stack of this thread is still a script: no other reading answers for it (48c).
+      if (isStackOverflow(error)) throw error;
       // Not a script.
     }
   }
@@ -56,9 +59,14 @@ export function parseAsLoaded(code: string, path: string, isModule: boolean, isC
   try {
     return parse(code, { sourceType: "script" });
   } catch (asScript) {
+    // As above (slice 48c): the stack was full, which says nothing about what the file is. Read as a module, a
+    // script too deep ended as "'with' in strict mode", or at the edge of the stack as the module that it is not.
+    if (isStackOverflow(asScript)) throw asScript;
     try {
       return parse(code, { sourceType: "module" });
     } catch (asModule) {
+      // Nor is a module too deep a script with a syntax error: `await` at its top failed the first reading at once.
+      if (isStackOverflow(asModule)) throw asModule;
       throw /\b(?:import|export)\b/.test(code) ? asModule : asScript;
     }
   }

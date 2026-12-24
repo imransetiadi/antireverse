@@ -60,6 +60,11 @@ export interface FileResult {
   mangleOnly?: string;
   /** When set, the file could not be parsed and was passed through: the reason. */
   error?: string;
+  /**
+   * Slice 48c: the file ended with a stack overflow, in the parser, a pass or the printer. It is nested too deep for
+   * the thread that the engine was called in; in a thread with a larger stack it may be read (the command does that).
+   */
+  tooDeep?: true;
   renamed: number;
   stringsEncrypted: number;
   /** Slice 48b: so many strings stay plain because all of them are over the budget; the longest were encrypted. */
