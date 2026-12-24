@@ -427,6 +427,8 @@ export const CampaignEndpointSchema = z.strictObject({
     .refine((query) => new Set(query.map((entry) => entry.name)).size === query.length, "A name is given twice.")
     .optional(),
   secured: z.boolean().optional(),
+  /** The owner's document says that it is for administrators (slice 62): by a tag, or by the scope it asks for. */
+  administrators: z.boolean().optional(),
 });
 export type CampaignEndpoint = z.infer<typeof CampaignEndpointSchema>;
 
@@ -794,6 +796,8 @@ export const CampaignCoverageSchema = z.object({
       unproven: count(),
       /** Lists of A whose records have no identifier that was recognised. */
       unnamed: count(),
+      /** A is an administrator by its own profile: what is for administrators was not judged for it (slice 62). */
+      administrator: z.literal(true).optional(),
       /** Accounts that got nothing which the target does not give everyone: the credential may not be valid. */
       not_accepted: z.array(z.enum(CAMPAIGN_ACCOUNT_NAMES)).max(CAMPAIGN_ACCOUNT_NAMES.length),
       /** Accounts whose credential it accepted at first and then no longer. */
@@ -1034,6 +1038,7 @@ export const CampaignFindingSchema = z.object({
       "file_outside_folder",
       "template_evaluated",
       "operator_accepted",
+      "administrator_endpoint_open",
     ])
     .optional(),
   kind: z.enum(["host-verified", "ai-judged"]).optional(),

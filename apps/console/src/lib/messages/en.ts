@@ -2358,7 +2358,7 @@ export const en = {
     "The signed Rules of Engagement do not allow query strings, so parameters after a ? are left out and not tested.",
   "campaign.new.accounts": "Test accounts (optional)",
   "campaign.new.accounts.help":
-    "With account A, the endpoints that need an account are tested too. With B as well, Airverse tests whether B can read the records of A. Use two accounts of the same role that were made for testing. Their values are sent to the target only, stay in memory until the Campaign ends and are never stored.",
+    "With account A, the endpoints that need an account are tested too. With B as well, Airverse tests whether B can read the records of A. Use ordinary accounts of one role that were made for testing, not an administrator's: Airverse tests whether they reach what is for administrators. Their values are sent to the target only, stay in memory until the Campaign ends and are never stored.",
   "campaign.new.accounts.name": "Account {name}",
   "campaign.new.accounts.header": "Header of account {name}",
   "campaign.new.accounts.header.help":

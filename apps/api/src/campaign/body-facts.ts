@@ -8,7 +8,7 @@
 //
 // The body is the target's: hostile until shown otherwise. Every walk is bounded and nothing here throws.
 import { createHash } from "node:crypto";
-import { type EndpointReading, parseCutJson, readApiDescription } from "@antireverse/protocol";
+import { type EndpointReading, parseCutJson, readApiDescription, speaksOfAdministrators } from "@antireverse/protocol";
 
 export interface BodyFacts {
   /** SHA-256 of the body: whether two answers are the same. */
@@ -48,6 +48,8 @@ export interface BodyFacts {
   readonly introspection: boolean;
   /** Members that name a page for operators: `env`, `vars`. */
   readonly operator: "env" | "vars" | null;
+  /** The record it is, or the one in it, has the role or the mark of an administrator (slice 62). */
+  readonly administrator: boolean;
 }
 
 /** What the answer said beside its body, where a list says that it goes on. */
@@ -302,6 +304,46 @@ function ownIds(value: unknown): string[] {
   return inner.length === 1 ? idsOf(value[inner[0] as string]) : [];
 }
 
+/** `isAdmin`, `is_superuser`, `admin`, `is_staff` (who may open the pages of Django's administrators): set or not. */
+const ADMIN_MARK =
+  /^(?:is|has)?(?:super|site|sys|system|global)?(?:admin|administrator|superuser)(?:user|access)?$|^isstaff$/;
+/** What a profile calls the part a person has. */
+const ROLE_NAME =
+  /^(?:user|account|member|system|global|access)?(?:roles?|rolenames?|types?|groups?|levels?|authorit(?:y|ies)|scopes?|permissions?|privileges?)$/;
+/** The members that hold the profile, besides those of a record: of JSON:API, and of a token of Keycloak. */
+const PROFILE_IN = /^(?:attributes|realmaccess)$/;
+/** What the name of a role is called, where the role is a record. */
+const ROLE_TEXTS = ["name", "title", "label", "role", "authority", "code", "slug", "key", "value"];
+/** Roles that are read of one answer. */
+const ROLES_MAX = 500;
+
+/** Whether a profile says that it is an administrator's. */
+function isAdministrator(profile: unknown): boolean {
+  let left = ROLES_MAX;
+  const names = (text: unknown): boolean => typeof text === "string" && left-- > 0 && speaksOfAdministrators(text);
+  const isSet = (said: unknown): boolean =>
+    said === true || said === 1 || (typeof said === "string" && /^(?:true|1|yes)$/i.test(said));
+  const isRole = (role: unknown): boolean =>
+    isDict(role) ? ROLE_TEXTS.some((name) => names(own(role, name))) : names(role);
+  const look = (at: unknown, depth: number): boolean =>
+    isDict(at) &&
+    Object.keys(at)
+      .slice(0, KEYS_MAX)
+      .some((name) => {
+        const said = at[name];
+        const plain = plainName(name);
+        if (ADMIN_MARK.test(plain) && isSet(said)) return true;
+        if (ROLE_NAME.test(plain)) {
+          if (Array.isArray(said)) return said.slice(0, 50).some(isRole);
+          // One role, or a table of what the person may: `{ "admin": true }`.
+          const marks = isDict(said) ? Object.keys(said).slice(0, 50) : [];
+          return isRole(said) || marks.some((mark) => ADMIN_MARK.test(plainName(mark)) && isSet(own(said, mark)));
+        }
+        return depth < 3 && (RECORD_IN.test(plain) || PROFILE_IN.test(plain)) && look(said, depth + 1);
+      });
+  return look(profile, 0);
+}
+
 /** The one list of an answer, an empty one too, or null. */
 function onlyList(value: unknown): unknown[] | null {
   const list = listIn(value);
@@ -457,6 +499,7 @@ const NOTHING: Omit<BodyFacts, "digest"> = Object.freeze({
   description: null,
   introspection: false,
   operator: null,
+  administrator: false,
 });
 
 export function bodyFacts(text: string, host: string, head?: AnswerHead): BodyFacts {
@@ -533,5 +576,6 @@ function read(text: string, host: string, head: AnswerHead | undefined): Omit<Bo
       : own(value, "cmdline") !== undefined && own(value, "memstats") !== undefined
         ? "vars"
         : null,
+    administrator: isAdministrator(value),
   };
 }

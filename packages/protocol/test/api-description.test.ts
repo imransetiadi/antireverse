@@ -243,6 +243,48 @@ v1/no-slash
   });
 });
 
+describe("operations for administrators (slice 62)", () => {
+  const read = (operation: unknown, more: Record<string, unknown> = {}) =>
+    readApiDescription(JSON.stringify({ openapi: "3.0.0", paths: { "/a": { get: operation } }, ...more }), HOST)
+      ?.endpoints[0]?.administrators;
+
+  it.each([
+    [{ tags: ["Admin"] }],
+    [{ tags: ["Orders", "admin: exports"] }],
+    [{ tags: ["Back Office"] }],
+    [{ tags: ["Administration"] }],
+    [{ tags: ["User administration"] }],
+    [{ security: [{ oauth: ["administration:write"] }] }],
+    [{ security: [{ oauth: ["admin:read"] }] }],
+    [{ security: [{ oauth: ["orders:read", "SCOPE_ADMIN"] }, { key: ["superuser"] }] }],
+  ])("%j is one", (operation) => expect(read(operation)).toBe(true));
+
+  it.each([
+    [{}],
+    [{ tags: ["Orders"], summary: "Admin" }],
+    [{ tags: ["Non-admin"] }],
+    [{ tags: ["Without admin"] }],
+    // A resource of the health standard FHIR, and a course of study.
+    [{ tags: ["MedicationAdministration"] }],
+    [{ tags: ["Business Administration"] }],
+    [{ security: [{ oauth: ["user/MedicationAdministration.read"] }] }],
+    [{ tags: "Admin" }],
+    [{ tags: [{ name: "Admin" }] }],
+    // One way in asks for no such scope.
+    [{ security: [{ oauth: ["admin:read"] }, { oauth: ["orders:read"] }] }],
+    [{ security: [{ admin: [] }] }],
+    [{ security: [] }],
+  ])("%j is none", (operation) => expect(read(operation)).toBeUndefined());
+
+  it("a scope that the whole document asks for says nothing of one operation", () => {
+    expect(read({}, { security: [{ oauth: ["admin:read"] }] })).toBeUndefined();
+  });
+
+  it("the list of tags of the whole document says nothing of one operation", () => {
+    expect(read({ tags: ["Orders"] }, { tags: [{ name: "Admin" }] })).toBeUndefined();
+  });
+});
+
 // The independent review of slice 52.
 describe("API descriptions as people write them", () => {
   const read = (lines: string) => readApiDescription(`openapi: 3.0.0\n${lines}`, HOST);

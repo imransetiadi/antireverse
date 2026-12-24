@@ -1,6 +1,6 @@
 // Isomorphic: this module is safe for browsers. It must not import a Node built-in.
 import { CAMPAIGN_LIMITS, type CampaignEndpoint, canonicalCampaignPath } from "./campaign.ts";
-import { CAMPAIGN_SCAN_LIMITS } from "./campaign-scan.ts";
+import { CAMPAIGN_SCAN_LIMITS, speaksOfAdministrators } from "./campaign-scan.ts";
 
 // Endpoints out of an API description (OpenAPI 3, Swagger 2; JSON or YAML) or out of a list of paths, for a Campaign of
 // the scanner (slice 52). Used twice: by the API on a document the TARGET answered with — hostile until shown
@@ -83,6 +83,8 @@ interface YamlLine {
 }
 const YAML_LINES_MAX = 60_000;
 const YAML_DEPTH_MAX = 60;
+/** Tags and scopes that are read for a word that names administrators. */
+const ADMINISTRATOR_TEXTS_MAX = 20_000;
 
 /** Values of the document by their anchor (`&name`): an alias (`*name`) is the same value, not a copy. */
 type Anchors = Map<string, unknown>;
@@ -313,6 +315,10 @@ interface Doc {
   values: Map<unknown, ParameterValue>;
   security: Map<unknown, boolean | undefined>;
   operations: Map<Dict, Operation | null>;
+  /** Whether a list of tags or of ways to sign in names administrators: operations may share one by an alias. */
+  administrators: Map<unknown, boolean>;
+  /** Texts that may still be read for that. */
+  administratorTexts: number;
 }
 /** `given`: the document says it itself (an example, a default, a listed value). */
 interface ParameterValue {
@@ -323,6 +329,7 @@ interface Operation {
   inPath: Map<string, ParameterValue>;
   query: NonNullable<CampaignEndpoint["query"]>;
   secured: boolean | undefined;
+  administrators: boolean;
 }
 
 /** A `$ref` into the same document, followed once; anything else as it is. */
@@ -348,6 +355,32 @@ function asksForSignIn(doc: Doc, security: unknown): boolean | undefined {
     : security.length > 0 && security.every((entry) => Object.keys(entry).length > 0);
   doc.security.set(security, asks);
   return asks;
+}
+
+/**
+ * Whether an operation is for administrators: by a tag of its own, or by a scope that every way to sign in asks for in
+ * its own list. One of the whole document says nothing of a single operation (D-509).
+ */
+function forAdministrators(doc: Doc, operation: Dict): boolean {
+  const says = (text: unknown): boolean =>
+    typeof text === "string" && doc.administratorTexts-- > 0 && speaksOfAdministrators(text);
+  const once = (list: unknown, read: (list: unknown[]) => boolean): boolean => {
+    if (!Array.isArray(list)) return false;
+    const known = doc.administrators.get(list);
+    if (known !== undefined) return known;
+    const found = read(list);
+    doc.administrators.set(list, found);
+    return found;
+  };
+  const asksForOne = (entry: unknown): boolean =>
+    isDict(entry) &&
+    Object.keys(entry)
+      .slice(0, 20)
+      .some((scheme) => once(own(entry, scheme), (scopes) => scopes.slice(0, 50).some(says)));
+  return (
+    once(own(operation, "tags"), (tags) => tags.slice(0, 20).some(says)) ||
+    once(own(operation, "security"), (ways) => ways.length > 0 && ways.length <= 20 && ways.every(asksForOne))
+  );
 }
 
 /** The path every operation's path is behind: of the server that is the target's own, else of the first. */
@@ -484,6 +517,7 @@ function readOperation(doc: Doc, item: Dict, operation: Dict): Operation {
       .sort((a, b) => Number(b.value !== undefined) - Number(a.value !== undefined))
       .slice(0, CAMPAIGN_LIMITS.queryParamsMax),
     secured: asksForSignIn(doc, own(operation, "security")),
+    administrators: forAdministrators(doc, operation),
   };
 }
 
@@ -491,7 +525,15 @@ function readOperation(doc: Doc, item: Dict, operation: Dict): Operation {
 export function readApiDescription(text: string, host: string): EndpointReading | null {
   const root = documentOf(text);
   if (root === null) return null;
-  const doc: Doc = { root, refs: new Map(), values: new Map(), security: new Map(), operations: new Map() };
+  const doc: Doc = {
+    root,
+    refs: new Map(),
+    values: new Map(),
+    security: new Map(),
+    operations: new Map(),
+    administrators: new Map(),
+    administratorTexts: ADMINISTRATOR_TEXTS_MAX,
+  };
   const base = basePath(root, host);
   const everywhere = asksForSignIn(doc, own(root, "security"));
   const found = collector();
@@ -521,6 +563,7 @@ export function readApiDescription(text: string, host: string): EndpointReading 
         path: path.path,
         ...(operation.query.length === 0 ? {} : { query: operation.query }),
         ...(secured === undefined ? {} : { secured }),
+        ...(operation.administrators ? { administrators: true } : {}),
       },
       path.filled,
     );

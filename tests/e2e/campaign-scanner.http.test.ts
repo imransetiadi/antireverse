@@ -75,7 +75,7 @@ describe("a scanner Campaign (slice 52)", () => {
       engine: SCANNER_ENGINE,
       notice: CAMPAIGN_SCANNER_NOTICE,
       findings_dropped: 0,
-      checks: { ran: 24, reported: 24, skipped: 0, inconclusive: 0 },
+      checks: { ran: 25, reported: 25, skipped: 0, inconclusive: 0 },
     });
     const findings = await findingsOf(h, acme, campaign.id);
     expect(words(findings)).toEqual(words([...API_WEAKNESSES]));
@@ -101,7 +101,7 @@ describe("a scanner Campaign (slice 52)", () => {
 
     const { summary, limits, engine } = await report(acme, campaign.id);
     expect(engine).toEqual(SCANNER_ENGINE);
-    expect(summary).toMatch(/^\d+ endpoints known \(.+\), \d+ tested\. .*25 findings\.$/);
+    expect(summary).toMatch(/^\d+ endpoints known \(.+\), \d+ tested\. .*26 findings\.$/);
     expect(summary).toContain("3 operations that write were seen and not sent.");
     expect(limits.join(" ")).toContain("Nothing behind a sign-in was tested");
     const entries = await auditOf(h, acme);
