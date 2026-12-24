@@ -99,14 +99,36 @@ describe("the file that carries what is planted", () => {
     expect(carrierOf(back)).toBe("assets/index-A9.js");
   });
 
-  it("is the entry of a Webpack build before a chunk that hands itself over", () => {
-    const chunk = (id: number, code: string) =>
-      `"use strict";(self.webpackChunkshop=self.webpackChunkshop||[]).push([[${id}],{${id}:()=>{${code}}}]);`;
-    const runtime = `var r=self.webpackChunkshop=self.webpackChunkshop||[];r.forEach((c)=>go(c)),r.push=((p,c)=>go(c)).bind(null,r.push.bind(r));function go(){}`;
+  // The header of a chunk and the runtime's words for the same list, as each version writes them.
+  const webpack = {
+    "Webpack 5": [
+      "(self.webpackChunkshop=self.webpackChunkshop||[])",
+      "var r=self.webpackChunkshop=self.webpackChunkshop||[]",
+    ],
+    "Webpack 5.113": [
+      "(Array.isArray(self.webpackChunkshop)?self.webpackChunkshop:self.webpackChunkshop=[])",
+      "var r=self.webpackChunkshop;if(!Array.isArray(r))r=self.webpackChunkshop=[]",
+    ],
+    "another global object": [
+      `(("u">typeof self?self:this).rspackChunkshop=("u">typeof self?self:this).rspackChunkshop||[])`,
+      `var r=("u">typeof self?self:this).rspackChunkshop=("u">typeof self?self:this).rspackChunkshop||[]`,
+    ],
+    "Webpack 4": [
+      `(this["webpackJsonpshop"]=this["webpackJsonpshop"]||[])`,
+      `var r=this["webpackJsonpshop"]=this["webpackJsonpshop"]||[]`,
+    ],
+  } as const;
+
+  it.each(Object.entries(webpack))("%s: is the entry before a chunk that hands itself over", (_name, [list, made]) => {
+    const chunk = (id: number, code: string) => `"use strict";${list}.push([[${id}],{${id}:()=>{${code}}}]);`;
+    const runtime = `${made};r.forEach((c)=>go(c)),r.push=((p,c)=>go(c)).bind(null,r.push.bind(r));function go(){}`;
     const app = `(()=>{${runtime}})();${logic(60)}`;
     expect(carrierOf({ "495.js": chunk(495, logic(100)), "app.js": app, "zoo.js": chunk(7, logic(200)) })).toBe(
       "app.js",
     );
+    // esbuild as the minifier puts a function around the chunk.
+    const wrapped = `"use strict";(()=>{${chunk(7, logic(200))}})();`;
+    expect(carrierOf({ "app.js": app, "zoo.js": wrapped })).toBe("app.js");
     // Next.js: the runtime stands alone and is small, and beside it is a file for old browsers only.
     const next = {
       "framework.js": chunk(1, logic(200)),
@@ -114,6 +136,60 @@ describe("the file that carries what is planted", () => {
       "webpack.js": `(()=>{${runtime}})()`,
     };
     expect(carrierOf(next)).toBe("framework.js");
+    // A worker with chunks of its own holds the runtime too, and makes no element of a page.
+    const worker = `(()=>{${runtime};var p;typeof document<"u"&&(p=document.baseURI);go.i=(e)=>importScripts(p+e)})();${logic(200)}`;
+    expect(carrierOf({ "app.js": app, "zoo.js": chunk(7, logic(90)), "work.js": worker })).toBe("app.js");
+  });
+
+  it("is what a Webpack entry needs where the runtime is a file of its own, as Symfony Encore and Next.js build", () => {
+    const list = "(self.webpackChunkshop=self.webpackChunkshop||[])";
+    const chunk = (id: number, count: number, more = "") =>
+      `${list}.push([[${id}],{${id}0:()=>{${logic(count)}}}${more}]);`;
+    const runtime = `(()=>{var r=self.webpackChunkshop=self.webpackChunkshop||[];r.push=((p,c)=>c).bind(null,r.push.bind(r))})();`;
+    const lazy = { "454.js": chunk(454, 200), "499.js": chunk(499, 180) };
+    const starts = chunk(974, 2, ",e=>{var s=s=>e(e.s=s);e.O(0,[441,794],()=>(s(9740),s(1))),_N_E=e.O()}");
+    const vendor = { "441.js": chunk(441, 60), "794.js": chunk(794, 90) };
+    expect(carrierOf({ ...lazy, ...vendor, "app.js": starts, "runtime.js": runtime })).toBe("794.js");
+    // A server may write the runtime into the page.
+    expect(carrierOf({ ...lazy, ...vendor, "app.js": starts })).toBe("794.js");
+    // The entry itself where it has the room, and an id of another build's list is another chunk's.
+    const large = starts.replace("()=>{", `()=>{${logic(100)}`);
+    expect(carrierOf({ ...lazy, ...vendor, "app.js": large, "runtime.js": runtime })).toBe("app.js");
+    const other = chunk(794, 150).replaceAll("webpackChunkshop", "webpackChunkadmin");
+    expect(carrierOf({ ...lazy, ...vendor, "admin.js": other, "app.js": starts, "runtime.js": runtime })).toBe(
+      "794.js",
+    );
+    // Webpack 4: a module to start, then the chunks that it needs. The first is no chunk's id.
+    const four = chunk(974, 2, ",[[454,441,794]]");
+    expect(carrierOf({ ...lazy, ...vendor, "app.js": four, "runtime.js": runtime })).toBe("794.js");
+    // The runtime stands in the entry, and the libraries in a chunk that it waits for.
+    const both = `(()=>{${runtime}var o=r.O(void 0,["794"],()=>r(123));o=r.O(o)})();`;
+    expect(carrierOf({ ...lazy, ...vendor, "app.js": both })).toBe("794.js");
+  });
+
+  it("is no script that another one only names, as Vite writes the worker of pdf.js", () => {
+    const pdf = "assets/pdf.worker.min-yatZIOMy.mjs";
+    const at = (entry: string, more: Record<string, string> = {}) =>
+      carrierOf({ "assets/app-A1.js": `${entry};${logic(60)}`, [pdf]: logic(200), ...more });
+    for (const entry of [
+      `const u="/${pdf}";globalThis.o={};o.workerSrc=u`,
+      `globalThis.workerSrc=new URL("/${pdf}",import.meta.url).toString()`,
+      `const u=""+new URL("pdf.worker.min-yatZIOMy.mjs",import.meta.url).href;globalThis.workerSrc=u`,
+      `globalThis.workerSrc="/build/${pdf}"`,
+      `globalThis.setWorker("${pdf}")`,
+    ])
+      expect(at(entry), entry).toBe("assets/app-A1.js");
+    // An entry that a chunk of its own names back is still the entry, and a list of all files is no sign.
+    const chunk = `globalThis.home="/assets/app-A1.js";${logic(200)}`;
+    const names = `import("./map-B1.js")`;
+    expect(carrierOf({ "assets/app-A1.js": `${names};${logic(60)}`, "assets/map-B1.js": chunk })).toBe(
+      "assets/app-A1.js",
+    );
+    const list = `(()=>{const l=[{url:"assets/app-A1.js"},"assets/app-A1.js"];globalThis.l=l})()`;
+    expect(carrierOf({ "assets/app-A1.js": logic(200), "cache.js": `${list};${logic(60)}` })).toBe("assets/app-A1.js");
+    // Nor is a name in a file that runs beside the page.
+    const sw = `importScripts("/lib.js");caches.add("/assets/app-A1.js")`;
+    expect(carrierOf({ "assets/app-A1.js": logic(100), "b.js": logic(60), "sw.js": sw })).toBe("assets/app-A1.js");
   });
 
   it("is no worker, also where no script of the bundle tells that it is one", () => {
@@ -124,19 +200,31 @@ describe("the file that carries what is planted", () => {
       `define(["./lib"],()=>{self.skipWaiting()});${logic(200)}`,
       `${logic(200)}globalThis.on=()=>self.clients.claim();`,
       `importScripts("https://cdn.example/lib.js");${logic(200)}`,
+      `onmessage=(e)=>{importScripts(e.data)};${logic(200)}`,
+      `importScripts("react.js");globalThis.v=React.createElement("p");${logic(200)}`,
+      // Bundled, in a function that is called on the spot; SvelteKit's `const worker = self`.
+      `"use strict";(()=>{self.addEventListener("activate",()=>{})})();${logic(200)}`,
+      `!function(){var s=globalThis.self;s.addEventListener("install",()=>{})}();${logic(200)}`,
     ])
       expect(carrierOf({ ...app, "a-sw.js": worker }), worker.slice(0, 60)).toBe("app.js");
-    for (const address of [`new URL("a-w.js",import.meta.url).href`, `""+new URL("a-w.js",import.meta.url).href`]) {
+    for (const address of [
+      `new URL("a-w.js",import.meta.url).href`,
+      `""+new URL("a-w.js",import.meta.url).href`,
+      `new URL(""+new URL("a-w.js",import.meta.url).href,import.meta.url)`,
+    ]) {
       const entry = `new Worker(${address},{type:"module"});${logic(60)}`;
       expect(carrierOf({ "app.js": entry, "a-w.js": logic(200) }), address).toBe("app.js");
     }
     // The other way round: a script of the page that may run in a worker as well (the runtime of Turbopack).
-    const both = `if(typeof importScripts==="function"){importScripts("lib.js")}${logic(200)}`;
+    const both = `if(typeof importScripts==="function"){importScripts("lib.js")}else{document.createElement("script")}${logic(200)}`;
     expect(carrierOf({ "app.js": both, "small.js": logic(60) })).toBe("app.js");
     // Names of its own, and what a page listens for.
     for (const own of [
       `function importScripts(){}importScripts("a");${logic(200)}`,
       `addEventListener("load",()=>{});${logic(200)}`,
+      `globalThis.tabs?.addEventListener("activate",()=>{});tabs.addEventListener("activate",()=>{});${logic(200)}`,
+      `(()=>{function addEventListener(){}(()=>{addEventListener("push")})()})();${logic(200)}`,
+      `globalThis.ask=()=>{const{skipWaiting}=useUpdate();skipWaiting()};${logic(200)}`,
     ])
       expect(carrierOf({ "app.js": own, "small.js": logic(60) })).toBe("app.js");
   });
@@ -275,16 +363,21 @@ describe("what loads with a page", () => {
     const at = (code: string) => loads({ "a.js": code, "b.js": "globalThis.y = 1;" }).atOnce;
     for (const chunk of [
       "(self.webpackChunkshop = self.webpackChunkshop || []).push([[7], {}]);",
-      `(globalThis["webpackChunkshop"] = globalThis["webpackChunkshop"] || []).push([["7"], {}, (r) => r(7)]);`,
+      `(globalThis["webpackChunkshop"] = globalThis["webpackChunkshop"] || []).push([["7"], {}]);`,
       "(window.webpackJsonp = window.webpackJsonp || []).push([[7], {}]), 1;",
+      "(function () { (this.webpackJsonp = this.webpackJsonp || []).push([[7], []]); }).call(this);",
       `System.register(["./c.js"], function () { return { execute() {} }; });`,
+      // Vite's legacy plugin, where Babel put its helpers in front.
+      `!function(){function e(){}System.register([],function(e){return{execute(){}}})}();`,
     ])
       expect(at(chunk), chunk).toEqual(["b.js"]);
     for (const other of [
       "(window.dataLayer = window.dataLayer || []).push({ event: 7 });",
       "(window._paq = window._paq || []).push(['trackPageView']);",
       "globalThis.rows.push([[7], {}]);",
-      "const list = []; (list.rows = list.rows || []).push([[7], {}]);",
+      "(self.rows = self.rows || []).push([[7], 8]);",
+      "(self.rows = self.rows || []).push([7, {}]);",
+      "(self.rows = self.other).push([[7], {}]);",
       "(() => { (self.webpackChunkshop = self.webpackChunkshop || []).push([[7], {}]); });",
       `customElements.register("a-b", class {});`,
     ])
@@ -295,8 +388,19 @@ describe("what loads with a page", () => {
     const at = (address: string) => loads({ "a.js": `new Worker(${address});`, "w.js": "globalThis.y = 1;" }).apart;
     expect(at(`"" + new URL("w.js", import.meta.url).href`)).toEqual(["w.js"]);
     expect(at(`new URL("w.js", import.meta.url)["href"]`)).toEqual(["w.js"]);
+    expect(at(`new URL("" + new URL("w.js", import.meta.url).href, import.meta.url)`)).toEqual(["w.js"]);
+    // Beside the script and not beside the page, and so it is known how the file is loaded.
+    const nested = `new Worker(new URL("" + new URL("w.js", import.meta.url).href, location.href), { type: "module" });`;
+    const { modules, classic } = loadingOf({ "a/a.js": nested, "a/w.js": "go();", "w.js": "go();" });
+    expect([[...modules], [...classic]]).toEqual([["a/w.js"], []]);
     expect(at(`"lib/" + "w.js"`)).toEqual([]);
     expect(at(`new URL("w.js", import.meta.url).origin`)).toEqual([]);
+  });
+
+  it("a worklet's file in a function that may end before it registers says nothing of what imports it", () => {
+    const paint = `(() => { if (!globalThis.registerPaint) return; registerPaint("lines", class {}); })();`;
+    const { worklets } = loadingOf({ "app.js": `import "./paint.js";`, "paint.js": paint });
+    expect([...worklets]).toEqual(["paint.js"]);
   });
 
   it("a file that a page loads and a worker too is the page's", () => {

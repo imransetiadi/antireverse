@@ -64,6 +64,13 @@ interface Address {
   beside: boolean;
 }
 
+/** A text that is handed to a loader: the name of the loader's list, the ids of the chunk, and whether it starts anything. */
+interface Chunk {
+  list: string;
+  ids: string[];
+  starts: boolean;
+}
+
 interface Script {
   /** False when the text could not be read as a script: what it imports is then not known. */
   read: boolean;
@@ -85,15 +92,19 @@ interface Script {
   module: boolean;
   /** It calls `importScripts`, which only a classic worker can. */
   importsScripts: boolean;
-  /** It says of itself that it runs beside a page: `importScripts` at its top, or what only a service worker does. */
+  /** It says of itself that it runs beside a page: it loads scripts as only a worker does, or is a service worker. */
   beside: boolean;
   /**
    * It does nothing by itself when it is loaded: it hands its text to a loader, as a chunk of Webpack or Rspack does
    * with `(self.webpackChunkshop = self.webpackChunkshop || []).push([[495], {…}])`.
    */
-  handsOver: boolean;
-  /** The lists on the global object that it makes or takes, by name: its own chunks', where it holds Webpack's runtime. */
+  chunk: Chunk | undefined;
+  /** The chunks that must be there before what it starts runs, by id: `r.O(0, [441, 794], () => r(54))` in Webpack 5. */
+  needs: string[];
+  /** The members that it sets to an empty list, by name. The file with Webpack's runtime makes the list of the chunks. */
   lists: Set<string>;
+  /** The addresses that it names and that may be loaded by hand, as in `workerSrc = "/pdf.worker.js"`. */
+  names: Address[];
 }
 
 const SCRIPT_FILE = /\.(?:[cm]?js|jsx|[cm]?ts|tsx)$/i;
@@ -109,58 +120,109 @@ const isRegister = (name: string | undefined): boolean => name !== undefined && 
  * Outside a worklet it ends there with an error, so whoever imports it runs in a worklet too. Not where the name is
  * the file's own, as in chart and audio libraries (Jev only_a_call_that_runs_at_load, 0.98).
  */
-const registersAtOnce = (calls: readonly TopCall[]): boolean => calls.some(({ global }) => isRegister(global));
+// (Not in a function that is called on the spot: it may have ended before.)
+const registersAtOnce = (calls: readonly TopCall[]): boolean =>
+  calls.some(({ global, inside }) => !inside && isRegister(global));
 
 /** A call that a script makes when it is loaded, and the global that it calls, if it is one. */
 interface TopCall {
   call: t.CallExpression;
   global: string | undefined;
+  /** It stands in a function that is called on the spot, as bundlers put around a whole script. */
+  inside: boolean;
 }
 
-/** The calls at the top of a script, in no function and under no condition. A name of the file's own is no global. */
-function callsAtTop(body: readonly t.Statement[]): TopCall[] {
-  const own = new Set(body.flatMap((statement) => Object.keys(t.getOuterBindingIdentifiers(statement))));
+/** The function in `(() => {…})()`, `(function () {…}).call(this)`. */
+function calledOnTheSpot(callee: t.Node): t.FunctionExpression | t.ArrowFunctionExpression | undefined {
+  const at = withoutTypes(callee);
+  const by = isMember(at) ? memberOf(at) : undefined;
+  const run = isMember(at) && (by === "call" || by === "apply") ? withoutTypes(at.object) : at;
+  return t.isFunctionExpression(run) || t.isArrowFunctionExpression(run) ? run : undefined;
+}
+
+/** The calls at the top of a script, under no condition. A name of the file's own is no global. */
+function callsAtTop(body: readonly t.Statement[], outer: Iterable<string> = [], inside = false): TopCall[] {
+  const own = new Set([...outer, ...body.flatMap((statement) => Object.keys(t.getOuterBindingIdentifiers(statement)))]);
   const calls: TopCall[] = [];
   const read = (node: t.Node): void => {
     if (t.isSequenceExpression(node)) node.expressions.forEach(read);
+    if (t.isUnaryExpression(node)) read(node.argument);
     if (!t.isCallExpression(node)) return;
+    const run = calledOnTheSpot(node.callee);
+    if (run !== undefined) {
+      const text = t.isBlockStatement(run.body) ? run.body.body : [t.expressionStatement(run.body)];
+      for (const call of callsAtTop(
+        text,
+        [...own, ...run.params.flatMap((each) => Object.keys(t.getBindingIdentifiers(each)))],
+        true,
+      ))
+        calls.push(call);
+      return;
+    }
     const called = globalCalled(node.callee);
-    calls.push({ call: node, global: called !== undefined && own.has(called) ? undefined : called });
+    calls.push({ call: node, global: called !== undefined && own.has(called) ? undefined : called, inside });
   };
   for (const statement of body) if (t.isExpressionStatement(statement)) read(statement.expression);
   return calls;
 }
 
-/** What a service worker listens for, and no page. */
-const SERVICE_EVENTS = new Set(["install", "activate", "fetch", "push"]);
-/** Slice 49, Jev signs_of_a_service_worker_and_href, 0.87. An app's own entry may hold `importScripts` under a condition. */
+/**
+ * True for a script that only a worker or a service worker runs (slice 49, Jev signs_of_a_service_worker_and_href, 0.87).
+ * No page has these events. The first two are asked of any object, as bundled service workers have a name of their own
+ * for `self`; on an object of the app the others may be its own.
+ */
 const runsBeside = (calls: readonly TopCall[]): boolean =>
-  calls.some(
-    ({ call, global }) =>
-      global === "importScripts" ||
-      (global === "addEventListener" && SERVICE_EVENTS.has(literal(call.arguments[0]) ?? "")),
-  );
+  calls.some(({ call, global }) => {
+    if (global === "importScripts") return true;
+    const callee = withoutTypes(call.callee);
+    const listens = global === "addEventListener" || (isMember(callee) && memberOf(callee) === "addEventListener");
+    const event = listens ? literal(call.arguments[0]) : undefined;
+    if (event === "install" || event === "fetch") return true;
+    return global === "addEventListener" && (event === "activate" || event === "push");
+  });
 
-/** The name of the list in `self.webpackChunkshop = self.webpackChunkshop || []`. */
+/**
+ * The name of the list in `self.webpackChunkshop = self.webpackChunkshop || []` and, since Webpack 5.113, in
+ * `Array.isArray(self.webpackChunkshop) ? self.webpackChunkshop : self.webpackChunkshop = []`. The global object has many
+ * spellings (`this`, `(typeof self < "u" ? self : this)`), so what the list is a member of is not asked.
+ */
 function listMade(node: t.Node): string | undefined {
+  if (t.isConditionalExpression(node)) return listMade(node.alternate);
   if (!t.isAssignmentExpression(node, { operator: "=" }) || !isMember(node.left)) return undefined;
-  const { left, right } = node;
-  return t.isLogicalExpression(right, { operator: "||" }) && t.isArrayExpression(right.right)
-    ? globalOfPage(left)
-    : undefined;
+  const list = t.isLogicalExpression(node.right, { operator: "||" }) ? node.right.right : node.right;
+  return t.isArrayExpression(list) && list.elements.length === 0 ? memberOf(node.left) : undefined;
 }
 
-/** Slice 49, Jev pushed_chunk_loads_later, 0.93. `System.register([…], …)` is the same for SystemJS. */
-const handsOver = (calls: readonly TopCall[]): boolean =>
-  calls.some(({ call }) => {
+/** The ids of chunks in a list: numbers, or names. */
+const idsIn = (node: t.Node | null | undefined): string[] =>
+  t.isArrayExpression(node)
+    ? node.elements.flatMap((id) => (t.isNumericLiteral(id) || t.isStringLiteral(id) ? String(id.value) : []))
+    : [];
+
+/**
+ * Slice 49, Jev pushed_chunk_loads_later, 0.93. `System.register([…], …)` is the same for SystemJS. A chunk of Webpack
+ * has its ids, its modules and, where it is an entry whose runtime is a file of its own, a third part that starts it.
+ */
+function chunkOf(calls: readonly TopCall[], script: Script): Chunk | undefined {
+  for (const { call } of calls) {
     const callee = withoutTypes(call.callee);
-    if (!isMember(callee)) return false;
-    const [first] = call.arguments;
-    if (memberOf(callee) === "register") return t.isIdentifier(callee.object, { name: "System" });
-    // Ids of the chunk come first, as a list: `(window.dataLayer = window.dataLayer || []).push({…})` is something else.
-    const chunk = t.isArrayExpression(first) && t.isArrayExpression(first.elements[0]);
-    return memberOf(callee) === "push" && chunk && listMade(withoutTypes(callee.object)) !== undefined;
-  });
+    if (!isMember(callee)) continue;
+    const name = memberOf(callee);
+    if (name === "register" && t.isIdentifier(callee.object, { name: "System" }))
+      return { list: "System", ids: [], starts: false };
+    // `(window.dataLayer = window.dataLayer || []).push({…})` is something else.
+    const [pushed] = call.arguments;
+    if (name !== "push" || !t.isArrayExpression(pushed)) continue;
+    const [ids, modules, start] = pushed.elements;
+    if (!t.isArrayExpression(ids) || !(t.isObjectExpression(modules) || t.isArrayExpression(modules))) continue;
+    const list = listMade(withoutTypes(callee.object));
+    if (list === undefined) continue;
+    // Webpack 4 lists the modules to start, each with the chunks that it needs: `[[54, 441, 794]]`.
+    if (t.isArrayExpression(start)) for (const each of start.elements) script.needs.push(...idsIn(each).slice(1));
+    return { list, ids: idsIn(ids), starts: start !== undefined && start !== null };
+  }
+  return undefined;
+}
 
 const isImportMetaUrl = (node: t.Node | null | undefined): boolean =>
   t.isMemberExpression(node) &&
@@ -176,8 +238,30 @@ function addressOf(node: t.Node | null | undefined): Address | undefined {
   const plain = literal(node);
   if (plain !== undefined) return { url: plain, beside: false };
   if (!t.isNewExpression(node) || !t.isIdentifier(node.callee, { name: "URL" })) return undefined;
-  const url = literal(node.arguments[0]);
-  return url === undefined ? undefined : { url, beside: isImportMetaUrl(node.arguments[1]) };
+  // With a relative `base` Vite writes one inside the other.
+  const inner = addressOf(node.arguments[0]);
+  return inner && { url: inner.url, beside: inner.beside || isImportMetaUrl(node.arguments[1]) };
+}
+
+/** Only what ends like a script is looked up in the bundle: most strings do not. */
+const namesScript = ({ url }: Address): boolean => SCRIPT_FILE.test(url.split(/[?#]/, 1)[0] as string);
+
+/**
+ * The addresses that a node gives to a variable, to a member or to a call, and each `new URL("a.js", import.meta.url)`
+ * (slice 49, Jev address_that_stands_alone, 0.61). Not those in a list or an object: the list of files that a service
+ * worker keeps names the entry too.
+ */
+function namesIn(node: t.Node): Address[] {
+  const given = t.isVariableDeclarator(node)
+    ? [node.init]
+    : t.isAssignmentExpression(node)
+      ? [node.right]
+      : t.isCallExpression(node)
+        ? node.arguments
+        : t.isNewExpression(node)
+          ? [node]
+          : [];
+  return given.flatMap((each) => addressOf(each) ?? []).filter(namesScript);
 }
 
 /**
@@ -219,8 +303,10 @@ function readScript(path: string, code: string, asModule = false, file = path): 
     module: false,
     importsScripts: false,
     beside: false,
-    handsOver: false,
+    chunk: undefined,
+    needs: [],
     lists: new Set(),
+    names: [],
   };
   try {
     const ast = parseAsLoaded(code, path, asModule);
@@ -235,11 +321,13 @@ function readScript(path: string, code: string, asModule = false, file = path): 
     const calls = callsAtTop(ast.program.body);
     script.registersAtOnce = registersAtOnce(calls);
     script.beside = runsBeside(calls);
-    script.handsOver = handsOver(calls);
+    script.chunk = chunkOf(calls, script);
+    let makesElements = false;
     const loads = (address: Address | undefined, options: t.Node | null | undefined) => {
       if (address !== undefined) (saysModule(options) ? script.modules : script.classic).push(address);
     };
     t.traverseFast(ast, (node) => {
+      for (const address of namesIn(node)) script.names.push(address);
       if (t.isImportExpression(node)) {
         const source = literal(node.source);
         if (source !== undefined) script.later.push(source);
@@ -261,11 +349,12 @@ function readScript(path: string, code: string, asModule = false, file = path): 
             for (const url of stringsIn(argument)) script.classic.push({ url, beside: true });
         } else if (isRegister(called)) {
           script.registers = true;
-        } else if (called === "skipWaiting") {
-          script.beside = true;
         } else if (isMember(callee)) {
           const name = memberOf(callee);
-          if (name === "claim" && globalNamed(callee.object) === "clients") script.beside = true;
+          if (called === "skipWaiting" || (name === "claim" && globalNamed(callee.object) === "clients"))
+            script.beside = true;
+          if (name === "createElement") makesElements = true;
+          if (name === "O") script.needs.push(...idsIn(node.arguments[1]));
           if (name === "addModule") {
             const address = addressOf(node.arguments[0]);
             if (address !== undefined) script.worklets.push(address);
@@ -277,6 +366,9 @@ function readScript(path: string, code: string, asModule = false, file = path): 
         if (list !== undefined) script.lists.add(list);
       }
     });
+    // The runtime of Webpack loads the chunks of a worker so, and those of a page through elements. Turbopack's does both.
+    const own = ast.program.body.flatMap((statement) => Object.keys(t.getOuterBindingIdentifiers(statement)));
+    if (script.importsScripts && !makesElements && !own.includes("importScripts")) script.beside = true;
     script.read = true;
   } catch (error) {
     // A syntax error, which the engine reports for a file that it protects; or a text too deep to walk, which is
@@ -423,6 +515,13 @@ function groupsOf(edges: Edges): string[][] {
   return groups;
 }
 
+/** The number of the group that each file is in. */
+const groupOf = (groups: readonly string[][]): Map<string, number> =>
+  new Map(groups.flatMap((files, group) => files.map((file) => [file, group] as const)));
+
+const joined = (some: Edges, more: Edges): Edges =>
+  new Map([...some].map(([file, tos]) => [file, [...tos, ...(more.get(file) ?? [])]]));
+
 /** The files that can reach themselves through `edges`. */
 const circlesOf = (edges: Edges): Set<string> =>
   new Set(
@@ -435,16 +534,19 @@ const circlesOf = (edges: Edges): Set<string> =>
  * The files that a page must be what loads, as no other file does (slice 49). A chunk that is asked for later often
  * imports the entry back, and then each of them is loaded by another: of files that load each other, and that nothing
  * else loads, it is what loads whichever of them the page starts (Jev what_every_file_reaches_statically, 0.34,
- * confidence 0.21). `first` are the static imports, `later` what is asked for with `import()`.
+ * confidence 0.21). `first` are the static imports, `later` what is asked for with `import()`, `named` the scripts that a
+ * file only names: that counts where what is named does not load the file that names it.
  */
-function startsOf(first: Edges, later: Edges): string[] {
-  const both = new Map([...first].map(([file, tos]) => [file, [...tos, ...(later.get(file) ?? [])]]));
-  const home = new Map(groupsOf(both).flatMap((files, group) => files.map((file) => [file, group] as const)));
+function startsOf(first: Edges, later: Edges, named: Edges): string[] {
+  const both = joined(first, later);
+  const home = groupOf(groupsOf(both));
   const parts = groupsOf(first);
-  const partOf = new Map(parts.flatMap((files, part) => files.map((file) => [file, part] as const)));
+  const partOf = groupOf(parts);
   /** The groups that a file outside them loads; the parts of a group that import another part of it, or are asked for later. */
   const [entered, leading, asked] = [new Set<unknown>(), new Set<unknown>(), new Set<unknown>()];
   for (const [file, tos] of both) for (const to of tos) if (home.get(to) !== home.get(file)) entered.add(home.get(to));
+  const wide = groupOf(groupsOf(joined(both, named)));
+  for (const [file, tos] of named) for (const to of tos) if (wide.get(to) !== wide.get(file)) entered.add(home.get(to));
   for (const [file, tos] of first)
     for (const to of tos)
       if (home.get(to) === home.get(file) && partOf.get(to) !== partOf.get(file)) leading.add(partOf.get(file));
@@ -834,13 +936,38 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
   const unseen = new Set([...reaching(blind, edges)].filter((file) => scripts.get(file)?.exports === true));
   const tooDeep = new Set([...scripts].filter(([, script]) => script.tooDeep).map(([path]) => path));
   const worklets = reached(inWorklet, edges);
-  // The file that holds the runtime of the chunks that hand themselves over is their entry, or loads with it.
-  const chunks = new Set([...scripts.values()].filter((script) => script.handsOver).flatMap(({ lists }) => [...lists]));
-  const starts = startsOf(edges, later).filter(
-    (file) => !scripts.get(file)?.handsOver && !started.has(file) && !worklets.has(file),
-  );
-  const runtimes = starts.filter((file) => [...(scripts.get(file)?.lists ?? [])].some((list) => chunks.has(list)));
-  const atOnce = reached(opened.size > 0 ? opened : runtimes.length > 0 ? runtimes : starts, edges);
+  // Not what a file beside the page names: a service worker names what it keeps. Relative to the script, or to a page at
+  // the top.
+  const named = new Map<string, string[]>();
+  for (const [file, { names }] of scripts) {
+    if (names.length === 0 || started.has(file) || worklets.has(file)) continue;
+    const own = addressOfFile(file);
+    const places = names.flatMap(({ url, beside }) =>
+      (beside ? [own] : [`${SITE}${FOLDER}`, own]).map((base) => placeOf(url, base)),
+    );
+    const at = (place: Place | undefined) => [...filesAt(place), ...anywhereAt(place)].slice(0, 1);
+    named.set(
+      file,
+      [...new Set(places.flatMap(at))].filter((to) => scripts.has(to)),
+    );
+  }
+  const inPage = (file: string) => !started.has(file) && !worklets.has(file);
+  const starts = startsOf(edges, later, named).filter((file) => scripts.get(file)?.chunk === undefined && inPage(file));
+  // Of a Webpack build: the files with the runtime of its chunks, the chunks that start something, and what these need.
+  const chunks = new Map<string, string>();
+  const lists = new Set<string>();
+  for (const [file, { chunk }] of scripts) {
+    if (chunk !== undefined) lists.add(chunk.list);
+    for (const id of chunk?.ids ?? []) chunks.set(`${chunk?.list}\n${id}`, file);
+  }
+  const entries: string[] = [];
+  for (const [file, { chunk, lists: made, needs }] of scripts) {
+    const list =
+      chunk === undefined ? [...lists].find((each) => made.has(each)) : chunk.starts ? chunk.list : undefined;
+    if (list === undefined || !inPage(file)) continue;
+    entries.push(file, ...needs.flatMap((id) => chunks.get(`${list}\n${id}`) ?? []));
+  }
+  const atOnce = reached(opened.size > 0 ? opened : entries.length > 0 ? entries : starts, edges);
   const apart = new Set([...reached(started, edges), ...worklets].filter((file) => !atOnce.has(file)));
   return { modules, classic, circles: circlesOf(edges), unseen, worklets, tooDeep, atOnce, apart };
 }

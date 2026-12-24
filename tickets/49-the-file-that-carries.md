@@ -1,6 +1,6 @@
 # 49. The file that carries what is planted is one that every visitor loads
 
-**Status:** built, reviewed once, the findings corrected (below). It waits for 0.3.1 to be published and goes into the version after it. Plan: [plans/2026-12-24-slice-49-the-file-that-carries.md](../plans/2026-12-24-slice-49-the-file-that-carries.md). Decisions D-439 and D-460 to D-466.
+**Status:** built, reviewed twice, the findings corrected (below); the corrections of the second review were read by nobody else. It waits for 0.3.1 to be published and goes into the version after it. Plan: [plans/2026-12-24-slice-49-the-file-that-carries.md](../plans/2026-12-24-slice-49-the-file-that-carries.md). Decisions D-439 and D-460 to D-469.
 
 ## Why
 
@@ -22,8 +22,9 @@ A file that is asked gives up as many of its strings as it takes; it is not pass
 
 - What the `index.html` at the top of the bundle names: script tags that a browser with modules runs, and what a script in the page imports, also with `import()`. One matching address is enough, whatever folder the site is served from. A page in any other place says nothing.
 - Where that page is missing or names no script of the bundle: the files that no other file loads. Of files that load each other in a circle it is what each of them reaches through static imports. That is the entry of a Vite build, whose lazy chunks import it back.
-- A file that hands its text to a loader (a chunk of Webpack or Rspack, a file of SystemJS) is none of these; the file with the runtime of such chunks is.
-- A file that says of itself that it runs beside a page is none either: `importScripts` at its top, a listener for `install`, `activate`, `fetch` or `push` at its top, `skipWaiting()`, `clients.claim()`.
+- A file that hands its text to a loader (a chunk of Webpack or Rspack, a file of SystemJS) is none of these. In such a build it is the file with the runtime, a chunk that starts something (its push has a third part: the runtime is a file of its own, as with Symfony Encore), and the chunks that these need by id.
+- A file that another script only names is none, as Vite writes the worker of pdf.js: an address that is given to a variable, to a member or to a call, not one in a list or an object, and not where the named file itself loads the one that names it.
+- A file that says of itself that it runs beside a page is none either: `importScripts` at its top, or anywhere in a file that makes no element; a listener for `install`, `activate`, `fetch` or `push` at its top; `skipWaiting()`, `clients.claim()`. The top is also a function that is called on the spot, as bundlers write around a script.
 - In each case everything that these import statically.
 
 | | Decision | Jev (probability, confidence) |
@@ -36,6 +37,9 @@ A file that is asked gives up as many of its strings as it takes; it is not pass
 | D-464 | Service workers are known by what only they do; `new URL(…).href` is read as an address | `signs_of_a_service_worker_and_href` 0.87, 0.84 |
 | D-465 | Of files that load each other: what every one of them reaches statically | `what_every_file_reaches_statically` 0.34, **confidence 0.21, low**, over `both_in_two_steps` 0.32 |
 | D-466 | An `import()` in a script of the page counts as loading with it | `counts` 0.49, **confidence 0.39, low**, over `only_outside_functions` 0.46 |
+| D-467 | Of the second review the general corrections, and React Router and Astro as named limits | `general_ones_now_frameworks_named` 0.84, 0.81 |
+| D-468 | A name counts where it stands alone, not in a list | `address_that_stands_alone` 0.61, 0.54 |
+| D-469 | The third part of a Webpack push is read. Jev was also for reading Turbopack's `otherChunks`; that part of the question was wrong, see below | `both` 0.94, 0.93 |
 
 D-439: every file is still asked, so a build passes when one has the room, as before.
 
@@ -54,36 +58,52 @@ One independent review of the first commit; it said to hold the change for the f
 | 3. Without a page a worker, a chunk of Webpack or a file for old browsers could win | D-463, D-464; the rest is a named limit |
 | 4. Three pages of a manual won over the shop by their number | D-462 |
 | 5. An `index.html` for a site in a folder, with one script, was not understood | One address is enough for this choice |
-| 6. Time: 6,000 entries over 4,000 shared files took 7.8 s | Pages are no longer counted: 0.2 s, as before the slice. A carrier of 1.6 MB at the very edge of its budget is a named limit |
+| 6. Time: 6,000 entries over 4,000 shared files took 7.8 s | Pages are no longer counted: 0.26 s (0.23 before the slice). A carrier of 1.6 MB at the very edge of its budget is a named limit |
 | 7. Two promises had no test | The carrier is the same whether a marker is asked for or not: a test. That the marker is counted when strings give way: no test, as breaking it changes only how many strings stay (14 of 294 bundles, mostly by one) |
 | 8. Sentences that were not true, here and in `docs/harden.md` | Corrected |
 
+## The second review, and a build of Next.js
+
+One independent review of those corrections, with 27 real builds (Vite 6, Webpack 5.97 and 5.114, Rspack, React Router, SvelteKit). With the page in the bundle all were right. It said to hold the change for the first two findings, both about bundles without the page:
+
+| Finding | Now |
+|---|---|
+| 1. Webpack writes another header since 5.113 (November 2026), and three more forms were missed: a lazy chunk won | Each form is read; the tests hold the texts of four versions |
+| 2. The worker of pdf.js, which Vite only names, won over the entry | D-468 |
+| 3. With a relative `base` Vite writes `new URL` in `new URL`: a worker won | Read. It is also known now that such a worker is a module |
+| 4. A Webpack worker with chunks of its own counted as an entry | `importScripts` and no `createElement` |
+| 5. The legacy chunks of Vite with old targets stand in a function | A function that is called on the spot is read |
+| 6. React Router in framework mode names its routes in an object: a route won | Named limit |
+| 7. A bundled service worker was missed; an app's own `skipWaiting` was a sign | Corrected |
+| 8. Astro names its islands in attributes of its own tag | Named limit, as before the slice |
+
+Then a small app was built with Next.js 16.5, with Webpack and with Turbopack. With the exported pages both were right. Without them the Webpack build took a lazy chunk, because the runtime stands alone and is too small: D-469. For Turbopack the question to Jev said that the runtime's file names the chunks that load with it; it does not, the page does. So nothing is read there, and it is a named limit.
+
 ## Measured
 
-Generated sites as Vite writes them: language chunks, an entry, for some a vendor chunk, lazy chunks of which most import the entry back and some share a chunk, a service worker or a side page for a third each, a site in a folder for a third; half of them without the page of the app. Of 1,303 sites the 785 that pass in all three versions:
+Generated sites as Vite writes them: language chunks, an entry, for some a vendor chunk, lazy chunks of which most import the entry back and some share a chunk, a service worker or a side page for a third each, a site in a folder for a third; half of them without the page of the app. Of 1,188 sites the 720 that pass in all three versions:
 
 | | 0.3.0 | 0.3.1 | this |
 |---|---|---|---|
-| The carrier loads when the site is opened | 76 | 75 | 689 |
-| The marker lists every file | 551 | 667 | 774 |
-| The marker lists nothing | 147 | 62 | 9 |
-| Strings encrypted, all files | 10,242 | 19,808 | 19,341 |
-| Time for all 1,303 | 67.8 s | 59.6 s | 62.4 s |
+| The carrier loads when the site is opened | 68 | 67 | 631 |
+| The marker lists every file | 508 | 611 | 709 |
+| The marker lists nothing | 134 | 57 | 9 |
+| Strings encrypted, all files | 9,335 | 18,144 | 17,707 |
+| Time for all 1,188 | 67.7 s | 59.5 s | 62.7 s |
 
 - **With the page in the bundle** the carrier is a file that it loads wherever one has the room: in a second run of 581 such sites the other 66 had none.
-- **Without it** a side page's own script won in 45 of 378 sites, where it was larger than the entry (a named limit).
-- **Real builds** of one small app with Vite (four ways, one with `base`), esbuild and Rolldown, with and without the page: the entry carries in each of them. Before, a lazy chunk with a chart library did in all but one.
-- 3,654 bundles made to be hard (budgets from 5 to 85 %, files that do not parse, up to three pages): the same ones pass as before the slice, no file is over its budget, and no file but the old and the new carrier differs.
-- 5,000 chunks that each import the entry back are read in 0.16 s (0.14 before), 3,000 pages over a chain of 3,000 files in 0.07 s.
+- **Without it** a side page's own script won in 43 of 344 sites, where it was larger than the entry (a named limit).
+- **Real builds**: 46 of small apps with Vite, Rolldown, esbuild, Webpack 5.97 and 5.114, Rspack, SvelteKit, Next.js, React Router and Astro, most of them without the page: a file that loads when the site is opened comes first in all but three, which are the named limits below.
+- 5,312 bundles made to be hard (budgets from 5 to 85 %, files that do not parse, up to three pages): the same ones pass as before the slice, no file is over its budget, and no file but the old and the new carrier differs.
+- 5,000 chunks that each import the entry back are read in 0.17 s (0.15 before), 3,000 pages over a chain of 3,000 files in 0.08 s, 90,000 names of other files in 0.65 s (0.20).
 
 ## Tested
 
-`packages/harden/test/carrier.test.ts`, nineteen tests; each of 44 broken rules turns one red. Tests that had their carrier by its name now name it in a page.
+`packages/harden/test/carrier.test.ts`, 25 tests; each of some eighty broken rules turns one red. Tests that had their carrier by its name now name it in a page.
 
 ## Honest limits
 
 - The carrier moves in most builds. Whoever looks for the planted lines in a certain file finds them in another; the report names it, as before.
-- Where no top `index.html` tells it, Harden goes by the imports. What they do not show: a script for a side page or for old browsers only (the polyfills of Vite's legacy plugin), output for the server in the same folder, the chunks of Turbopack, a service worker built by Workbox in more than one file. Such a file can carry when it is the largest. The report names the carrier, and the guide says to look at it.
-- With a runtime that stands alone (Next.js with Webpack) the runtime is too small to carry; then the largest file does, which is mostly the framework, and may be a chunk that loads later.
+- Where no top `index.html` tells it, Harden goes by the imports. What they do not show: a script for a side page or for old browsers only (the polyfills of Vite's legacy plugin), output for the server in the same folder, which chunks of Turbopack load with the page, the routes of React Router in framework mode, Astro islands, a worker of Webpack without chunks of its own, a service worker built by Workbox in more than one file. Such a file can carry when it is the largest. The report names the carrier, and the guide says to look at it.
 - The carrier is the largest file now, and what is planted comes before its strings: a bundle keeps fewer strings encrypted than it could (above).
 - A carrier that is full to the edge of its budget is hardened again, up to six times. That is seconds for a file of more than a megabyte.
