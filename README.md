@@ -36,7 +36,7 @@ Airverse works as one loop — **Harden → Guard → Shield → Radar → Prove
 | **Guard** | A small browser library: attests the client, signs requests, reports the hashes of the Build's files | Your pages | `packages/guard` |
 | **Shield** | Middleware that applies your signed Policy locally: block, throttle, require a signed request, virtual patches, containment blocks, Canary detection | Your Node server (Express or plain `http`) | `packages/shield-node` |
 | **Radar** | Detection over the Events Shield and Guard send, Incidents, alerts (webhook, Slack, email) and containment | The Airverse API | `apps/api` |
-| **Prove** | Measures the protection: the Reverse Assessment and its score (RRS), Verified Targets, Rules of Engagement and Pentest Campaigns — today with scripted stand-ins, not a real AI agent or engine | The Airverse API, in restricted child processes and workers | `packages/prove`, `apps/api` |
+| **Prove** | Measures the protection: the Reverse Assessment and its score (RRS), Verified Targets, Rules of Engagement and Pentest Campaigns. The Campaigns run a scanner of fixed checks; the Reverse Assessment runs a scripted stand-in, not a real AI agent | The Airverse API, in restricted child processes and workers | `packages/prove`, `apps/api` |
 | **Console** | The web interface: set-up, live feed, Policies, Incidents, Findings, Prove, settings and the operator pages | The Airverse Console | `apps/console` |
 
 Three rules shape the design:
@@ -60,7 +60,7 @@ The slices are the delivery plan in [PRD.md](PRD.md) §18. Slices 01–14, 16, 1
 - The onboarding Set up page, with the guides in [docs/](docs/).
 - Governance: the audit log (18a), data export and deletion (18b), retention (18c), usage metering (17a).
 - Operations: SLO measurement with the operator dashboard (18d), the release-gate runner (18e), synthetic probes for enforcement propagation and event freshness (18g), a backup and restore command with local upgrade, rollback and kill-switch checks in the release gate (18h).
-- Tamper detection (21) and the Pentest Campaign pipeline (15a), with a scripted stand-in engine unless you configure a model (15b).
+- Tamper detection (21) and Pentest Campaigns (15a), with a scanner that learns the target's endpoints and tests each one (52). An AI engine is built (15b) and cannot be turned on yet.
 - Accounts (24, 26): sign-in with an email code or a passkey, invitations, the roles Owner, Admin, Viewer and Member (a Member sees the Apps they were given), admin keys that can be revoked and can be limited to one App.
 - Storage on a PostgreSQL server (28) and a package of container images to host it yourself (30).
 - Detection of distributed credential stuffing, enumeration, scraping, accounts made in bulk and replayed requests (33 to 41), measured by replay.
@@ -387,7 +387,7 @@ Before Airverse may test a host, prove you own it under **Prove → Targets**: a
 
 ## Pentest Campaigns
 
-A Campaign is a scoped test that Airverse runs against a host **you own**, under the Rules of Engagement you signed. In this version the engine is a scripted stand-in. The product says so on every result: "Scripted checks. They measure the pipeline and its safety controls. This is not a penetration test."
+A Campaign is a scoped test that Airverse runs against a host **you own**, under the Rules of Engagement you signed. The engine is **the scanner** (slice 52): it learns the endpoints of the host, tests each one with fixed checks, and reports only what the API's own code verified in a response. It uses no AI model and sends nothing to anybody but the host. The product says on every result what that is worth: "Automated checks of the endpoints that were listed or found, without a sign-in. They can miss weaknesses. This is not a full penetration test."
 
 **Switch it on (operator).** Campaigns are off unless the API is started with `AR_PROVE_CAMPAIGNS=1` (in the packaged deployment: a line in `deploy/.env`). Without it, creating a Campaign answers 403.
 
@@ -398,21 +398,28 @@ A Campaign is a scoped test that Airverse runs against a host **you own**, under
 
 **Launch (Prove → Campaigns → New Campaign):**
 
-1. Choose the Target and an intensity: `passive` or `safe-active`, never above the signed one.
-2. Type the phrase `I authorise a test of <host>`.
-3. Declare what the target is: "A staging or test system", or "A production system" (slice 27), which also needs a second typed phrase, `I accept a test against production at <host>`. The declaration is stored with the Campaign and its audit entry; nothing verifies it. A Campaign sends only GET and HEAD requests either way.
-4. Give a reason. It is written to the audit log.
+1. Choose the Target and an intensity: `passive` or `safe-active`, never above the signed one. `passive` asks only for `/`, `robots.txt`, `sitemap.xml`, what the target shows and what you list: no guessed path, no made-up identifier and no test value.
+2. Give the **endpoints to test**, if the host is an API that shows nothing about itself: one path a line (`/v1/orders/1`, `GET /v1/search?q=`), or paste its OpenAPI or Swagger document (JSON or YAML). Use identifiers that exist: more can be tested behind a real record. The form says how many endpoints it read and what it leaves out. Without a list the scanner tests what it finds, which can be nothing but the front page. The API takes the same as `endpoints`, at most 200.
+3. Type the phrase `I authorise a test of <host>`.
+4. Declare what the target is: "A staging or test system", or "A production system" (slice 27), which also needs a second typed phrase, `I accept a test against production at <host>`. The declaration is stored with the Campaign and its audit entry; nothing verifies it. A Campaign sends only GET and HEAD requests either way.
+5. Give a reason. It is written to the audit log.
+
+**Query strings.** Values in a query are tested only where the signed Rules of Engagement say "Allow query strings". Without it a Campaign sends no query at all, not even that of a link, and it does not look for database errors, reflected values, open redirects or GraphQL introspection.
+
+**What it looks for:** a sign-in that the API description declares and the endpoint does not ask for; records that anyone can read by counting; secret fields, or the email addresses of several people, in an open response; database errors after a quote; server errors and stack traces on unexpected values; open redirects and reflected markers; private files and directory listings; pages for operators (metrics, environment, debug); a public API description or GraphQL schema; missing security headers, missing HSTS and server versions. [Ticket 52](tickets/52-campaign-scanner.md) has the exact condition of each.
+
+**What it does not do:** it does not sign in, so nothing behind a sign-in is tested; it sends no operation that writes, and counts those it saw; it does not request an address whose name suggests a change (`logout`, `delete`, `restart` …); it does not test CORS; it does not know what your application is for.
 
 **What a Campaign sends.** These limits are fixed in code:
 
 | Limit | Value |
 |---|---|
 | Methods | GET and HEAD only; never a body, a cookie or a credential |
-| Requests | At most 60, the request for the ownership file included when the file is the proof |
+| Requests | At most 180, the request for the ownership file included when the file is the proof |
 | Rate | One request per second, one at a time |
-| Time | At most 300 seconds |
-| Response data | 64 KB of body read per response, about 2 MB in all. One response may make its connection read at most 64 KB of body, 16 KB of headers and 80 KB of TLS and framing overhead; beyond that the connection is cut, at most one network read (64 KB) late |
-| What is asked | Only the probes the engine declares in its catalog: exact method and path, and fixed query values. Any other request the engine asks for is refused and ends the Campaign |
+| Time | At most 15 minutes |
+| Response data | 64 KB of body read per response, 512 KB of an API description or a script (at most eight of these), about 4 MB in all. One response may make its connection read at most that much body, 16 KB of headers and 80 KB of TLS and framing overhead; beyond that the connection is cut, at most one network read (64 KB) late |
+| What is asked | Addresses of the host that it showed or that you listed, a fixed list of usual places, and fixed test values. Paths that the Rules exclude and addresses that suggest a change are never requested |
 | Where | HTTPS on port 443, to the one address resolved at the start; redirects are never followed |
 | Running at once | One per Organization and one per server |
 | Created | 5 per Organization and 3 per Target in 24 hours |
@@ -425,7 +432,9 @@ Every request carries `User-Agent: Airverse-Campaign/1` and `X-Airverse-Campaign
 
 - **Findings** have a severity and redacted evidence. A Finding is *Unverified* until one repeat confirms it.
 - **Evidence is small on purpose.** Of a response, a Finding keeps the status, a short list of headers (of a Content-Security-Policy only that it was sent) and at most 200 characters of the body around what the check matched. Nothing else of a response body is stored: no longer excerpt, no hash, nothing in the request log or the audit log. A Finding's title and severity are the check's own, never text taken from a response.
+- **Coverage** says how many endpoints were known and from where, how many were tested, how many asked for a sign-in, how many gave an answer that is no plain text, and what was not tested and why. Read it before the Findings: "0 findings" over three tested endpoints says little. When most endpoints are missing from it, launch the next Campaign with a list.
 - **The report** says how many checks ran, reported a finding, were inconclusive or were skipped. It never says "no vulnerabilities found".
+- **The scanner stops before its budget ends**, completes, and says what it did not reach. At most 50 Findings are kept; more are counted.
 - **Inconclusive** means the check got an answer it could not read: a body cut at 64 KB, one that is not plain UTF-8 text, or one in which something was redacted and the check found nothing (what it looks for may be what was redacted). A body sent with a `Content-Encoding` (gzip, br), with a declared charset other than UTF-8 or US-ASCII, or with bytes that are not valid UTF-8 is not decoded or guessed at; the check is counted as inconclusive, never as "ran, nothing reported".
 - **The request log shows what each connection really read**, in bytes, failed requests included. The number is never rounded down to a limit. A request marked *Read limit passed* means the target sent more than one request may read; that Campaign ends as failed, on its byte budget.
 - **A Campaign ends** as completed, stopped, refused (a start check failed, with the reason), failed or interrupted (the API restarted; it is never resumed). A Campaign that tested nothing never reads as completed: when every probe was refused by the Rules it ends as failed with the reason *nothing sent*, and when no request got a response (nothing listens at the address, or the certificate is not valid for the host) as failed with *nothing answered*. If a Finding was reported and not stored, for any reason, the Campaign ends as failed and the report says how many.
@@ -443,12 +452,14 @@ Every request carries `User-Agent: Airverse-Campaign/1` and `X-Airverse-Campaign
 
 Each takes a JSON body `{ "reason": "…" }`. A kill or a suspension may be sent again: it ends anything still open and writes the operator's audit entry for any Campaign it ended that has none yet (for example after an earlier attempt failed half-way). `stopped` in the answer counts the Campaigns this call wrote that entry for. A kill or suspension completes entries only for Campaigns that ended since it was turned on; a Campaign that an earlier stop, since lifted, ended without its entry stays without one.
 
-**Operator notes: where the engine runs.**
+**Operator notes: which engine runs.** `AR_PROVE_ENGINE` is empty or `scanner`: the scanner. It is code of the API itself, starts no child process and needs no operating-system sandbox. `stand-in`: the scripted engine of six fixed checks that was built to measure the pipeline and its safety controls; against a system of your own it says next to nothing, and it has budgets of its own (60 requests, 300 seconds). `model`: the AI engine, below. A Campaign runs with the engine it was created with, whatever is selected when it starts.
 
-- **Each Campaign's engine runs in a child process of the API**, with no environment, no file access beyond its own script files and no way to start a process (Node's permission model).
+**Operator notes: where the stand-in and the AI engine run.** Nothing of this section is about the scanner.
+
+- **The engine runs in a child process of the API**, with no environment, no file access beyond its own script files and no way to start a process (Node's permission model).
 - **On macOS that child also runs inside an operating-system sandbox** (`sandbox-exec`): no network, no signals to other processes, no writes, and no reads of user or application files outside its own. It is not blind to the system: it can list `/` and read the system's own files under `/System/Library`. The API tests the sandbox at every start (up to three times when the test itself could not run). `GET /v1/ops/prove` reports the result as `engine_children: { state, sandboxed, reason }`, and the operator page of the Console shows it.
 - **Three states, which are different things.** `proven`: the test proved the sandbox. `wrapper_unproven`: the host has a sandbox and the test did not prove it; the stand-in still runs inside it, and the API logs `the operating-system sandbox of campaign engine children is NOT PROVEN on this host (<reason>)`. `no_wrapper`: the host has none; the stand-in runs unsandboxed (owner's decision D-175), and the API logs `campaign engine children run WITHOUT an operating-system sandbox on this host (no_wrapper)`. On Linux the sandbox is `bwrap` where it is installed, otherwise `unshare`. CI runs the engine inside `unshare` in the API container of `deploy/`: the child has no network and cannot signal a process outside its own namespace. `unshare` does not cut unix sockets, so there the API reports `wrapper_unproven` with the reason `unix_connected`. `bwrap` has not been tested.
-- **`wrapper_unproven` with the reason `no_answer` means that the sandbox does not start, and then every Campaign ends as failed with `engine_error`.** (The API's log and the Console still say that the engine runs inside it.) Two things cause it. The kernel or its AppArmor may refuse user namespaces to unprivileged processes (`user.max_user_namespaces`, `kernel.apparmor_restrict_unprivileged_userns`). And in a container, Docker's default filter of system calls refuses `unshare`. `deploy/compose.yml` gives the API container a filter that allows it (`deploy/seccomp-api.json`). On another container host, give the API container that same profile and keep its AppArmor profile; it needs no added capability and must not be privileged.
+- **`wrapper_unproven` with the reason `no_answer` means that the sandbox does not start, and then every Campaign of these two engines ends as failed with `engine_error`.** (The API's log and the Console still say that the engine runs inside it.) Two things cause it. The kernel or its AppArmor may refuse user namespaces to unprivileged processes (`user.max_user_namespaces`, `kernel.apparmor_restrict_unprivileged_userns`). And in a container, Docker's default filter of system calls refuses `unshare`. `deploy/compose.yml` gives the API container a filter that allows it (`deploy/seccomp-api.json`). On another container host, give the API container that same profile and keep its AppArmor profile; it needs no added capability and must not be privileged.
 - **Inside `unshare` the API's memory limit for an engine child does not hold:** it watches the wrapper and not the engine. Node's own heap limit still does. Limit the memory of the API's container where that matters.
 - **What that gap means.** An unsandboxed engine child has network access: Node's permission model does not limit the network, so only the code of the engine itself keeps such a child from connecting anywhere the API's host can reach. It can also send signals to other processes of the same user. `SIGUSR1` makes an unguarded Node process open its debugger on `127.0.0.1:9229`. The API and its broker refuse that signal. A launcher such as `npm` does not, and it holds the environment the API was started with.
 - **So, in production, start the API directly, not through `npm run`:**
@@ -750,7 +761,7 @@ npm run sdk:record-check -- releases/0.3.0 --online        # the same, then asks
 | `AR_VITALS_TOKEN` | API and Console, the same 32–512 printable characters on both | none — SLO-08 stays "not measured" and the Console sends no page-load reports |
 | `AR_OPS_WEBHOOK_URL`, `AR_OPS_WEBHOOK_SECRET` | API (SLO burn alerts) | none — alerts are logged only |
 | `AR_PROVE_CAMPAIGNS=1` | API | off — Campaigns cannot be created |
-| `AR_PROVE_ENGINE` | API | `stand-in`. `model` selects the model-driven engine, which **cannot be turned on in this version**: the API starts, `GET /v1/ops/prove` says why it is off, and no Campaign can be created. Any other value stops the start |
+| `AR_PROVE_ENGINE` | API | `scanner`. `stand-in` selects the scripted engine of six fixed checks. `model` selects the model-driven engine, which **cannot be turned on in this version**: the API starts, `GET /v1/ops/prove` says why it is off, and no Campaign can be created. Any other value stops the start |
 | `AR_PROVE_MODEL` | API | none. The model id. It needs an entry in `apps/api/config/model-prices.json` that is at most 90 days old: a price is read from that table or there is none |
 | `AR_PROVE_SPEND_CAMPAIGN_USD_MAX`, `AR_PROVE_SPEND_MONTH_USD_MAX`, `AR_PROVE_SPEND_LIFETIME_USD_MAX` | API | `0` each: nothing is spent. The operator's hard caps on model spending, in dollars (`3`, `3.00`): for one Campaign, for one calendar month (UTC) and for the whole life of the deployment (it never resets), across all Organizations. Each must be above 0, and Campaign ≤ month ≤ lifetime. Recommended for a limit of 50 USD: `3`, `45`, `50`. A value that is not an amount stops the start |
 | `AR_PROVE_MODEL_KEY` | API | none. Read once at start and deleted from the API's environment. It stays visible in the environment of whatever started the API, so start the API directly (see [Pentest Campaigns](#pentest-campaigns)). Never export it for the evaluation command, which asks for the key itself and refuses to run while this variable is set |

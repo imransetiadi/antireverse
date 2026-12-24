@@ -22,6 +22,7 @@
 // The key: read once, here, only to place it in the broker's environment; the variable is deleted from this
 // process's environment whether or not a broker is started, and no reference is kept.
 import {
+  type CampaignEngineKind,
   MODEL_ENGINE_VARIABLES,
   type ModelEngineOffReason,
   type ModelPrice,
@@ -128,6 +129,16 @@ function capOf(name: string, text: string | undefined): number {
 }
 
 /**
+ * The engine that `AR_PROVE_ENGINE` names (slice 52): the scanner without one. `stand-in`: the scripted engine of six
+ * fixed probes, for a check of the pipeline. A TypeError for anything else, so that the start fails.
+ */
+export function campaignEngineChoice(value: string | undefined): CampaignEngineKind {
+  if (value === undefined || value === "" || value === "scanner") return "scanner";
+  if (value === "stand-in" || value === "model") return value;
+  throw new TypeError(`${MODEL_ENGINE_VARIABLES.engine} must be scanner, stand-in or model.`);
+}
+
+/**
  * Reads the engine's variables, deletes the key from `env`, and — where everything holds — proves the network denial
  * and starts the broker. Throws a TypeError for a value of `AR_PROVE_ENGINE` that is not one, for a cap that is not an
  * amount and for a price table that is not one (the start fails, naming what is wrong).
@@ -175,9 +186,8 @@ export async function startModelEngine(input: {
         : input.evaluation.key
       : (testing?.key ?? fromEnvironment);
   const chosen = env[MODEL_ENGINE_VARIABLES.engine];
-  if (chosen !== undefined && chosen !== "" && chosen !== "stand-in" && chosen !== "model") {
-    throw new TypeError(`${MODEL_ENGINE_VARIABLES.engine} must be stand-in or model.`);
-  }
+  // The other two engines need nothing of this: which of them runs is `campaignEngineChoice`'s to say (slice 52).
+  campaignEngineChoice(chosen);
   // The evaluation command selects the engine itself, in code: its owner sets no AR_PROVE_ENGINE.
   const selected = testing !== undefined || chosen === "model" || input.evaluation !== undefined;
   if (!selected) return NO_MODEL_ENGINE;

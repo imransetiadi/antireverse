@@ -1,7 +1,10 @@
 import {
+  CAMPAIGN_ENDPOINTS_MAX,
   CAMPAIGN_INTENSITIES,
   CAMPAIGN_LIMITS,
   CAMPAIGN_MODEL_LIMITS,
+  CAMPAIGN_SCAN_LIMITS,
+  type CampaignChecks,
   type CampaignEndReason,
   type CampaignEngine,
   type CampaignFindingState,
@@ -11,11 +14,14 @@ import {
   type CampaignRequest,
   type CampaignSendFailure,
   type CampaignStatus,
+  campaignChecksSentence,
+  campaignEngineKind,
   type Intensity,
   intensityRank,
   isPathExcluded,
   type RulesOfEngagementVersion,
-  STAND_IN_ENGINE,
+  readEndpointList,
+  scanChecksSentence,
   type Target,
   VERIFICATION_FILE_PATH,
 } from "@antireverse/protocol";
@@ -96,17 +102,24 @@ export const END_REASON_LABEL: Readonly<Record<CampaignEndReason, MessageKey>> =
   api_shutdown: "campaign.end.api_shutdown",
 };
 
-/** The numbers an end reason may name, all from the protocol's fixed limits. */
-const LIMIT_VALUES = {
-  requests: CAMPAIGN_LIMITS.requestsMax,
-  minutes: CAMPAIGN_LIMITS.wallTimeS / 60,
-  days: CAMPAIGN_LIMITS.roeMaxAgeDays,
-  refusals: CAMPAIGN_LIMITS.refusalsMax,
-  failures: CAMPAIGN_LIMITS.consecutiveFailuresMax,
+/** The fixed budgets of each engine, from the protocol. */
+const ENGINE_LIMITS = {
+  "stand-in": CAMPAIGN_LIMITS,
+  model: CAMPAIGN_MODEL_LIMITS,
+  scanner: CAMPAIGN_SCAN_LIMITS,
 } as const;
 
-/** Why a Campaign ended, in a plain sentence. */
-export const endReasonText = (reason: CampaignEndReason): string => t(END_REASON_LABEL[reason], LIMIT_VALUES);
+/** Why a Campaign ended, in a plain sentence. The numbers in it are those of the engine that ran it. */
+export function endReasonText(reason: CampaignEndReason, engine: Pick<CampaignEngine, "name">): string {
+  const limits = ENGINE_LIMITS[campaignEngineKind(engine)];
+  return t(END_REASON_LABEL[reason], {
+    requests: limits.requestsMax,
+    minutes: limits.wallTimeS / 60,
+    days: CAMPAIGN_LIMITS.roeMaxAgeDays,
+    refusals: limits.refusalsMax,
+    failures: CAMPAIGN_LIMITS.consecutiveFailuresMax,
+  });
+}
 
 /** Why the gate refused a probe, in a few words. */
 export const REFUSAL_LABEL: Readonly<Record<CampaignRefusalReason, MessageKey>> = {
@@ -163,7 +176,7 @@ export const FINDING_STATE_HELP: Readonly<Record<CampaignFindingState, MessageKe
   repeated: "campaign.finding.state.help.repeated",
 };
 
-/** Who had a request of a model Campaign sent, and how its path came to be (slice 15b). */
+/** Who had a request sent, and how its path came to be (slice 15b; of the scanner, slice 52). */
 export const REQUEST_SOURCE_LABEL: Readonly<Record<NonNullable<CampaignRequest["source"]>, MessageKey>> = {
   ownership: "campaign.requests.source.ownership",
   link: "campaign.requests.source.link",
@@ -171,6 +184,9 @@ export const REQUEST_SOURCE_LABEL: Readonly<Record<NonNullable<CampaignRequest["
   literal: "campaign.requests.source.literal",
   repeat: "campaign.requests.source.repeat",
   control: "campaign.requests.source.control",
+  description: "campaign.requests.source.description",
+  script: "campaign.requests.source.script",
+  listed: "campaign.requests.source.listed",
 };
 
 /** Characters shown of a path the AI model wrote (D-177). */
@@ -185,23 +201,40 @@ export const LOCATION_LABEL: Readonly<Record<CampaignLocation, MessageKey>> = {
   "other-host": "campaign.evidence.location.other-host",
 };
 
-/** What a Campaign does, in the numbers of the protocol's fixed limits. */
-export function campaignEffect(engine?: Pick<CampaignEngine, "name">): string {
-  // A model Campaign has its own fixed budgets (slice 15b).
-  if (engine !== undefined && engine.name !== STAND_IN_ENGINE.name) {
-    return t("campaign.effect.model", {
-      requests: CAMPAIGN_MODEL_LIMITS.requestsMax,
-      rate: Math.round(1000 / CAMPAIGN_LIMITS.minSpacingMs),
-      minutes: CAMPAIGN_MODEL_LIMITS.wallTimeS / 60,
-      turns: CAMPAIGN_MODEL_LIMITS.turnsMax,
-    });
-  }
-  return t("campaign.effect", {
-    requests: CAMPAIGN_LIMITS.requestsMax,
+/** What a Campaign does, in the numbers of the protocol's fixed limits. Each engine has its own budgets. */
+export function campaignEffect(engine: Pick<CampaignEngine, "name">): string {
+  const kind = campaignEngineKind(engine);
+  const values = {
+    requests: ENGINE_LIMITS[kind].requestsMax,
     rate: Math.round(1000 / CAMPAIGN_LIMITS.minSpacingMs),
-    minutes: CAMPAIGN_LIMITS.wallTimeS / 60,
-  });
+    minutes: ENGINE_LIMITS[kind].wallTimeS / 60,
+  };
+  if (kind === "model") return t("campaign.effect.model", { ...values, turns: CAMPAIGN_MODEL_LIMITS.turnsMax });
+  return t(kind === "scanner" ? "campaign.effect.scanner" : "campaign.effect", values);
 }
+
+/** Characters of the list of endpoints in the form: well inside the megabyte that one form may send. */
+export const ENDPOINTS_TEXT_MAX = 400_000;
+
+/**
+ * What was read from a typed list or a pasted API description, before it is sent: how many endpoints, and what is
+ * left out. Null for an empty text.
+ */
+export function endpointsReadText(typed: string, host: string): string | null {
+  if (typed.trim() === "") return null;
+  const { endpoints, more, writes, unusable } = readEndpointList(typed, host);
+  const left = [
+    more > 0 ? t("campaign.new.endpoints.left.more", { count: more, max: CAMPAIGN_ENDPOINTS_MAX }) : null,
+    writes > 0 ? t("campaign.new.endpoints.left.writes", { count: writes }) : null,
+    unusable > 0 ? t("campaign.new.endpoints.left.unusable", { count: unusable, host }) : null,
+  ].filter((part) => part !== null);
+  const read = t("campaign.new.endpoints.read", { count: endpoints.length });
+  return left.length === 0 ? read : `${read} ${t("campaign.new.endpoints.left", { parts: left.join("; ") })}`;
+}
+
+/** The checks of a Campaign that ended, in the words of its engine. */
+export const endedChecksText = (engine: Pick<CampaignEngine, "name">, checks: CampaignChecks): string =>
+  campaignEngineKind(engine) === "scanner" ? scanChecksSentence(checks) : campaignChecksSentence(checks);
 
 const DAY_MS = 86_400_000;
 

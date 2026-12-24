@@ -223,7 +223,8 @@ describe("emitter: failures", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(calls).toHaveLength(1);
     expect(emitter.stats().lastError).toContain(String(status));
-    expect(emitter.stats().failedBatches).toBe(1);
+    // The Event of the refused batch is not sent again: it is counted as dropped, not forgotten.
+    expect(emitter.stats()).toMatchObject({ sent: 0, dropped: 1, failedBatches: 1, buffered: 0 });
     expect(warnings).toEqual(["unauthorized"]);
 
     emitter.record(event(2));

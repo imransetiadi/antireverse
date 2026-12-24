@@ -1,5 +1,11 @@
 // @vitest-environment node
-import { AUDIT_REASON_HEADER, CAMPAIGN_STAND_IN_NOTICE, STAND_IN_ENGINE } from "@antireverse/protocol";
+import {
+  AUDIT_REASON_HEADER,
+  CAMPAIGN_STAND_IN_NOTICE,
+  type CreateCampaignRequest,
+  CreateCampaignRequestSchema,
+  STAND_IN_ENGINE,
+} from "@antireverse/protocol";
 import { generateKey } from "@antireverse/protocol/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -108,6 +114,20 @@ describe("api client — Campaigns", () => {
     expect(init.method).toBe("POST");
     expect(body).toEqual(request);
     expect(headers.get(AUDIT_REASON_HEADER)).toBe(encodeURIComponent(REASON));
+  });
+
+  it("sends every field the protocol has for a new Campaign, the listed endpoints among them (slice 52)", async () => {
+    const whole: Required<CreateCampaignRequest> = {
+      ...request,
+      staging: false,
+      production_confirm: "I accept a test against production at shop.acme-shop.io",
+      model_processing: true,
+      endpoints: [{ path: "/v1/orders/1" }, { path: "/v1/search", query: [{ name: "q" }] }],
+    };
+    expect(Object.keys(whole).sort()).toEqual(Object.keys(CreateCampaignRequestSchema.shape).sort());
+    fetchMock.mockResolvedValueOnce(json(202, { campaign: queued }));
+    await createCampaign(key, whole, { reason: REASON });
+    expect(lastCall().body).toEqual(whole);
   });
 
   it("names why Campaigns cannot be created: switched off, stopped by the operator, suspended", async () => {

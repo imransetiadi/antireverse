@@ -1279,7 +1279,7 @@ export const en = {
   "roe.queries.none": "Not allowed",
   "roe.form.queries": "Allow query strings",
   "roe.form.queries.help":
-    "A Campaign run by an AI model may then add query strings to its GET and HEAD requests: fixed test values and short text it chooses. Left unticked, such a Campaign sends none.",
+    "A Campaign may then add query strings to its GET and HEAD requests: fixed test values, the parameters you list or the target shows, and short text an AI model chooses. Left unticked, such a Campaign sends none and does not test how the target treats query values.",
   "roe.window": "Window",
   "roe.contacts": "Contacts",
   "roe.signedBy": "Signed by",
@@ -1997,6 +1997,11 @@ export const en = {
   "campaign.requests.source.literal": "Path chosen by the AI",
   "campaign.requests.source.repeat": "Repeat by Airverse",
   "campaign.requests.source.control": "Control request by Airverse",
+  "campaign.requests.source.description": "From the API description",
+  "campaign.requests.source.script": "From a script of the target",
+  "campaign.requests.source.listed": "Listed by the creator",
+  "campaign.checks.listed": "The creator listed {count} endpoints to test.",
+  "campaign.checks.listed.one": "The creator listed 1 endpoint to test.",
   "ops.model.title": "Model spending",
   "ops.model.lead":
     "The caps are the operator's: one budget for this deployment, across all Organizations. Amounts are rounded up to the cent.",
@@ -2181,6 +2186,8 @@ export const en = {
   "campaign.failure.read_limit": "Read limit passed",
   "campaign.effect":
     "At most {requests} GET or HEAD requests, {rate} per second, for at most {minutes} minutes. No request bodies, cookies or credentials. Redirects are never followed.",
+  "campaign.effect.scanner":
+    "Airverse learns the endpoints of the target from its pages, scripts and API description, adds those you list, and tests each one. At most {requests} GET or HEAD requests, {rate} per second, for at most {minutes} minutes. No request bodies, cookies or credentials. Redirects are never followed.",
   "campaign.back": "All Campaigns",
   "campaign.title": "Campaign against {host}",
   "campaign.facts": "Status and counts",
@@ -2288,6 +2295,16 @@ export const en = {
   "campaign.new.intensity": "Intensity",
   "campaign.new.intensity.help":
     "At most {intensity}, the intensity that was signed. Full is not available in this version.",
+  "campaign.new.endpoints": "Endpoints to test (optional)",
+  "campaign.new.endpoints.help":
+    "For an API that does not show its own endpoints. Write one path a line, or paste an OpenAPI document (JSON or YAML). Use an identifier that exists, such as /v1/orders/1: more can be tested behind it. The first {max} are used.",
+  "campaign.new.endpoints.read": "Endpoints read from this text: {count}.",
+  "campaign.new.endpoints.left": "Left out: {parts}.",
+  "campaign.new.endpoints.left.more": "{count} beyond the first {max}",
+  "campaign.new.endpoints.left.writes": "{count} that write, which a Campaign never does",
+  "campaign.new.endpoints.left.unusable": "{count} that are no path of {host}",
+  "campaign.new.endpoints.noQueries":
+    "The signed Rules of Engagement do not allow query strings, so parameters after a ? are left out and not tested.",
   "campaign.new.rules.title": "The Rules of Engagement that apply",
   "campaign.new.rules.signed": "Signed {time} UTC",
   "campaign.new.rules.window": "Window",
@@ -2334,6 +2351,14 @@ export const en = {
   "error.campaign.intensity": "Nothing was launched. Choose one of the offered intensities.",
   "error.campaign.intensity.exceeds":
     "Nothing was launched. The current Rules of Engagement allow less than this intensity.",
+  "error.campaign.endpoints.none":
+    "Nothing was launched. No endpoint that can be read with GET was found in this text. Write one path a line, such as /v1/orders/1, or paste an OpenAPI document (JSON or YAML).",
+  "error.campaign.endpoints.line":
+    "Nothing was launched. 1 line is not a path of {host}. Write one path a line, such as /v1/orders/1.",
+  "error.campaign.endpoints.lines":
+    "Nothing was launched. {count} lines are not paths of {host}. Write one path a line, such as /v1/orders/1.",
+  "error.campaign.endpoints.long":
+    "Nothing was launched. The list is longer than {max} characters. Give the paths only.",
   "error.campaign.confirm": "Nothing was launched. Type the phrase of the chosen target exactly as it is shown.",
   "error.campaign.staging":
     "Nothing was launched. Declare whether the target is a staging or test system or a production system.",

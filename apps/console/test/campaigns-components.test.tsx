@@ -329,7 +329,7 @@ describe("NewCampaignForm", () => {
     vi.mocked(actions.createCampaignAction).mockResolvedValue({
       ok: false,
       errors: [{ path: "production_confirm", message: "Nothing was launched. Type the exact production phrase." }],
-      values: { target: api.id, intensity: "passive" },
+      values: { target: api.id, intensity: "passive", endpoints: "" },
       reason: "Annual test",
     });
     render(<NewCampaignForm targets={[shop, api]} rules={rules} />);
@@ -409,7 +409,7 @@ describe("NewCampaignForm", () => {
         { path: "staging", message: "Nothing was launched. Declare it." },
         { path: "", message: "Nothing was launched. Campaigns are switched off on this API." },
       ],
-      values: { target: api.id, intensity: "safe-active" },
+      values: { target: api.id, intensity: "safe-active", endpoints: "" },
       reason: "Quarterly test",
     });
     render(<NewCampaignForm targets={[shop, api]} rules={rules} />);

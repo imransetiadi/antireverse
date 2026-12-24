@@ -1,15 +1,16 @@
 import {
   CAMPAIGN_LIMITS,
-  CAMPAIGN_MODEL_NOTICE,
   CAMPAIGN_MODEL_REPORT_LIMITS,
   CAMPAIGN_REPORT_LIMITS,
-  CAMPAIGN_STAND_IN_NOTICE,
+  CAMPAIGN_SCAN_REPORT_LIMITS,
   type CampaignReportResponse,
   type CampaignResponse,
   type ConflictReason,
   CreateCampaignRequestSchema,
   campaignAuthorisationPhrase,
   campaignChecksSentence,
+  campaignEngineKind,
+  campaignNotice,
   campaignProductionPhrase,
   campaignReportLimits,
   campaignSentSentence,
@@ -25,6 +26,7 @@ import {
   modelEngineTag,
   modelReportSummary,
   STAND_IN_ENGINE,
+  scanReportSummary,
   usdCentsUp,
   VERIFICATION_FILE_PATH,
 } from "@antireverse/protocol";
@@ -60,8 +62,8 @@ import { validateJson } from "../validate.ts";
 // Pentest Campaigns (slice 15a, D-105), admin key only. A Campaign is launched against a Verified Target of the
 // caller's Organization under the current signed Rules of Engagement, with a typed phrase, a staging declaration and
 // a reason; it is queued, and the runner starts it once every start check passed again. Stopping one needs a reason
-// and is final. The engine is the scripted stand-in: every answer that shows a result carries the engine tag and the
-// sentence that says what it is not.
+// and is final. Three engines (slices 15a, 15b and 52): every answer that shows a result carries the engine tag and
+// the sentence that says what it is not.
 
 const DAY_MS = 86_400_000;
 
@@ -79,6 +81,8 @@ export function campaignRoutes(deps: {
   const routes = new Hono<AppEnv>();
   const admin = requireKey(db, "admin");
   const stepUp = requireStepUp(db);
+  /** The engine of new Campaigns where the model engine is not selected (slice 52). */
+  const otherEngine = campaigns.creates ?? STAND_IN_ENGINE;
 
   /**
    * Slice 26f3: whether the caller may act on a row tagged to `appId`. Everyone with an Organization-wide role may; a
@@ -114,7 +118,14 @@ export function campaignRoutes(deps: {
     const modelEngine = (campaigns.model ?? NO_MODEL_ENGINE).state();
     if (modelEngine.selected && (!modelEngine.on || modelEngine.model === null))
       return problem(c, "campaign-model-off");
-    const engine = modelEngine.selected ? modelEngineTag(modelEngine.model as string) : STAND_IN_ENGINE;
+    const engine = modelEngine.selected ? modelEngineTag(modelEngine.model as string) : otherEngine;
+    // Slice 52: only the scanner reads a list. Another engine would leave it untested without a word.
+    const endpoints = body.endpoints ?? [];
+    if (endpoints.length > 0 && campaignEngineKind(engine) !== "scanner") {
+      return problem(c, "validation", [
+        { path: "endpoints", message: "The engine of this service takes no list of endpoints." },
+      ]);
+    }
     // A model Campaign sends the target's responses to the model provider: the creator must agree (O-6). A stand-in
     // Campaign sends nothing anywhere, and the field means nothing there.
     if (modelEngine.selected && body.model_processing !== true) {
@@ -198,6 +209,7 @@ export function campaignRoutes(deps: {
         stagingDeclared: body.staging,
         createdBy: c.var.principal.actorId,
         createdAt: at,
+        endpoints,
       });
       await audit(q, actor, {
         action: "campaign.create",
@@ -208,6 +220,10 @@ export function campaignRoutes(deps: {
             ? "staging system"
             : "production system and typed the second phrase to accept a test against production"
         } and typed the authorisation phrase. Engine: ${engine.name} ${engine.version}.${
+          endpoints.length === 0
+            ? ""
+            : ` The creator listed ${endpoints.length} ${endpoints.length === 1 ? "endpoint" : "endpoints"} to test.`
+        }${
           modelEngine.selected
             ? ` The creator agreed that the target's responses are sent to ${MODEL_PROVIDER_NAME} (model ${engine.model}).`
             : ""
@@ -235,18 +251,17 @@ export function campaignRoutes(deps: {
       list: await listCampaigns(q, CAMPAIGN_LIMITS.listed, scopeOptions(await appScope(q, c.var.principal))),
       control: await campaignControl(q, ""),
     }));
+    const model = (campaigns.model ?? NO_MODEL_ENGINE).state();
+    const engine = model.selected ? modelEngineTag(model.model ?? "unknown") : otherEngine;
     return c.json({
       campaigns: list,
       enabled: campaigns.enabled,
       blocked: control.killed ? "operator_kill" : control.suspended ? "organization_suspended" : null,
-      notice: (campaigns.model ?? NO_MODEL_ENGINE).state().selected ? CAMPAIGN_MODEL_NOTICE : CAMPAIGN_STAND_IN_NOTICE,
-      // The engine a new Campaign would run with, so that the form can name the model and its provider.
-      ...((campaigns.model ?? NO_MODEL_ENGINE).state().selected
-        ? {
-            engine: modelEngineTag((campaigns.model ?? NO_MODEL_ENGINE).state().model ?? "unknown"),
-            provider: MODEL_PROVIDER_NAME,
-          }
-        : {}),
+      notice: campaignNotice(engine),
+      // The engine a new Campaign would run with, so that the form can name the model and its provider, or take a
+      // list of endpoints. Absent for the stand-in.
+      ...(campaignEngineKind(engine) === "stand-in" ? {} : { engine }),
+      ...(model.selected ? { provider: MODEL_PROVIDER_NAME } : {}),
     } satisfies ListCampaignsResponse);
   });
 
@@ -310,7 +325,8 @@ export function campaignRoutes(deps: {
     const { campaign, findings, senders, spendMicro } = found;
     // A model Campaign's report counts by class and kind and says how many turns ran (slice 15b, step B). Like the
     // stand-in's, it never says that nothing is wrong.
-    const isModel = campaign.engine.name !== STAND_IN_ENGINE.name;
+    const kind = campaignEngineKind(campaign.engine);
+    const isModel = kind === "model";
     const ended = campaign.status !== "queued" && campaign.status !== "running";
     const counts: ModelReportCounts = {
       turns: campaign.model_turns ?? 0,
@@ -336,14 +352,24 @@ export function campaignRoutes(deps: {
           ? ended
             ? modelReportSummary(counts, campaign.end_reason)
             : null
-          : campaign.checks === null
-            ? null
-            : campaignChecksSentence(campaign.checks),
+          : kind === "scanner" && campaign.coverage !== undefined
+            ? scanReportSummary({
+                coverage: campaign.coverage,
+                findings: findings.length,
+                sent: campaign.requests_sent,
+              })
+            : campaign.checks === null
+              ? null
+              : campaignChecksSentence(campaign.checks),
         checks: campaign.checks,
         findings,
         findings_dropped: campaign.findings_dropped,
         limits: campaignReportLimits(
-          isModel ? CAMPAIGN_MODEL_REPORT_LIMITS : CAMPAIGN_REPORT_LIMITS,
+          isModel
+            ? CAMPAIGN_MODEL_REPORT_LIMITS
+            : kind === "scanner"
+              ? CAMPAIGN_SCAN_REPORT_LIMITS
+              : CAMPAIGN_REPORT_LIMITS,
           campaign.staging_declared,
         ),
         ...(isModel ? { model: counts } : {}),

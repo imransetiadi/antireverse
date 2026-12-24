@@ -3,9 +3,9 @@
 // The e2e API is a plain process: it has no test-only transport option, and its stand-in resolver never resolves a
 // host (fixtures/api-fixture-patches.ts). So no Campaign of this journey ever sends a request, and what the browser
 // covers is everything around a run:
-//   - the navigation entry, the empty list and the notice of the scripted engine, word for word;
+//   - the navigation entry, the empty list and the notice of the scanner, word for word;
 //   - the new Campaign page saying why nothing qualifies (no targets, then no Rules of Engagement);
-//   - the form: only the verified targets in scope, the intensity limited to the signed one, the Rules summary, the
+//   - the form: the list of endpoints (slice 52), only the verified targets in scope, the intensity limited to the signed one, the Rules summary, the
 //     effect in numbers, the phrase per target, the staging declaration and the reason held back by the browser;
 //   - a creation the API refuses (a wrong phrase) shown at its field, nothing created;
 //   - a Campaign that is created and then refused at its start checks (the host does not resolve): its page says why,
@@ -24,7 +24,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import {
   AUDIT_REASON_HEADER,
-  CAMPAIGN_STAND_IN_NOTICE,
+  CAMPAIGN_SCANNER_NOTICE,
   CampaignReportResponseSchema,
   CampaignResponseSchema,
   ListAuditResponseSchema,
@@ -42,7 +42,7 @@ import { expect, test, withoutScan } from "./support/test.ts";
 const HOST = "staging.campaign-e2e.io";
 const SLOW_HOST = "slow-staging.campaign-e2e.io";
 const EFFECT =
-  "At most 60 GET or HEAD requests, 1 per second, for at most 5 minutes. No request bodies, cookies or credentials. Redirects are never followed.";
+  "Airverse learns the endpoints of the target from its pages, scripts and API description, adds those you list, and tests each one. At most 180 GET or HEAD requests, 1 per second, for at most 15 minutes. No request bodies, cookies or credentials. Redirects are never followed.";
 
 /** Publishes one TXT record in the stand-in DNS, keeping the records other journeys may have published. */
 function publishTxt(name: string, value: string): void {
@@ -114,8 +114,8 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   await page.getByRole("navigation", { name: "Prove" }).getByRole("link", { name: "Campaigns" }).click();
   await expect(page).toHaveURL(/\/prove\/campaigns$/);
   await expect(page.getByRole("heading", { level: 1, name: "Campaigns" })).toBeVisible();
-  await expect(page.getByTestId("campaign-notice-text")).toHaveText(CAMPAIGN_STAND_IN_NOTICE);
-  await expect(page.getByTestId("campaign-engine")).toHaveText("stand-in");
+  await expect(page.getByTestId("campaign-notice-text")).toHaveText(CAMPAIGN_SCANNER_NOTICE);
+  await expect(page.getByTestId("campaign-engine")).toHaveText("scanner");
   await expect(page.getByTestId("campaigns-empty")).toBeVisible();
   await expect(page.getByTestId("campaigns-disabled")).toHaveCount(0);
 
@@ -164,7 +164,7 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   await expect(page.getByTestId("campaign-rules-window")).toHaveText("Mon, Tue, Wed, Thu, Fri, Sat, Sun, all day UTC");
   await expect(page.getByTestId("campaign-rules-exclusion")).toHaveText(["/admin"]);
   await expect(page.getByTestId("campaign-effect")).toHaveText(EFFECT);
-  await expect(page.getByTestId("campaign-notice-text")).toHaveText(CAMPAIGN_STAND_IN_NOTICE);
+  await expect(page.getByTestId("campaign-notice-text")).toHaveText(CAMPAIGN_SCANNER_NOTICE);
 
   // The browser holds an incomplete form back: nothing is created.
   await page.getByTestId("campaign-launch").click();
@@ -176,6 +176,15 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   await expect(page.getByLabel("Reason")).toHaveValue("First launch on staging");
   await expect(page.getByLabel("Type the phrase to authorise")).toHaveValue("");
   expect(ListCampaignsResponseSchema.parse((await api(adminKey, "/v1/campaigns")).body).campaigns).toHaveLength(0);
+
+  // Slice 52: a list of endpoints with a line that is no path of the target is refused at its field and kept.
+  const endpoints = page.getByLabel("Endpoints to test (optional)");
+  await expect(page.getByTestId("campaign-endpoints-queries")).toBeVisible();
+  await endpoints.fill("/v1/orders/1\nhttps://elsewhere.example/v1");
+  await launch(page, HOST, `I authorise a test of ${HOST}`, "First launch on staging");
+  await expect(page.getByTestId("campaign-endpoints-error")).toContainText(`1 line is not a path of ${HOST}.`);
+  await expect(endpoints).toHaveValue("/v1/orders/1\nhttps://elsewhere.example/v1");
+  await endpoints.fill("/v1/orders/1\n/v1/customers");
 
   // Slice 27b: a production system needs a second phrase. Its field is shown once production is chosen, and after a
   // refusal the error leads to it.
@@ -196,6 +205,7 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   await expect(productionPhrase).toHaveValue("");
   await page.getByRole("radio", { name: "A staging or test system" }).check();
   await expect(productionPhrase).toBeHidden();
+  await expect(endpoints).toHaveValue("/v1/orders/1\n/v1/customers");
 
   // The same without client-side script: the field follows the choice, every target's phrase is there to read, and a
   // wrong phrase is refused at it.
@@ -243,12 +253,15 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   await expect(page.getByTestId("campaign-requests")).toHaveText("0 sent, 0 refused");
   await expect(page.getByTestId("campaign-checks")).toHaveText("No check ran.");
   await expect(page.getByTestId("campaign-requests-empty")).toBeVisible();
-  await expect(page.getByTestId("campaign-notice-text").first()).toHaveText(CAMPAIGN_STAND_IN_NOTICE);
+  await expect(page.getByTestId("campaign-notice-text").first()).toHaveText(CAMPAIGN_SCANNER_NOTICE);
   await expect(page.getByTestId("campaign-staging")).toContainText("Declared a staging or test system by usr_");
   const refusedCampaign = CampaignResponseSchema.parse(
     (await api(adminKey, `/v1/campaigns/${refusedId}`)).body,
   ).campaign;
   expect(refusedCampaign).toMatchObject({ status: "refused", end_reason: "target_not_reachable", requests_sent: 0 });
+  // The listed endpoints were kept through the refusals in between, and went with the Campaign.
+  expect(refusedCampaign.endpoints_listed).toBe(2);
+  await expect(page.getByTestId("campaign-endpoints-listed")).toHaveText("The creator listed 2 endpoints to test.");
 
   // The report downloads through the Console: the API's report as JSON, with the notice and the engine tag.
   const downloading = page.waitForEvent("download");
@@ -256,8 +269,8 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   const download = await downloading;
   expect(download.suggestedFilename()).toBe(`airverse-campaign-${refusedId}.json`);
   const { report } = CampaignReportResponseSchema.parse(JSON.parse(await readFile(await download.path(), "utf8")));
-  expect(report.notice).toBe(CAMPAIGN_STAND_IN_NOTICE);
-  expect(report.engine.name).toBe("stand-in");
+  expect(report.notice).toBe(CAMPAIGN_SCANNER_NOTICE);
+  expect(report.engine.name).toBe("scanner");
   expect(report.campaign.id).toBe(refusedId);
   expect(report.findings).toEqual([]);
   await expect(page).toHaveURL(new RegExp(`/prove/campaigns/${refusedId}$`));
@@ -269,7 +282,7 @@ test("campaigns: why nothing qualifies, a refused creation, a Campaign refused a
   await expect(row.getByTestId("campaign-status")).toHaveText("Refused");
   await expect(row.getByTestId("campaign-host")).toHaveText(HOST);
   await expect(row.getByTestId("campaign-intensity")).toHaveText("passive");
-  await expect(row.getByTestId("campaign-engine")).toHaveText("stand-in");
+  await expect(row.getByTestId("campaign-engine")).toHaveText("scanner");
   await expect(row.getByTestId("campaign-checks")).toHaveText("None ran");
 
   // 7. A Campaign against the slow host waits in its start checks: Stop is visible, asks for a reason once, and is

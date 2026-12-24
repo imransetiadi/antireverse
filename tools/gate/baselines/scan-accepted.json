@@ -8,6 +8,24 @@
       "reason": "a made-up value of the test: it opens nothing"
     },
     {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-body-facts.test.ts",
+      "sha256": "46aa2d6ba9f4b09d93f712f5a8832f7a4ad3eb91633504731af320cd225ddc83",
+      "reason": "a made-up key in a record that the test expects to be recognised as a secret"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-body-facts.test.ts",
+      "sha256": "edf075b840788a8240826c2736680fdc5f5d456cd5fb2312aee1b58ccfdf9014",
+      "reason": "not a key: digits in order behind the prefix of a public key, which the test expects to be passed over"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-body-facts.test.ts",
+      "sha256": "03b239a6b57b76ea7237a714d34f55cf153c8ca1dfb57e471a430e93b2b4c934",
+      "reason": "not a key: a made-up form token (digits in order) that the test expects to be passed over"
+    },
+    {
       "rule": "stripe-access-token",
       "file": "apps/api/test/campaign-gate.test.ts",
       "sha256": "78a08441f4314f0a2833cfe58c62e555a162264206982cda39f6804f5048f570",
@@ -204,6 +222,12 @@
       "file": "apps/api/test/campaign-runner.test.ts",
       "sha256": "00d5cb4676982f8f21030c7f1125fd19c80a96c4a65d0619ee50890b3a9ff6ce",
       "reason": "not a key: a made-up key id (hexadecimal digits in order)"
+    },
+    {
+      "rule": "generic-api-key",
+      "file": "apps/api/test/campaign-scan-review.test.ts",
+      "sha256": "1118ed011302d7a2e2fa962e2fafbe9b2a3f07de8baa5ad0d6ee1f0d5736f72f",
+      "reason": "a made-up token in a path that the test expects never to be requested or logged"
     },
     {
       "rule": "generic-api-key",

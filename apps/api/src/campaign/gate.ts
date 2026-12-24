@@ -29,6 +29,7 @@ import {
   RESPONSE_HEADER_BYTES_MAX,
   TLS_OVERHEAD_BYTES_MAX,
 } from "../prove/verify.ts";
+import type { BodyFacts } from "./body-facts.ts";
 import { BODY_WITHHELD, evidenceWindow, locationOf, redactBody, redactHeaders } from "./redact.ts";
 
 // The request gate of a Pentest Campaign (slice 15a, D-105): the only code that sends Campaign traffic. An engine can
@@ -60,7 +61,8 @@ import { BODY_WITHHELD, evidenceWindow, locationOf, redactBody, redactHeaders } 
 // host and no address: the transport it is given is bound to the Campaign's Target and its pinned address by the
 // runner. It sets three request headers and no others: no body, no cookie, no credential can leave through it. What
 // comes back is redacted here, before the engine, a Finding or the log sees it. Of a body, a Finding keeps a window of
-// at most 200 characters around what its check matched, and nothing else is kept anywhere (D-107).
+// at most 200 characters around what its check matched, and nothing else is kept anywhere (D-107). The scanner's facts
+// (slice 52) are read before the redaction and hold names, counts and paths only.
 
 export const CAMPAIGN_USER_AGENT = "Airverse-Campaign/1";
 export const CAMPAIGN_ID_HEADER = "x-airverse-campaign";
@@ -108,11 +110,14 @@ export interface GateRecord {
   bytes: number;
   ms: number;
   /**
-   * A model Campaign's sent rows only (slice 15b, step B): where the request came from. Absent on a stand-in's rows
-   * and on refused ones.
+   * The sent rows of a model Campaign (slice 15b, step B) and of the scanner (slice 52): where the request came from.
+   * Absent on a stand-in's rows and on refused ones.
    */
-  source?: "link" | "seed" | "literal" | "ownership" | "repeat" | "control";
+  source?: GateSource | "ownership" | "repeat" | "control";
 }
+
+/** Where an engine — or the scanner — has the address of a request from. */
+export type GateSource = "link" | "seed" | "literal" | "description" | "script" | "listed";
 
 export interface GateDeps {
   campaign: { id: string; host: string; roeId: string; intensity: CampaignIntensity };
@@ -174,7 +179,13 @@ export interface GateDeps {
 
 /** What a judge makes of what an engine asked for. */
 export type GateJudged =
-  | { ok: true; probe: CampaignProbe; source?: "link" | "seed" | "literal" }
+  | {
+      ok: true;
+      probe: CampaignProbe;
+      source?: GateSource;
+      /** The scanner only: read as much of the body as the profile's `wideReadBytesMax` allows. */
+      wide?: boolean;
+    }
   | { ok: false; reason: CampaignRefusalReason };
 
 /** What the gate holds of an answered request, for host code of the API only (never handed to an engine). */
@@ -195,6 +206,11 @@ export interface GateHeld {
    * http or https address; else null. For the host's redirect verifier only: never stored, never given to an engine.
    */
   readonly locationHost: string | null;
+  /**
+   * What the profile's `facts` read in the body before it was redacted (the scanner, slice 52): names, counts and
+   * paths, never a value. Null without a profile that reads any, and for a body that was withheld.
+   */
+  readonly facts: BodyFacts | null;
 }
 
 /** The limits of a Campaign whose engine is not the stand-in (slice 15b): fixed in code by the caller's constant. */
@@ -210,6 +226,20 @@ export interface GateProfile {
   survivable: readonly CampaignRefusalReason[];
   /** How much of what was asked for the engine chose freely: kept of a refused call as a bucket, nothing else. */
   asked(probe: unknown): number;
+  /** Response bytes read, in all. Default: `CAMPAIGN_LIMITS.responseBytesMax`. */
+  responseBytesMax?: number;
+  /** Bytes read of one response a judge marked `wide`. Default: as any other. */
+  wideReadBytesMax?: number;
+  /** Host code that reads facts in a body before it is redacted (slice 52). It must keep no value of the body. */
+  facts?(text: string, host: string): BodyFacts;
+}
+
+/** What is left of a Campaign's budgets for a request that would start now. None is below 0. */
+export interface GateRoom {
+  requests: number;
+  bytes: number;
+  /** Milliseconds in which a request may still start. */
+  ms: number;
 }
 
 /** What the ownership check came to. `sent`: whether its request went out. */
@@ -262,6 +292,8 @@ export interface Gate {
   /** The same-host redirect target of the answered request `seq`, as its `Location` header gave it; else null. */
   redirect(seq: number): string | null;
   counters(): { sent: number; refused: number; bytes: number };
+  /** What is left of the budgets: the scanner stops before one is spent (slice 52), so that it ends in order. */
+  room(): GateRoom;
   /** Why the gate ended the Campaign, or null while it has not. */
   ended(): CampaignEndReason | null;
 }
@@ -282,6 +314,9 @@ interface Held {
   redirect: string | null;
   bodyBytes: number;
   locationHost: string | null;
+  facts: BodyFacts | null;
+  /** The body cap its request had: a repeat reads as much. */
+  wide: boolean;
 }
 
 /**
@@ -289,7 +324,7 @@ interface Held {
  * (16 KB), its framing allowance (64 KB) — together with the body cap, what the transport lets one socket read — and
  * the one TCP read (64 KB) by which a connection can pass that cap before it is cut (`READ_OVERSHOOT_BYTES_MAX`:
  * the transport counts raw reads, so the bound is one read, whatever the bytes are). What the connections read is
- * counted exactly; the reserve is that bound, so the count stays inside the 2 MB.
+ * counted exactly; the reserve is that bound, so the count stays inside the 2 MB (or the profile's own).
  */
 const READ_RESERVE =
   RESPONSE_HEADER_BYTES_MAX + TLS_OVERHEAD_BYTES_MAX + FRAMING_OVERHEAD_BYTES_MAX + READ_OVERSHOOT_BYTES_MAX;
@@ -353,6 +388,7 @@ export function createGate(deps: GateDeps): Gate {
   const survivable = new Set<string>(profile?.survivable ?? []);
   const minSpacingMs = deps.limits?.minSpacingMs ?? CAMPAIGN_LIMITS.minSpacingMs;
   const requestTimeoutMs = deps.limits?.requestTimeoutMs ?? CAMPAIGN_LIMITS.requestTimeoutMs;
+  const responseBytesMax = profile?.responseBytesMax ?? CAMPAIGN_LIMITS.responseBytesMax;
   const wallMs = (profile?.wallTimeS ?? CAMPAIGN_LIMITS.wallTimeS) * 1000;
   const startedAt = deps.now();
   const held = new Map<number, Held>();
@@ -445,7 +481,7 @@ export function createGate(deps: GateDeps): Gate {
   function overBudget(wait: number): "request_budget" | "time_budget" | "byte_budget" | null {
     if (sent >= requestsMax) return "request_budget";
     if (deps.now() + wait + requestTimeoutMs - startedAt > wallMs) return "time_budget";
-    if (CAMPAIGN_LIMITS.responseBytesMax - bytes - READ_RESERVE <= 0) return "byte_budget";
+    if (responseBytesMax - bytes - READ_RESERVE <= 0) return "byte_budget";
     return null;
   }
 
@@ -635,9 +671,8 @@ export function createGate(deps: GateDeps): Gate {
     return { kind: "done", seq: number, response, failure, read };
   }
 
-  /** Bytes of a body that may be read now: at most 64 KB, and never more than is left after the headers' share. */
-  const bodyCap = (max: number): number =>
-    Math.max(0, Math.min(max, CAMPAIGN_LIMITS.responseBytesMax - bytes - READ_RESERVE));
+  /** Bytes of a body that may be read now: at most `max`, and never more than is left after the headers' share. */
+  const bodyCap = (max: number): number => Math.max(0, Math.min(max, responseBytesMax - bytes - READ_RESERVE));
 
   async function ownership(): Promise<OwnershipOutcome> {
     const unsent = (reason: CampaignEndReason): OwnershipOutcome => ({ ok: false, reason, sent: false });
@@ -730,6 +765,7 @@ export function createGate(deps: GateDeps): Gate {
         masked: string | null;
         checks: readonly string[];
         source?: GateRecord["source"];
+        wide?: boolean;
       };
 
   /**
@@ -740,6 +776,7 @@ export function createGate(deps: GateDeps): Gate {
   function classify(asked: unknown): Classified {
     let probe = asked;
     let source: GateRecord["source"];
+    let wide = false;
     if (judgeOf !== undefined) {
       // 4 (a model Campaign). The grammar, first: what was asked for is a tool input, and only the judge's probe is
       // looked at from here on.
@@ -752,6 +789,7 @@ export function createGate(deps: GateDeps): Gate {
       if (!judged.ok) return { ok: false, reason: judged.reason };
       probe = judged.probe;
       source = judged.source;
+      wide = judged.wide === true;
     }
     // 2. The shape: method, path and an optional query, and no other member.
     if (!plainObject(probe)) return { ok: false, reason: "malformed_probe" };
@@ -786,6 +824,7 @@ export function createGate(deps: GateDeps): Gate {
         target: query === "" ? path : `${path}?${query}`,
         masked: null,
         checks: [],
+        wide,
         ...(source === undefined ? {} : { source }),
       };
     }
@@ -818,6 +857,7 @@ export function createGate(deps: GateDeps): Gate {
   /** Steps 5 to 9 for a request that step 2 to 4 passed — or that the host itself repeats. */
   async function admit(asked: Extract<Classified, { ok: true }>, probe: unknown): Promise<CampaignExchange> {
     const { method, path, target, masked, checks } = asked;
+    const wide = asked.wide === true && profile?.wideReadBytesMax !== undefined;
 
     // 5. Authorization, from the database.
     const authorized = await deps.authorize({ host: campaign.host, path, intensity: campaign.intensity });
@@ -841,7 +881,7 @@ export function createGate(deps: GateDeps): Gate {
       target,
       path,
       "*/*",
-      bodyCap(CAMPAIGN_LIMITS.responseReadBytesMax),
+      bodyCap(wide ? (profile?.wideReadBytesMax as number) : CAMPAIGN_LIMITS.responseReadBytesMax),
       asked.source,
     );
     if (dispatched.kind === "stale") return refuse(dispatched.reason, probe, masked);
@@ -888,6 +928,10 @@ export function createGate(deps: GateDeps): Gate {
       redirect: location === "same-host" && typeof rawLocation === "string" ? rawLocation.slice(0, 300) : null,
       bodyBytes: response.body.length,
       locationHost: absoluteHost(rawLocation),
+      // Read before the redaction, by host code, and kept as names, counts and paths (slice 52).
+      facts:
+        withheld || profile?.facts === undefined ? null : profile.facts(response.body.toString("utf8"), campaign.host),
+      wide,
     });
 
     // Target health: a 429, or a 503 that says when to come back, ends the Campaign; so do five failures in a row.
@@ -930,9 +974,8 @@ export function createGate(deps: GateDeps): Gate {
     held(number) {
       const exchange = held.get(number);
       if (exchange === undefined) return null;
-      const { method, target, status, headers, body, withheld, truncated, location, bodyBytes, locationHost } =
-        exchange;
-      return { method, target, status, headers, body, withheld, truncated, location, bodyBytes, locationHost };
+      const { checks: _checks, redirect: _redirect, wide: _wide, ...rest } = exchange;
+      return rest;
     },
     async repeat(number) {
       const first = held.get(number);
@@ -947,7 +990,16 @@ export function createGate(deps: GateDeps): Gate {
         // The very request that was sent: its method and target as the gate holds them.
         const path = first.target.split("?")[0] as string;
         return await admit(
-          { ok: true, method: first.method, path, target: first.target, masked: null, checks: [], source: "repeat" },
+          {
+            ok: true,
+            method: first.method,
+            path,
+            target: first.target,
+            masked: null,
+            checks: [],
+            source: "repeat",
+            wide: first.wide,
+          },
           null,
         );
       } catch {
@@ -987,6 +1039,14 @@ export function createGate(deps: GateDeps): Gate {
     },
     redirect: (number) => held.get(number)?.redirect ?? null,
     counters: () => ({ sent, refused, bytes }),
+    room() {
+      const wait = spacingWait();
+      return {
+        requests: Math.max(0, requestsMax - sent),
+        bytes: Math.max(0, responseBytesMax - bytes - READ_RESERVE),
+        ms: Math.max(0, wallMs - (deps.now() + wait + requestTimeoutMs - startedAt)),
+      };
+    },
     ended: () => end,
   };
 }

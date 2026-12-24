@@ -1,4 +1,4 @@
-import { type Campaign, campaignChecksSentence, type ListCampaignsResponse } from "@antireverse/protocol";
+import type { Campaign, ListCampaignsResponse } from "@antireverse/protocol";
 import Link from "next/link";
 import { EmptyState } from "@/components/empty-state.tsx";
 import { CELL, DATA, HEAD, STICKY } from "@/features/policy/table.ts";
@@ -7,7 +7,7 @@ import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
 import { EngineTag } from "./campaign-notice.tsx";
 import { CampaignStatusChip } from "./campaign-status.tsx";
-import { isActive } from "./labels.ts";
+import { endedChecksText, isActive } from "./labels.ts";
 
 const COLUMNS = [
   "campaigns.col.host",
@@ -43,7 +43,7 @@ export function CampaignsAvailability({ enabled, blocked }: Pick<ListCampaignsRe
 
 /** What the list says about a Campaign's checks: the protocol's sentence once it ended. */
 function checksText(campaign: Campaign): string {
-  if (campaign.checks !== null) return campaignChecksSentence(campaign.checks);
+  if (campaign.checks !== null) return endedChecksText(campaign.engine, campaign.checks);
   return t(isActive(campaign.status) ? "campaigns.checks.pending" : "campaigns.checks.none");
 }
 

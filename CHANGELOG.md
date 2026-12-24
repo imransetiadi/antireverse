@@ -13,7 +13,7 @@
 
 ### @antireverse/shield-node
 
-- No change.
+- `shield.stats().dropped` also counts the Events of a batch that the API refused because of the key (HTTP 401 or 403). They were lost before too, but the statistics did not say so.
 
 ### @antireverse/guard
 

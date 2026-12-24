@@ -95,7 +95,11 @@ export const CAMPAIGN_STAND_IN_NOTICE =
 export const CAMPAIGN_MODEL_NOTICE =
   "An AI model chose these requests inside fixed limits. It can miss weaknesses. This is not a full penetration test.";
 
-/** Which engine ran a Campaign. `model` names the AI model; the stand-in has none. */
+/** Shown with every Campaign, report and screen of the scanner (slice 52). Never reworded. */
+export const CAMPAIGN_SCANNER_NOTICE =
+  "Automated checks of the endpoints that were listed or found, without a sign-in. They can miss weaknesses. This is not a full penetration test.";
+
+/** Which engine ran a Campaign. `model` names the AI model; the stand-in and the scanner have none. */
 export const CampaignEngineSchema = z.object({
   name: text(64).min(1),
   version: text(32).min(1),
@@ -105,6 +109,16 @@ export type CampaignEngine = z.infer<typeof CampaignEngineSchema>;
 
 /** The scripted stand-in of slice 15a: no AI model, no spend. */
 export const STAND_IN_ENGINE: CampaignEngine = deepFreeze({ name: "stand-in", version: "1", model: "stand-in" });
+
+/** The scanner of slice 52: it learns the target's endpoints and tests each. No AI model, no spend. */
+export const SCANNER_ENGINE: CampaignEngine = deepFreeze({ name: "scanner", version: "1", model: "none" });
+
+/** The three engines. A Campaign runs by the tag it was created with, whatever the service would choose now. */
+export type CampaignEngineKind = "stand-in" | "scanner" | "model";
+export function campaignEngineKind(engine: Pick<CampaignEngine, "name">): CampaignEngineKind {
+  if (engine.name === STAND_IN_ENGINE.name) return "stand-in";
+  return engine.name === SCANNER_ENGINE.name ? "scanner" : "model";
+}
 
 /** The intensities a Campaign may have in this slice: never `full`. */
 export const CAMPAIGN_INTENSITIES = [
@@ -130,7 +144,9 @@ export type CampaignMethod = (typeof CAMPAIGN_METHODS)[number];
 
 /** The notice of a Campaign, by its engine. */
 export function campaignNotice(engine: Pick<CampaignEngine, "name">): string {
-  return engine.name === STAND_IN_ENGINE.name ? CAMPAIGN_STAND_IN_NOTICE : CAMPAIGN_MODEL_NOTICE;
+  const kind = campaignEngineKind(engine);
+  if (kind === "stand-in") return CAMPAIGN_STAND_IN_NOTICE;
+  return kind === "scanner" ? CAMPAIGN_SCANNER_NOTICE : CAMPAIGN_MODEL_NOTICE;
 }
 
 /**
@@ -355,6 +371,43 @@ export function campaignRequestTarget(probe: CampaignProbe): string | null {
   const target = query === "" ? path : `${path}?${query}`;
   return target.length > CAMPAIGN_LIMITS.requestTargetMax ? null : target;
 }
+
+// --- Endpoints a person lists (slice 52) ------------------------------------------------------------------
+
+/** Endpoints one Campaign may be given. */
+export const CAMPAIGN_ENDPOINTS_MAX = 200;
+/** Characters of such a list as JSON: with everything around it, it fits the body of one request to the API. */
+export const CAMPAIGN_ENDPOINTS_JSON_MAX = 200_000;
+const ENDPOINT_VALUE = /^[A-Za-z0-9\-._~]{1,64}$/;
+
+/**
+ * One endpoint for the scanner: a path as the gate sends it (every parameter filled in), the names of its query
+ * parameters — with a value where a plain request to it needs one — and whether its API description says that it
+ * needs a sign-in.
+ */
+export const CampaignEndpointSchema = z.strictObject({
+  path: z
+    .string()
+    .max(CAMPAIGN_LIMITS.pathMax)
+    .refine((path) => canonicalCampaignPath(path) === path, "Must be a plain path such as /orders/1."),
+  query: z
+    .array(
+      z.strictObject({
+        name: z
+          .string()
+          .max(CAMPAIGN_LIMITS.queryNameMax)
+          .regex(QUERY_NAME)
+          .refine((name) => !RESERVED_QUERY_NAMES.has(name), "Not a name for a query parameter."),
+        value: z.string().regex(ENDPOINT_VALUE).optional(),
+      }),
+    )
+    .min(1)
+    .max(CAMPAIGN_LIMITS.queryParamsMax)
+    .refine((query) => new Set(query.map((entry) => entry.name)).size === query.length, "A name is given twice.")
+    .optional(),
+  secured: z.boolean().optional(),
+});
+export type CampaignEndpoint = z.infer<typeof CampaignEndpointSchema>;
 
 // --- The probe catalog (D-110) ---------------------------------------------------------------------------
 
@@ -610,6 +663,15 @@ export const CreateCampaignRequestSchema = z.object({
   model_processing: z
     .literal(true, "Agree that the target's responses are sent to the model provider: model_processing must be true.")
     .optional(),
+  /**
+   * The scanner only (slice 52): endpoints of the target that the creator lists, for an API that publishes nothing
+   * about itself. Each passes the request gate like any other. Refused where the service runs another engine.
+   */
+  endpoints: z
+    .array(CampaignEndpointSchema)
+    .max(CAMPAIGN_ENDPOINTS_MAX)
+    .refine((list) => JSON.stringify(list).length <= CAMPAIGN_ENDPOINTS_JSON_MAX, "The list is too long.")
+    .optional(),
 });
 export type CreateCampaignRequest = z.infer<typeof CreateCampaignRequestSchema>;
 
@@ -653,6 +715,38 @@ export function campaignChecksSentence(checks: CampaignChecks): string {
 export function campaignSentSentence(sent: number, ownershipFile: boolean): string {
   return `${sent} ${sent === 1 ? "request" : "requests"} sent${ownershipFile ? " (the ownership check included)" : ""}`;
 }
+
+/** Where the scanner learned of an endpoint. `seed`: one of its fixed paths. */
+export const CAMPAIGN_ENDPOINT_SOURCES = ["listed", "description", "link", "script", "seed"] as const;
+export type CampaignEndpointSource = (typeof CAMPAIGN_ENDPOINT_SOURCES)[number];
+
+/** What a Campaign of the scanner covered, once it ended (slice 52). */
+export const CampaignCoverageSchema = z.object({
+  /** Endpoints known, by where they were learned. An endpoint counts once. */
+  found: z.object({ listed: count(), description: count(), link: count(), script: count(), seed: count() }),
+  /** Of them: got an answer. */
+  tested: count(),
+  /** Of those tested: asked for a sign-in (401, 403, or a page to sign in). */
+  sign_in: count(),
+  /** Of those tested: the target says that it has no such page (404, 410, or its page for unknown paths). */
+  missing: count(),
+  /** Of those tested: the answer is no plain text (compressed, another character set, a file). Its body was not read. */
+  unreadable: count(),
+  /**
+   * Not tested, and why: the budget ended, excluded by the Rules, a name that suggests a change, no answer, or — at
+   * `passive` — a path with a parameter for which the target shows no value.
+   */
+  untested: z.object({
+    budget: count(),
+    excluded: count(),
+    guarded: count(),
+    no_answer: count(),
+    unknown_id: count(),
+  }),
+  /** Operations that write, seen in an API description. None was sent. */
+  writes: count(),
+});
+export type CampaignCoverage = z.infer<typeof CampaignCoverageSchema>;
 
 export const CampaignSchema = z.object({
   id: z.string().regex(ID_PATTERNS.cmp),
@@ -702,6 +796,10 @@ export const CampaignSchema = z.object({
   model_processing: z.literal(true).optional(),
   /** A model Campaign only: the model turns it used, once it ended. */
   model_turns: count().optional(),
+  /** The scanner only (slice 52): how many endpoints the creator listed. */
+  endpoints_listed: count().optional(),
+  /** The scanner only: what was covered, once it ended. */
+  coverage: CampaignCoverageSchema.optional(),
 });
 export type Campaign = z.infer<typeof CampaignSchema>;
 
@@ -719,8 +817,8 @@ export const ListCampaignsResponseSchema = z.object({
   blocked: z.enum(["operator_kill", "organization_suspended"]).nullable(),
   notice: z.string(),
   /**
-   * Where the service runs the model engine (slice 15b): the engine a new Campaign would run with and the model's
-   * provider, so that the form can name both in the consent it asks for. Absent for the stand-in.
+   * The engine a new Campaign would run with: the scanner (slice 52), or the model engine (slice 15b) with the model's
+   * `provider`, so that the form can name both in the consent it asks for. Absent for the stand-in.
    */
   engine: CampaignEngineSchema.optional(),
   provider: text(64).optional(),
@@ -768,10 +866,14 @@ export const CampaignRequestSchema = z.object({
   bytes: count(),
   ms: count(),
   /**
-   * A model Campaign only (slice 15b): where a sent request came from — a link the host extracted, a seed path, a
-   * literal path of the model's, the ownership check, or an automatic repeat of a Finding's request.
+   * Not for the stand-in: where a sent request came from — a link the host extracted, a fixed path, a literal path of
+   * the AI model's (slice 15b), the ownership check, an automatic repeat of a Finding's request, a control request;
+   * of the scanner (slice 52) also an API description, a script, or the creator's list.
    */
-  source: z.enum(["link", "seed", "literal", "ownership", "repeat", "control"]).nullable().optional(),
+  source: z
+    .enum(["link", "seed", "literal", "ownership", "repeat", "control", "description", "script", "listed"])
+    .nullable()
+    .optional(),
 });
 export type CampaignRequest = z.infer<typeof CampaignRequestSchema>;
 
@@ -843,6 +945,17 @@ export const CampaignFindingSchema = z.object({
       "admin_interface",
       "verbose_error",
       "human_look",
+      // The scanner's own (slice 52, `SCAN_FINDING_TABLE`).
+      "declared_auth_missing",
+      "records_enumerable",
+      "secret_field_exposed",
+      "personal_data_exposed",
+      "database_error",
+      "unhandled_error",
+      "operator_page_exposed",
+      "api_description_public",
+      "graphql_introspection",
+      "hsts_missing",
     ])
     .optional(),
   kind: z.enum(["host-verified", "ai-judged"]).optional(),
@@ -853,7 +966,7 @@ export const CampaignFindingSchema = z.object({
    * path, or a `literal` the AI model wrote. A literal path is model-written text: shown inert and marked, never as
    * a link or as the product's own words.
    */
-  path_source: z.enum(["link", "seed", "literal"]).optional(),
+  path_source: z.enum(["link", "seed", "literal", "description", "script", "listed"]).optional(),
 });
 export type CampaignFinding = z.infer<typeof CampaignFindingSchema>;
 
@@ -889,7 +1002,7 @@ export const CampaignReportSchema = z.object({
   campaign: CampaignSchema,
   engine: CampaignEngineSchema,
   notice: z.string(),
-  /** `campaignChecksSentence`, or null while the Campaign has not ended. */
+  /** `campaignChecksSentence` (the scanner: `scanReportSummary`), or null while the Campaign has not ended. */
   summary: z.string().nullable(),
   checks: CampaignChecksSchema.nullable(),
   findings: z.array(CampaignFindingSchema).max(CAMPAIGN_LIMITS.findingsMax),

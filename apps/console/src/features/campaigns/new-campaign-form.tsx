@@ -2,31 +2,35 @@
 
 import {
   AUDIT_LIMITS,
-  CAMPAIGN_MODEL_NOTICE,
+  CAMPAIGN_ENDPOINTS_MAX,
   type CampaignEngine,
   type CampaignIntensity,
   campaignAuthorisationPhrase,
+  campaignEngineKind,
+  campaignNotice,
   campaignProductionPhrase,
   type RulesOfEngagementVersion,
+  roeQueries,
   STAND_IN_ENGINE,
   type Target,
 } from "@antireverse/protocol";
-import { Fragment, useActionState, useState, useSyncExternalStore } from "react";
+import { Fragment, useActionState, useDeferredValue, useMemo, useState, useSyncExternalStore } from "react";
 import { createCampaignAction, type NewCampaignValues } from "@/app/actions.ts";
 import { Card } from "@/components/card.tsx";
 import { ErrorSummary, fieldError, type SummaryError } from "@/components/error-summary.tsx";
-import { Input } from "@/components/input.tsx";
+import { Input, Textarea } from "@/components/input.tsx";
 import { SubmitButton } from "@/components/submit-button.tsx";
 import { windowText } from "@/features/prove/labels.ts";
 import { roundOf } from "@/lib/action-round.ts";
 import { formatDateTime } from "@/lib/format.ts";
 import { t } from "@/lib/t.ts";
 import { CampaignNotice } from "./campaign-notice.tsx";
-import { campaignEffect, offeredIntensities } from "./labels.ts";
+import { campaignEffect, ENDPOINTS_TEXT_MAX, endpointsReadText, offeredIntensities } from "./labels.ts";
 
 const IDS = {
   target: "campaign-target",
   intensity: "campaign-intensity",
+  endpoints: "campaign-endpoints",
   confirm: "campaign-confirm",
   staging: "campaign-staging",
   productionConfirm: "campaign-production-confirm",
@@ -69,7 +73,7 @@ interface FormProps {
   targets: readonly Target[];
   /** The current Rules of Engagement, which the Campaign is bound to. */
   rules: RulesOfEngagementVersion;
-  /** Where the service runs the model engine (slice 15b): the engine a new Campaign runs with, and its provider. */
+  /** The engine a new Campaign runs with, and the provider of the model engine (slice 15b). Absent: the stand-in. */
   engine?: CampaignEngine | undefined;
   provider?: string | undefined;
 }
@@ -84,9 +88,10 @@ interface FieldsProps extends FormProps {
 
 // Mounted anew after every refusal (see `key` below), so that the refilled values are its starting state. The phrase
 // and the staging declaration are never refilled: both are made again for every attempt.
-function Fields({ targets, rules, values, errors, reason, engine, provider }: FieldsProps) {
+function Fields({ targets, rules, values, errors, reason, engine = STAND_IN_ENGINE, provider }: FieldsProps) {
+  const kind = campaignEngineKind(engine);
   // Where the service runs the model engine, the form says so and asks for the consent it needs (slice 15b).
-  const model = engine !== undefined && engine.name !== STAND_IN_ENGINE.name ? engine : null;
+  const model = kind === "model" ? engine : null;
   const intensities = offeredIntensities(rules.intensity);
   const [targetId, setTargetId] = useState(
     targets.some((target) => target.id === values.target) ? values.target : (targets[0]?.id ?? ""),
@@ -96,6 +101,9 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
   );
   // Slice 27: what the creator declares the target to be; nothing is preselected.
   const [declaration, setDeclaration] = useState<"" | "staging" | "production">("");
+  // What is typed as the list, for the line that says what was read of it. Read after the keystroke is shown.
+  const [typed, setTyped] = useState(values.endpoints);
+  const settled = useDeferredValue(typed);
   const error = (path: string) => fieldError(errors, path);
   const script = useScript();
   const chosen = targets.find((target) => target.id === targetId);
@@ -103,6 +111,8 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
   // with several targets it shows every one's, or points to where they are listed (slice 27b).
   const phrased = script || targets.length === 1 ? targets.filter((target) => target === chosen) : targets;
   const signedAt = formatDateTime(rules.signed_at);
+  const host = chosen?.host ?? "";
+  const read = useMemo(() => (kind === "scanner" ? endpointsReadText(settled, host) : null), [kind, settled, host]);
 
   return (
     <>
@@ -167,6 +177,39 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
         <FieldsetError id={IDS.intensity} message={error("intensity")} />
       </fieldset>
 
+      {kind === "scanner" ? (
+        <div className="flex flex-col gap-2">
+          <Textarea
+            id={IDS.endpoints}
+            name="endpoints"
+            label={t("campaign.new.endpoints")}
+            help={t("campaign.new.endpoints.help", { max: CAMPAIGN_ENDPOINTS_MAX })}
+            error={error("endpoints")}
+            rows={6}
+            // The browser cuts a longer text at this length; the action refuses one that is this long.
+            maxLength={ENDPOINTS_TEXT_MAX}
+            placeholder={"/v1/orders/1\n/v1/search?q=shoes"}
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            defaultValue={values.endpoints}
+            onChange={(event) => setTyped(event.currentTarget.value)}
+            mono
+          />
+          {script && read !== null ? (
+            <p role="status" data-testid="campaign-endpoints-read" className="body-5 text-fg">
+              {read}
+            </p>
+          ) : null}
+          {roeQueries(rules) === "allowed" ? null : (
+            <p data-testid="campaign-endpoints-queries" className={HELP}>
+              {t("campaign.new.endpoints.noQueries")}
+            </p>
+          )}
+        </div>
+      ) : null}
+
       <section aria-labelledby="campaign-rules-title" className="flex flex-col gap-2">
         <h2 id="campaign-rules-title" className="heading-6">
           {t("campaign.new.rules.title")}
@@ -218,9 +261,9 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
           {t("campaign.new.effect.title")}
         </h2>
         <p data-testid="campaign-effect" className="body-4 text-fg">
-          {campaignEffect(model ?? undefined)}
+          {campaignEffect(engine)}
         </p>
-        <CampaignNotice engine={model ?? STAND_IN_ENGINE} notice={model === null ? "" : CAMPAIGN_MODEL_NOTICE} />
+        <CampaignNotice engine={engine} notice={campaignNotice(engine)} />
       </section>
 
       <section
@@ -380,7 +423,7 @@ function Fields({ targets, rules, values, errors, reason, engine, provider }: Fi
  * the staging declaration and a reason. Each target shows its own phrase, and the production phrase follows the
  * declaration by a style rule, so the form works without client-side JavaScript; the browser holds the submit back
  * while the phrase, the declaration or the reason is missing, and the Server Action checks everything again. A refusal
- * keeps the target, the intensity and the reason.
+ * keeps the target, the intensity, the listed endpoints and the reason.
  */
 export function NewCampaignForm({ targets, rules, engine, provider }: FormProps) {
   const [state, formAction] = useActionState(createCampaignAction, null);
@@ -388,6 +431,7 @@ export function NewCampaignForm({ targets, rules, engine, provider }: FormProps)
   const fields = {
     target: { id: IDS.target, label: t("campaign.new.target") },
     intensity: { id: IDS.intensity, label: t("campaign.new.intensity") },
+    endpoints: { id: IDS.endpoints, label: t("campaign.new.endpoints") },
     confirm: { id: IDS.confirm, label: t("campaign.new.confirm") },
     staging: { id: IDS.staging, label: t("campaign.new.declaration") },
     production_confirm: { id: IDS.productionConfirm, label: t("campaign.new.production.confirm") },
@@ -404,7 +448,7 @@ export function NewCampaignForm({ targets, rules, engine, provider }: FormProps)
         key={roundOf(state)}
         targets={targets}
         rules={rules}
-        values={state?.values ?? { target: "", intensity: "" }}
+        values={state?.values ?? { target: "", intensity: "", endpoints: "" }}
         errors={errors}
         reason={state?.reason ?? ""}
         engine={engine}

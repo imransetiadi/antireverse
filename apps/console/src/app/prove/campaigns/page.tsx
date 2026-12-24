@@ -15,7 +15,7 @@ import { t } from "@/lib/t.ts";
 export const metadata: Metadata = { title: t("campaigns.title") };
 
 // `/prove/campaigns` (slice 15a) — the Organization's Pentest Campaigns, newest first, read from the API on every
-// request. The notice says what the results of the scripted engine are and are not. "New Campaign" is offered only
+// request. The notice says what the results of the engine that runs now are and are not. "New Campaign" is offered only
 // while one can be created: not while Campaigns are switched off on the API, stopped by the operator or suspended.
 export default async function CampaignsPage() {
   const { key, organization } = await requireSession();
@@ -43,7 +43,7 @@ export default async function CampaignsPage() {
         }
       />
       <p className="max-w-3xl text-fg-muted">{t("campaigns.lead")}</p>
-      <CampaignNotice engine={STAND_IN_ENGINE} notice={list.notice} />
+      <CampaignNotice engine={list.engine ?? STAND_IN_ENGINE} notice={list.notice} />
       <CampaignsAvailability enabled={list.enabled} blocked={list.blocked} />
 
       <section aria-labelledby="campaigns-list-title" className="flex flex-col gap-3">

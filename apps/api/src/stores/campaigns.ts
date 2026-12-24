@@ -1,13 +1,18 @@
 import {
+  CAMPAIGN_FINDING_TABLE,
   CAMPAIGN_LIMITS,
   CAMPAIGN_MODEL_LIMITS,
+  CAMPAIGN_SCAN_LIMITS,
   type Campaign,
   type CampaignAskedBucket,
   type CampaignChecks,
+  type CampaignCoverage,
+  type CampaignEndpoint,
   type CampaignEndReason,
   type CampaignEngine,
   type CampaignEvidence,
   type CampaignFinding,
+  type CampaignFindingClass,
   type CampaignFindingState,
   type CampaignIntensity,
   type CampaignRequest,
@@ -15,10 +20,7 @@ import {
   type CampaignStatus,
   campaignAskedBucket,
   campaignNotice,
-  MODEL_FINDING_TABLE,
-  type ModelFindingClass,
   type ModelFindingKind,
-  modelFindingStateAfterRepeat,
   type ProveOperatorState,
   statusOfEndReason,
   VERIFICATION_FILE_PATH,
@@ -60,12 +62,15 @@ interface CampaignRow {
   model_turns: number | null;
   app_id: string | null;
   staging_declared: boolean;
+  endpoints_listed: number | null;
+  coverage: CampaignCoverage | null;
 }
 
 const COLUMNS = `c.id, c.target_id, c.host, c.roe_id, c.roe_sha256, c.intensity, c.engine, c.status, c.end_reason,
   c.created_by, c.pinned_address, c.checks_ran, c.checks_reported, c.checks_skipped, c.checks_inconclusive,
   c.findings_dropped, c.stop_requested_at,
   c.stop_requested_by, c.stop_reason, c.created_at, c.started_at, c.finished_at, c.model_processing, c.model_turns, c.app_id, c.staging_declared,
+  jsonb_array_length(c.endpoints) AS endpoints_listed, c.coverage,
   (SELECT count(*)::int FROM campaign_requests r WHERE r.campaign_id = c.id AND r.outcome IN ('sending', 'sent'))
     AS requests_sent,
   (SELECT count(*)::int FROM campaign_requests r WHERE r.campaign_id = c.id AND r.outcome = 'refused')
@@ -116,6 +121,9 @@ function toCampaign(row: CampaignRow): Campaign {
     // A model Campaign only (slice 15b): the consent it was created with, and the turns it used.
     ...(row.model_processing ? { model_processing: true as const } : {}),
     ...(row.model_turns === null ? {} : { model_turns: row.model_turns }),
+    // A scanner Campaign only (slice 52): how many endpoints its creator listed, and what was covered.
+    ...(row.endpoints_listed === null ? {} : { endpoints_listed: row.endpoints_listed }),
+    ...(row.coverage === null ? {} : { coverage: row.coverage }),
   };
 }
 
@@ -136,14 +144,16 @@ export interface NewCampaign {
   appId?: string | null;
   /** The creator's declaration: true, staging or test; false, production (slice 27). Default true. */
   stagingDeclared?: boolean;
+  /** A scanner Campaign: the endpoints the creator listed (slice 52). None: null in the database. */
+  endpoints?: readonly CampaignEndpoint[];
 }
 
 /** Stores a queued Campaign. A second queued or running one of the Organization raises a unique violation (23505). */
 export async function insertCampaign(q: Queryable, input: NewCampaign): Promise<Campaign> {
   await q.query(
     `INSERT INTO campaigns (organization_id, id, target_id, host, roe_id, roe_sha256, intensity, engine, status,
-       staging_declared, created_by, created_at, model_processing, app_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'queued', $13, $9, $10::timestamptz, $11, $12)`,
+       staging_declared, created_by, created_at, model_processing, app_id, endpoints)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'queued', $13, $9, $10::timestamptz, $11, $12, $14::jsonb)`,
     [
       input.organizationId,
       input.id,
@@ -158,6 +168,7 @@ export async function insertCampaign(q: Queryable, input: NewCampaign): Promise<
       input.modelProcessing === true,
       input.appId ?? null,
       input.stagingDeclared ?? true,
+      input.endpoints === undefined || input.endpoints.length === 0 ? null : JSON.stringify(input.endpoints),
     ],
   );
   const stored = await findCampaign(q, input.id);
@@ -168,6 +179,15 @@ export async function insertCampaign(q: Queryable, input: NewCampaign): Promise<
 export async function findCampaign(q: Queryable, id: string): Promise<Campaign | null> {
   const { rows } = await q.query<CampaignRow>(`SELECT ${COLUMNS} FROM campaigns c WHERE c.id = $1`, [id]);
   return rows[0] === undefined ? null : toCampaign(rows[0]);
+}
+
+/** The endpoints the creator listed for a scanner Campaign (slice 52), in their order; none when there is no list. */
+export async function campaignEndpoints(q: Queryable, id: string): Promise<CampaignEndpoint[]> {
+  const { rows } = await q.query<{ endpoints: CampaignEndpoint[] | null }>(
+    "SELECT endpoints FROM campaigns WHERE id = $1",
+    [id],
+  );
+  return rows[0]?.endpoints ?? [];
 }
 
 /** The newest Campaigns of the Organization; with `appIds` (slice 26f3), those tagged to one of these Apps. */
@@ -256,11 +276,13 @@ export async function endCampaign(
     findingsDropped?: number;
     /** A model Campaign: the model turns it used. */
     modelTurns?: number;
+    /** A scanner Campaign: what was covered (slice 52). */
+    coverage?: CampaignCoverage;
   },
 ): Promise<boolean> {
   const { rows } = await q.query(
     `UPDATE campaigns SET status = $2, end_reason = $3, checks_ran = $4, checks_reported = $5, checks_skipped = $6,
-       checks_inconclusive = $9, findings_dropped = $8, model_turns = $10,
+       checks_inconclusive = $9, findings_dropped = $8, model_turns = $10, coverage = $11::jsonb,
        finished_at = GREATEST($7::timestamptz, COALESCE(started_at, created_at))
      WHERE id = $1 AND status IN ('queued', 'running') RETURNING id`,
     [
@@ -274,6 +296,7 @@ export async function endCampaign(
       end.findingsDropped ?? 0,
       end.checks?.inconclusive ?? null,
       end.modelTurns ?? null,
+      end.coverage === undefined ? null : JSON.stringify(end.coverage),
     ],
   );
   return rows.length === 1;
@@ -531,22 +554,25 @@ export async function reportFinding(
   return "unverified";
 }
 
-/** A Finding of a model Campaign, as the host reports it: a class, the request that shows it, the host's evidence. */
+/** Where the path of a Finding came from: `path_source` of the protocol's `CampaignFindingSchema`. */
+export type FindingPathSource = NonNullable<CampaignFinding["path_source"]>;
+
+/** A Finding of a model or scanner Campaign, as the host reports it: a class, the request that shows it, the host's evidence. */
 export interface ReportedModelFinding {
-  class: ModelFindingClass;
+  class: CampaignFindingClass;
   seq: number;
   /** The path of that request. */
   path: string;
-  /** Where that path came from: a link the host extracted, a seed, or text the model wrote (D-177). */
-  path_source: "link" | "seed" | "literal";
+  /** Where that path came from (D-177): text the model wrote, or where the host learned of it. */
+  path_source: FindingPathSource;
   evidence: CampaignEvidence;
   at: Date;
 }
 
 /**
- * Stores a Finding of a model Campaign (slice 15b, D-161): its id, title, description, severity and kind are the
+ * Stores a Finding of a model Campaign (slice 15b, D-161) or a scanner's (slice 52): its id, title, description, severity and kind are the
  * class table's — nothing of them is the caller's, let alone a model's. `unverified` until `confirmModelFinding`.
- * Null when the Campaign already holds its ten Findings, or this class for this path. The database refuses a request
+ * Null when the Campaign already holds its Findings (a model's ten, a scanner's fifty), or this class for this path. The database refuses a request
  * number that is not a sent request of the Campaign, and body text on an AI-judged class (23514).
  */
 export async function reportModelFinding(
@@ -555,13 +581,15 @@ export async function reportModelFinding(
   campaignId: string,
   finding: ReportedModelFinding,
 ): Promise<"unverified" | null> {
-  const entry = MODEL_FINDING_TABLE[finding.class];
-  const { rows } = await q.query<{ n: number; same: number }>(
-    `SELECT count(*)::int AS n, count(*) FILTER (WHERE check_id = $2 AND path = $3)::int AS same
+  const entry = CAMPAIGN_FINDING_TABLE[finding.class];
+  const { rows } = await q.query<{ n: number; same: number; scanner: boolean | null }>(
+    `SELECT count(*)::int AS n, count(*) FILTER (WHERE check_id = $2 AND path = $3)::int AS same,
+       (SELECT engine ->> 'name' = 'scanner' FROM campaigns WHERE id = $1) AS scanner
      FROM campaign_findings WHERE campaign_id = $1`,
     [campaignId, entry.id, finding.path],
   );
-  if ((rows[0]?.n ?? 0) >= CAMPAIGN_MODEL_LIMITS.findingsMax || (rows[0]?.same ?? 0) > 0) return null;
+  const max = rows[0]?.scanner === true ? CAMPAIGN_SCAN_LIMITS.findingsMax : CAMPAIGN_MODEL_LIMITS.findingsMax;
+  if ((rows[0]?.n ?? 0) >= max || (rows[0]?.same ?? 0) > 0) return null;
   await q.query(
     `INSERT INTO campaign_findings (organization_id, campaign_id, check_id, path, title, severity, state, evidence,
        first_seen_at, last_seen_at, class, kind, description, request_seq, path_source)
@@ -587,21 +615,22 @@ export async function reportModelFinding(
 }
 
 /**
- * The request of a model Campaign's Finding, sent again by the host, showed the same: a verified Finding is
+ * The request of a model or scanner Campaign's Finding, sent again by the host, showed the same: a verified Finding is
  * `confirmed`, a judgment `repeated` — its response repeated, which says nothing about the judgment (D-176). The
  * evidence stays what the first response showed.
  */
 export async function confirmModelFinding(
   q: Queryable,
   campaignId: string,
-  name: ModelFindingClass,
+  name: CampaignFindingClass,
   path: string,
   at: Date,
 ): Promise<boolean> {
+  const entry = CAMPAIGN_FINDING_TABLE[name];
   const { rows } = await q.query(
     `UPDATE campaign_findings SET state = $4, last_seen_at = $5::timestamptz
      WHERE campaign_id = $1 AND check_id = $2 AND path = $3 AND class IS NOT NULL RETURNING check_id`,
-    [campaignId, MODEL_FINDING_TABLE[name].id, path, modelFindingStateAfterRepeat(name), at.toISOString()],
+    [campaignId, entry.id, path, entry.kind === "ai-judged" ? "repeated" : "confirmed", at.toISOString()],
   );
   return rows.length === 1;
 }
@@ -615,11 +644,11 @@ interface FindingRow {
   evidence: CampaignEvidence;
   first_seen_at: Date;
   last_seen_at: Date;
-  class: ModelFindingClass | null;
+  class: CampaignFindingClass | null;
   kind: ModelFindingKind | null;
   description: string | null;
   request_seq: number | null;
-  path_source: "link" | "seed" | "literal" | null;
+  path_source: FindingPathSource | null;
 }
 
 export async function listCampaignFindings(q: Queryable, id: string): Promise<CampaignFinding[]> {
@@ -633,7 +662,7 @@ export async function listCampaignFindings(q: Queryable, id: string): Promise<Ca
     ...row,
     first_seen_at: row.first_seen_at.toISOString(),
     last_seen_at: row.last_seen_at.toISOString(),
-    // A model Campaign's Finding: all five, or none.
+    // A model or scanner Campaign's Finding: all five, or none.
     ...(name === null || kind === null || description === null || request_seq === null || path_source === null
       ? {}
       : { class: name, kind, description, request_seq, path_source }),

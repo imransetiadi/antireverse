@@ -4,9 +4,10 @@ import {
   type CampaignFinding,
   type CampaignReport,
   type CampaignRequest,
-  campaignChecksSentence,
+  campaignEngineKind,
   modelDroppedSentence,
-  STAND_IN_ENGINE,
+  scanCoverageSentence,
+  scanDroppedSentence,
 } from "@antireverse/protocol";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -23,6 +24,7 @@ import { CampaignNotice, EngineTag } from "./campaign-notice.tsx";
 import { CampaignStatusChip, FindingKindChip, FindingStateChip } from "./campaign-status.tsx";
 import {
   cutLiteral,
+  endedChecksText,
   endReasonText,
   isActive,
   LOCATION_LABEL,
@@ -67,7 +69,7 @@ function When({ iso, none, testId }: { iso: string | null; none: string; testId?
 
 /** Why the Campaign is where it is: what it waits for or does, or why it ended, in a plain sentence. */
 function whyText(campaign: Campaign): string {
-  if (campaign.end_reason !== null) return endReasonText(campaign.end_reason);
+  if (campaign.end_reason !== null) return endReasonText(campaign.end_reason, campaign.engine);
   if (campaign.status === "running") return t("campaign.end.active.running", { seconds: REFRESH_SECONDS });
   return t("campaign.end.active.queued");
 }
@@ -456,9 +458,9 @@ function centsText(cents: number): string {
 }
 
 function checksText(campaign: Campaign): string {
-  if (campaign.checks !== null) return campaignChecksSentence(campaign.checks);
+  if (campaign.checks !== null) return endedChecksText(campaign.engine, campaign.checks);
   // A model Campaign has no catalog of checks: "no check ran" would be the scripted engine's sentence (L11).
-  if (campaign.engine.name !== STAND_IN_ENGINE.name) return t("campaign.checks.model");
+  if (campaignEngineKind(campaign.engine) === "model") return t("campaign.checks.model");
   return t(isActive(campaign.status) ? "campaign.checks.pending" : "campaign.checks.none");
 }
 
@@ -482,6 +484,7 @@ interface CampaignViewProps {
 export function CampaignView({ report, requests, confirmStop, notice }: CampaignViewProps) {
   const { campaign } = report;
   const active = isActive(campaign.status);
+  const kind = campaignEngineKind(report.engine);
   return (
     <>
       {active ? <AutoRefresh seconds={REFRESH_SECONDS} /> : null}
@@ -534,13 +537,25 @@ export function CampaignView({ report, requests, confirmStop, notice }: Campaign
         <p data-testid="campaign-checks" className="body-4 text-fg">
           {checksText(campaign)}
         </p>
+        {campaign.coverage === undefined ? null : (
+          <p data-testid="campaign-coverage" className="max-w-3xl body-4 text-fg">
+            {scanCoverageSentence(campaign.coverage)}
+          </p>
+        )}
+        {campaign.endpoints_listed === undefined || campaign.endpoints_listed === 0 ? null : (
+          <p data-testid="campaign-endpoints-listed" className="body-5 text-fg-muted">
+            {campaign.endpoints_listed === 1
+              ? t("campaign.checks.listed.one")
+              : t("campaign.checks.listed", { count: campaign.endpoints_listed })}
+          </p>
+        )}
       </section>
 
       <section aria-labelledby="campaign-findings-title" className={SECTION}>
         <h2 id="campaign-findings-title" className={SECTION_TITLE}>
           {t("campaign.findings.title")}
         </h2>
-        {report.findings_dropped === 0 ? null : report.engine.name === STAND_IN_ENGINE.name ? (
+        {report.findings_dropped === 0 ? null : kind === "stand-in" ? (
           <p
             role="alert"
             data-testid="campaign-findings-dropped"
@@ -549,13 +564,16 @@ export function CampaignView({ report, requests, confirmStop, notice }: Campaign
             {t("campaign.findings.dropped", { count: report.findings_dropped })}
           </p>
         ) : (
-          // A model Campaign: a report Airverse did not accept is not a lost Finding, and it ended nothing (M1).
+          // A model Campaign: a report Airverse did not accept is not a lost Finding, and it ended nothing (M1). Of the
+          // scanner: more Findings than a Campaign keeps.
           <p
             role="status"
             data-testid="campaign-findings-dropped"
             className="max-w-3xl rounded-card border border-border p-3 body-4 text-fg"
           >
-            {modelDroppedSentence(report.findings_dropped)}
+            {kind === "model"
+              ? modelDroppedSentence(report.findings_dropped)
+              : scanDroppedSentence(report.findings_dropped)}
           </p>
         )}
         <Findings findings={report.findings} active={active} />
@@ -576,7 +594,7 @@ export function CampaignView({ report, requests, confirmStop, notice }: Campaign
           {t("campaign.report.title")}
         </h2>
         <CampaignNotice engine={report.engine} notice={report.notice} />
-        {report.model === undefined || report.summary === null ? null : (
+        {kind === "stand-in" || report.summary === null ? null : (
           <p data-testid="campaign-report-summary" className="max-w-3xl body-4 text-fg">
             {report.summary}
           </p>

@@ -167,7 +167,7 @@ export interface ShieldStats {
   buffered: number;
   /** Events ingest accepted. */
   sent: number;
-  /** Events lost because the buffer was full, or still unsent when `close()` gave up. */
+  /** Events lost: the buffer was full, their batch was given up (`failedBatches`), or `close()` gave up on them. */
   dropped: number;
   /** Batches given up: retries exhausted, or refused by ingest. */
   failedBatches: number;

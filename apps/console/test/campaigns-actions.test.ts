@@ -1,5 +1,5 @@
 // @vitest-environment node
-import type { ConflictReason } from "@antireverse/protocol";
+import { type ConflictReason, EXAMPLE_TARGET, type TargetResponse } from "@antireverse/protocol";
 import { generateKey } from "@antireverse/protocol/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { campaignId, completed, queued, stopped } from "./helpers/campaigns.ts";
@@ -9,6 +9,7 @@ import { campaignId, completed, queued, stopped } from "./helpers/campaigns.ts";
 vi.mock("@/lib/api.ts", async (original) => ({
   ...(await original<typeof import("@/lib/api.ts")>()),
   createCampaign: vi.fn(),
+  getTarget: vi.fn(),
   stopCampaign: vi.fn(),
 }));
 vi.mock("@/lib/session.ts", () => ({
@@ -32,7 +33,7 @@ import * as session from "@/lib/session.ts";
 const admin = generateKey("admin");
 const REASON = "Quarterly test of the staging shop";
 const PHRASE = `I authorise a test of ${completed.host}`;
-const values = { target: completed.target_id, intensity: "safe-active" };
+const values = { target: completed.target_id, intensity: "safe-active", endpoints: "" };
 const good = { ...values, confirm: PHRASE, declaration: "staging", reason: REASON };
 
 function form(fields: Record<string, string>): FormData {
@@ -57,6 +58,7 @@ const refusedWith = async (error: Error) => {
 
 beforeEach(() => {
   vi.mocked(api.createCampaign).mockReset();
+  vi.mocked(api.getTarget).mockReset();
   vi.mocked(api.stopCampaign).mockReset();
   vi.mocked(session.readSession).mockReset();
   vi.mocked(session.readSession).mockResolvedValue(admin.key);
@@ -127,7 +129,7 @@ describe("createCampaignAction", () => {
           message: "Nothing was saved. Give a reason for this change; it is recorded in the audit log.",
         },
       ],
-      values: { target: "", intensity: "full" },
+      values: { target: "", intensity: "full", endpoints: "" },
     });
     // The declaration is one of the two choices: any other value is not a declaration.
     const state = await createCampaignAction(null, form({ ...good, declaration: "maybe" }));
@@ -179,6 +181,90 @@ describe("createCampaignAction", () => {
     expect(other?.errors).toEqual([
       { path: "", message: "The Airverse API reported a problem, so nothing was saved. Try again in a moment." },
     ]);
+  });
+
+  describe("the list of endpoints (slice 52)", () => {
+    const target = { ...EXAMPLE_TARGET, id: completed.target_id, host: completed.host };
+    const launch = (endpoints: string) => createCampaignAction(null, form({ ...good, endpoints }));
+
+    beforeEach(() => {
+      vi.mocked(api.getTarget).mockResolvedValue({ target } as TargetResponse);
+      vi.mocked(api.createCampaign).mockResolvedValue({ campaign: queued });
+    });
+
+    it("counts a line break as the field does: one character, though a browser sends two", async () => {
+      const line = "/v1/orders/1";
+      const lines = Math.floor(399_999 / (line.length + 1));
+      await redirectOf(launch(Array.from({ length: lines }, () => line).join("\r\n")));
+      expect(vi.mocked(api.createCampaign).mock.calls[0]?.[1].endpoints).toEqual([{ path: line }]);
+    });
+
+    it("sends the paths of a typed list, read against the chosen target's host", async () => {
+      await redirectOf(
+        launch(`# orders\r\n/v1/orders/{id}\r\nGET /v1/search?q=&page=2\r\nhttps://${target.host}/v1/me\r\n`),
+      );
+      expect(api.getTarget).toHaveBeenCalledWith(admin.key, completed.target_id);
+      expect(vi.mocked(api.createCampaign).mock.calls[0]?.[1].endpoints).toEqual([
+        { path: "/v1/orders/1" },
+        { path: "/v1/search", query: [{ name: "q" }, { name: "page", value: "2" }] },
+        { path: "/v1/me" },
+      ]);
+    });
+
+    it("sends what can be read of a pasted OpenAPI document, and never an operation that writes", async () => {
+      const paths = {
+        "/orders": { get: { security: [{ bearer: [] }] }, post: {} },
+        "/orders/{id}": { get: { parameters: [{ name: "id", in: "path", example: 1007 }] }, delete: {} },
+      };
+      await redirectOf(launch(JSON.stringify({ openapi: "3.1.0", servers: [{ url: "/v1" }], paths })));
+      expect(vi.mocked(api.createCampaign).mock.calls[0]?.[1].endpoints).toEqual([
+        { path: "/v1/orders", secured: true },
+        { path: "/v1/orders/1007" },
+      ]);
+    });
+
+    it("an empty list is no list: the target is not asked for, and none is sent", async () => {
+      await redirectOf(launch("  \r\n "));
+      expect(api.getTarget).not.toHaveBeenCalled();
+      expect(vi.mocked(api.createCampaign).mock.calls[0]?.[1]).not.toHaveProperty("endpoints");
+    });
+
+    it("refuses a line it cannot use, at the field and with the text kept, so that no typo is left out unseen", async () => {
+      const typed = "/v1/orders/1\nhttps://elsewhere.example/v1\n/v1/../admin";
+      const state = await launch(typed);
+      expect(state).toEqual({
+        ok: false,
+        errors: [
+          {
+            path: "endpoints",
+            message: `Nothing was launched. 2 lines are not paths of ${target.host}. Write one path a line, such as /v1/orders/1.`,
+          },
+        ],
+        values: { ...values, endpoints: typed },
+        reason: REASON,
+      });
+      expect((await launch("nonsense here"))?.errors[0]?.message).toMatch(/^Nothing was launched\. 1 line is not/);
+      // Nothing to read with GET, and a text that the browser cut at the field's length.
+      expect((await launch("POST /v1/orders"))?.errors[0]?.message).toContain("No endpoint that can be read with GET");
+      expect((await launch("/a\n".repeat(200_000)))?.errors).toEqual([
+        {
+          path: "endpoints",
+          message: "Nothing was launched. The list is longer than 400000 characters. Give the paths only.",
+        },
+      ]);
+      expect(api.createCampaign).not.toHaveBeenCalled();
+    });
+
+    it("the API's refusal of one entry is told at the field, and so is a target that is gone", async () => {
+      vi.mocked(api.createCampaign).mockRejectedValue(
+        new api.ValidationError("refused", [{ path: "endpoints.3.path", message: "x" }]),
+      );
+      expect((await launch("/v1"))?.errors[0]?.path).toBe("endpoints");
+      vi.mocked(api.getTarget).mockRejectedValue(new api.NotFoundError("gone"));
+      expect((await launch("/v1"))?.errors).toEqual([
+        { path: "target", message: "Nothing was launched. This target is no longer one of the Organization." },
+      ]);
+    });
   });
 
   it("maps a missing or refused reason to the reason field", async () => {
