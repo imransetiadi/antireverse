@@ -1,6 +1,6 @@
 import { AlertDeliverySchema, DETECTION_RULES, type Incident, IncidentSchema } from "@antireverse/protocol";
 import { newId } from "@antireverse/protocol/server";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { decodeQuotedPrintable } from "../src/mail/message.ts";
 import type { MailEnvelope, MailResult } from "../src/mail/smtp.ts";
 import { createNotifier, type NotifierDeps } from "../src/notify/notifier.ts";
@@ -311,14 +311,21 @@ describe("notifier: email channels (slice 06b)", () => {
         { recipientId: pendingIds, address: "flood@x.io", token: "T".repeat(43) },
       ]);
     }
+    await vi.waitFor(() => expect(most).toBe(2), { timeout: 10_000, interval: 5 });
+    // A third connection for confirmations would open now.
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(most).toBe(2);
     instance.incidentOpened(await openIncident(), organizationId);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(await deliveries(victim)).toEqual([expect.objectContaining({ outcome: "delivered", status_code: 250 })]);
+    // The flood holds its two connections until the notifier stops, so however long this takes, a mail to the victim is
+    // proof that it did not wait for them. A fixed 50 ms was too short on a busy runner: several transactions come first.
+    await vi.waitFor(
+      async () =>
+        expect(await deliveries(victim)).toEqual([expect.objectContaining({ outcome: "delivered", status_code: 250 })]),
+      { timeout: 10_000, interval: 20 },
+    );
     expect(most).toBeLessThanOrEqual(4);
     await instance.drain();
-  });
+  }, 30_000);
 
   it("gives up after 3 attempts when the server cannot be reached", async () => {
     const channelId = await emailChannel(["alice@x.io"], ["alice@x.io"]);

@@ -8,6 +8,8 @@ import { PageHeader } from "@/components/page-header.tsx";
 import { policyPublicKey } from "@/features/policy/signing-key.ts";
 import { SetupGuide } from "@/features/setup/setup-guide.tsx";
 import { doneCount } from "@/features/setup/setup-state.ts";
+import { ShieldVersionNotice } from "@/features/shield-version/notice.tsx";
+import { ShieldVersions } from "@/features/shield-version/versions.tsx";
 import { appGuard } from "@/features/switches/describe.ts";
 import { GuardCard } from "@/features/switches/guard-card.tsx";
 import { shellSwitches } from "@/features/switches/load.ts";
@@ -30,12 +32,12 @@ const isEnvironment = (value: unknown): value is Environment =>
 
 async function load(key: string, appId: string, environment: Environment | undefined) {
   try {
-    const [{ app }, { setup }, publicKey] = await Promise.all([
+    const [{ app }, { setup, shield_versions: shieldVersions = null }, publicKey] = await Promise.all([
       getApp(key, appId),
       getAppSetup(key, appId, environment),
       policyPublicKey(),
     ]);
-    return { app, setup, publicKey };
+    return { app, setup, shieldVersions, publicKey };
   } catch (error) {
     // Another Organization's App and an App that does not exist look the same.
     if (error instanceof NotFoundError) notFound();
@@ -52,7 +54,7 @@ export default async function SetupPage({ params, searchParams }: SetupPageProps
   const { appId } = await params;
   if (!ID_PATTERNS.app.test(appId)) notFound();
   const asked = (await searchParams).environment;
-  const { app, setup, publicKey } = await load(key, appId, isEnvironment(asked) ? asked : undefined);
+  const { app, setup, shieldVersions, publicKey } = await load(key, appId, isEnvironment(asked) ? asked : undefined);
 
   // Slice 18i, step F: the kill switches in force, for the banner and the top bar.
 
@@ -66,6 +68,7 @@ export default async function SetupPage({ params, searchParams }: SetupPageProps
         tags={<EnvironmentTag environment={setup.environment} />}
       />
       <AppNav appId={app.id} current="setup" setupDone={doneCount(setup)} />
+      <ShieldVersionNotice appId={app.id} versions={shieldVersions} listed />
       <p className="text-fg-muted">{t("setup.lead", { app: app.name })}</p>
       {/* Neither the API's base URL nor the policy public key is a secret; the snippets need both. */}
       {/* Keyed by the Environment: another Environment starts from its own set-up, not this one's. */}
@@ -76,6 +79,7 @@ export default async function SetupPage({ params, searchParams }: SetupPageProps
         apiUrl={apiBaseUrl()}
         policyPublicKey={publicKey}
       />
+      <ShieldVersions appName={app.name} versions={shieldVersions} />
       {/* Slice 18i, step F: the App's Guard kill switch; not shown when the switches could not be read. */}
       {switches ? (
         <section id="guard" aria-labelledby="guard-title" data-testid="guard-section" className="flex flex-col gap-3">

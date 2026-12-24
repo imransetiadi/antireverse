@@ -386,6 +386,8 @@ export interface RoeOptions {
   window?: { days: string[]; from: string; to: string };
   /** Slice 15b (O-2): whether the Rules allow query strings. Left out: not sent at all, as before the field. */
   queries?: "none" | "allowed";
+  /** Slice 55: whether the Rules allow test accounts. Left out: not sent at all. */
+  accounts?: "none" | "allowed";
 }
 
 export async function signRoe(h: Harness, org: Org, roe: RoeOptions = {}): Promise<string> {
@@ -400,6 +402,7 @@ export async function signRoe(h: Harness, org: Org, roe: RoeOptions = {}): Promi
       window: roe.window ?? { days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], from: "00:00", to: "24:00" },
       contacts: ["security@acme-shop.io"],
       ...(roe.queries === undefined ? {} : { queries: roe.queries }),
+      ...(roe.accounts === undefined ? {} : { accounts: roe.accounts }),
       confirm: confirmationPhrase(intensity),
     },
   });

@@ -3,7 +3,9 @@ import {
   CAMPAIGN_INTENSITIES,
   CAMPAIGN_LIMITS,
   CAMPAIGN_MODEL_LIMITS,
+  CAMPAIGN_SCAN_ACCOUNT_LIMITS,
   CAMPAIGN_SCAN_LIMITS,
+  type CampaignAccountUse,
   type CampaignChecks,
   type CampaignEndReason,
   type CampaignEngine,
@@ -22,6 +24,7 @@ import {
   type RulesOfEngagementVersion,
   readEndpointList,
   scanChecksSentence,
+  scanLimits,
   type Target,
   VERIFICATION_FILE_PATH,
 } from "@antireverse/protocol";
@@ -79,6 +82,7 @@ export const END_REASON_LABEL: Readonly<Record<CampaignEndReason, MessageKey>> =
   nothing_answered: "campaign.end.nothing_answered",
   rules_too_old: "campaign.end.rules_too_old",
   campaigns_disabled: "campaign.end.campaigns_disabled",
+  credentials_lost: "campaign.end.credentials_lost",
   target_not_reachable: "campaign.end.target_not_reachable",
   refusal_limit: "campaign.end.refusal_limit",
   target_unhealthy: "campaign.end.target_unhealthy",
@@ -102,7 +106,7 @@ export const END_REASON_LABEL: Readonly<Record<CampaignEndReason, MessageKey>> =
   api_shutdown: "campaign.end.api_shutdown",
 };
 
-/** The fixed budgets of each engine, from the protocol. */
+/** The fixed budgets of each engine, from the protocol; the scanner has others when it is given test accounts. */
 const ENGINE_LIMITS = {
   "stand-in": CAMPAIGN_LIMITS,
   model: CAMPAIGN_MODEL_LIMITS,
@@ -110,8 +114,13 @@ const ENGINE_LIMITS = {
 } as const;
 
 /** Why a Campaign ended, in a plain sentence. The numbers in it are those of the engine that ran it. */
-export function endReasonText(reason: CampaignEndReason, engine: Pick<CampaignEngine, "name">): string {
-  const limits = ENGINE_LIMITS[campaignEngineKind(engine)];
+export function endReasonText(
+  reason: CampaignEndReason,
+  engine: Pick<CampaignEngine, "name">,
+  accounts = false,
+): string {
+  const kind = campaignEngineKind(engine);
+  const limits = kind === "scanner" ? scanLimits(accounts) : ENGINE_LIMITS[kind];
   return t(END_REASON_LABEL[reason], {
     requests: limits.requestsMax,
     minutes: limits.wallTimeS / 60,
@@ -189,6 +198,13 @@ export const REQUEST_SOURCE_LABEL: Readonly<Record<NonNullable<CampaignRequest["
   listed: "campaign.requests.source.listed",
 };
 
+/** As whom a request went out (slice 55). */
+export const REQUEST_ACCOUNT_LABEL: Readonly<Record<CampaignAccountUse, MessageKey>> = {
+  A: "campaign.requests.account.A",
+  B: "campaign.requests.account.B",
+  changed: "campaign.requests.account.changed",
+};
+
 /** Characters shown of a path the AI model wrote (D-177). */
 export const LITERAL_PATH_SHOWN = 80;
 /** Text the AI model wrote, as it is shown: cut, never a link. */
@@ -211,6 +227,26 @@ export function campaignEffect(engine: Pick<CampaignEngine, "name">): string {
   };
   if (kind === "model") return t("campaign.effect.model", { ...values, turns: CAMPAIGN_MODEL_LIMITS.turnsMax });
   return t(kind === "scanner" ? "campaign.effect.scanner" : "campaign.effect", values);
+}
+
+/** What a scanner Campaign with a test account does more (slice 55). */
+export function accountsEffect(): string {
+  const { requestsMax, wallTimeS, changedMax } = CAMPAIGN_SCAN_ACCOUNT_LIMITS;
+  return t("campaign.effect.scanner.accounts", {
+    requests: requestsMax,
+    minutes: wallTimeS / 60,
+    changed: changedMax,
+  });
+}
+
+/** True for the one header in which most targets expect a scheme (`Bearer`) before the token (slice 55). */
+export const isAuthorization = (header: string): boolean => header.trim().toLowerCase() === "authorization";
+
+/** What the form remembers of a credential as it is typed: whether it is a single word, never the text. */
+export function schemeOf(value: string): "" | "bare" | "whole" {
+  const typed = value.trim();
+  if (typed === "") return "";
+  return /\s/.test(typed) ? "whole" : "bare";
 }
 
 /** Characters of the list of endpoints in the form: well inside the megabyte that one form may send. */

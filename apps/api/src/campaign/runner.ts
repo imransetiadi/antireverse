@@ -3,6 +3,7 @@ import {
   CAMPAIGN_END_REASONS,
   CAMPAIGN_LIMITS,
   type Campaign,
+  type CampaignAccount,
   type CampaignCatalogProbe,
   type CampaignChecks,
   type CampaignCoverage,
@@ -67,6 +68,7 @@ import {
 import { currentVersion } from "../stores/rules-of-engagement.ts";
 import { setModelTrip } from "../stores/spend.ts";
 import { findTarget } from "../stores/targets.ts";
+import { type CampaignCredentials, createCredentials } from "./credentials.ts";
 import { createGate } from "./gate.ts";
 import { type ModelEngine, NO_MODEL_ENGINE } from "./model-engine.ts";
 import {
@@ -80,6 +82,7 @@ import {
 import {
   createScanState,
   runScanCampaign,
+  SCAN_ACCOUNTS_GATE_PROFILE,
   SCAN_GATE_PROFILE,
   scanChecks,
   scanCoverage,
@@ -199,6 +202,13 @@ export interface CampaignService {
   readonly creates?: CampaignEngine | undefined;
   /** The model engine (slice 15b): whether it is selected and on. Absent: not selected. */
   readonly model?: Pick<ModelEngine, "state" | "spend" | "setDisabled" | "trip"> | undefined;
+  /**
+   * Keeps the credentials of a Campaign's test accounts in this process's memory (slice 55, D-389), from right before
+   * the Campaign is stored until it ends. They are written nowhere. Absent: this service takes none.
+   */
+  hold?(campaignId: string, accounts: readonly CampaignAccount[]): void;
+  /** Drops them: the Campaign was not stored after all. */
+  release?(campaignId: string): void;
   /** Told that a Campaign was queued. */
   wake(): void;
   /**
@@ -243,6 +253,8 @@ export interface CampaignRunner extends CampaignService {
   idle(): Promise<void>;
   /** Takes nothing more and ends running Campaigns as interrupted (`api_shutdown`). */
   stop(): Promise<void>;
+  /** Whether this process holds the credentials of the Campaign's test accounts (slice 55). */
+  holds(campaignId: string): boolean;
 }
 
 const QUEUE_READ = 1000;
@@ -319,6 +331,8 @@ interface Active {
   end?: CampaignEnd;
   /** A model Campaign (set once its engine is known): what the operator's model switch stops. */
   model?: true;
+  /** What its gate holds of the test accounts (slice 55): dropped when the run ends, however it ends. */
+  credentials?: CampaignCredentials | undefined;
 }
 
 export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRunner {
@@ -363,6 +377,15 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
    * the spacing of one request per second holds across Campaigns and for the start checks too.
    */
   const lastSend = new Map<string, number>();
+  /**
+   * The credentials of the test accounts of Campaigns that are queued or running here (slice 55, D-389): from the
+   * launch to the end, in this map and in the run's own holder, and nowhere else.
+   */
+  const accountsHeld = new Map<string, readonly CampaignAccount[]>();
+  const forget = (campaignId: string): void => {
+    accountsHeld.delete(campaignId);
+    active.get(campaignId)?.credentials?.drop();
+  };
   let stopped = false;
   /**
    * Operator stops at work: while one is, nothing is launched. A Campaign that is still queued is then ended by the
@@ -469,10 +492,13 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
         try {
           await finish(organizationId, { id: campaignId }, end);
         } catch (failure) {
+          // The next process has not got them either.
+          forget(campaignId);
           logger.warn(`campaign left queued until a restart id=${campaignId} ${(failure as Error).name}`);
         }
       })
       .finally(() => {
+        entry.credentials?.drop();
         active.delete(campaignId);
         if (!stopped) void pump();
       });
@@ -614,6 +640,8 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
         operator === undefined ? false : await operatorEntry(q, organizationId, campaign.id, operator, at);
       return { status, reason, entered };
     });
+    // Ended, now or before: its test accounts' credentials are of no more use.
+    forget(campaign.id);
     logger.info(
       `campaign ${written.status === null ? "already ended" : "ended"} id=${campaign.id} status=${written.status ?? "-"} reason=${written.reason}`,
     );
@@ -663,6 +691,10 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
     if (current.id !== campaign.roe_id) return void (await refuse("rules_replaced"));
     const ageMs = now().getTime() - Date.parse(current.signed_at);
     if (!(ageMs <= CAMPAIGN_LIMITS.roeMaxAgeDays * 86_400_000)) return void (await refuse("rules_too_old"));
+    // The test accounts' credentials are in this process's memory or nowhere (slice 55, D-389): after a restart a
+    // Campaign that was queued has lost them, and it does not run as if it had been given none.
+    const given = accountsHeld.get(campaign.id);
+    if ((campaign.accounts?.length ?? 0) !== (given?.length ?? 0)) return void (await refuse("credentials_lost"));
     // The start itself, judged without a path (slice 50, D-371): the Target verified and fresh, in scope, the
     // intensity, the window — before DNS or the target is asked anything. A start is not a request: every request,
     // the ownership file's included, is authorised with its own path where it is sent.
@@ -728,7 +760,19 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
     // What the host holds of a model Campaign: the links it extracts and what the model has had sent.
     const modelState = isModel ? createModelState(campaign.intensity, roeQueries(current)) : null;
     // …or of a scanner's (slice 52): the endpoints it knows, what it reported.
-    const scanState = kind === "scanner" ? createScanState(campaign.intensity, roeQueries(current)) : null;
+    // The gate holds the credentials of its test accounts; the scanner knows how many there are.
+    const credentials = given === undefined ? undefined : createCredentials(given);
+    entry.credentials = credentials;
+    const scanState =
+      kind === "scanner"
+        ? createScanState(
+            campaign.intensity,
+            roeQueries(current),
+            credentials === undefined
+              ? undefined
+              : { given: credentials.names.length, changed: credentials.header("changed") !== null },
+          )
+        : null;
     const gate = createGate({
       campaign: { id: campaign.id, host: campaign.host, roeId: campaign.roe_id, intensity: campaign.intensity },
       // What the engine may ask for: its declared catalog, read on this side from its definition — or, for a model
@@ -736,7 +780,11 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
       ...(modelState !== null
         ? { judge: modelJudge(modelState), profile: MODEL_GATE_PROFILE }
         : scanState !== null
-          ? { judge: scanJudge(scanState), profile: SCAN_GATE_PROFILE }
+          ? {
+              judge: scanJudge(scanState),
+              profile: credentials === undefined ? SCAN_GATE_PROFILE : SCAN_ACCOUNTS_GATE_PROFILE,
+              credentials,
+            }
           : { catalog: probes }),
       // An earlier process may have started this Campaign's checks: its log and its budgets go on from there.
       already: {
@@ -775,6 +823,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
           method: send.method,
           path: send.target,
           headers: send.headers,
+          signIn: send.signIn,
           signal: send.signal,
           bodyBytesMax: send.bodyBytesMax,
           testing: transportTesting,
@@ -1194,6 +1243,8 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
   }
 
   async function abort(campaignId: string, reason: CampaignEndReason): Promise<void> {
+    // Whoever stops it writes its end if it is only queued: it does not come back for them.
+    accountsHeld.delete(campaignId);
     const entry = active.get(campaignId);
     if (entry === undefined) return;
     entry.controller.abort(reason);
@@ -1208,6 +1259,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
     const outcome = await Promise.race([entry.done.then(() => "done" as const), waited]);
     clearTimeout(timer);
     if (outcome === "late" && active.get(campaignId) === entry) {
+      forget(campaignId);
       active.delete(campaignId);
       parked.set(campaignId, Number.POSITIVE_INFINITY);
       logger.warn(`campaign run did not end after its stop id=${campaignId}`);
@@ -1219,6 +1271,11 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
     creates: options.creates,
     model: modelEngine,
     sandbox: options.sandbox,
+    hold(campaignId, accounts) {
+      if (!stopped) accountsHeld.set(campaignId, accounts);
+    },
+    release: forget,
+    holds: (campaignId) => accountsHeld.has(campaignId),
     async start() {
       const at = now();
       const interrupted = await db.tx("none", (q) => interruptRunningCampaigns(q, at));
@@ -1342,6 +1399,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
       const running = [...active.values()];
       for (const entry of running) entry.controller.abort("api_shutdown");
       await Promise.all(running.map((entry) => entry.done));
+      accountsHeld.clear();
     },
   };
 }

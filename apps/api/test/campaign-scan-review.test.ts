@@ -1,4 +1,4 @@
-import { SCAN_FINDING_CLASSES } from "@antireverse/protocol";
+import { SCAN_ACCOUNT_CLASSES, SCAN_FINDING_CLASSES } from "@antireverse/protocol";
 import { createReferenceApi } from "@antireverse/range/api";
 import { describe, expect, it } from "vitest";
 import { type FakeAnswer, HOST, scan } from "./campaign-scan-helpers.ts";
@@ -155,7 +155,9 @@ describe("what is said to be covered", () => {
     expect(run.state.checks.get("declared_auth_missing")).toBe("inconclusive");
     expect(run.state.checks.get("secret_field_exposed")).toBe("inconclusive");
     expect(run.checks.inconclusive).toBeGreaterThanOrEqual(3);
-    expect(run.checks.ran + run.checks.skipped + run.checks.inconclusive).toBe(SCAN_FINDING_CLASSES.length);
+    expect(run.checks.ran + run.checks.skipped + run.checks.inconclusive).toBe(
+      SCAN_FINDING_CLASSES.length - SCAN_ACCOUNT_CLASSES.length,
+    );
   });
 
   it("a check whose paths the Rules exclude did not run", async () => {

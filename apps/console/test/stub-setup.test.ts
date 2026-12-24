@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { AppSetupResponseSchema } from "@antireverse/protocol";
 import { describe, expect, it } from "vitest";
-import { createSetupStore } from "../scripts/stub-setup.mjs";
+import { exposure } from "@/features/shield-version/judge.ts";
+import { createSetupStore, shieldVersions } from "../scripts/stub-setup.mjs";
 
 // The stand-in API answers `GET /v1/apps/:appId/setup` (slice 16) with a body the protocol accepts, dated as the API
 // dates it: Shield at the first Event, Guard at the first Event with a valid attestation (whatever the verdict),
@@ -67,5 +68,16 @@ describe("createSetupStore", () => {
     expect(store.setup(APP, "staging", builds).harden.done_at).toBeNull();
     const parsed = AppSetupResponseSchema.safeParse({ setup: store.setup(APP, "development", builds) });
     expect(parsed.success).toBe(true);
+  });
+});
+
+describe("shieldVersions", () => {
+  it("is what the protocol accepts, with one version that has a known hole and runs", () => {
+    const now = Date.parse("2026-12-24T08:00:00.000Z");
+    const { shield_versions: versions = [] } = AppSetupResponseSchema.parse({
+      setup: createSetupStore().setup(APP, "staging", []),
+      shield_versions: shieldVersions("staging", now),
+    });
+    expect(exposure(versions, now).environments).toEqual([{ environment: "staging", versions: ["0.2.0"] }]);
   });
 });

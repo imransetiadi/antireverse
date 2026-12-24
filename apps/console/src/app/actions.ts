@@ -19,8 +19,12 @@ import {
   type AuditReasonErrorCode,
   AuditReasonSchema,
   type AuthorizeResult,
+  CAMPAIGN_ACCOUNT_LIMITS,
   CAMPAIGN_INTENSITIES,
   CAMPAIGN_LIMITS,
+  type CampaignAccount,
+  type CampaignAccountName,
+  CampaignAccountSchema,
   type CampaignEndpoint,
   type CampaignIntensity,
   CONTAINMENT_LIMITS,
@@ -28,6 +32,7 @@ import {
   type ContainmentTtl,
   CreateAlertChannelRequestSchema,
   type CreateContainmentRequest,
+  campaignAccountHeader,
   confirmationPhrase,
   DECISION_MODES,
   type DecisionMode,
@@ -1854,6 +1859,8 @@ export interface RulesOfEngagementFormValues {
   contacts: string;
   /** Slice 15b: whether "Allow query strings" was ticked. Absent when it was not. */
   queries?: boolean;
+  /** Slice 55: whether "Allow test accounts" was ticked. Absent when it was not. */
+  accounts?: boolean;
 }
 
 export type SignRulesOfEngagementState = null | {
@@ -1935,6 +1942,7 @@ async function signRulesOfEngagementChange(
     to: text(formData, "to"),
     contacts: String(formData.get("contacts") ?? ""),
     ...(formData.get("queries") === "on" ? { queries: true } : {}),
+    ...(formData.get("accounts") === "on" ? { accounts: true } : {}),
   };
   const exclusions = lines(values.exclusions);
   const content = {
@@ -1947,8 +1955,9 @@ async function signRulesOfEngagementChange(
       to: values.allDay ? "24:00" : values.to,
     },
     contacts: lines(values.contacts),
-    // Signed only when ticked: Rules without the field mean that no query string is allowed.
+    // Signed only when ticked: Rules without the field mean that no query string, or no test account, is allowed.
     ...(values.queries === true ? { queries: "allowed" as const } : {}),
+    ...(values.accounts === true ? { accounts: "allowed" as const } : {}),
   };
   const parsed = RulesOfEngagementContentSchema.safeParse(content);
   if (!parsed.success) {
@@ -2079,6 +2088,12 @@ export interface NewCampaignValues {
   intensity: string;
   /** The endpoints as typed (slice 52); empty where the form does not ask for them. */
   endpoints: string;
+  /**
+   * The headers of accounts A and B as typed (slice 55); absent when nothing was given of an account. Never a value:
+   * `again` says that one was given and is to be entered again. A text that is no such header may be the credential,
+   * in the wrong field: it is not given back, and `missing` names the account, so that it is still asked for.
+   */
+  accounts?: { headers: [string, string]; again: boolean; missing?: CampaignAccountName[] };
 }
 
 export type CreateCampaignState = null | {
@@ -2103,7 +2118,78 @@ const CAMPAIGN_FIELD_REFUSAL: Readonly<Record<string, FieldError>> = {
   production_confirm: { path: "production_confirm", message: t("error.campaign.production") },
   model_processing: { path: "model_processing", message: t("error.campaign.modelProcessing") },
   endpoints: { path: "endpoints", message: t("error.campaign.endpoints.none") },
+  accounts: { path: "account_a_header", message: t("error.campaign.accounts.header") },
 };
+
+/** The fields of each test account in the form, in the order the API takes the accounts. */
+const ACCOUNT_FIELDS = [
+  { name: "A", header: "account_a_header", value: "account_a_value", missing: "account_a_missing" },
+  { name: "B", header: "account_b_header", value: "account_b_value", missing: "account_b_missing" },
+] as const;
+
+const ACCOUNT_REFUSAL = {
+  header: t("error.campaign.accounts.header"),
+  value: t("error.campaign.accounts.value", {
+    min: CAMPAIGN_ACCOUNT_LIMITS.valueMin,
+    max: CAMPAIGN_ACCOUNT_LIMITS.valueMax,
+  }),
+} as const;
+
+/** The field and the words for the API's refusal of `accounts.<index>.<part>`; of the accounts together, the first. */
+function accountRefusal(path: string): FieldError | null {
+  const [head, index, part] = path.split(".");
+  const fields = head === "accounts" ? ACCOUNT_FIELDS[Number(index)] : undefined;
+  if (fields === undefined || (part !== "header" && part !== "value")) return null;
+  return { path: fields[part], message: ACCOUNT_REFUSAL[part] };
+}
+
+/**
+ * The test accounts of a launch (slice 55). An account whose fields are both empty is not given. One that has a
+ * header and no value is refused and never left out: after a refusal of something else the values are gone, and the
+ * Campaign would silently test nothing behind the sign-in (D-395). `kept` goes back to the form and holds no value.
+ */
+function accountsFrom(formData: FormData): {
+  accounts: CampaignAccount[];
+  errors: FieldError[];
+  kept: NewCampaignValues["accounts"];
+} {
+  const typed = ACCOUNT_FIELDS.map((fields) => ({
+    fields,
+    header: text(formData, fields.header),
+    value: text(formData, fields.value),
+    missing: text(formData, fields.missing) !== "",
+  }));
+  const errors: FieldError[] = [];
+  const accounts = typed.flatMap(({ fields, header, value, missing }) => {
+    if (header === "" && value === "") {
+      if (missing) errors.push({ path: fields.header, message: t("error.campaign.accounts.missing") });
+      return [];
+    }
+    const parsed = CampaignAccountSchema.safeParse({ header, value });
+    if (parsed.success) return [parsed.data];
+    const wrong = parsed.error.issues.some((issue) => issue.path[0] === "header") ? "header" : "value";
+    const message = wrong === "value" && value === "" ? t("error.campaign.accounts.again") : ACCOUNT_REFUSAL[wrong];
+    errors.push({ path: fields[wrong], message });
+    return [];
+  });
+  const [a, b] = typed as [(typeof typed)[number], (typeof typed)[number]];
+  const isGiven = ({ header, value }: typeof a): boolean => header !== "" || value !== "";
+  if (errors.length === 0 && isGiven(b)) {
+    if (!isGiven(a)) errors.push({ path: a.fields.header, message: t("error.campaign.accounts.first") });
+    else if (a.value === b.value) errors.push({ path: b.fields.value, message: t("error.campaign.accounts.same") });
+  }
+  const headerOf = ({ header }: typeof a): string => (campaignAccountHeader(header) === null ? "" : header);
+  const missing = typed.filter((one) => (isGiven(one) || one.missing) && headerOf(one) === "");
+  const kept =
+    typed.some(isGiven) || missing.length > 0
+      ? {
+          headers: [headerOf(a), headerOf(b)] as [string, string],
+          again: a.value !== "" || b.value !== "",
+          ...(missing.length === 0 ? {} : { missing: missing.map(({ fields }) => fields.name) }),
+        }
+      : undefined;
+  return { accounts, errors, kept };
+}
 
 /**
  * The endpoints of a typed list or a pasted API description (slice 52). A list with a line that cannot be used is
@@ -2142,6 +2228,8 @@ function campaignConflict(error: ConflictError): FieldError {
       return { path: "", message: t("error.campaign.rulesTooOld", { days: CAMPAIGN_LIMITS.roeMaxAgeDays }) };
     case "campaign-intensity-exceeds":
       return { path: "intensity", message: t("error.campaign.intensity.exceeds") };
+    case "campaign-accounts-not-allowed":
+      return { path: ACCOUNT_FIELDS[0].header, message: t("error.campaign.accounts.notAllowed") };
     case "campaign-verification-path-excluded":
       return { path: "", message: t("error.campaign.verificationPathExcluded", { path: VERIFICATION_FILE_PATH }) };
     default:
@@ -2160,7 +2248,10 @@ function campaignLimited(retryAfter: number | undefined): string {
   return t("error.campaign.limited", { ...limits, minutes: Math.max(1, Math.ceil(retryAfter / 60)) });
 }
 
-/** Launches a Campaign and opens its page. A refusal keeps the target, the intensity, the endpoints and the reason. */
+/**
+ * Launches a Campaign and opens its page. A refusal keeps the target, the intensity, the endpoints, the headers of the
+ * test accounts (never their values) and the reason.
+ */
 export async function createCampaignAction(
   previous: CreateCampaignState,
   formData: FormData,
@@ -2172,11 +2263,13 @@ async function createCampaignChange(_previous: CreateCampaignState, formData: Fo
   const key = await readSession();
   if (!key) redirect(ROUTES.home);
 
+  const given = accountsFrom(formData);
   const values: NewCampaignValues = {
     target: text(formData, "target"),
     intensity: text(formData, "intensity"),
     // A browser sends a line break as two characters; the field counts one.
     endpoints: text(formData, "endpoints").replaceAll("\r\n", "\n"),
+    ...(given.kept === undefined ? {} : { accounts: given.kept }),
   };
   const refused = (errors: FieldError[]): CreateCampaignState => ({ ok: false, errors, values });
   const confirm = text(formData, "confirm");
@@ -2188,6 +2281,7 @@ async function createCampaignChange(_previous: CreateCampaignState, formData: Fo
     errors.push({ path: "intensity", message: t("error.campaign.intensity") });
   if (values.endpoints.length >= ENDPOINTS_TEXT_MAX)
     errors.push({ path: "endpoints", message: t("error.campaign.endpoints.long", { max: ENDPOINTS_TEXT_MAX }) });
+  errors.push(...given.errors);
   if (confirm.length === 0 || confirm.length > 300)
     errors.push({ path: "confirm", message: t("error.campaign.confirm") });
   // Slice 27: the declaration is chosen for this attempt: a staging or test system, or a production one, which also
@@ -2225,6 +2319,7 @@ async function createCampaignChange(_previous: CreateCampaignState, formData: Fo
         // service's form has no such box, and nothing is sent.
         ...(formData.get("model_processing") === "on" ? { model_processing: true as const } : {}),
         ...(endpoints === undefined ? {} : { endpoints }),
+        ...(given.accounts.length === 0 ? {} : { accounts: given.accounts }),
       },
       withReason(read.reason),
     ));
@@ -2241,7 +2336,7 @@ async function createCampaignChange(_previous: CreateCampaignState, formData: Fo
     if (error instanceof RateLimitedError) return refused([{ path: "", message: campaignLimited(error.retryAfter) }]);
     if (error instanceof ValidationError) {
       const known = error.errors.flatMap((entry) => {
-        const field = CAMPAIGN_FIELD_REFUSAL[entry.path.split(".")[0] as string];
+        const field = accountRefusal(entry.path) ?? CAMPAIGN_FIELD_REFUSAL[entry.path.split(".")[0] as string];
         return field === undefined ? [] : [field];
       });
       return refused(known.length > 0 ? known : [{ path: "", message: t("error.api.failed") }]);

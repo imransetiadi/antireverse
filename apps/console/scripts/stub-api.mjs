@@ -59,6 +59,8 @@
 // the protocol): Shield at the first streamed Event, Guard at the first one with a valid attestation, Harden at the
 // earliest seeded Build — so Harden is done at once, and Shield and Guard as soon as the App's stream is open.
 // Without `environment` it answers for the App's Environment.
+// Slice 56: with it the Shield versions that the App reports: the oldest App runs one with a known hole, the others
+// report nothing.
 // Slice 18a: every change made with an admin key (and the Organization signup) writes one audit entry, hash-chained
 // per Organization (stub-audit.mjs, checked by a test against the protocol); `GET /v1/audit`, `/v1/audit/verify` and
 // `/v1/audit/export` answer as the API, and `GET /v1/audit/public-key` is public. The `X-Airverse-Reason` header is
@@ -99,7 +101,7 @@ import { createCampaignStore, createProveOperator, createProveSwitch } from "./s
 import { createDataStore } from "./stub-data.mjs";
 import { createOpsStore } from "./stub-ops.mjs";
 import { createProveStore } from "./stub-prove.mjs";
-import { createSetupStore } from "./stub-setup.mjs";
+import { createSetupStore, shieldVersions } from "./stub-setup.mjs";
 import { stubSimulation } from "./stub-simulation.mjs";
 import { integrityFilesOf, makeTamperIncident } from "./stub-tamper.mjs";
 import { createUsageStore } from "./stub-usage.mjs";
@@ -2019,7 +2021,11 @@ const server = http.createServer(async (req, res) => {
     if (!Object.hasOwn(TAGS, environment)) {
       return problem(res, 400, "Bad Request", { errors: [{ path: "environment", message: "Invalid option" }] });
     }
-    return json(res, 200, { setup: setups.setup(app.id, environment, builds.get(app.id) ?? []) });
+    return json(res, 200, {
+      setup: setups.setup(app.id, environment, builds.get(app.id) ?? []),
+      // Slice 56: the oldest App of the Organization runs a Shield with a known hole.
+      shield_versions: app === ownApps.at(-1) ? shieldVersions(app.environment, Date.now()) : [],
+    });
   }
 
   const match = /^\/v1\/apps\/([^/]+)(\/events(\/stream)?)?$/.exec(path);

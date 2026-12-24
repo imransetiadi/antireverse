@@ -29,6 +29,7 @@ import {
   isActive,
   LOCATION_LABEL,
   REFUSAL_LABEL,
+  REQUEST_ACCOUNT_LABEL,
   REQUEST_SOURCE_LABEL,
   SEND_FAILURE_LABEL,
 } from "./labels.ts";
@@ -69,7 +70,8 @@ function When({ iso, none, testId }: { iso: string | null; none: string; testId?
 
 /** Why the Campaign is where it is: what it waits for or does, or why it ended, in a plain sentence. */
 function whyText(campaign: Campaign): string {
-  if (campaign.end_reason !== null) return endReasonText(campaign.end_reason, campaign.engine);
+  if (campaign.end_reason !== null)
+    return endReasonText(campaign.end_reason, campaign.engine, campaign.accounts !== undefined);
   if (campaign.status === "running") return t("campaign.end.active.running", { seconds: REFRESH_SECONDS });
   return t("campaign.end.active.queued");
 }
@@ -131,6 +133,15 @@ function Facts({ campaign }: { campaign: Campaign }) {
             })}
           </span>
         </Fact>
+        {campaign.accounts === undefined ? null : (
+          <Fact term={t("campaign.fact.accounts")} span="md:col-span-2 lg:col-span-3">
+            <span data-testid="campaign-accounts" className="body-5 text-fg">
+              {t("campaign.fact.accounts.value", {
+                accounts: campaign.accounts.map((account) => t("campaign.fact.accounts.one", account)).join(", "),
+              })}
+            </span>
+          </Fact>
+        )}
         {stop === null ? null : (
           <Fact term={t("campaign.fact.stop")} span="md:col-span-2 lg:col-span-3">
             <span data-testid="campaign-stop-request" className="body-5 text-fg">
@@ -207,6 +218,13 @@ function Evidence({ finding }: { finding: CampaignFinding }) {
             {evidence.status}
           </span>
         </Fact>
+        {evidence.account === undefined ? null : (
+          <Fact term={t("campaign.evidence.account")}>
+            <span data-testid="finding-account" className="body-5 text-fg">
+              {t(REQUEST_ACCOUNT_LABEL[evidence.account])}
+            </span>
+          </Fact>
+        )}
         {evidence.location === null ? null : (
           <Fact term={t("campaign.evidence.location")}>
             <span data-testid="finding-location" className="body-5 text-fg">
@@ -417,6 +435,11 @@ function RequestLog({ requests }: { requests: readonly CampaignRequest[] }) {
                   {request.source === undefined || request.source === null ? null : (
                     <span data-testid="request-source" className="block caption-1 text-fg-muted">
                       {t(REQUEST_SOURCE_LABEL[request.source])}
+                    </span>
+                  )}
+                  {request.account === undefined || request.account === null ? null : (
+                    <span data-testid="request-account" className="block caption-1 text-fg-muted">
+                      {t(REQUEST_ACCOUNT_LABEL[request.account])}
                     </span>
                   )}
                 </td>

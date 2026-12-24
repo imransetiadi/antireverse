@@ -1,4 +1,9 @@
-import { CAMPAIGN_SCAN_LIMITS, CampaignCoverageSchema, SCAN_FINDING_CLASSES } from "@antireverse/protocol";
+import {
+  CAMPAIGN_SCAN_LIMITS,
+  CampaignCoverageSchema,
+  SCAN_ACCOUNT_CLASSES,
+  SCAN_FINDING_CLASSES,
+} from "@antireverse/protocol";
 import { API_TRAPS, API_WEAKNESSES, createReferenceApi } from "@antireverse/range/api";
 import { describe, expect, it } from "vitest";
 import { HOST, type ScanOptions, scan } from "./campaign-scan-helpers.ts";
@@ -15,9 +20,11 @@ describe("the scanner on the reference API (slice 52)", () => {
     expect(words(run.findings)).toEqual(words([...API_WEAKNESSES]));
     expect(run.findings.filter((finding) => finding.state !== "confirmed")).toEqual([]);
     expect(run.end).toBe("checks_complete");
+    // Three checks need a test account (slice 55): they are none of this Campaign's.
+    const checks = SCAN_FINDING_CLASSES.length - SCAN_ACCOUNT_CLASSES.length;
     expect(run.checks).toEqual({
-      ran: SCAN_FINDING_CLASSES.length,
-      reported: SCAN_FINDING_CLASSES.length,
+      ran: checks,
+      reported: checks,
       inconclusive: 0,
       skipped: 0,
     });

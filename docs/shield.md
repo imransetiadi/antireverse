@@ -167,7 +167,7 @@ One Event for each request, in batches, after the response. This is all that is 
 | `signature` | `status`, `body`, `body_listed` | What came of checking a signed request. Never the signature or the hash of the body |
 | | `copy`, `others_answered` | Of a request that was sent before, from 0.3.0: which copy it is, and how many others were answered |
 
-Each batch also says which Shield sent it: `protocol`, `sdk.name` and `sdk.version`.
+Each batch also says which Shield sent it: `protocol`, `sdk.name` and `sdk.version`. The API keeps which released versions (`0.3.0`) an App Environment reported and when, and the Console warns on the App's pages while one of them runs that has a known security hole. The App's **Set up** page lists them.
 
 Apart from Events, Shield sends the list of installed packages at start and every six hours: the name and version of each, whether it is for development only, and the random id of the server process that the Events carry too (`instance_id`). The option `inventory` turns the list off. It asks for the Policy every few seconds.
 

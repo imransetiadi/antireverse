@@ -1025,6 +1025,15 @@ export const ERA_SEEDS: Readonly<Record<string, Seed>> = {
       );
     }
   },
+  "0078_shield_versions.sql": async (db, ctx) => {
+    for (const t of [ctx.a, ctx.b]) {
+      await db.query(
+        `INSERT INTO shield_versions (organization_id, app_id, environment, version, first_seen_at, last_seen_at)
+         VALUES ($1, $2, 'production', '0.2.0', $3, $3)`,
+        [t.organizationId, t.appId, ctx.at],
+      );
+    }
+  },
 };
 
 /**
