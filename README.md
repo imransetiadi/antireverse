@@ -756,6 +756,7 @@ npm run sdk:record-check -- releases/0.3.0 --online        # the same, then asks
 | `HOST`, `PORT` | API, reference target | `127.0.0.1`; `8787` (API), `4010` (reference target) |
 | `PORT` | Console | `3000` |
 | `AR_DATA_DIR` | API | `apps/api/.data/pg` |
+| `AR_ACCEPT_NEWER_DATABASE` | API, `vulns:sync` | none. An API refuses to start on a database that a newer version has migrated. The name of the newest migration that the database holds starts it all the same, for that one migration only. See OPERATION.md §3.1 |
 | `AR_API_URL` | Console, reference target | `http://127.0.0.1:8787`. The Console's own way to the API |
 | `AR_PUBLIC_API_URL` | Console | `AR_API_URL`. The API's address as customers reach it (`https://api.example.org`), for the set-up code that they copy. The Compose file of `deploy/` requires it. A value that is no `http` or `https` address, or that names the host of `AR_API_URL` by a name without a dot, stops the start |
 | `AR_TRUSTED_PROXIES` | API and Console, the same on both | none (the Compose file of `deploy/` sets `attached`). The machines whose word about a visitor's address is believed (`X-Forwarded-For`): addresses, networks such as `192.0.2.0/24`, or `attached` for loopback and the private networks this machine is directly attached to, which is enough for one proxy. `none`: nobody. A value that cannot be read stops the start. See OPERATION.md §12 |

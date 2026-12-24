@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import type { SqlEngine } from "./engine.ts";
 import { acquireDataDirLock } from "./lock.ts";
-import { migrate } from "./migrate.ts";
+import { migrate, type NewerDatabase } from "./migrate.ts";
 import { openServerDb } from "./server.ts";
 
 /** The only database capability request code ever holds: SQL inside one transaction. */
@@ -42,10 +42,19 @@ export const MIGRATIONS_DIRECTORY = fileURLToPath(new URL("../../migrations", im
  * Opens the database and applies pending migrations. Without `dataDir` the database lives in memory.
  * With it, this process becomes the directory's single owner until `close()` (pid lock `<dataDir>.lock`).
  */
-export async function openDb(options: { dataDir?: string; databaseUrl?: string } = {}): Promise<OwnedDb> {
+export async function openDb(
+  options: {
+    dataDir?: string;
+    databaseUrl?: string;
+    /** `AR_ACCEPT_NEWER_DATABASE` (slice 64), and who is told when it let this version start. */
+    acceptNewer?: string | undefined;
+    warn?: (line: string) => void;
+  } = {},
+): Promise<OwnedDb> {
   const { dataDir, databaseUrl } = options;
+  const newer = { accept: options.acceptNewer, warn: options.warn };
   // A PostgreSQL server (slice 28a) when a URL is given; otherwise PGlite, as always.
-  if (databaseUrl) return openServerDb({ url: databaseUrl, migrationsDirectory: MIGRATIONS_DIRECTORY });
+  if (databaseUrl) return openServerDb({ url: databaseUrl, migrationsDirectory: MIGRATIONS_DIRECTORY, newer });
   const releaseLock = dataDir === undefined ? () => {} : acquireDataDirLock(dataDir);
 
   let pg: PGlite;
@@ -55,7 +64,7 @@ export async function openDb(options: { dataDir?: string; databaseUrl?: string }
     releaseLock();
     throw error;
   }
-  return attachDb(pg, releaseLock);
+  return attachDb(pg, releaseLock, newer);
 }
 
 /**
@@ -64,11 +73,15 @@ export async function openDb(options: { dataDir?: string; databaseUrl?: string }
  * instance loaded from an earlier schema version, so that it upgrades and serves through the code a start-up runs.
  * On a failure, and on `close()`, the instance is closed and `releaseLock` is called.
  */
-export async function attachDb(pg: PGlite, releaseLock: () => void = () => {}): Promise<OwnedDb> {
+export async function attachDb(
+  pg: PGlite,
+  releaseLock: () => void = () => {},
+  newer: NewerDatabase = {},
+): Promise<OwnedDb> {
   try {
     // Migrations need the owner. Everything after this line is fail-closed: the session role is switched
     // once and stays switched through errors and rollbacks, so no query can run as the superuser.
-    await migrate(pg as unknown as SqlEngine, MIGRATIONS_DIRECTORY);
+    await migrate(pg as unknown as SqlEngine, MIGRATIONS_DIRECTORY, undefined, newer);
     await pg.exec(`SET ROLE ${REQUEST_ROLE}`);
   } catch (error) {
     await pg.close().catch(() => {});

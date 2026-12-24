@@ -9,7 +9,7 @@
 import pg from "pg";
 import type { Db, OwnedDb, Queryable } from "./db.ts";
 import type { SqlEngine, SqlRunner } from "./engine.ts";
-import { migrate } from "./migrate.ts";
+import { migrate, type NewerDatabase } from "./migrate.ts";
 import { MAKE_ROLE_ONCE, prepareRequestRole, REQUEST_ROLE } from "./request-role.ts";
 
 /**
@@ -38,6 +38,7 @@ export interface ServerDbOptions {
   /** Largest number of connections in the pool. Default 10. */
   poolSize?: number;
   migrationsDirectory: string;
+  newer?: NewerDatabase;
 }
 
 function runnerOf(client: pg.PoolClient): SqlRunner {
@@ -76,7 +77,7 @@ export async function openServerDb(options: ServerDbOptions): Promise<OwnedDb> {
       await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK_KEY]);
       try {
         await prepareRequestRole(client);
-        await migrate(singleConnection(client), options.migrationsDirectory, tolerateExistingRole);
+        await migrate(singleConnection(client), options.migrationsDirectory, tolerateExistingRole, options.newer);
       } finally {
         await client.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]).catch(() => {});
       }

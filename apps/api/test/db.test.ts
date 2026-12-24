@@ -1,11 +1,11 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { generateKey, hashKey, newId } from "@antireverse/protocol/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { type Db, openDb, type Queryable } from "../src/db/db.ts";
+import { type Db, MIGRATIONS_DIRECTORY, openDb, type Queryable } from "../src/db/db.ts";
 
 // PGlite compiles PostgreSQL on start-up: about a second on an idle machine, several under load.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -339,6 +339,58 @@ describe("data directory", () => {
     } finally {
       await second.close();
     }
+  });
+
+  describe("migrated by a newer version (slice 64)", () => {
+    const NEWER = "9998_newer.sql";
+    const NEWEST = "9999_newest.sql";
+    let dataDir: string;
+    let organization: string;
+
+    beforeAll(async () => {
+      dataDir = join(mkdtempSync(join(tmpdir(), "ar-newer-")), "pg");
+      const db = await openDb({ dataDir });
+      organization = await insertOrganization(db, "before the upgrade");
+      await db.owner((q) =>
+        q.query("INSERT INTO schema_migrations (version, checksum) VALUES ($1, 'x'), ($2, 'y')", [NEWEST, NEWER]),
+      );
+      await db.close();
+    });
+    afterAll(() => rmSync(dirname(dataDir), { recursive: true, force: true }));
+
+    it("refuses, names the newest migration and both ways on, and gives the directory free", async () => {
+      const refusal = await openDb({ dataDir }).catch((error: Error) => error.message);
+      expect(refusal).toMatch(/newer version/);
+      expect(refusal).toContain(
+        readdirSync(MIGRATIONS_DIRECTORY)
+          .filter((name) => name.endsWith(".sql"))
+          .sort()
+          .at(-1),
+      );
+      expect(refusal).toContain(`AR_ACCEPT_NEWER_DATABASE=${NEWEST}`);
+      expect(refusal).toContain("OPERATION.md");
+      expect(existsSync(`${dataDir}.lock`)).toBe(false);
+    });
+
+    it.each(["1", NEWER, "9999", ` ${NEWEST}x`, "9999_NEWEST.sql"])("refuses with another name: %j", async (accept) => {
+      await expect(openDb({ dataDir, acceptNewer: accept })).rejects.toThrow(`AR_ACCEPT_NEWER_DATABASE=${NEWEST}`);
+    });
+
+    it("opens with exactly that name, keeps the data and warns", async () => {
+      const warnings: string[] = [];
+      const db = await openDb({ dataDir, acceptNewer: NEWEST, warn: (line) => warnings.push(line) });
+      const { rows } = await db.tx({ organizationId: organization }, (q) => q.query("SELECT name FROM organizations"));
+      await db.close();
+      expect(rows).toEqual([{ name: "before the upgrade" }]);
+      expect(warnings).toEqual([expect.stringMatching(/2 migrations.*9999_newest\.sql/)]);
+    });
+  });
+
+  it("says nothing about a setting for a newer database when it is not newer", async () => {
+    const warnings: string[] = [];
+    const db = await openDb({ acceptNewer: "9999_newest.sql", warn: (line) => warnings.push(line) });
+    await db.close();
+    expect(warnings).toEqual([]);
   });
 
   it("refuses a data directory another live process holds, and replaces the lock once that process is dead", async () => {

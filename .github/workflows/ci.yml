@@ -214,6 +214,9 @@ jobs:
           done
       - name: Backup, loss of both volumes, restore
         run: .github/scripts/package-backup.sh
+      # Slice 64. After an upgrade by one migration: refused, started with the setting, restored.
+      - name: The way back after an upgrade
+        run: .github/scripts/package-going-back.sh
       - name: Logs on failure
         if: failure()
         run: docker compose -f deploy/compose.yml logs --no-color | tail -200
