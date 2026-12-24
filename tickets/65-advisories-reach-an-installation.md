@@ -1,6 +1,6 @@
 # 65. The list of known vulnerabilities reaches an installation
 
-**Status:** in progress, 2026-12-24. Decisions D-530 to D-539.
+**Status:** done, 2026-12-24 (PR 117). Decisions D-530 to D-539.
 
 ## What is wrong
 
@@ -76,5 +76,7 @@ One reviewer, on the commit before the pull request; it reproduced nine defects.
 | Low | After a clock that was ahead the list never grew old | The newest import counts, and a date in the future warns |
 | Low | "Known on" was the time of the import | "Loaded on" |
 | Low | 500 very large records did not fit one statement; a directory in another order was read slowly | Batches of 16 MB; entries are read in the order of the file |
+
+Jev on the corrected change: six claims verified (confidence 0.66 to 0.94), none contradicted; `jev_review` and `jev_gate` return `escalate` for low confidence, as for every change of this size.
 
 Two tests that hung on timing or on the version of Node were made firm. Four checks of the ZIP reader have a second one behind them, so that no test turns red when one of them is taken out.

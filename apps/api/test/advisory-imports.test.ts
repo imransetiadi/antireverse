@@ -113,12 +113,12 @@ describe("imports of the advisories", () => {
   });
 
   const org = (index: number) => organizations[index] as { id: string; appId: string; key: string };
-  const runs = (index: number, components: Component[]) =>
+  const runs = (index: number, components: Component[], environment: "production" | "staging" = "production") =>
     api.db.tx({ organizationId: org(index).id }, (q) =>
       matchInventory(q, {
         organizationId: org(index).id,
         appId: org(index).appId,
-        environment: "production",
+        environment,
         source: "runtime",
         buildId: null,
         components,
@@ -213,6 +213,8 @@ describe("imports of the advisories", () => {
       // 20 of 400 are one in twenty, and a short list may hold some odd ones.
       expect(await load([...good, ...odd(20)])).toMatchObject({ received: 380, invalid: 20 });
       expect(await load([...good.slice(0, 2), ...odd(20)])).toMatchObject({ received: 2, invalid: 20 });
+      const more = Array.from({ length: 480 }, (_, index) => advisory(`GHSA-eeee-${index}`, "one"));
+      expect(await load([...more, ...odd(21)])).toMatchObject({ received: 480, invalid: 21 });
       const tooLarge = fixtureSource(good);
       tooLarge.stats.tooLarge = 21;
       await expect(syncAdvisories(api.db, tooLarge, { now })).rejects.toThrow(/21 of 401 records/);
@@ -520,6 +522,37 @@ describe("imports of the advisories", () => {
       expect(await rows()).toEqual({ findings: 130, incidents: 129 });
       expect(alerts).toHaveLength(129);
       expect(alerts.every((alert) => alert.incident.detection_count === 1)).toBe(true);
+
+      // Findings that open again count as well.
+      await api.db.owner(async (q) => {
+        await q.query("UPDATE findings SET status = 'fixed'");
+        await q.query("DELETE FROM detections");
+        await q.query("DELETE FROM incidents");
+      });
+      perTransaction.length = 0;
+      await rematchAll({ db: counted, notifier, now, logger: captureLogger() });
+      expect(perTransaction).toEqual([50, 50, 29]);
+      expect(await rows()).toEqual({ findings: 130, incidents: 129 });
+    });
+
+    it("a list that fails does not stop the other lists of its Organization", async () => {
+      await runs(0, [item("vuln")]);
+      await runs(0, [item("vuln")], "staging");
+      await load([VULN]);
+      const broken: OwnedDb = {
+        ...api.db,
+        tx: (scope, fn) =>
+          api.db.tx(scope, (q) =>
+            fn({
+              query: (sql, params) =>
+                /ORDER BY id DESC LIMIT 1/.test(sql) && params?.includes("production")
+                  ? Promise.reject(new Error("always"))
+                  : q.query(sql, params),
+            }),
+          ),
+      };
+      expect(await job({ db: broken }).runOnce()).toBe("failed");
+      expect(alerts.map((alert) => alert.incident.environment)).toEqual(["staging"]);
     });
 
     it("compares the Build that is the newest when its turn comes", async () => {
