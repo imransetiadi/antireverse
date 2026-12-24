@@ -92,15 +92,16 @@ describe("the integrity marker in the CLI", () => {
     expect(r.err).toBe("");
     expect(r.code).toBe(0);
     const [manifest] = manifests;
-    expect(manifest?.integrity).toEqual({ files: ["a.mjs", "lib/b.mjs"] });
+    // The larger file carries what is planted (slice 49).
+    expect(manifest?.integrity).toEqual({ files: ["lib/b.mjs", "a.mjs"] });
     const json = JSON.parse(r.out);
-    expect(json.integrity_marker).toEqual({ files: ["a.mjs", "lib/b.mjs"], planted_in: "a.mjs", dropped: 0 });
+    expect(json.integrity_marker).toEqual({ files: ["lib/b.mjs", "a.mjs"], planted_in: "lib/b.mjs", dropped: 0 });
     // The planted statement names the Build the Manifest registers, and exactly the Manifest's files.
-    const line = lastLine(join(out, "a.mjs"));
-    expect(line).toBe(markerStatement(manifest?.build_id ?? "", ["a.mjs", "lib/b.mjs"]));
+    const line = lastLine(join(out, "lib/b.mjs"));
+    expect(line).toBe(markerStatement(manifest?.build_id ?? "", ["lib/b.mjs", "a.mjs"]));
     const pushed = runInNewContext(`${line}\n;globalThis[Symbol.for("ar.build")]`, {});
-    expect(JSON.parse(JSON.stringify(pushed))).toEqual([{ b: manifest?.build_id, f: ["a.mjs", "lib/b.mjs"] }]);
-    expect(readFileSync(join(out, "lib/b.mjs"), "utf8")).not.toContain("ar.build");
+    expect(JSON.parse(JSON.stringify(pushed))).toEqual([{ b: manifest?.build_id, f: ["lib/b.mjs", "a.mjs"] }]);
+    expect(readFileSync(join(out, "a.mjs"), "utf8")).not.toContain("ar.build");
     // The opt-in self-check wrapper is another feature and stays off (D-099).
     expect(manifest?.transform.integrity).toBe(false);
     expect(json.integrity).toBe(false);
@@ -146,9 +147,9 @@ describe("the integrity marker in the CLI", () => {
     const manifests = stubRegister();
     await run(["harden", d, "--seed", "1", "--out", withMarker, ...register], d);
     await run(["harden", d, "--seed", "1", "--out", without, ...register, "--no-integrity-marker"], d);
-    const marker = `${markerStatement(manifests[0]?.build_id ?? "", ["a.mjs", "b.mjs"])}\n`;
-    expect(readFileSync(join(withMarker, "a.mjs"), "utf8")).toBe(readFileSync(join(without, "a.mjs"), "utf8") + marker);
-    expect(readFileSync(join(withMarker, "b.mjs"))).toEqual(readFileSync(join(without, "b.mjs")));
+    const marker = `${markerStatement(manifests[0]?.build_id ?? "", ["b.mjs", "a.mjs"])}\n`;
+    expect(readFileSync(join(withMarker, "b.mjs"), "utf8")).toBe(readFileSync(join(without, "b.mjs"), "utf8") + marker);
+    expect(readFileSync(join(withMarker, "a.mjs"))).toEqual(readFileSync(join(without, "a.mjs")));
   });
 
   it("never fails the run: a marker that fits with fewer files is planted so, and the report and Manifest say it", async () => {

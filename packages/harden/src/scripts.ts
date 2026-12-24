@@ -33,6 +33,14 @@ export interface Loading {
    * engine does not protect such a file on a guess (Jev engine_says_too_deep, 0.99).
    */
   tooDeep: ReadonlySet<string>;
+  /**
+   * The files that load with a page (slice 49), and with how many: what its script tags name, and what that imports
+   * statically. In a bundle whose pages name none of its scripts (a server writes them) each file that no other file
+   * loads counts as a page.
+   */
+  atOnce: ReadonlyMap<string, number>;
+  /** The files that run beside a page and not in it: workers, worklets, and what only they import. */
+  apart: ReadonlySet<string>;
 }
 
 interface Text {
@@ -388,6 +396,10 @@ interface Found {
   use: Use;
   /** The script that wrote the address, for `first` and `later`. */
   from?: string;
+  /** The page that runs it when it is loaded: a script tag, or a static import of a script in the page. */
+  page?: string;
+  /** A script starts it as a worker, a worklet or the like. */
+  started?: true;
 }
 
 const ASCII_SPACE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
@@ -503,7 +515,7 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
    * Where an import leads: as the address that it is, and through every import map that names it. A map adds ways and
    * takes none away: it may be the map of another page, or a scope for other importers.
    */
-  const imported = (name: string, importers: readonly string[], use: Use, from?: string) => {
+  const imported = (name: string, importers: readonly string[], use: Use, from?: string, page?: string) => {
     const places: Array<Place | undefined> = [];
     for (const importer of importers) {
       const direct = isAddress(name) ? resolved(name, importer) : undefined;
@@ -515,7 +527,8 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
       // bare_cannot_lead_back, 0.81).
       if (direct !== undefined) places.push(placeOf(name, importer));
     }
-    if (places.length > 0) found.push({ places, use, ...(from === undefined ? {} : { from }) });
+    if (places.length > 0)
+      found.push({ places, use, ...(from === undefined ? {} : { from }), ...(page === undefined ? {} : { page }) });
   };
   /**
    * An address that a script gives to a worker or the like: beside the script, or from where the page's start. A
@@ -525,7 +538,7 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
   const written = (addresses: readonly Address[], own: string | undefined, starts: readonly string[], use: Use) => {
     for (const { url, beside } of addresses) {
       const from = own === undefined ? starts : beside ? [own] : [...starts, own];
-      found.push({ places: from.map((base) => placeOf(url, base)), use });
+      found.push({ places: from.map((base) => placeOf(url, base)), use, started: true });
     }
   };
   const said = (
@@ -534,8 +547,9 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
     importers: readonly string[],
     starts: readonly string[],
     from?: string,
+    page?: string,
   ) => {
-    for (const name of script.first) imported(name, importers, from === undefined ? "module" : "first", from);
+    for (const name of script.first) imported(name, importers, from === undefined ? "module" : "first", from, page);
     for (const name of script.later) imported(name, importers, from === undefined ? "module" : "later", from);
     written(script.classic, own, starts, "classic");
     written(script.modules, own, starts, "module");
@@ -569,8 +583,13 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
         // Any script with an address that is not a module: a type that only an old browser knows is a classic
         // script to that browser. An address that is empty runs nothing, and neither does the text beside it.
         if (address === "") continue;
-        if (exact === "module") found.push({ places: placesOf(address), use: "module" });
-        else if (type !== "module") found.push({ places: placesOf(address), use: "classic" });
+        const runs = exact === "module" || (JS_TYPE.test(type) && !tag.attributes.has("nomodule"));
+        if (type !== "module" || exact === "module")
+          found.push({
+            places: placesOf(address),
+            use: exact === "module" ? "module" : "classic",
+            ...(runs ? { page } : {}),
+          });
         continue;
       }
       const isModule = exact === "module";
@@ -583,7 +602,7 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
       // modules leaves it out). What it would start is a sign all the same.
       const left = !isModule && (script.module || tag.attributes.has("nomodule"));
       if (tag.open || tag.apart || left) written(script.classic, undefined, then, "classic");
-      else said(script, undefined, bases, then);
+      else said(script, undefined, bases, then, undefined, page);
     }
     // Wherever a tag stands, and wherever the page's addresses may start. Each address once.
     const tried = new Set<string>();
@@ -646,9 +665,12 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
   const only = [...scripts].filter(([, script]) => script.registersAtOnce).map(([file]) => file);
   const edges = new Map<string, string[]>([...scripts.keys()].map((file) => [file, []]));
   const blind = new Set<string>();
+  const ofPage = new Map<string, Set<string>>();
+  const loaded = new Set<string>();
+  const started = new Set<string>([...classic, ...inWorklet]);
   if (byName.size > 0)
     for (const file of scripts.keys()) if (byName.has(file.split("/").at(-1) as string)) classic.add(file);
-  for (const { places, use, from } of found) {
+  for (const { places, use, from, ...how } of found) {
     const each = places.map((place) => filesAt(place).filter((file) => scripts.has(file)));
     const files = [...new Set(each.flat())];
     // What may be taken liberally: also the file at the top for an address that climbs above it.
@@ -658,6 +680,13 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
     // A module only when every place that the address may lead to is the same one file.
     else if (use !== "there" && files.length === 1) modules.add(files[0] as string);
     if (use === "worklet") for (const file of reach()) inWorklet.add(file);
+    if (how.page !== undefined) {
+      const own = ofPage.get(how.page) ?? new Set();
+      ofPage.set(how.page, own);
+      for (const file of files) own.add(file);
+    }
+    if (how.started) for (const file of files) started.add(file);
+    if (from !== undefined) for (const file of files) if (file !== from) loaded.add(file);
     if (use !== "first" || from === undefined) continue;
     edges.get(from)?.push(...reach());
     places.forEach((place, index) => {
@@ -678,5 +707,12 @@ export function loadingOf(sources: Readonly<Record<string, string>>, texts: read
   for (const file of classic) modules.delete(file);
   const unseen = new Set([...reaching(blind, edges)].filter((file) => scripts.get(file)?.exports === true));
   const tooDeep = new Set([...scripts].filter(([, script]) => script.tooDeep).map(([path]) => path));
-  return { modules, classic, circles: circlesOf(edges), unseen, worklets: reached(inWorklet, edges), tooDeep };
+  const worklets = reached(inWorklet, edges);
+  const roots = [...scripts.keys()].filter((file) => !loaded.has(file) && !started.has(file) && !worklets.has(file));
+  const named = [...ofPage.values()].filter((files) => files.size > 0);
+  const atOnce = new Map<string, number>();
+  for (const starts of named.length > 0 ? named : roots.map((file) => [file]))
+    for (const file of reached(starts, edges)) atOnce.set(file, (atOnce.get(file) ?? 0) + 1);
+  const apart = new Set([...reached(started, edges), ...worklets].filter((file) => !atOnce.has(file)));
+  return { modules, classic, circles: circlesOf(edges), unseen, worklets, tooDeep, atOnce, apart };
 }

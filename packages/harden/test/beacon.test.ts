@@ -543,8 +543,10 @@ describe("hardenBundle with a beacon", () => {
     const otherToken = deriveBeaconToken(77, { appId: "app_0123456789abcdef01234567", version: "1.0.1" });
     expect(otherToken).not.toBe(TOKEN);
     const three = hardenBundle(input, { profile: "balanced", seed: 77, beacon: { ...BEACON, token: otherToken } });
-    expect(three.files.find((f) => f.path === "a.mjs")?.code).toContain(otherToken);
-    expect(three.files.find((f) => f.path === "a.mjs")?.code).not.toContain(TOKEN);
+    expect(three.plantedIn).toBe(one.plantedIn);
+    const planted = three.files.find((f) => f.path === three.plantedIn)?.code;
+    expect(planted).toContain(otherToken);
+    expect(planted).not.toContain(TOKEN);
   });
 
   it("the budget gate counts Canaries + beacon: the planted file stays within budget", () => {

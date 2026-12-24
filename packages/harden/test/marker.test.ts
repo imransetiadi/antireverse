@@ -119,8 +119,9 @@ describe("planting the marker (hardenBundle)", () => {
   });
 
   it("plants it in the Canaries' file, after them, listing that file first and then the largest protected files", () => {
+    // Every visitor loads `a.mjs`, which asks for the larger ones later.
     const sources = {
-      "a.mjs": MODULE,
+      "a.mjs": `${MODULE}\nexport const more = () => [import("./big.mjs"), import("./mid.mjs")];\n`,
       "big.mjs": filler("big", 6000),
       "mid.mjs": filler("mid", 3000),
       "types.d.ts": "export declare const x: number;\n",
