@@ -454,15 +454,16 @@ describe("what only looks like it", () => {
   });
 
   it("when the budget ends before every value was tried, the check is inconclusive; before the first, it did not run", async () => {
-    for (const [endpoints, state] of [
-      [40, "inconclusive"],
-      [60, undefined],
+    // More parameters are more to test before the conditions.
+    for (const [endpoints, more, state] of [
+      [160, "", "inconclusive"],
+      [200, "&page=1&size=2&sort=name", undefined],
     ] as const) {
       const paths = Array.from({ length: endpoints }, (_, n) => `/v1/kind${String.fromCharCode(97 + (n % 26))}${n}`);
       const some = (value: string) => items(...(value === "lamp" ? [1] : []));
       const result = await run(
         Object.fromEntries(paths.map((path) => [path, some])),
-        paths.map((path) => `${path}?q=lamp`),
+        paths.map((path) => `${path}?q=lamp${more}`),
       );
       expect(result.end).toBe("checks_complete");
       expect(result.state.checks.get("value_in_query"), `${endpoints}`).toBe(state);

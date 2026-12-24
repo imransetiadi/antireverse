@@ -15,7 +15,6 @@ import { createGate, type GateRecord, type GateSend } from "../src/campaign/gate
 import {
   createScanState,
   runScanCampaign,
-  SCAN_ACCOUNTS_GATE_PROFILE,
   SCAN_GATE_PROFILE,
   scanChecks,
   scanCoverage,
@@ -44,6 +43,8 @@ export interface ScanOptions {
   accounts?: CampaignAccount[];
   /** Milliseconds each request takes. */
   takes?: number;
+  /** Seconds until the signed window closes; every request after that is refused by the gate. */
+  closesIn?: number;
   /** Ends the Campaign after this many requests, as the owner's stop does. */
   stopAfter?: number;
   /** The store's answer to a report: default stored. */
@@ -89,9 +90,16 @@ export async function scan(
   const gate = createGate({
     campaign: { id: "cmp_0123456789abcdef01234567", host: HOST, roeId: ROE, intensity },
     judge: scanJudge(state),
-    profile: credentials === undefined ? SCAN_GATE_PROFILE : SCAN_ACCOUNTS_GATE_PROFILE,
+    profile: SCAN_GATE_PROFILE,
     credentials,
     control: async () => ({ killed: false, suspended: false, stopRequested: false, deletionPending: false }),
+    ...(options.closesIn === undefined
+      ? {}
+      : {
+          windowMs: () => 1_000_000 + (options.closesIn as number) * 1000 - clock,
+          windowHolds: async (_path: string, ahead: number) =>
+            clock + ahead < 1_000_000 + (options.closesIn as number) * 1000,
+        }),
     authorize: async ({ path }): Promise<AuthorizeResult> =>
       isPathExcluded(path, exclusions) ? { allowed: false, reason: "path_excluded" } : { allowed: true, roe_id: ROE },
     async transport(send): Promise<PinnedResponse> {

@@ -24,7 +24,6 @@ import {
   type RulesOfEngagementVersion,
   readEndpointList,
   scanChecksSentence,
-  scanLimits,
   type Target,
   VERIFICATION_FILE_PATH,
 } from "@antireverse/protocol";
@@ -106,21 +105,23 @@ export const END_REASON_LABEL: Readonly<Record<CampaignEndReason, MessageKey>> =
   api_shutdown: "campaign.end.api_shutdown",
 };
 
-/** The fixed budgets of each engine, from the protocol; the scanner has others when it is given test accounts. */
+/** The fixed budgets of each engine, from the protocol. */
 const ENGINE_LIMITS = {
   "stand-in": CAMPAIGN_LIMITS,
   model: CAMPAIGN_MODEL_LIMITS,
   scanner: CAMPAIGN_SCAN_LIMITS,
 } as const;
 
-/** Why a Campaign ended, in a plain sentence. The numbers in it are those of the engine that ran it. */
-export function endReasonText(
-  reason: CampaignEndReason,
-  engine: Pick<CampaignEngine, "name">,
-  accounts = false,
-): string {
+/**
+ * Why a Campaign ended, in a plain sentence. The numbers in it are those of the engine that ran it. The scanner's
+ * budgets have changed, and a Campaign does not say which it had: its sentence names none (D-456). It stops by itself before its limits, so its end says no more
+ * than that (D-459).
+ */
+export function endReasonText(reason: CampaignEndReason, engine: Pick<CampaignEngine, "name">): string {
   const kind = campaignEngineKind(engine);
-  const limits = kind === "scanner" ? scanLimits(accounts) : ENGINE_LIMITS[kind];
+  if (kind === "scanner" && (reason === "request_budget" || reason === "time_budget" || reason === "checks_complete"))
+    return t(`campaign.end.${reason}.scanner`);
+  const limits = ENGINE_LIMITS[kind];
   return t(END_REASON_LABEL[reason], {
     requests: limits.requestsMax,
     minutes: limits.wallTimeS / 60,
@@ -231,12 +232,8 @@ export function campaignEffect(engine: Pick<CampaignEngine, "name">): string {
 
 /** What a scanner Campaign with a test account does more (slice 55). */
 export function accountsEffect(): string {
-  const { requestsMax, wallTimeS, changedMax } = CAMPAIGN_SCAN_ACCOUNT_LIMITS;
-  return t("campaign.effect.scanner.accounts", {
-    requests: requestsMax,
-    minutes: wallTimeS / 60,
-    changed: changedMax,
-  });
+  const { wallTimeS, changedMax } = CAMPAIGN_SCAN_ACCOUNT_LIMITS;
+  return t("campaign.effect.scanner.accounts", { minutes: wallTimeS / 60, changed: changedMax });
 }
 
 /** True for the one header in which most targets expect a scheme (`Bearer`) before the token (slice 55). */

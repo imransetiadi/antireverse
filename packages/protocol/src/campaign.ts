@@ -50,8 +50,8 @@ export const CAMPAIGN_LIMITS = deepFreeze({
   createdPerTargetPerDay: 3,
   /** Days after which signed Rules of Engagement no longer cover a new Campaign. */
   roeMaxAgeDays: 90,
-  /** Rows of the request log kept per Campaign: 200 before slice 55, whose Campaigns send up to 300 requests. */
-  storedRequestsMax: 320,
+  /** Rows of the request log kept per Campaign: a scanner sends up to 800 requests (slice 59; 320 rows before). */
+  storedRequestsMax: 840,
   /**
    * Characters of a Finding's evidence window: the short piece of a response around what a check matched. Nothing
    * else of a response body is kept anywhere (D-107).
@@ -766,6 +766,8 @@ export const CampaignCoverageSchema = z.object({
     no_answer: count(),
     unknown_id: count(),
   }),
+  /** Of those tested: a test of theirs got no turn, because the Campaign reached its limits (D-459). Absent: none. */
+  partly: count().optional(),
   /** Operations that write, seen in an API description. None was sent. */
   writes: count(),
   /** Only of a Campaign with test accounts (slice 55). `opened`, `refused` and `failed` are of those in `sign_in`. */

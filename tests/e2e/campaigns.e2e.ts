@@ -45,7 +45,7 @@ import { expect, test, withoutScan } from "./support/test.ts";
 const HOST = "staging.campaign-e2e.io";
 const SLOW_HOST = "slow-staging.campaign-e2e.io";
 const EFFECT =
-  "Airverse learns the endpoints of the target from its pages, scripts and API description, adds those you list, and tests each one. At most 180 GET or HEAD requests, 1 per second, for at most 15 minutes. No request bodies, cookies or credentials. Redirects are never followed.";
+  "Airverse learns the endpoints of the target from its pages, scripts and API description, adds those you list, and tests each one. At most 800 GET or HEAD requests, 1 per second, for at most 40 minutes; it ends when nothing is left to test. No request bodies, cookies or credentials. Redirects are never followed.";
 
 /** Publishes one TXT record in the stand-in DNS, keeping the records other journeys may have published. */
 function publishTxt(name: string, value: string): void {

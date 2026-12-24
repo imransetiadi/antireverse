@@ -28,7 +28,6 @@ import {
   SCAN_ACCOUNT_CLASSES,
   SCAN_FINDING_CLASSES,
   scanCoverageSentence,
-  scanLimits,
   scanReportLimits,
 } from "../src/campaign-scan.ts";
 import { toProblemErrors } from "../src/index.ts";
@@ -237,19 +236,14 @@ describe("the signed Rules", () => {
   });
 });
 
-describe("the limits with test accounts (D-392)", () => {
-  it("are fixed, fit the log and the pace, and change nothing without accounts", () => {
+describe("the limits with test accounts (D-392, D-454)", () => {
+  it("are fixed and those of every scanner Campaign, beside two of their own", () => {
     expect(Object.isFrozen(CAMPAIGN_SCAN_ACCOUNT_LIMITS)).toBe(true);
     expect(CAMPAIGN_SCAN_ACCOUNT_LIMITS).toEqual({
       ...CAMPAIGN_SCAN_LIMITS,
-      requestsMax: 300,
-      wallTimeS: 1500,
-      responseBytesMax: 6 * 1024 * 1024,
       changedMax: 3,
       cacheableMax: 10,
     });
-    expect(scanLimits(false)).toBe(CAMPAIGN_SCAN_LIMITS);
-    expect(scanLimits(true)).toBe(CAMPAIGN_SCAN_ACCOUNT_LIMITS);
     expect(CAMPAIGN_SCAN_ACCOUNT_LIMITS.requestsMax + CAMPAIGN_SCAN_ACCOUNT_LIMITS.refusalsMax).toBeLessThan(
       CAMPAIGN_LIMITS.storedRequestsMax,
     );
@@ -319,8 +313,8 @@ describe("what is shown of a Campaign with test accounts", () => {
       expect(CampaignEvidenceSchema.safeParse({ ...evidence, account }).success).toBe(true);
     }
     expect(CampaignRequestSchema.safeParse(row).success).toBe(true);
-    expect(CampaignRequestSchema.safeParse({ ...row, seq: 320, account: null }).success).toBe(true);
-    expect(CampaignRequestSchema.safeParse({ ...row, seq: 321 }).success).toBe(false);
+    expect(CampaignRequestSchema.safeParse({ ...row, seq: 840, account: null }).success).toBe(true);
+    expect(CampaignRequestSchema.safeParse({ ...row, seq: 841 }).success).toBe(false);
     expect(CampaignRequestSchema.safeParse({ ...row, account: "Bearer x" }).success).toBe(false);
     expect(CampaignEvidenceSchema.safeParse({ ...evidence, account: "C" }).success).toBe(false);
   });
@@ -366,7 +360,7 @@ describe("what is shown of a Campaign with test accounts", () => {
       "12 refused access or asked for a sign-in: 10 answered account A, 2 refused account A too. 8 records of account A were requested as account B. 3 more could not be compared: nothing showed that they are A's alone.",
     );
     expect(scanCoverageSentence(coverage({ opened: 4, refused: 1, compared: 1 }))).toContain(
-      "4 answered account A, 1 refused account A too, 7 were not tested as account A. 1 record of account A was requested as account B.",
+      "4 answered account A, 1 refused account A too, 7 were not tested as account A because the Campaign reached its limits or ended first. 1 record of account A was requested as account B.",
     );
     expect(scanCoverageSentence(coverage({ given: 1, opened: 12 }))).not.toContain("account B");
     // What was left out is said, whatever the reason (independent review).
@@ -389,6 +383,9 @@ describe("what is shown of a Campaign with test accounts", () => {
     expect(scanCoverageSentence(coverage({ opened: 6, refused: 6, expired: ["A"] }))).toContain(
       "The target stopped accepting the credential of account A before the Campaign ended: not everything behind the sign-in was tested.",
     );
+    // That is the reason then.
+    const expired = scanCoverageSentence(coverage({ opened: 6, expired: ["A"] }));
+    expect(expired).toContain("6 answered account A, 6 were not tested as account A. The target stopped accepting");
   });
 
   it("the coverage says when the accounts were not needed", () => {

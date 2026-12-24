@@ -658,7 +658,30 @@ describe("CampaignView", () => {
     expect(within(refusedRow).getByTestId("request-result").textContent).toBe("Reason: Path excluded");
     expect(within(rows[2] as HTMLElement).getByTestId("request-result").textContent).toBe("No response: Timed out");
     expect(table.querySelector("a")).toBeNull();
-    expect(screen.getByTestId("campaign-requests-lead").textContent).toContain("At most 320 rows are kept");
+    expect(screen.getByTestId("campaign-requests-lead").textContent).toContain("At most 840 rows are kept");
+    expect(screen.queryByTestId("campaign-requests-last")).toBeNull();
+  });
+
+  it("shows the last 100 rows and the number of all while the Campaign runs, and all of them afterwards (D-455)", () => {
+    const log = (count: number) => Array.from({ length: count }, (_, n) => ({ ...sentRequest, seq: n + 1 }));
+    const page = (campaign: typeof running, count: number) => {
+      const { unmount } = render(
+        <CampaignView report={reportOf(campaign, [])} requests={log(count)} confirmStop={false} notice={undefined} />,
+      );
+      const rows = screen.getAllByTestId("request-row").map((row) => row.querySelector("td")?.textContent);
+      const last = screen.queryByTestId("campaign-requests-last")?.textContent;
+      unmount();
+      return [rows.length, rows[0], rows.at(-1), last];
+    };
+    expect(page(running, 100)).toEqual([100, "1", "100", undefined]);
+    expect(page(running, 101)).toEqual([
+      100,
+      "2",
+      "101",
+      "The last 100 of 101 rows. All of them are shown when the Campaign has ended.",
+    ]);
+    expect(page(running, 840).slice(0, 3)).toEqual([100, "741", "840"]);
+    expect(page(stopped, 840)).toEqual([840, "1", "840", undefined]);
   });
 
   // Fourth review (D-110): a probe that was not one of the engine's declared probes is refused, and nothing it asked

@@ -23,6 +23,7 @@ import {
   scanDroppedSentence,
   statusOfEndReason,
   VERIFICATION_FILE_PATH,
+  windowClosesInMs,
 } from "@antireverse/protocol";
 import {
   type NetworkDenyWrapper,
@@ -82,7 +83,6 @@ import {
 import {
   createScanState,
   runScanCampaign,
-  SCAN_ACCOUNTS_GATE_PROFILE,
   SCAN_GATE_PROFILE,
   scanChecks,
   scanCoverage,
@@ -777,6 +777,9 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
                 },
           )
         : null;
+    const startingAt = now();
+    const closesIn = windowClosesInMs(current.window, startingAt);
+    const closesAt = closesIn === null ? null : startingAt.getTime() + closesIn;
     const gate = createGate({
       campaign: { id: campaign.id, host: campaign.host, roeId: campaign.roe_id, intensity: campaign.intensity },
       // What the engine may ask for: its declared catalog, read on this side from its definition — or, for a model
@@ -786,7 +789,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
         : scanState !== null
           ? {
               judge: scanJudge(scanState),
-              profile: credentials === undefined ? SCAN_GATE_PROFILE : SCAN_ACCOUNTS_GATE_PROFILE,
+              profile: SCAN_GATE_PROFILE,
               credentials,
             }
           : { catalog: probes }),
@@ -820,6 +823,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
         );
         return later.allowed || later.reason !== "outside_window";
       },
+      windowMs: () => (closesAt === null ? null : closesAt - now().getTime()),
       transport: (send) =>
         pinnedRequest({
           host: campaign.host,

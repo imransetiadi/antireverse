@@ -29,10 +29,12 @@ import {
 import type { Gate, GateHeld } from "./gate.ts";
 import type { Answer, Endpoint, ScanAsk, ScanState } from "./scan-host.ts";
 
-/** Endpoints asked for as account A. */
-const SIGNED_MAX = 90;
-/** Requests as account B. */
-const CROSSED_MAX = 45;
+/**
+ * Endpoints asked for as account A before the tests of values, and requests as account B: those tests get their turn on
+ * a large API too. The last round takes what they leave (D-457).
+ */
+const SIGNED_FIRST_MAX = 150;
+const CROSSED_FIRST_MAX = 80;
 /** Requests in a row that were no success, after which it is asked whether the credential works (still). */
 const REFUSED_MAX = 5;
 /** …of an account that never had one: a 403 may be the rights of the account, a 400 the address. */
@@ -108,11 +110,14 @@ export interface AccountsHost {
   ): Promise<void>;
 }
 
+/** Before the tests of values, or after them with what is left. */
+type Round = "first" | "last";
+
 export interface SignedPart {
   /** Asks for what refused a request without a sign-in as account A, and for what that teaches. */
-  round(): Promise<void>;
+  round(which: Round): Promise<void>;
   /** The records of A as B. Again after a later round: what was compared is not asked for twice. */
-  compare(): Promise<void>;
+  compare(which: Round): Promise<void>;
   /** The credential that is not valid. */
   tryChanged(): Promise<void>;
   /** The answers to A alone that a cache may keep for everyone (slice 57). After what is worse: they may be many. */
@@ -252,8 +257,8 @@ export function createSignedPart(host: AccountsHost): SignedPart {
   // --- As account A -----------------------------------------------------------------------------------------------
 
   /**
-   * The next endpoint to ask for as A: what wants a sign-in first, then what may hide behind a 404, a 400, an empty
-   * list or a redirect.
+   * The next endpoint to ask for as A: a record of a list that A was given, which B can then be asked for (D-457); then
+   * what wants a sign-in, and what may hide behind a 404, a 400, an empty list or a redirect.
    */
   function next(): Endpoint | undefined {
     const real = new Set(
@@ -285,8 +290,13 @@ export function createSignedPart(host: AccountsHost): SignedPart {
       else continue;
       // A real record of the shape says more than a made-up one.
       if (endpoint.madeUp && real.has(endpoint.shape)) continue;
+      const parts = trimmed(endpoint.path).split("/");
+      const follows =
+        !endpoint.madeUp && isRecordId(parts.at(-1) as string) && listsOfA.has(parts.slice(0, -1).join("/"));
       const rank =
-        (kind * 2 + (endpoint.madeUp ? 1 : 0)) * 1e6 + endpoint.path.split("/").length * 1e4 + endpoint.order;
+        (follows ? -1 : kind * 2 + (endpoint.madeUp ? 1 : 0)) * 1e6 +
+        endpoint.path.split("/").length * 1e4 +
+        endpoint.order;
       if (rank < least) [best, least] = [endpoint, rank];
     }
     return best;
@@ -358,8 +368,8 @@ export function createSignedPart(host: AccountsHost): SignedPart {
     for (const base of bases) if (!listsOfA.has(base)) host.useIds(base, ids);
   }
 
-  async function round(): Promise<void> {
-    while (!lost(a) && signed < SIGNED_MAX) {
+  async function round(which: Round): Promise<void> {
+    while (!lost(a) && (which === "last" || signed < SIGNED_FIRST_MAX)) {
       await host.visitNew();
       const endpoint = next();
       const plain = endpoint === undefined ? null : plainOf(endpoint);
@@ -467,14 +477,15 @@ export function createSignedPart(host: AccountsHost): SignedPart {
     await host.report("object_access_crossed", asB.answer, endpoint.source, evidence, isIt);
   }
 
-  async function compare(): Promise<void> {
+  async function compare(which: Round): Promise<void> {
     if (accounts.given < 2 || !tests) return;
     const all = [...state.endpoints];
     // What an earlier round left may be compared now.
     accounts.uncompared.clear();
     let at = 0;
     try {
-      for (; at < all.length && crossed < CROSSED_MAX && !lost(b); at++) await compareOne(all[at] as Endpoint);
+      for (; at < all.length && (which === "last" || crossed < CROSSED_FIRST_MAX) && !lost(b); at++)
+        await compareOne(all[at] as Endpoint);
     } finally {
       // Wherever it stopped, the report says what was left.
       for (const endpoint of all.slice(at))

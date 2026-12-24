@@ -407,7 +407,7 @@ A Campaign is a scoped test that Airverse runs against a host **you own**, under
 
 **Test accounts (slice 55).** An account is the request header that signs in and its whole value: `Authorization` with `Bearer eyJ…`, `Cookie` with `session=…`, or the header of an API key. With account A, every endpoint that asks for a sign-in is requested again as A, its answers teach new endpoints and real identifiers, and the tests that exist run signed in as A. With account B as well, the records of A are requested as B: whether one customer can read the records of another. A record is reported only when A's own list or profile shows it, B's does not, and nobody gets it without a sign-in.
 
-- Use two ordinary accounts of the same role that were made for testing: no administrator, no customer, no real data. Give a session or token that lasts 25 minutes; when the target stops accepting it, the report says so.
+- Use two ordinary accounts of the same role that were made for testing: no administrator, no customer, no real data. Give a session or token that lasts as long as the Campaign, up to 40 minutes; when the target stops accepting it, the report says so.
 - **The values are never stored.** They are in the memory of the API process until the Campaign ends. The database, the log, the audit log, the report and every answer of the API name the header only, and the value is taken out of whatever the target answers before anything else reads it. A restart loses them: a Campaign that had not started is then refused and has to be launched again.
 - A token, password or session of fewer than eight characters is refused: it could not be told from other text when the target repeats it. Give the test account a longer one.
 - On at most three endpoints Airverse sends a **changed copy** of a token, key or cookie, to see whether the target checks it at all. It never does that with HTTP Basic, where a changed copy is a wrong password and could lock the account.
@@ -426,14 +426,14 @@ A Campaign is a scoped test that Airverse runs against a host **you own**, under
 | Limit | Value |
 |---|---|
 | Methods | GET and HEAD only; never a body. A cookie or credential only when you gave a test account, and then only that |
-| Requests | At most 180, or 300 with a test account; the request for the ownership file included when the file is the proof |
+| Requests | At most 800, with or without test accounts; the request for the ownership file included when the file is the proof. That is enough to test about 100 endpoints fully, or 90 with two test accounts. A Campaign ends when nothing is left to test: some 200 requests, and four minutes, for 20 endpoints. On a larger API the report says how many endpoints were not requested, or not given every test |
 | Rate | One request per second, one at a time |
-| Time | At most 15 minutes, or 25 with a test account |
-| Response data | 64 KB of body read per response, 512 KB of an API description or a script (at most eight of these), about 4 MB in all, or 6 MB with a test account. One response may make its connection read at most that much body, 16 KB of headers and 80 KB of TLS and framing overhead; beyond that the connection is cut, at most one network read (64 KB) late |
+| Time | At most 40 minutes. When the time window of the signed Rules closes earlier, the scanner stops in order before it |
+| Response data | 64 KB of body read per response, 512 KB of an API description or a script (at most eight of these), about 16 MB in all. One response may make its connection read at most that much body, 16 KB of headers and 80 KB of TLS and framing overhead; beyond that the connection is cut, at most one network read (64 KB) late |
 | What is asked | Addresses of the host that it showed or that you listed, a fixed list of usual places, and fixed test values. Paths that the Rules exclude and addresses that suggest a change are never requested |
 | Headers | Fixed. On at most three endpoints, and their repeat, a request says that it comes from `https://airverse-canary.example`, a website that does not exist; the log marks it |
 | Where | HTTPS on port 443, to the one address resolved at the start; redirects are never followed |
-| Running at once | One per Organization and one per server |
+| Running at once | One per Organization and one per server that is tested; two in all on one installation of Airverse. Others wait in the queue |
 | Created | 5 per Organization and 3 per Target in 24 hours |
 
 Every request carries `User-Agent: Airverse-Campaign/1` and `X-Airverse-Campaign: <id>`, so you can recognise it in your logs.
