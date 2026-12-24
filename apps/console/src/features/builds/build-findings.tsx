@@ -1,6 +1,7 @@
 import { type Build, FINDING_SEVERITIES, type Finding } from "@antireverse/protocol";
 import Link from "next/link";
 import { SeverityBadge } from "@/components/severity-badge.tsx";
+import { type Advisories, AdvisoriesAge } from "@/features/findings/advisories.tsx";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
 
@@ -8,13 +9,15 @@ interface BuildFindingsProps {
   build: Build;
   /** The Build's Findings as the API filtered them (`build_id`); null when they could not be read. */
   findings: readonly Finding[] | null;
+  /** How old the list is that they were made from (slice 65). */
+  advisories?: Advisories;
 }
 
 /**
  * The Findings of one Build (slice 19): how many components its lockfile listed, its open Findings counted by
  * severity (each as a badge and a number, never colour alone), and a link to its Findings in the list.
  */
-export function BuildFindings({ build, findings }: BuildFindingsProps) {
+export function BuildFindings({ build, findings, advisories }: BuildFindingsProps) {
   const open = (findings ?? []).filter((finding) => finding.build_id === build.build_id && finding.status === "open");
   return (
     <section
@@ -33,7 +36,8 @@ export function BuildFindings({ build, findings }: BuildFindingsProps) {
           ? t("build.components.none")
           : t("build.components", { count: build.component_count })}
       </p>
-      {findings === null ? (
+      {/* Without a list nothing was compared: zeros would say too much. */}
+      {build.component_count === undefined ? null : findings === null ? (
         <p data-testid="build-findings-unavailable" className="text-fg-muted">
           {t("build.findings.unavailable")}
         </p>
@@ -55,7 +59,8 @@ export function BuildFindings({ build, findings }: BuildFindingsProps) {
               </li>
             ))}
           </ul>
-          {open.length === 0 ? (
+          <AdvisoriesAge advisories={advisories} headingLevel={3} oneBuild />
+          {open.length === 0 && advisories?.outdated !== true ? (
             <p data-testid="build-findings-none" className="text-fg-muted">
               {t("build.findings.none")}
             </p>

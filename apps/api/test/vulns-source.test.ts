@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Advisory, EXAMPLE_ADVISORY } from "@antireverse/protocol";
@@ -58,17 +58,40 @@ describe("OSV zip source", () => {
         { name: "broken.json", data: "{ not json" },
         { name: "wrong-shape.json", data: JSON.stringify({ id: "GHSA-zz99-0000-0003" }) },
         { name: "README.txt", data: "not an advisory" },
+        { name: "large.json", data: JSON.stringify({ text: "x".repeat(90_000) }), method: 0 },
       ]),
     );
-    const source = osvZipSource(path);
+    const source = osvZipSource(path, { entryBytesMax: 80_000 });
     const advisories = await collect(source);
     expect(advisories.map((advisory) => advisory.id)).toEqual([EXAMPLE_ADVISORY.id, second.id]);
-    expect(source.stats).toEqual({ entries: 5, valid: 2, invalid: 2, skipped: 1 });
+    expect(source.stats).toEqual({ entries: 6, valid: 2, invalid: 2, skipped: 1, tooLarge: 1 });
   });
 
   it("fails on a malicious archive instead of yielding from it", async () => {
     const path = write("evil.zip", buildZip([{ name: "../../evil.json", data: JSON.stringify(EXAMPLE_ADVISORY) }]));
     await expect(collect(osvZipSource(path))).rejects.toThrow(ZipError);
+  });
+
+  it("reads an archive that is open already, and leaves it open", async () => {
+    const path = write("open.zip", buildZip([{ name: "a.json", data: JSON.stringify(EXAMPLE_ADVISORY) }]));
+    const descriptor = openSync(path, "r");
+    try {
+      expect(await collect(osvZipSource(descriptor))).toHaveLength(1);
+      expect(await collect(osvZipSource(descriptor))).toHaveLength(1);
+    } finally {
+      closeSync(descriptor);
+    }
+  });
+
+  it("closes an archive that it opened, also when it is refused or not read to its end", async () => {
+    const good = write("good.zip", buildZip([{ name: "a.json", data: JSON.stringify(EXAMPLE_ADVISORY) }]));
+    const bad = write("bad.zip", Buffer.from("not an archive at all, and long enough"));
+    const open = () => readdirSync("/dev/fd").length;
+    const before = open();
+    await collect(osvZipSource(good));
+    await expect(collect(osvZipSource(bad))).rejects.toThrow(ZipError);
+    for await (const _ of osvZipSource(good).advisories()) break;
+    expect(open()).toBe(before);
   });
 
   it("refuses a file larger than the archive limit before reading it", async () => {

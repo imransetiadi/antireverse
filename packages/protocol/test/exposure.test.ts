@@ -811,6 +811,15 @@ describe("Finding responses and the ignore request", () => {
     expect(ok(ListFindingsResponseSchema, many(EXPOSURE_LIMITS.findingsListed + 1))).toBe(false);
   });
 
+  it("says how old the advisories are that the Findings were made from; an API before slice 65 does not", () => {
+    const list = (advisories: unknown) => ({ findings: [], advisories });
+    expect(ok(ListFindingsResponseSchema, list({ loaded_at: null, outdated: true }))).toBe(true);
+    expect(ok(ListFindingsResponseSchema, list({ loaded_at: "2026-12-24T03:00:00.000Z", outdated: false }))).toBe(true);
+    expect(ok(ListFindingsResponseSchema, list({ loaded_at: "today", outdated: false }))).toBe(false);
+    expect(ok(ListFindingsResponseSchema, list({ loaded_at: null }))).toBe(false);
+    expect(ListFindingsResponseSchema.parse({ findings: [] })).toEqual({ findings: [] });
+  });
+
   it("returns a Finding with its advisory on the detail, and alone after ignore or reopen", () => {
     const detail = FindingDetailResponseSchema.parse({ finding: EXAMPLE_FINDING, advisory: EXAMPLE_ADVISORY });
     expect(detail).toEqual({ finding: EXAMPLE_FINDING, advisory: EXAMPLE_ADVISORY });

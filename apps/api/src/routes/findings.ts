@@ -19,6 +19,7 @@ import { limitBody } from "../body.ts";
 import type { Db } from "../db/db.ts";
 import { problem } from "../problem.ts";
 import { findAdvisory } from "../stores/advisories.ts";
+import { advisoriesLoadedAt, advisoriesOutdated } from "../stores/advisory-imports.ts";
 import { findFinding, ignoreFinding, listFindings, reopenFinding, reviveExpired } from "../stores/findings.ts";
 import { validateJson, validateQuery } from "../validate.ts";
 
@@ -49,9 +50,10 @@ export function findingRoutes(deps: { db: Db; now?: (() => Date) | undefined }):
   routes.get("/v1/findings", admin, validateQuery(ListFindingsQuerySchema), async (c) => {
     const { organizationId } = c.var.principal;
     const query = c.req.valid("query");
-    const findings = await db.tx({ organizationId }, async (q) => {
-      await reviveExpired(q, now());
-      return listFindings(q, {
+    const listed = await db.tx({ organizationId }, async (q) => {
+      const at = now();
+      await reviveExpired(q, at);
+      const findings = await listFindings(q, {
         ...scopeOf(await appScope(q, c.var.principal)),
         appId: query.app_id,
         environment: query.environment,
@@ -62,8 +64,11 @@ export function findingRoutes(deps: { db: Db; now?: (() => Date) | undefined }):
         advisoryId: query.advisory_id,
         limit: EXPOSURE_LIMITS.findingsListed,
       });
+      const loadedAt = await advisoriesLoadedAt(q);
+      const advisories = { loaded_at: loadedAt?.toISOString() ?? null, outdated: advisoriesOutdated(loadedAt, at) };
+      return { findings, advisories };
     });
-    return c.json({ findings } satisfies ListFindingsResponse);
+    return c.json(listed satisfies ListFindingsResponse);
   });
 
   routes.get("/v1/findings/:findingId", admin, async (c) => {

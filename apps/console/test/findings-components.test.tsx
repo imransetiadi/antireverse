@@ -8,6 +8,7 @@ import {
   FINDING_SEVERITIES,
   type Finding,
   type FindingSeverity,
+  type ListFindingsResponse,
 } from "@antireverse/protocol";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,6 +43,7 @@ const appNames = new Map([[appId, "shop-web"]]);
 // 2026-11-11 15:30 UTC: the ignore window is 2026-11-12 to 2027-02-09, 2026-12-11 by default.
 const NOW = Date.UTC(2026, 10, 11, 15, 30);
 
+type FindingListAdvisories = ListFindingsResponse["advisories"];
 const finding = (overrides: Partial<Finding>): Finding => ({ ...EXAMPLE_FINDING, ...overrides });
 const runtime = finding({
   id: "fnd_aaaaaaaaaaaaaaaaaaaaaaaa",
@@ -291,6 +293,79 @@ describe("FindingList", () => {
     expect(screen.queryByRole("table")).toBeNull();
   });
 
+  describe("how old the list of known vulnerabilities is (slice 65)", () => {
+    const LOADED = "2026-12-24T03:04:05.000Z";
+    const list = (advisories: FindingListAdvisories, findings: Finding[] = [], query = {}) =>
+      render(
+        <FindingList
+          findings={findings}
+          advisories={advisories}
+          appNames={appNames}
+          query={query}
+          clearHref="/findings"
+        />,
+      );
+
+    it("a fresh one: one line with its date, above the Findings and above an empty page", () => {
+      for (const findings of [[], [EXAMPLE_FINDING]]) {
+        const { unmount } = list({ loaded_at: LOADED, outdated: false }, findings);
+        expect(screen.getByTestId("advisories-loaded").textContent).toBe(
+          "Compared with the list of npm vulnerabilities loaded on 2026-12-24 03:04:05 UTC.",
+        );
+        expect(screen.queryByTestId("advisories-outdated")).toBeNull();
+        expect(screen.queryByTestId("findings-empty") === null).toBe(findings.length > 0);
+        unmount();
+      }
+    });
+
+    it("narrowed to one Build: the rule for Builds in place of a date", () => {
+      list({ loaded_at: LOADED, outdated: false }, [], { build: EXAMPLE_BUILD.build_id });
+      expect(screen.queryByTestId("advisories-loaded")).toBeNull();
+      expect(screen.getByTestId("advisories-newest-build")).toBeTruthy();
+    });
+
+    it("never loaded: that stands in place of `No findings`, and no tick", () => {
+      const { container } = list({ loaded_at: null, outdated: true });
+      const notice = screen.getByTestId("advisories-outdated");
+      expect(within(notice).getByRole("heading").textContent).toBe(
+        "Packages are not compared with known vulnerabilities",
+      );
+      expect(notice.textContent).toContain("has never loaded the list");
+      expect(notice.textContent).toContain("does not mean that your packages are safe");
+      expect(screen.queryByTestId("findings-empty")).toBeNull();
+      expect(container.textContent).not.toContain("No findings");
+    });
+
+    it("old: that stands in place of `No findings`, with its date, and above Findings that there are", () => {
+      const { unmount } = list({ loaded_at: LOADED, outdated: true });
+      expect(screen.getByTestId("advisories-outdated").textContent).toContain("2026-12-24 03:04:05 UTC");
+      expect(screen.queryByTestId("findings-empty")).toBeNull();
+      unmount();
+      list({ loaded_at: LOADED, outdated: true }, [EXAMPLE_FINDING]);
+      expect(screen.getByTestId("advisories-outdated")).toBeTruthy();
+      expect(screen.getAllByTestId("finding-row")).toHaveLength(1);
+    });
+
+    it("keeps the way back from filters that match nothing", () => {
+      list({ loaded_at: null, outdated: true }, [], { severity: "critical" });
+      expect(screen.getByTestId("advisories-outdated")).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Show all Findings" })).toBeTruthy();
+    });
+
+    it("an API that does not say: as before", () => {
+      list(undefined);
+      expect(screen.queryByTestId("advisories-loaded")).toBeNull();
+      expect(screen.queryByTestId("advisories-outdated")).toBeNull();
+      expect(screen.getByTestId("findings-empty")).toBeTruthy();
+    });
+  });
+
+  it("says to remove a malicious package, not to wait for a fix", () => {
+    const malicious = finding({ advisory_id: "MAL-2025-46969", fixed_versions: [], severity: "critical" });
+    render(<FindingList findings={[malicious]} query={{}} clearHref="/findings" />);
+    expect(screen.getByTestId("finding-fixed-in").textContent).toBe("Remove it");
+  });
+
   it("says no Finding matches when a filtered list is empty and offers to clear the filters", () => {
     render(<FindingList findings={[]} appNames={appNames} query={{ severity: "critical" }} clearHref="/findings" />);
     const empty = screen.getByTestId("findings-empty");
@@ -397,6 +472,18 @@ describe("FindingDetail", () => {
     expect(screen.getAllByTestId("finding-range").map((range) => range.textContent)).toEqual(["All versions"]);
     expect(screen.queryByTestId("finding-fix-suggestion")).toBeNull();
     expect(screen.getByTestId("finding-fix-none").textContent).toContain("No fix yet");
+    cleanup();
+
+    // A version that was published to attack is not one to wait a fix for (slice 65).
+    show({ ...runtime, advisory_id: "MAL-2025-46969", fixed_versions: [] });
+    expect(screen.getByTestId("finding-fix-remove").textContent).toMatch(/^Remove this version.*Then change every key/);
+    expect(screen.queryByTestId("finding-fix-none")).toBeNull();
+    cleanup();
+
+    // An honest package with one stolen release has a fixed version, and the keys are as lost.
+    show({ ...EXAMPLE_FINDING, advisory_id: "MAL-2026-3463" });
+    expect(screen.getByTestId("finding-fix-remove").textContent).toMatch(/^Remove this version/);
+    expect(screen.getByTestId("finding-fix-suggestion").textContent).toBe("Upgrade to 1.2.4 or later");
   });
 
   it("links the advisory on osv.dev as a plain external link", () => {
@@ -486,6 +573,26 @@ describe("FindingDetail", () => {
 
 describe("BuildDetail — Findings", () => {
   const build: Build = { ...EXAMPLE_BUILD, component_count: 412 };
+
+  it("does not call a Build clean that was compared with nothing, or with an old list (slice 65)", () => {
+    const show = (advisories: FindingListAdvisories) =>
+      render(<BuildDetail build={build} appName="shop-web" findings={[]} advisories={advisories} />);
+    let shown = show({ loaded_at: null, outdated: true });
+    expect(screen.queryByTestId("build-findings-none")).toBeNull();
+    expect(screen.getByTestId("advisories-outdated")).toBeTruthy();
+    shown.unmount();
+    shown = show({ loaded_at: "2026-12-24T03:04:05.000Z", outdated: true });
+    expect(screen.queryByTestId("build-findings-none")).toBeNull();
+    shown.unmount();
+    show({ loaded_at: "2026-12-24T03:04:05.000Z", outdated: false });
+    expect(screen.getByTestId("build-findings-none")).toBeTruthy();
+    // An older Build is not compared again, and the page does not know whether this is one: no date then.
+    expect(screen.queryByTestId("advisories-loaded")).toBeNull();
+    expect(screen.getByTestId("advisories-newest-build").textContent).toBe(
+      "Only the newest Build of an Environment is compared with vulnerabilities that become known later.",
+    );
+  });
+
   const other = finding({ id: "fnd_dddddddddddddddddddddddd", build_id: "bld_ffffffffffffffffffffffff" });
 
   it("counts the Build's open Findings by severity and links to its filtered list", () => {
@@ -524,8 +631,13 @@ describe("BuildDetail — Findings", () => {
   it("says when no component list was sent, when nothing is open and when the Findings could not be read", () => {
     const { unmount } = render(<BuildDetail build={EXAMPLE_BUILD} appName="shop-web" findings={[ignored]} />);
     expect(screen.getByTestId("build-components").textContent).toBe("No component list was sent with this Build.");
-    expect(screen.getByTestId("build-findings-none").textContent).toBe("No open Findings in this Build.");
+    // It was compared with nothing: no zeros, and no "No open Findings".
+    expect(screen.queryByTestId("build-findings-none")).toBeNull();
+    expect(screen.queryByTestId("build-findings-count")).toBeNull();
     unmount();
+    const listed = render(<BuildDetail build={build} appName="shop-web" findings={[ignored]} />);
+    expect(screen.getByTestId("build-findings-none").textContent).toBe("No open Findings in this Build.");
+    listed.unmount();
     render(<BuildDetail build={build} appName="shop-web" findings={null} />);
     expect(screen.getByTestId("build-findings-unavailable")).toBeTruthy();
     expect(screen.getByTestId("build-components").textContent).toBe("Components: 412");

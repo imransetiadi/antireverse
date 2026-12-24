@@ -11,7 +11,7 @@ import { formatDateTime } from "@/lib/format.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { t } from "@/lib/t.ts";
 import { FindingActions } from "./finding-actions.tsx";
-import { affectedRanges, osvUrl, packageLabel, suggestedFix } from "./format.ts";
+import { affectedRanges, isMalicious, osvUrl, packageLabel, suggestedFix } from "./format.ts";
 import { FindingStatusTag } from "./status-tag.tsx";
 
 interface FindingDetailProps {
@@ -266,10 +266,13 @@ export function FindingDetail({
         <h2 id="finding-fix-title" className={SECTION_TITLE}>
           {t("finding.fix")}
         </h2>
+        {isMalicious(finding) ? <p data-testid="finding-fix-remove">{t("finding.fix.remove")}</p> : null}
         {fix === null ? (
-          <p data-testid="finding-fix-none" className="text-fg-muted">
-            {t("finding.fix.none")}
-          </p>
+          isMalicious(finding) ? null : (
+            <p data-testid="finding-fix-none" className="text-fg-muted">
+              {t("finding.fix.none")}
+            </p>
+          )
         ) : (
           <p data-testid="finding-fix-suggestion" className="heading-6">
             {t("finding.fix.suggestion", { version: fix })}

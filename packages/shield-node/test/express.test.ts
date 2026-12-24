@@ -272,8 +272,9 @@ describe("shield.express(): one Event per request, from the allowlist only", () 
     const events = await captured.events(1);
     expect(events[0]?.actor.ip_prefix).toBe("2001:db8:abcd::/48");
     expect(seen).toHaveLength(1);
-    // The actor hash is hex and could contain "beef" by chance: it is removed before the check.
-    expect(captured.requests[0]?.body?.replace(/iph_[0-9a-f]{32}/g, "iph_")).not.toContain("beef");
+    // With the colon: the ids in the body are random hex, and one held "beef" by chance (CI, 2026-12-24).
+    expect(captured.requests[0]?.body).toContain("2001:db8:abcd::/48");
+    expect(captured.requests[0]?.body).not.toContain(":beef");
   });
 
   // What a dual-stack listener reports as the peer: the IPv4-mapped form of an IPv4 client, and the IPv6 address as it is.

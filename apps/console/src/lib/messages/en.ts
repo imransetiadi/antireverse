@@ -974,6 +974,16 @@ export const en = {
   "findings.empty.how":
     "To send components, run antireverse harden with --register next to your lockfile, or start Shield: it reports the packages it runs with once at start.",
   "findings.empty.filtered": "No Findings match these filters.",
+  "advisories.loaded": "Compared with the list of npm vulnerabilities loaded on {at} UTC.",
+  "advisories.newestBuild":
+    "Only the newest Build of an Environment is compared with vulnerabilities that become known later.",
+  "advisories.never": "Packages are not compared with known vulnerabilities",
+  "advisories.never.body":
+    "This Airverse installation has never loaded the list of known vulnerabilities. An empty page does not mean that your packages are safe.",
+  "advisories.old": "The list of known vulnerabilities is old",
+  "advisories.old.body":
+    "It was loaded on {at} UTC. A vulnerability published since then is not found, so an empty page does not mean that your packages are safe.",
+  "advisories.operator": "Whoever runs this installation loads the list: see “Advisories” in OPERATION.md.",
   "findings.col.severity": "Severity",
   "findings.col.package": "Package",
   "findings.col.app": "App",
@@ -985,6 +995,7 @@ export const en = {
   "findings.col.zone": "UTC",
   "findings.aliases.more": "+{count} more",
   "findings.fix.none": "No fix yet",
+  "findings.fix.remove": "Remove it",
   "finding.status.open": "Open",
   "finding.status.fixed": "Fixed",
   "finding.status.ignored": "Ignored",
@@ -1015,6 +1026,8 @@ export const en = {
   "finding.fix.suggestion": "Upgrade to {version} or later",
   "finding.fix.versions": "Fixed versions",
   "finding.fix.none": "No fix yet. The advisory names no fixed version above the one installed.",
+  "finding.fix.remove":
+    "Remove this version: it was published to attack whoever installs it. Then change every key and password that the computers which installed it could read.",
   "finding.actions": "Actions",
   "finding.ignore": "Ignore",
   "finding.ignore.submit": "Ignore Finding",

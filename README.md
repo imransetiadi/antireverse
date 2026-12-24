@@ -337,18 +337,20 @@ Without it Shield sends no hash: Incidents show no Actors and only network block
 
 ## Known vulnerabilities (Exposure)
 
-Airverse lists the open-source packages each App ships and runs, and matches them against a local copy of the OSV npm advisories. Your package list never goes to a third party.
+Airverse lists the open-source packages each App ships and runs, and matches them against a local copy of the OSV npm advisories. Your package list never goes to a third party. Where Airverse is hosted, a service loads that copy every day ([OPERATION.md](OPERATION.md) §3.2).
 
 ```bash
-npm run vulns:sync -w @antireverse/api                 # download and import npm advisories (stop the API first)
+npm run vulns:sync -w @antireverse/api                 # download and import the advisories (a local API: stop it first)
 antireverse harden dist --register --lockfile package-lock.json --fail-on high
 ```
 
 - **Build:** Harden sends package names and versions from the lockfile with the Build; the registration answer lists open Findings, and `--fail-on <low|medium|high|critical>` exits 4 when any are at or above that level.
 - **Runtime:** Shield reads its installed packages at start and re-sends the list every 6 hours (`inventory: false` or `AR_SHIELD_INVENTORY=0` turns it off).
-- **Findings:** advisory and CVE ids, severity (GHSA rating, else CVSS v3.1, else unknown), affected ranges and the version that fixes it. A Finding is Open, Fixed (the version is gone), Ignored (reason, up to 90 days; carried to later Builds) or Withdrawn (the advisory no longer applies). A new Critical or High Finding opens a "Vulnerable component" Incident and alerts.
+- **Findings:** advisory and CVE ids, severity (GHSA rating, else CVSS v3.1, else unknown; a malicious package is Critical), affected ranges and the version that fixes it. A Finding is Open, Fixed (the version is gone), Ignored (reason, up to 90 days; carried to later Builds) or Withdrawn (the advisory no longer applies). A new Critical or High Finding opens a "Vulnerable component" Incident and alerts.
+- **Malicious packages:** OSV's reports of stolen releases and of packages made to attack count as Critical. The Finding says to remove the version and to change the keys that it could read, also when a fixed version exists.
+- **How old the list is** stands on the Findings pages. A page without Findings warns when the list was never loaded or is three days old: it does not say "No findings" then. The page of a Build says instead that only the newest Build of an Environment is compared with later lists.
 - **Console:** Findings for the Organization and per App, a Finding page with Ignore and Reopen, and a Findings section on each Build.
-- **Honest limits:** npm only; no lockfile means no build Findings; severity is the advisory's, not whether your code reaches the vulnerable function; fixing means upgrading.
+- **Honest limits:** npm only; no lockfile means no build Findings; names are compared, not where a package came from, so a private package with the name of a reported public one is a false alarm (ignore it with a reason); `--fail-on` passes when the installation has loaded no list; severity is the advisory's, not whether your code reaches the vulnerable function; fixing means upgrading.
 
 ### Virtual patches
 

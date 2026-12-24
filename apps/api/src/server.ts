@@ -46,6 +46,7 @@ import { type Db, openDb } from "./db/db.ts";
 import { createBeaconRecorder } from "./detect/beacon.ts";
 import { createDetector, type Detector } from "./detect/detector.ts";
 import { createIntegrityRecorder } from "./detect/integrity.ts";
+import { type ComparisonJob, type ComparisonOptions, createComparisonJob } from "./exposure/comparison.ts";
 import { createIncidentQueue } from "./exposure/match.ts";
 import {
   ADDRESS_KEY_FILE,
@@ -194,6 +195,8 @@ export interface StartApiOptions {
   assessments?: Omit<AssessmentRunnerOptions, "db" | "assessor" | "now" | "logger">;
   /** Settings of the daily purge of deleted Organizations (slice 18b). Default: `PURGE_DEFAULTS`. */
   purge?: Omit<PurgeOptions, "db" | "signer" | "now" | "logger">;
+  /** Settings of the job that compares after an import of the advisories (slice 65). Default: `COMPARISON_DEFAULTS`. */
+  comparison?: Omit<ComparisonOptions, "db" | "now" | "logger" | "notifier">;
   /** Settings of the daily retention job (slice 18c). Default: `RETENTION_DEFAULTS`. */
   retention?: Omit<RetentionOptions, "db" | "now" | "logger" | "usageSalts">;
   /**
@@ -280,6 +283,8 @@ export interface RunningApi extends Listening {
   purge: PurgeJob;
   /** The daily retention job (slice 18c): started with the server, flushed on close. */
   retention: RetentionJob;
+  /** Compares after an import of the advisories (slice 65): started with the server, flushed on close. */
+  comparison: ComparisonJob;
   /** The SLO recorder and its minute job (slice 18d): started with the server, flushed last on close. */
   slo: SloService;
   /** The synthetic probes (slice 18g): started with the server, stopped first on close. Null when they are off. */
@@ -633,6 +638,9 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
   const stopPurge = purge.start();
   const retention = createRetentionJob({ ...options.retention, db, now: options.now, logger, usageSalts });
   const stopRetention = retention.start();
+  // Slice 65: an import of the advisories runs in a process of its own; this compares and alerts when one finished.
+  const comparison = createComparisonJob({ ...options.comparison, db, notifier, now: options.now, logger });
+  const stopComparison = comparison.start();
   const stopSlo = slo.start();
   // Slice 18i, step C: a fan-out the last process left pending is completed now, in the background (D-205); and the
   // daily reminder of safe modes that have held 24 hours (D-200).
@@ -725,6 +733,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     stopRecheck();
     stopPurge();
     stopRetention();
+    stopComparison();
     stopReminders();
     // The fan-out ends at its next target (review L3); what is left is completed at the next start.
     opsFanout.stop();
@@ -739,6 +748,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     await recheck.flush();
     await purge.flush();
     await retention.flush();
+    await comparison.flush();
     await reminders.flush();
     await reminderDelivery.flush();
     await opsFanout.flush();
@@ -766,6 +776,7 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     modelEngine,
     purge,
     retention,
+    comparison,
     slo,
     probes,
     opsFanout,

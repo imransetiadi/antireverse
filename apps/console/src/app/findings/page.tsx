@@ -25,7 +25,7 @@ export default async function FindingsPage({ searchParams }: PageProps<"/finding
     if (error instanceof UnauthorizedError) redirect(ROUTES.signInExpired);
     return noAppAccessPage(organization, error, { current: "findings", title: t("findings.title") });
   }
-  const [{ findings }, { apps }] = loaded;
+  const [{ findings, advisories }, { apps }] = loaded;
 
   return (
     <AppShell organization={organization} current="findings">
@@ -33,6 +33,7 @@ export default async function FindingsPage({ searchParams }: PageProps<"/finding
       <FindingFilters query={query} href={(next) => ROUTES.findings(next)} />
       <FindingList
         findings={findings}
+        advisories={advisories}
         appNames={new Map(apps.map((app) => [app.id, app.name]))}
         query={query}
         clearHref={ROUTES.findings()}

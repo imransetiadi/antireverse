@@ -472,9 +472,14 @@ export const FindingSchema = z
   });
 export type Finding = z.infer<typeof FindingSchema>;
 
-/** 200 of `GET /v1/findings`: newest first, at most `EXPOSURE_LIMITS.findingsListed`. */
+/**
+ * 200 of `GET /v1/findings`: newest first, at most `EXPOSURE_LIMITS.findingsListed`. `advisories` (slice 65; absent
+ * from an older API) says when the advisories were loaded that the packages were compared with: null when they never
+ * were, and `outdated` then and when they are three days old. An empty list means nothing without it.
+ */
 export const ListFindingsResponseSchema = z.object({
   findings: z.array(FindingSchema).max(EXPOSURE_LIMITS.findingsListed),
+  advisories: z.object({ loaded_at: z.iso.datetime().nullable(), outdated: z.boolean() }).optional(),
 });
 export type ListFindingsResponse = z.infer<typeof ListFindingsResponseSchema>;
 

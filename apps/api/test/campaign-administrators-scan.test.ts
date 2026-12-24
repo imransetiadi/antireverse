@@ -303,10 +303,9 @@ describe("on a large API", () => {
   it("costs the other tests nothing: they are sent before the first request of these", async () => {
     const { api, endpoints } = large(90);
     const result = await run(api, endpoints, { accounts: [A] });
-    // The name of the control is random and may hold a "29" of its own.
-    const isControl = (target: string) => target.startsWith("/v1/admin/airverse-");
-    const control = result.targets.findIndex(isControl);
-    const last = result.targets.findLastIndex((target) => !isControl(target) && /%27|%5B|29/.test(target));
+    const control = result.targets.findIndex((target) => target.startsWith("/v1/admin/airverse-"));
+    // The names of the controls, one for each folder, are random and may hold a "29" of their own.
+    const last = result.targets.findLastIndex((target) => !target.includes("/airverse-") && /%27|%5B|29/.test(target));
     expect(last).toBeGreaterThan(0);
     expect(control).toBeGreaterThan(last);
   });
