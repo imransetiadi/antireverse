@@ -32,7 +32,13 @@ describe("the Shield version of a batch", () => {
   });
 
   it("holds no word of the sender: the Console names the version in a warning", () => {
-    for (const version of ["0.0.9-call-support.evil.example", "0.3.0-support", "0.3.0-rc.1", "1.0.0+build.5", "1.0.0-0"]) {
+    for (const version of [
+      "0.0.9-call-support.evil.example",
+      "0.3.0-support",
+      "0.3.0-rc.1",
+      "1.0.0+build.5",
+      "1.0.0-0",
+    ]) {
       expect(reportedShieldVersion({ name: "shield-node", version }), version).toBeNull();
     }
   });
