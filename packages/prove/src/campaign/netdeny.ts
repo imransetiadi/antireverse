@@ -4,7 +4,8 @@
 // at start-up (`selfTestNetworkDenied`) starts the wrapped child against a listener of this process and passes only
 // when its connection failed, the listener saw nothing, and the same child without the wrapper did connect. Without
 // that proof the model engine stays off.
-// Honest limits: verified on macOS only; the Linux forms are written and not tested on the development machine.
+// Honest limits: proven on macOS only. On Linux CI runs the engine inside `unshare` in the packaged API container
+// (slice 51), where the self-test ends at `unix_connected`; `bwrap` is written and not tested.
 // `sandbox-exec` is deprecated by Apple: where it is missing or stops denying, the self-test fails.
 import { createSocket } from "node:dgram";
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -85,10 +86,10 @@ export function sandboxExecProfile(child: WrappedChild): string {
 
 /**
  * The wrapper of this platform, or null where there is none. `exists`: tests pass their own.
- * Linux (designed; not run on the development machine): `bwrap` gives the child a network, PID and IPC namespace of
+ * Linux: `bwrap` (not tested) gives the child a network, PID and IPC namespace of
  * its own — no interface that is up, no other process to signal — and a read-only view of the system directories
- * and of its own files, nothing else of the file system. `unshare`, where `bwrap` is missing, gives the namespaces
- * only: the file boundary is then Node's permission model alone.
+ * and of its own files, nothing else of the file system. `unshare`, where `bwrap` is missing, gives the network
+ * and PID namespaces only: the file boundary is then Node's permission model alone, and unix sockets stay open.
  */
 export function networkDenyWrapper(
   platform: NodeJS.Platform = process.platform,

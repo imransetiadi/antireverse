@@ -951,7 +951,9 @@ Next step for whoever continues:
 - Done (ticket 51, D-378 and D-379): `deploy/seccomp-api.json`, `security_opt` and `AR_PROVE_CAMPAIGNS` in `deploy/compose.yml`, `.github/scripts/campaign-engine.mjs` as a step of "Deployment images".
 - **Lesson:** a package is not tested by its health check. CI started the containers and asked `/healthz`; the one thing that depends on the container's own limits, a child process in a sandbox, was never run there. What a feature asks of the operating system gets a check inside the image.
 - **Lesson:** before a feature is switched on for somebody, run it once from end to end in the very place where they will use it. "Enabled" on an operator page is a setting, not a result.
-- Open: a Campaign is accepted although the sandbox does not start, fails, and counts toward the day's limit (ticket 51, out of scope).
+- **Reviewed:** one independent review: no defect in the filter, the compose file or the CI step; seven findings (ticket 51). The heaviest in the slice: the check passed with the engine started outside the sandbox.
+- **Lesson:** a check of two halves has to tie them together. "The sandbox starts" and "the engine runs" were both true while the engine ran outside the sandbox. The check now looks at the engine's own namespaces.
+- Next (ticket 51, "Next slice"; Jev `follow-up-slice` 0.98): a Campaign is refused at creation when the sandbox does not start, and the log and the Console stop saying that the engine runs inside it; the memory limit reads the engine and not its wrapper.
 
 **2026-12-23, slice 47, a page that a bundler made still works after Harden**
 
