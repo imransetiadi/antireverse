@@ -1,6 +1,6 @@
 # 66. "Credential not checked" behind a short cache
 
-**Status:** in review, 2026-12-24. Decisions D-540 to D-543. Slices 55, 57 and 63 are what this corrects. (64 and 65 are other pieces of work.)
+**Status:** done, 2026-12-24. Decisions D-540 to D-543. Slices 55, 57 and 63 are what this corrects. (64 and 65 are other pieces of work.)
 
 ## What is wrong
 
@@ -76,3 +76,13 @@ Seven findings, one of them heavy, each reproduced by the reviewer against the v
 | 7 | Caches found this way did not count for the ten that are reported at most | They do |
 
 20 changes that break the corrected code on purpose each turn at least one test red; six did not at first, and got tests. The corrections had no second reviewer.
+
+**Jev at the end:** `jev_verify` finds all four claims supported (confidence 0.37 to 0.74). `jev_gate` doubted one of them, that an API which checks nothing is found with and without a cache (0.33); asked again as two claims with the tests, both are supported (0.79 and 0.97). `jev_review` and `jev_gate` say `escalate`, as in the slices before, for low confidence and without naming a defect (`safe_to_apply` 0.12 to 0.36). The owner is told.
+
+## Acceptance criteria
+
+- [x] No SC-12 for an API that checks every credential behind a cache of one second without other visitors, and the cache is named.
+- [x] SC-12 is found and confirmed for an API that checks none, with and without such a cache, and in the reference API.
+- [x] A check that could not be finished is inconclusive, however the Campaign ends.
+- [x] On 160 models of an API that checks well every report is the same as before.
+- [x] An independent review has reproduced what it reports; confirmed findings are corrected test first.
