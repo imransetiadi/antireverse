@@ -245,6 +245,138 @@ describe("a worklet", () => {
     };
     expect(worklets(sources)).toEqual(["added.js", "gain.js", "paint.js", "processor.js"]);
     expect(worklets({ "a.js": `const registerProcessor = "a word"; say(registerProcessor);` })).toEqual([]);
+    // Added by an address that climbs above the top of the bundle, which is where a browser stays at the top.
+    expect(worklets({ "added.js": `class Q {}`, "page.js": `context.audioWorklet.addModule("../added.js");` })).toEqual(
+      ["added.js"],
+    );
+  });
+});
+
+// Slice 53a: what the review before 0.3.1 found, each shown in Chromium.
+describe("a worklet that says so in another way", () => {
+  const worklets = (sources: Record<string, string>) => [...loadingOf(sources).worklets].sort();
+  const P = "class P extends AudioWorkletProcessor { process() { return true; } }";
+
+  it.each([
+    'globalThis.registerProcessor("p", P);',
+    'globalThis["registerProcessor"]("p", P);',
+    'self.registerProcessor("p", P);',
+    '(0, registerProcessor)("p", P);',
+    '(0, globalThis.registerProcessor)("p", P);',
+    'registerProcessor?.("p", P);',
+    'globalThis.registerProcessor?.("p", P);',
+    'globalThis?.registerProcessor("p", P);',
+    'registerProcessor.call(globalThis, "p", P);',
+    'registerProcessor.apply(null, ["p", P]);',
+  ])("%s", (call) => {
+    expect(worklets({ "p.js": `${P} ${call}`, "other.js": "export const other = 1;" })).toEqual(["p.js"]);
+  });
+
+  it.each([
+    '(globalThis as any).registerProcessor("p", P);',
+    '(registerProcessor as any)("p", P);',
+    'registerProcessor!("p", P);',
+    '(self as any).registerProcessor!("p", P);',
+    '(registerProcessor as any).call(globalThis, "p", P);',
+    '(globalThis.registerProcessor.apply as any)(null, ["p", P]);',
+  ])("behind a type of TypeScript: %s", (call) => {
+    expect(worklets({ "p.ts": `${P} ${call}`, "other.ts": "export const other = 1;" })).toEqual(["p.ts"]);
+  });
+
+  // `this` in a class is the app's own: the review of this slice showed a whole app with plain strings for a method
+  // named `registerLayout`.
+  it("and not one that calls something of its own by such a name", () => {
+    for (const call of [
+      'tools.registerProcessor("p", P);',
+      "registerProcessors(P);",
+      "say(registerProcessor.name);",
+      "class C { constructor() { this.registerLayout('grid', 1); } registerLayout() {} }",
+      'this.registerProcessor("p", P);',
+      `self[\`registerProcessor\${"s"}\`]("p", P);`,
+    ]) {
+      expect(worklets({ "p.js": `${P} ${call}` }), call).toEqual([]);
+    }
+  });
+
+  // Outside a worklet that call throws while the file is loaded: whoever imports it runs in a worklet.
+  it.each([
+    'registerProcessor("p", P);',
+    'globalThis.registerProcessor("p", P);',
+    'start(), registerProcessor("p", P);',
+    'registerProcessor.call(null, "p", P);',
+    '(registerPaint("p", P));',
+  ])("so does the file that imports one that registers when it is loaded, and what else it imports: %s", (call) => {
+    const sources = {
+      "entry.js": `import { P } from "./register.js"; import { gain } from "./gain.js"; use(P, gain);`,
+      "outer.js": `import "./entry.js"; export * from "./more.js";`,
+      "register.js": `const start = () => 1; export ${P} ${call}`,
+      "gain.js": `export const gain = "of the gain";`,
+      "more.js": `export const more = 1;`,
+      "page.js": `export const start = (context, url) => context.audioWorklet.addModule(url);`,
+      "lazy.js": `export const load = () => import("./register.js");`,
+    };
+    expect(worklets(sources)).toEqual(["entry.js", "gain.js", "more.js", "outer.js", "register.js"]);
+  });
+
+  it("so does one in TypeScript, and a file that is added behind a type", () => {
+    const register = `export ${P} (registerProcessor.call as any)(null, "p", P);`;
+    expect(worklets({ "entry.ts": `import "./register.js";`, "register.js": "", "register.ts": register })).toEqual([
+      "register.ts",
+    ]);
+    expect(worklets({ "entry.ts": `import "./register.ts";`, "register.ts": register })).toEqual([
+      "entry.ts",
+      "register.ts",
+    ]);
+    const add = `(context.audioWorklet.addModule as any)("added.js");`;
+    expect(worklets({ "added.js": "export class Q {}", "page.ts": add })).toEqual(["added.js"]);
+  });
+
+  // Any other file may be loaded by the page as well: its importers may be the whole app, whose strings are encrypted.
+  it.each([
+    'if (typeof registerProcessor === "function") registerProcessor("p", P);',
+    'if (typeof AudioWorkletGlobalScope !== "undefined") { registerProcessor("p", P); }',
+    'if ("AudioWorkletGlobalScope" in globalThis) registerProcessor("p", P);',
+    'globalThis.registerProcessor && registerProcessor("p", P);',
+    'inWorklet ? registerProcessor("p", P) : undefined;',
+    'registerProcessor?.("p", P);',
+    'globalThis.registerProcessor?.("p", P);',
+    'registerProcessor?.call(globalThis, "p", P);',
+    'try { registerProcessor("p", P); } catch {}',
+    'for (const one of list) registerProcessor("p", one);',
+    'export function add() { registerProcessor("p", P); }',
+    'export const add = () => registerProcessor("p", P);',
+    'class C { static add() { registerProcessor("p", P); } }',
+  ])("but not where the page can load that file too: %s", (text) => {
+    const sources = {
+      "lib.js": `${P} ${text} export const lib = 1;`,
+      "app.js": `import { lib } from "./lib.js"; export const app = lib;`,
+    };
+    expect(worklets(sources)).toEqual(["lib.js"]);
+  });
+
+  // Chart and audio libraries have functions of their own with these names. That file stays plain, as before.
+  it.each([
+    "function registerProcessor(priority, f) { all.push([priority, f]); } registerProcessor(900, P);",
+    "const registerProcessor = (priority, f) => all.push([priority, f]); registerProcessor(900, P);",
+    'import { registerProcessor } from "./core.js"; registerProcessor(900, P);',
+    'import registerProcessor from "./core.js"; registerProcessor(900, P);',
+    "export function registerProcessor(priority, f) { all.push([priority, f]); } registerProcessor(900, P);",
+  ])("nor where the name is one of the file's own: %s", (text) => {
+    const sources = {
+      "lib.js": `const all = []; ${P} ${text} export const lib = 1;`,
+      "app.js": `import { lib } from "./lib.js"; export const app = lib;`,
+    };
+    expect(worklets(sources)).toEqual(["lib.js"]);
+  });
+
+  it.each([
+    'context.audioWorklet?.addModule("added.js");',
+    'context?.audioWorklet.addModule("added.js");',
+    'context.audioWorklet.addModule?.("added.js");',
+    'context.audioWorklet["addModule"]("added.js");',
+    'CSS.paintWorklet?.addModule(new URL("./added.js", import.meta.url));',
+  ])("and so does the file that is added in any form of that call: %s", (call) => {
+    expect(worklets({ "added.js": "export class Q {}", "page.js": call })).toEqual(["added.js"]);
   });
 });
 
@@ -354,6 +486,8 @@ describe("a picture or a formula in the page hides nothing", () => {
       `<math><script type="module" src="cart.js"></script></math>`,
       `<template><script type="module" src="cart.js"></script></template>`,
       `<template><div><link rel="modulepreload" href="cart.js"></div></template>`,
+      `<template><script type="module">import "./cart.js";</script></template>`,
+      `<svg><script type="module">import "./cart.js";</script></svg>`,
     ]) {
       expect(modules(sources, page(html)), html).toEqual([]);
     }
@@ -376,6 +510,25 @@ describe("a sign of a classic script is taken wherever it stands", () => {
     ["with a tab in its address, which a browser drops", `<script src="cart&Tab;.js"></script>`],
   ])("%s: that only keeps names", (_name, html) => {
     expect(modules(sources, AS_MODULE, page(html)), html).toEqual([]);
+  });
+
+  // Slice 53a: a frame's page is written in an attribute, its marks as references.
+  it("also in the page of a frame that is written in an attribute, with references, frame in frame", () => {
+    const attribute = (html: string) => html.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+    const frame = (html: string) => `<iframe srcdoc="${attribute(html)}"></iframe>`;
+    const module = `<script type="module" src="utils.js"></script>`;
+    const tag = `<script src="utils.js"></script>`;
+    for (const html of [
+      `${module}${frame(tag)}`,
+      `${module}${frame(frame(tag))}`,
+      `${module}<iframe srcdoc='${tag}'></iframe>`,
+    ]) {
+      const loading = loadingOf({ "utils.js": PLAIN }, [page(html)]);
+      expect([...loading.classic], html).toEqual(["utils.js"]);
+      expect([...loading.modules], html).toEqual([]);
+    }
+    // A frame that loads it as a module leaves it one.
+    expect(modules({ "utils.js": PLAIN }, page(`${module}${frame(module)}`))).toEqual(["utils.js"]);
   });
 
   it("but a module does not become a classic script by a tag that says module", () => {
@@ -512,6 +665,42 @@ describe("an address is read from every place that a browser may read it from", 
     }
   });
 
+  // Slice 53a: in a picture `src` is no address of a script, so its text counts; Chromium takes the map.
+  it("an import map in a picture counts with a src attribute too; one in the page does not", () => {
+    const sources = {
+      "a.js": `import { b } from "lib"; export const a = () => b;`,
+      "b.js": `import { a } from "./a.js"; export const b = a;`,
+    };
+    const map = `<script type="importmap" src="x.json">{"imports":{"lib":"./b.js"}}</script>`;
+    const module = `<script type="module" src="a.js"></script>`;
+    const circles = (html: string) => [...loadingOf(sources, [page(html)]).circles].sort();
+    expect(circles(`<svg>${map}</svg>${module}`)).toEqual(["a.js", "b.js"]);
+    expect(circles(`${map}${module}`)).toEqual([]);
+    // Nor one that is never closed: no browser reads its text.
+    const closed = `<script type="importmap">{"imports":{"lib":"./b.js"}}</script>`;
+    expect(circles(`${module}${closed}`)).toEqual(["a.js", "b.js"]);
+    expect(circles(`${module}${closed.replace("</script>", "")}`)).toEqual([]);
+  });
+
+  // Slice 53a: the title of a picture holds HTML again, and a <base> there counts for the whole page.
+  it("after a <base> inside a picture an address is evidence only where both places are one file", () => {
+    const based = `<svg><title><base href="/x/"></title></svg><script type="module" src="lib.js"></script>`;
+    expect(modules({ "lib.js": PLAIN, "x/lib.js": PLAIN }, page(based))).toEqual([]);
+    expect(modules({ "lib.js": PLAIN }, page(based))).toEqual(["lib.js"]);
+    // Before it, and in the text of the script itself.
+    const before = `<script type="module" src="lib.js"></script><svg><title><base href="/x/"></title></svg>`;
+    expect(modules({ "lib.js": PLAIN, "x/lib.js": PLAIN }, page(before))).toEqual(["lib.js"]);
+    for (const script of [
+      `<script type="module">import "./lib.js";</script>`,
+      `<script>new Worker("lib.js", { type: "module" });</script>`,
+      `<script type="importmap">{"imports":{"lib":"./lib.js"}}</script><script type="module">import "lib";</script>`,
+    ]) {
+      const picture = `<svg><title><base href="/x/"></title></svg>`;
+      expect(modules({ "lib.js": PLAIN, "x/lib.js": PLAIN }, page(`${picture}${script}`)), script).toEqual([]);
+      expect(modules({ "lib.js": PLAIN, "x/lib.js": PLAIN }, page(script)), script).toEqual(["lib.js"]);
+    }
+  });
+
   it("many places to start from do not cost their square, and lose no sign", () => {
     // More `<base>` than a page has: a script is then a classic one wherever a file of its name lies.
     const bases = Array.from({ length: 12 }, (_, index) => `<base href="/f${index}/">`).join("");
@@ -548,6 +737,68 @@ describe("only what says module, and nothing else, is a sign of a module", () =>
     ]);
     expect([...loading.classic].sort()).toEqual(["lib.js", "w.js"]);
     expect([...loading.modules]).toEqual([]);
+  });
+
+  // Slice 53a.
+  it.each([
+    `importScripts(new URL("lib.js", self.location.href));`,
+    `importScripts(new URL("./lib.js", import_meta_url), other);`,
+    "importScripts(`lib.js`);",
+    `importScripts(\`\${self.location.origin}/lib.js\`);`,
+    `importScripts(\`\${base}lib.js?v=\${version}\`);`,
+    'importScripts(origin + "/lib.js");',
+    `self.importScripts.call(self, "lib.js");`,
+    `importScripts.apply(null, ["one.js", "lib.js"]);`,
+    `globalThis.importScripts("lib.js");`,
+    `(0, importScripts)("lib.js");`,
+    `(0, self.importScripts)("lib.js");`,
+    `importScripts?.("lib.js");`,
+    `importScripts(...["lib.js"]);`,
+    `importScripts(fast ? "lib.js" : "slow.js");`,
+  ])("importScripts counts in every form of the call: %s", (call) => {
+    const sources = { "w.js": call, "lib.js": PLAIN, "other.js": PLAIN };
+    const loading = loadingOf(sources, [page(`<script type="module" src="lib.js"></script>`)]);
+    expect([...loading.classic].sort()).toEqual(["lib.js", "w.js"]);
+    expect([...loading.modules]).toEqual([]);
+  });
+
+  it("but not a method of that name of something else", () => {
+    for (const call of [
+      `tools.importScripts("lib.js");`,
+      `class Loader { constructor() { this.importScripts("lib.js"); } importScripts() {} }`,
+    ]) {
+      expect([...loadingOf({ "w.js": call, "lib.js": PLAIN }).classic], call).toEqual([]);
+    }
+  });
+
+  // Slice 53a, the review of it.
+  it.each([
+    `new self.Worker("w.js");`,
+    `new window.Worker("w.js");`,
+    `new globalThis["SharedWorker"]("w.js");`,
+    `new (0, window.Worker)("w.js");`,
+    `navigator?.serviceWorker.register("w.js");`,
+    `(navigator.serviceWorker as any).register("w.js");`,
+    `navigator.serviceWorker?.register("w.js");`,
+    `navigator["serviceWorker"].register("w.js");`,
+    `navigator.serviceWorker.register?.("w.js");`,
+  ])("a worker is started in another form: %s", (starter) => {
+    const start = page(`<script type="module" src="w.js"></script>`);
+    const loading = loadingOf({ "start.ts": starter, "w.js": PLAIN }, [start]);
+    expect([...loading.classic]).toEqual(["w.js"]);
+    expect([...loading.modules]).toEqual([]);
+    expect(modules({ "w.js": PLAIN }, start)).toEqual(["w.js"]);
+  });
+
+  it("a class of the app that is named like a worker is none", () => {
+    const start = page(`<script type="module" src="w.js"></script>`);
+    for (const code of [`new tools.Worker("w.js");`, `new Workers("w.js");`, `desk.register("w.js");`])
+      expect(modules({ "start.js": code, "w.js": PLAIN }, start), code).toEqual(["w.js"]);
+  });
+
+  it("a page with a frame and very many script tags is read", () => {
+    const html = `<iframe srcdoc=""></iframe>${"&lt;script>".repeat(200_000)}`;
+    expect(() => loadingOf({ "a.js": PLAIN }, [page(html)])).not.toThrow();
   });
 
   it("a file whose name is no text that can be written is read without an error", () => {

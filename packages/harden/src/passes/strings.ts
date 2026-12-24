@@ -61,8 +61,38 @@ function xorBase64(value: string, key: Buffer): string {
 /** A piece of a template with expressions that is shorter stays text (Jev pieces_of_three_or_more, 0.74): `": "`. */
 const SHORTEST_PIECE = 3;
 
+/**
+ * The names of the constants that a member of an enum reads, `enum Route { Home = base }`, also through others
+ * (`const base = root + "/more"`): the compiler works out the value of the member from their strings (the review of
+ * slice 53a, Jev keep_strings_of_constants_an_enum_reads, 0.86). By name: one too many costs a string or two.
+ */
+function readByEnums(ast: File): Set<string> {
+  const names = new Set<string>();
+  const constants = new Map<string, t.Node[]>();
+  const readIn = (node: t.Node): void => {
+    t.traverseFast(node, (inner) => {
+      if (inner.type !== "Identifier" || names.has(inner.name)) return;
+      names.add(inner.name);
+      for (const init of constants.get(inner.name) ?? []) readIn(init);
+    });
+  };
+  const members: t.Node[] = [];
+  t.traverseFast(ast, (node) => {
+    if (t.isTSEnumMember(node) && node.initializer) members.push(node.initializer);
+    if (!t.isVariableDeclaration(node, { kind: "const" })) return;
+    for (const { id, init } of node.declarations)
+      if (id.type === "Identifier" && init) constants.set(id.name, [...(constants.get(id.name) ?? []), init]);
+  });
+  for (const member of members) readIn(member);
+  return new Set([...names].filter((name) => constants.has(name)));
+}
+
 /** True when this string must keep its plaintext form (keys, import/export sources, type positions). */
-function mustKeep(path: NodePath<StringLiteral | TemplateLiteral>, value: string): boolean {
+function mustKeep(
+  path: NodePath<StringLiteral | TemplateLiteral>,
+  value: string,
+  constants: ReadonlySet<string>,
+): boolean {
   const parent = path.parent;
   if (t.isImportDeclaration(parent) || t.isExportNamedDeclaration(parent) || t.isExportAllDeclaration(parent)) {
     return true; // module source specifiers
@@ -79,15 +109,19 @@ function mustKeep(path: NodePath<StringLiteral | TemplateLiteral>, value: string
     return true; // `import { "a name" as x }`, `export { x as "a name" }`
   }
   if (t.isImportAttribute(parent)) return true; // `with { type: "json" }`
-  if (t.isTSLiteralType(parent) || t.isTSEnumMember(parent)) return true; // a TS type-level string
+  if (t.isTSLiteralType(parent)) return true; // a TS type-level string
   if (t.isJSXAttribute(parent)) return true; // a JSX attribute value needs to stay a literal
-  // One walk up for two rules.
+  // One walk up for three rules.
   // In the body of `with` a name may be a property of the object: `with (proxy) { __ar_s0 }` asks the proxy.
   // In an ambient declaration (`declare const mode = "production"`, and what stands in `declare module`, `declare
   // global`, a declared namespace or class) TypeScript takes a literal and no expression, and nothing of it runs
   // (the review of slice 48b: Harden could not read its own output again).
+  // The value of a member of an enum, `Home = base + "/home"`: the compiler works it out, and where it cannot it
+  // writes the way back from the value to the name too, or refuses a `const enum` (slice 53a).
   const kept = path.findParent(
     (above) =>
+      above.isTSEnumMember() ||
+      (above.isVariableDeclarator() && above.node.id.type === "Identifier" && constants.has(above.node.id.name)) ||
       (above.node as { declare?: boolean | null }).declare === true ||
       (above.key === "body" && above.parentPath?.isWithStatement() === true),
   );
@@ -180,6 +214,7 @@ export function createStringsPass(options: { atMost?: number } = {}): Pass {
         },
       });
       if (own && ownGlobal) return { count: 0, note: "globalThis" };
+      const constants = readByEnums(ast);
       const from = own ? "globalThis." : "";
       const inBlock = ctx.shared !== undefined && !body.some(declaresShared);
       const ending = ctx.shared === undefined || inBlock ? "" : `_${ctx.shared}`;
@@ -201,7 +236,7 @@ export function createStringsPass(options: { atMost?: number } = {}): Pass {
       // The templates with expressions, each with the variables of its pieces by their place.
       const templates = new Map<TemplateLiteral, Map<number, Identifier>>();
       const whole = (path: NodePath<StringLiteral | TemplateLiteral>, value: string): void => {
-        if (!mustKeep(path, value)) found.push({ value, put: (name) => void path.replaceWith(name) });
+        if (!mustKeep(path, value, constants)) found.push({ value, put: (name) => void path.replaceWith(name) });
       };
       traverse(ast, {
         StringLiteral(path) {
@@ -218,7 +253,8 @@ export function createStringsPass(options: { atMost?: number } = {}): Pass {
           }
           for (const [at, { value }] of node.quasis.entries()) {
             const piece = value.cooked;
-            if (typeof piece !== "string" || piece.length < SHORTEST_PIECE || mustKeep(path, piece)) continue;
+            if (typeof piece !== "string" || piece.length < SHORTEST_PIECE || mustKeep(path, piece, constants))
+              continue;
             const pieces = templates.get(node) ?? new Map<number, Identifier>();
             templates.set(node, pieces);
             found.push({ value: piece, put: (name) => void pieces.set(at, name) });

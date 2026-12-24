@@ -798,7 +798,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
   if (computed.tooDeep) {
     // The files, and the pages of the scripts, that were too deep here.
     io.stderr(
-      `harden: ${computed.deep.join(", ")}: nested very deep; the bundle is read again with a larger stack, which takes longer.\n`,
+      `harden: ${computed.deep.join(", ")}: nested very deep; Harden tries again with a larger stack, which takes longer.\n`,
     );
     const failed = () => computed.result.files.some((f) => f.tooDeep === true);
     let but = `also with a stack of ${DEEP_STACK_MB} MB`;
@@ -1531,7 +1531,7 @@ function emitReport(io: CliIo, input: ReportInput): void {
   lines.push(`harden: profile ${input.profile}, ${input.files.length} file(s)`);
   lines.push(`  mangled bindings: ${input.transform.mangled}`);
   lines.push(`  strings encrypted: ${input.transform.strings_encrypted}`);
-  lines.push(`  files protected in part: ${input.transform.files_mangle_only}`);
+  lines.push(`  files not fully protected: ${input.transform.files_mangle_only}`);
   lines.push(`  integrity self-check: ${input.integrity ? "on" : "off"}`);
   lines.push(`  equivalence: ${input.equivalence}`);
   for (const f of input.files) {

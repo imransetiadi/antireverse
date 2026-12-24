@@ -253,6 +253,9 @@ describe("a bundle that holds the hash of a script (slice 47)", () => {
       long.replace("-", "\\-"),
       long.replace("-", "\\55"),
       long.replace("-", "\\u{2d}"),
+      long.replace("-", "\\u{0002d}"),
+      // A string that goes on in the next line, in a file with the line ends of Windows.
+      `${long.slice(0, 30)}\\\r\n${long.slice(30)}`,
       `?i=${long.replace("-", "%2D").replaceAll("+", "%2B").replaceAll("/", "%2F")}`,
       forAddress.replaceAll("-", "\\u002D").replaceAll("_", "\\x5F"),
       long.replaceAll("+", "\\\\\\\\u002b"),
@@ -266,6 +269,39 @@ describe("a bundle that holds the hash of a script (slice 47)", () => {
     expect(outer).toContain("&amp;#43;");
     const r = await refused({ "main.js": rich, "index.html": outer });
     expect(r.err).toContain("index.html holds the hash of main.js");
+  });
+
+  // Slice 53a: no letter of the algorithm's name is written as itself (javascript-obfuscator writes every string so).
+  it("with a letter or a digit of its name written as an escape, or every character", async () => {
+    const long = hash("sha384", MODULE);
+    const each = (text: string, form: (code: string) => string) =>
+      [...text].map((char) => form(char.charCodeAt(0).toString(16).padStart(2, "0"))).join("");
+    for (const written of [
+      `\\x73${long.slice(1)}`,
+      `\\u0073${long.slice(1)}`,
+      `\\u{73}${long.slice(1)}`,
+      `\\163${long.slice(1)}`,
+      `%73${long.slice(1)}`,
+      `sha\\x33${long.slice(4)}`,
+      `sh\\u0061${long.slice(3)}`,
+      each(long, (code) => `\\x${code}`),
+      each(long, (code) => `\\u00${code}`),
+      each(long, (code) => `%${code}`),
+    ]) {
+      const r = await refused({ "main.js": MODULE, "loader.js": `var held = "${written}";\n` });
+      expect(r.err, written).toContain("loader.js holds the hash of main.js");
+    }
+  });
+
+  // Slice 53a: Chromium refuses a file that has another digest than its `Unencoded-Digest` header says. Hosts read
+  // such headers from a file of the bundle.
+  it("in the digest of a header, which a host reads from a file of the bundle", async () => {
+    for (const kind of ["sha256", "sha512"]) {
+      const digest = hash(kind, MODULE).slice(kind.length + 1);
+      const name = kind.replace("sha", "sha-");
+      const r = await refused({ "main.js": MODULE, _headers: `/main.js\n  Unencoded-Digest: ${name}=:${digest}:\n` });
+      expect(r.err, name).toContain("_headers holds the hash of main.js");
+    }
   });
 
   it("is no problem when the hash is of something else, or of a script that stays as it is", async () => {

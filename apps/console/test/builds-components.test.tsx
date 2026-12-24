@@ -167,7 +167,7 @@ describe("BuildDetail", () => {
     expect(transform.getByTestId("transform-mangled").textContent).toContain("42");
     expect(transform.getByTestId("transform-strings").textContent).toContain("Strings encrypted");
     expect(transform.getByTestId("transform-strings").textContent).toContain("12");
-    expect(transform.getByTestId("transform-mangleOnly").textContent).toContain("Files with mangling only");
+    expect(transform.getByTestId("transform-mangleOnly").textContent).toContain("Files not fully protected");
     expect(transform.getByTestId("transform-mangleOnly").textContent).toContain("1");
     expect(transform.getByTestId("transform-integrity").textContent).toContain("Integrity check");
     expect(transform.getByTestId("transform-integrity").textContent).toContain("Off");

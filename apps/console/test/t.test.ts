@@ -121,7 +121,7 @@ const BUILD_COPY: Array<[string, string]> = [
   ["build.transform.title", "Transform"],
   ["build.transform.mangled", "Local names mangled"],
   ["build.transform.strings", "Strings encrypted"],
-  ["build.transform.mangleOnly", "Files with mangling only"],
+  ["build.transform.mangleOnly", "Files not fully protected"],
   ["build.transform.integrity", "Integrity check"],
   ["build.transform.on", "On"],
   ["build.transform.off", "Off"],

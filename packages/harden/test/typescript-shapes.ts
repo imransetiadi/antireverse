@@ -241,6 +241,66 @@ export const REVIEW_SHAPES: Record<string, string> = {
     "class Li { q = 2; } const ab = new Li(); function fn(x: Li, yy: typeof ab): number { const longer: Li = x; return longer.q + yy.q; } export const out = fn(ab, ab);",
 };
 
+/** Slice 53a: found by the two reviews before 0.3.1. */
+export const LAST_REVIEW_SHAPES: Record<string, string> = {
+  enumStringMember:
+    'const Small = 10; enum Size { "Small" = 1, Large = Small * 2 } export const out = [Size.Large, Small];',
+  enumValueInParts:
+    'const base = "/shop"; enum Route { Home = base + "/home", Cart = ("/the" + "/cart") } export const out = [Object.keys(Route), Object.values(Route)];',
+  enumValueOfTemplate: `const base = "/shop"; enum Route { Home = \`\${base}/home/page\`, Cart = \`/cart\` } export const out = [Object.keys(Route), Object.values(Route)];`,
+  constEnumValueInParts:
+    'const enum Route { Base = "/shop", Home = Base + "/home" } export const out = [Route.Home, "an ordinary text"];',
+  enumValueOfConstant:
+    'const base = "/a-shop"; enum Route { Home = base, Cart = 2 } export const out = [Object.keys(Route), Object.values(Route)];',
+  enumValueOfConstants: `const root = "/a-shop"; const base = \`\${root}/of/more\`; enum Route { Home = base } export const out = [Object.keys(Route), Object.values(Route)];`,
+  constEnumValueOfConstant:
+    'const base = "/a-shop"; const enum Route { Home = base + "/home" } export const out = [Route.Home, base];',
+  nonNullChain:
+    'function read(box?: { inner: { n: number } }): unknown { try { return (box?.inner)!.n; } catch { return "throws"; } } export const out = [read({ inner: { n: 1 } }), read()];',
+  nonNullChainInBrackets:
+    'function read(box?: { inner: number[] }): unknown { try { return (box?.inner)!![0]; } catch { return "throws"; } } export const out = [read({ inner: [1] }), read()];',
+  nonNullChainCalled:
+    'function read(box?: { inner(): number }): unknown { try { return (box?.inner)!(); } catch { return "throws"; } } export const out = [read({ inner: () => 1 }), read()];',
+  nonNullChainOfCall:
+    'function read(box?: { inner(): { n: number } }): unknown { try { return (box?.inner())!.n; } catch { return "throws"; } } export const out = [read({ inner: () => ({ n: 1 }) }), read()];',
+  nonNullInChain:
+    "function read(box?: { inner?: { n: number } }): unknown { return box?.inner!.n; } export const out = [read({ inner: { n: 1 } }), read()];",
+  switchOnAny:
+    'function pick(kind: string, list: string[]): string { switch (list.some((item) => item === kind)) { case true: { return "found"; } default: const kind: string = "none"; return kind; } } export const out = [pick("a", ["a"]), pick("a", [])];',
+  evalAsAny:
+    'export function read(): unknown { const hidden = 42; const shown = (eval as any)("hidden"); return [shown, hidden]; } export const out = read();',
+  evalNotNull:
+    'export function read(): unknown { const hidden = 42; const shown = eval!("hidden"); return [shown, hidden]; } export const out = read();',
+  evalSatisfies:
+    'export function read(): unknown { const hidden = 42; const shown = (eval satisfies (text: string) => any)("hidden"); return [shown, hidden]; } export const out = read();',
+  evalOfType:
+    'export function read(): unknown { const hidden = 42; const shown = (<any>eval)("hidden"); return [shown, hidden]; } export const out = read();',
+  declaredModuleLikeClass:
+    'import type { Shape as Area } from "./helper.js"; class Shape { deep = 1; } declare module "./helper.js" { interface Shape { extra?: number } } const held: Area = { area: 1, extra: 2 }; export const out = [held.extra, new Shape().deep];',
+  typeofPatternOfType:
+    'const size = 3; const read: ({ size }: { size: string }) => typeof size = (box) => box.size; export const out = [read({ size: "a" }), size];',
+  typeofListOfType:
+    'const head = 3; const read: ([head]: [string]) => typeof head = (box) => box[0]; export const out = [read(["a"]), head];',
+  typeofRestOfType:
+    'const list = 3; const read: (...list: string[]) => typeof list = (...box) => box; export const out = [read("a"), list];',
+  typeofPatternOfMethod:
+    'const size = 3; interface Box { pick({ size }: { size: string }): typeof size } const box: Box = { pick: (from) => from.size }; export const out = [box.pick({ size: "a" }), size];',
+  typeofPatternOfNew:
+    'const size = 3; class Made { held: string; constructor(from: { size: string }) { this.held = from.size; } } const make: new ({ size }: { size: string }) => { held: typeof size } = Made; export const out = [new make({ size: "b" }).held, size];',
+  typeofPatternOfNewSignature:
+    'const size = 3; class Made { held: string; constructor(from: { size: string }) { this.held = from.size; } } interface Maker { new ({ size }: { size: string }): { held: typeof size } } const make: Maker = Made; export const out = [new make({ size: "b" }).held, size];',
+  typeofPatternOfAbstract:
+    'const size = 3; abstract class Box { abstract pick({ size }: { size: string }): typeof size; } class Made extends Box { pick(from: { size: string }): string { return from.size; } } const box: Box = new Made(); const shown: string = box.pick({ size: "a" }); export const out = [shown, size];',
+  typeofPatternOfCall:
+    'const size = 3; type Read = { ({ size }: { size: string }): typeof size }; const read: Read = (box) => box.size; export const out = [read({ size: "a" }), size];',
+  typeofPatternOfOverload:
+    'const size = 3; function read({ size }: { size: string }): typeof size; function read(box: { size: string }): string { return box.size; } export const out = [read({ size: "a" }), size];',
+  overrideProperty:
+    "class Base { constructor(protected readonly size: number, readonly name: number) {} } class Sub extends Base { constructor(protected override readonly size: number, override readonly name = 1) { super(size, name); } read(): number { return this.size + this.name; } } export const out = new Sub(2).read();",
+  namespaceNameLikeLocal:
+    "namespace Shop { export interface Size { n: number } } function read(): number { const Shop = 5; const held: Shop.Size = { n: Shop }; return held.n; } export const out = read();",
+};
+
 export const AFTER_REVIEW_SHAPES: Record<string, string> = {
   typeNamedLikeInnerValue:
     "interface Point { x: number } function make(): number { const Point = 5; const made: Point = { x: Point }; return made.x; } export const out = make();",
