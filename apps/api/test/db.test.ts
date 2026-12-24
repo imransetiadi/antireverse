@@ -330,6 +330,7 @@ describe("data directory", () => {
         { version: "0075_replayed_requests.sql" },
         { version: "0076_campaign_scanner.sql" },
         { version: "0077_campaign_accounts.sql" },
+        { version: "0078_shield_versions.sql" },
         { version: "0079_campaign_api_checks.sql" },
       ]);
     } finally {

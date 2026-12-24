@@ -534,6 +534,17 @@ A decision is recorded when it is **hard to reverse**, **surprising without cont
 | D-417 | Where no file holds the Canaries with a marker counted, the marker gives way, after all files were asked. **Against Jev's pick** `at_once_in_that_file` (0.41, confidence 0.29, one requirement contradicted; this option 0.34) | At once moves the Canaries in bundles that work today, to files where the marker lists nothing: measured on 2,074 bundles. Ticket 53 | accepted |
 | D-418 | The planting is told which file the engine chose (Jev `tell_the_planter_which_file` 0.78, 0.74) | It began again at the first path and could take another; the chosen one had given up its strings for nothing. Ticket 53 | accepted |
 | D-419 | Before the marker loses its list, the spare bytes give way (Jev `try_without_spare_bytes_first` 0.95, 0.94) | Most ids do not need them. Ticket 53 | accepted |
+| D-420 | Slice 56 before slice 49: the Console tells of an outdated Shield (Jev `console_tells_of_an_outdated_shield` 0.51, **confidence 0.43**, over `carrier_is_a_file_that_pages_load` 0.44; about the order only) | 0.3.0 closed two holes in Shield, and nobody who does not read the change log learns of it. Ticket 56 | accepted |
+| D-421 | A row per App Environment and Shield version, with first and last time seen, renewed after ten minutes, ten at most (Jev `row_per_version` 0.98, 0.98) | Most batches write nothing. Ticket 56 | accepted |
+| D-422 | A version runs when it was seen within one hour before the latest report (Jev `one_hour_before_the_latest` 0.41, **confidence 0.31**) | An App without visitors was warned with no end after its upgrade | replaced by D-427 |
+| D-423 | A warning for a version with a known hole, a quiet line for any other older one, nothing for one that the Console does not know (Jev `warn_for_holes_mention_newer` 0.78, 0.74) | Ticket 56 | accepted |
+| D-424 | The warning stands on the pages of the App, in the list of Apps and on the set-up page (Jev `app_pages_list_and_setup` 0.63, 0.57, over `banner_everywhere` 0.21) | Ticket 56 | accepted |
+| D-425 | A route per App for the versions (Jev `route_per_app` 0.77, 0.72) | The list of Apps took 70 % longer | replaced by D-430 |
+| D-426 | The Console holds a list of the releases that closed a hole in Shield, and a test compares it with the entries marked **Security** in the change log (Jev `constant_checked_by_the_change_log` 0.94, 0.93) | No server asks anybody which version is newest. Ticket 56 | accepted |
+| D-427 | A version runs when it was seen within the last hour; when none was, the one seen last does (Jev `last_hour_or_else_the_latest` 0.60, 0.53) | Goes by the clock, so an old version ends without anybody visiting, and a report from an API process whose clock is ahead hides no other. Ticket 56 | accepted |
+| D-428 | Of the versions that a batch names, only three plain numbers are kept (Jev `plain_numbers_only` 0.69, 0.64) | The holder of a Shield key chose the text, and the Console says it in a warning. Shield was never published otherwise. Ticket 56 | accepted |
+| D-429 | The warning has one line for each Environment and one for each hole (Jev `one_line_per_environment` 0.89, 0.87) | Its height is bounded, whatever a sender names. Ticket 56 | accepted |
+| D-430 | The Shield versions come with the answer of `GET /v1/apps/:appId/setup` (Jev `in_the_setup_answer` 0.89, 0.87) | Every page of an App and the list of Apps ask for that answer anyway: no further request, no further rule of access. Ticket 56 | accepted |
 | D-440 | A signed-in answer that a shared cache may keep is reported for each route, ten at most, after the more severe tests (Jev `each_route_late_capped` 0.79, 0.76) | The owner corrects it route by route | accepted |
 | D-441 | Who may read from another website is asked on refusals too: first what the account opened, then what refuses strangers, then what is open (Jev `refusals_too` 0.71, 0.65) | The rule is on the refusals as well, and most Campaigns have no account | accepted |
 | D-442 | An old version is proven by records with identifiers, or by the names that account A gets from the new version (Jev `records` 0.85, 0.82) | A page that says "retired" answers 200 as well | accepted, stricter by D-445 |
@@ -1030,6 +1041,17 @@ Next step for whoever continues:
 - **Reviewed:** one independent review, twelve findings, two of them heavy (ticket 57): guesses that ended the Campaign, and any identifier taken for a record.
 - **Lesson:** a change in `apps/api/src` also needs `test/hostile-body.test.ts`: it reads the source and allows only `readWith` for a schema. The tests of the slice were green and CI was not.
 - Next: slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), then records of one account by counting, deeper database tests, the AI model as the second step.
+
+**2026-12-24, slice 56, the Console says when an App runs an outdated Shield**
+
+- Done (ticket 56, D-420 to D-430): migration 0078 (`shield_versions`, `shield_version_seen`), written with the query that meters a batch; `shield_versions` in the answer of the set-up route; `features/shield-version` in the Console; `SHIELD_SECURITY_RELEASES` beside `RELEASED_VERSION`, held to the change log by a test.
+- **Reviewed:** one independent review, nine findings, corrected test first; the corrections were read by nobody else.
+- When a release is recorded that closed a hole in Shield, its version goes into `SHIELD_SECURITY_RELEASES` with a sentence for the customer; `shield-version.test.tsx` fails until it does.
+- **Lesson:** a rule that says "running" by comparing reports with each other never ends for an App that nobody visits. Ask what the rule says three days later with no further input.
+- **Lesson:** text that a key holder chooses and the Console repeats in a sentence of its own is a message to the customer. Keep the shape that real senders use, not everything that the format allows.
+- **Lesson:** one more request for each row of a list costs other customers too, since requests of one Organization wait for each other on a small pool. Look first for an answer that the page asks for already.
+- **Lesson:** after a migration run the whole `api` project once; the file that lists the migrations belongs to no slice.
+- On the way: `notifier-email.test.ts` gave a mail 50 ms to be delivered and made `main` red on a busy runner; it waits for the mail now. The rule it proves still fails when it is broken.
 
 **2026-12-24, slice 55, test accounts: a Campaign that tests behind the sign-in**
 

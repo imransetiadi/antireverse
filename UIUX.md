@@ -244,6 +244,8 @@ Sidebar     Overview
 | SCR-12 | Integrations | Connect tools | Alert channels, webhooks, API keys |
 | SCR-13 | Settings | Govern | Members and roles, access, billing and usage, data controls, audit log |
 
+> **As built (slice 56, 2026-12-24).** SDK versions, for Shield: the App's Set up page lists each version its servers reported, by Environment, with first and last time seen and one of five states (runs now with a known security hole, runs now and a newer one is available, runs now and is the newest that the Console knows, runs now, no longer seen). While a version with a known hole runs, a notice stands under the tabs of every page of the App: one line for each Environment with its versions, one for each hole with the release that closed it, and the way to the install command. The list of Apps has the words **Upgrade Shield** beside such an App. Guard and Harden name no version to the API and are not told.
+
 **SCR-02 Overview**
 
 ```text

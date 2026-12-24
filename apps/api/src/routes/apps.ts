@@ -19,6 +19,7 @@ import { findApp, insertApp, listApps, listGrantedApps } from "../stores/apps.ts
 import { mayAddApp } from "../stores/billing.ts";
 import { insertKey } from "../stores/keys.ts";
 import { appSetup, firstEnvironment } from "../stores/setup.ts";
+import { shieldVersions } from "../stores/shield-versions.ts";
 import { validateJson, validateQuery } from "../validate.ts";
 
 /** `?environment=`: optional; without it, the set-up is of the Environment of the App's first Shield key. */
@@ -81,20 +82,23 @@ export function appRoutes(deps: { db: Db; now?: (() => Date) | undefined }): Hon
     return c.json({ app } satisfies AppResponse);
   });
 
-  // When each set-up step of one App Environment was first done (slice 16). Read only; polled by the Console.
+  // When each set-up step of one App Environment was first done (slice 16), and the Shield versions that all of the App's
+  // Environments report (slice 56): every page of an App and the list of Apps ask for both, so one request answers
+  // both. Read only; polled by the Console.
   routes.get("/v1/apps/:appId/setup", admin, validateQuery(SetupQuerySchema), async (c) => {
     const { organizationId } = c.var.principal;
     const appId = c.req.param("appId");
     const query = c.req.valid("query");
     if (!ID_PATTERNS.app.test(appId)) return problem(c, "not-found");
-    const setup = await db.tx({ organizationId }, async (q) => {
+    const answer = await db.tx({ organizationId }, async (q): Promise<AppSetupResponse | null> => {
       // Another Organization's App is invisible to this transaction: "not found" like any other.
       if ((await findApp(q, appId)) === null) return null;
       const environment = query.environment ?? (await firstEnvironment(q, appId)) ?? "development";
-      return appSetup(q, { organizationId, appId, environment });
+      const setup = await appSetup(q, { organizationId, appId, environment });
+      return { setup, shield_versions: await shieldVersions(q, { organizationId, appId }) };
     });
-    if (setup === null) return problem(c, "not-found");
-    return c.json({ setup } satisfies AppSetupResponse);
+    if (answer === null) return problem(c, "not-found");
+    return c.json(answer);
   });
 
   return routes;

@@ -1,4 +1,4 @@
-import { EventBatchSchema, type IngestResponse, type StoredEvent } from "@antireverse/protocol";
+import { EventBatchSchema, type IngestResponse, reportedShieldVersion, type StoredEvent } from "@antireverse/protocol";
 import { Hono } from "hono";
 import { type AppEnv, requireKey } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
@@ -30,11 +30,11 @@ export function ingestRoutes(deps: {
     const { organizationId, appId, environment } = c.var.principal;
     const receivedAt = now();
     // PostgreSQL compares identifiers case-insensitively; one spelling keeps the payload consistent with it.
-    const events = c.req.valid("json").events.map((event) => ({ ...event, event_id: event.event_id.toLowerCase() }));
+    const batch = c.req.valid("json");
+    const events = batch.events.map((event) => ({ ...event, event_id: event.event_id.toLowerCase() }));
+    const origin = { organizationId, appId, environment, receivedAt, shieldVersion: reportedShieldVersion(batch.sdk) };
 
-    const stored = await db.tx({ organizationId }, (q) =>
-      insertEvents(q, { organizationId, appId, environment, receivedAt }, events),
-    );
+    const stored = await db.tx({ organizationId }, (q) => insertEvents(q, origin, events));
     const accepted = stored.size;
 
     // Only now, after the commit, and only for what was newly stored: a live stream never shows an Event

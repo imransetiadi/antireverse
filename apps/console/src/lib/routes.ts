@@ -161,6 +161,9 @@ function opsProve(options: { done: OpsProveDone; stopped?: number }): string {
   return `/ops?${query.toString()}`;
 }
 
+/** The section of the Set up page that lists the Shield versions an App reports. */
+export const SHIELD_VERSIONS_ID = "shield-versions";
+
 // The Console's addresses. None of them ever carries a key, a signing secret or a channel URL.
 export const ROUTES = {
   /** Slice 24a: the Organizations of the signed-in person — open one, create one or claim one. */
@@ -186,6 +189,8 @@ export const ROUTES = {
   /** The Set up page of an App (slice 16, SCR-01). Without an Environment it shows the App's own. */
   setup: (appId: string, environment?: Environment): string =>
     `/apps/${appId}/setup${environment === undefined ? "" : `?environment=${environment}`}`,
+  /** The Shield versions that an App reports, on its Set up page (slice 56). */
+  shieldVersions: (appId: string): string => `/apps/${appId}/setup#${SHIELD_VERSIONS_ID}`,
   /** The Builds of an App, newest first. */
   builds: (appId: string): string => `/apps/${appId}/builds`,
   /** One Build of an App. */
