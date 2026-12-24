@@ -67,9 +67,16 @@ describe("Campaign words", () => {
     expect(t(FINDING_STATE_LABEL.unverified)).toBe("Unverified");
     expect(t(FINDING_STATE_LABEL.confirmed)).toBe("Confirmed");
     expect(endReasonText("request_budget", STAND_IN_ENGINE)).toBe("The budget of 60 requests was used up.");
-    // Each engine has its own budgets.
-    expect(endReasonText("request_budget", SCANNER_ENGINE)).toBe("The budget of 180 requests was used up.");
-    expect(endReasonText("time_budget", SCANNER_ENGINE)).toBe("The time budget of 15 minutes was used up.");
+    // Each engine has its own budgets. Those of the scanner have changed: a Campaign of before had others (D-456).
+    expect(endReasonText("request_budget", SCANNER_ENGINE)).toBe(
+      "All the requests that a Campaign may send were used up.",
+    );
+    // It stops by itself before its limits: the report says what was left (D-459).
+    expect(endReasonText("checks_complete", SCANNER_ENGINE)).toBe(
+      "The scanner came to its end. The report says what was tested and what was left.",
+    );
+    expect(endReasonText("checks_complete", STAND_IN_ENGINE)).toBe("The engine ran every check it had.");
+    expect(endReasonText("time_budget", SCANNER_ENGINE)).toBe("All the time that a Campaign may take was used up.");
     expect(endReasonText("request_budget", modelEngineTag("claude-opus-5-5"))).toBe(
       "The budget of 40 requests was used up.",
     );
@@ -92,7 +99,7 @@ describe("Campaign words", () => {
 
   it("states the effect in the numbers of the protocol's limits", () => {
     expect(campaignEffect(SCANNER_ENGINE)).toBe(
-      "Airverse learns the endpoints of the target from its pages, scripts and API description, adds those you list, and tests each one. At most 180 GET or HEAD requests, 1 per second, for at most 15 minutes. No request bodies, cookies or credentials. Redirects are never followed.",
+      "Airverse learns the endpoints of the target from its pages, scripts and API description, adds those you list, and tests each one. At most 800 GET or HEAD requests, 1 per second, for at most 40 minutes; it ends when nothing is left to test. No request bodies, cookies or credentials. Redirects are never followed.",
     );
     expect(campaignEffect(STAND_IN_ENGINE)).toBe(
       "At most 60 GET or HEAD requests, 1 per second, for at most 5 minutes. No request bodies, cookies or credentials. Redirects are never followed.",

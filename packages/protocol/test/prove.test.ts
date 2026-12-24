@@ -52,6 +52,7 @@ import {
   verificationFileUrl,
   verificationInstructions,
   WEEKDAYS,
+  windowClosesInMs,
 } from "../src/index.ts";
 
 const TOKEN = "Abcdefghijklmnopqrstuvwxyz0123456789-_ABCDE";
@@ -785,6 +786,22 @@ describe("isInsideWindow", () => {
     expect(isInsideWindow(sunday, "2026-11-09T00:30:00.000Z")).toBe(true);
     expect(isInsideWindow(sunday, "2026-11-16T01:00:00.000Z")).toBe(false);
     expect(isInsideWindow(sunday, "2026-11-14T23:30:00.000Z")).toBe(false);
+  });
+
+  it("windowClosesInMs says when it closes, up to an hour ahead (slice 59)", () => {
+    const work = { ...weekday, days: [...weekday.days] };
+    expect(windowClosesInMs(work, new Date("2026-11-09T16:30:00.000Z"))).toBe(30 * 60_000);
+    expect(windowClosesInMs(work, new Date("2026-11-09T16:59:59.500Z"))).toBe(500);
+    // Longer than an hour, or never.
+    expect(windowClosesInMs(work, new Date("2026-11-09T12:00:00.000Z"))).toBeNull();
+    const always = { days: [...WEEKDAYS], from: "00:00", to: "24:00" };
+    expect(windowClosesInMs(always, new Date("2026-11-09T23:59:00.000Z"))).toBeNull();
+    // Over midnight into a day that is listed, and into one that is not.
+    expect(windowClosesInMs(night, new Date("2026-11-13T23:30:00.000Z"))).toBeNull();
+    expect(windowClosesInMs({ ...always, days: ["mon"] }, new Date("2026-11-09T23:59:00.000Z"))).toBe(60_000);
+    // Closed already.
+    expect(windowClosesInMs(work, new Date("2026-11-09T17:00:00.000Z"))).toBe(0);
+    expect(windowClosesInMs(work, new Date(Number.NaN))).toBe(0);
   });
 
   it("covers a whole week with every day 00:00–24:00", () => {

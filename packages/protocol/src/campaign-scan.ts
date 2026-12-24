@@ -7,14 +7,17 @@ import { deepFreeze } from "./shared.ts";
 // the target — from its own answers and from a list the creator gives — and tests each one. Its limits, the classes
 // of Finding it may report, what it says of its coverage, and the names it does not touch.
 
-/** The budgets of a scanner Campaign, fixed in code like `CAMPAIGN_LIMITS`. No setting changes them. */
+/**
+ * The budgets of a scanner Campaign, with test accounts or without (D-454), fixed in code like `CAMPAIGN_LIMITS`. No
+ * setting changes them. They hold the tests of about a hundred endpoints; a Campaign ends when nothing is left.
+ */
 export const CAMPAIGN_SCAN_LIMITS = deepFreeze({
   /** Requests sent, in all: the ownership file's when the file is the proof, control requests and repeats too. */
-  requestsMax: 180,
+  requestsMax: 800,
   /** Seconds from the start to the end. */
-  wallTimeS: 900,
+  wallTimeS: 2400,
   /** Response bytes read, in all. */
-  responseBytesMax: 4 * 1024 * 1024,
+  responseBytesMax: 16 * 1024 * 1024,
   /** Bytes read of one API description or script; anything else: `CAMPAIGN_LIMITS.responseReadBytesMax`. */
   wideReadBytesMax: 512 * 1024,
   /** Such wide reads in one Campaign. */
@@ -32,7 +35,7 @@ export const CAMPAIGN_SCAN_LIMITS = deepFreeze({
   /** Lines looked at in a typed list. */
   listedLinesMax: 5000,
   /** Requests for the plain round (one for each endpoint) before test values get their turn. */
-  plainRequestsMax: 110,
+  plainRequestsMax: 300,
   /** Requests kept back for repeats while anything else is still sent. */
   repeatsKept: 12,
   /** Addresses of one shape (`/orders/1`, `/orders/2`) requested as endpoints. */
@@ -47,19 +50,14 @@ export const CAMPAIGN_SCAN_LIMITS = deepFreeze({
   sessionCookiesMax: 5,
 } as const);
 
-/** The budgets of a scanner Campaign with test accounts (slice 55, D-392): every endpoint is asked for twice or more. */
+/** The budgets of a scanner Campaign with test accounts (slice 55): those of any other, and two of its own. */
 export const CAMPAIGN_SCAN_ACCOUNT_LIMITS = deepFreeze({
   ...CAMPAIGN_SCAN_LIMITS,
-  requestsMax: 300,
-  wallTimeS: 1500,
-  responseBytesMax: 6 * 1024 * 1024,
   /** Endpoints that get a changed copy of the credential, of different first path parts (D-394). */
   changedMax: 3,
   /** Endpoints reported because a shared cache may keep what they give an account (slice 57, D-440). */
   cacheableMax: 10,
 } as const);
-export const scanLimits = (accounts: boolean): typeof CAMPAIGN_SCAN_LIMITS | typeof CAMPAIGN_SCAN_ACCOUNT_LIMITS =>
-  accounts ? CAMPAIGN_SCAN_ACCOUNT_LIMITS : CAMPAIGN_SCAN_LIMITS;
 
 /**
  * Paths asked for although the target did not show them, at `safe-active` only: where an API description usually is…
@@ -426,7 +424,12 @@ function accountsSentence(accounts: NonNullable<CampaignCoverage["accounts"]>, b
     opened > 0 ? `${opened} answered account A` : null,
     refused > 0 ? `${refused} refused account A too` : null,
     failed > 0 ? `${failed} answered account A with an error or a redirect` : null,
-    left > 0 ? plural(left, "was not tested as account A", "were not tested as account A") : null,
+    left > 0
+      ? `${plural(left, "was not tested as account A", "were not tested as account A")}${
+          // Its credential is the reason otherwise, and is told below.
+          expired.includes("A") ? "" : " because the Campaign reached its limits or ended first"
+        }`
+      : null,
   ].filter((part) => part !== null);
   const more = compared > 0 ? "more " : "";
   const sentences = [
@@ -460,7 +463,7 @@ function accountsSentence(accounts: NonNullable<CampaignCoverage["accounts"]>, b
 
 /** What was covered, in sentences: the report's, the audit trail's and the Console's. */
 export function scanCoverageSentence(coverage: CampaignCoverage): string {
-  const { found, tested, sign_in, missing, unreadable, untested, writes, accounts } = coverage;
+  const { found, tested, partly = 0, sign_in, missing, unreadable, untested, writes, accounts } = coverage;
   const total = found.listed + found.description + found.link + found.script + found.seed;
   const where = [
     found.listed > 0 ? `${found.listed} from the list` : null,
@@ -480,6 +483,9 @@ export function scanCoverageSentence(coverage: CampaignCoverage): string {
     total === 0
       ? "No endpoint was found."
       : `${plural(total, "endpoint", "endpoints")} known (${listed(where)}), ${tested} tested.`,
+    partly > 0
+      ? `${plural(partly, "of them was", "of them were")} not given every test, because the Campaign reached its limits.`
+      : null,
     sign_in > 0 && accounts === undefined
       ? `${sign_in} refused access or asked for a sign-in: what is behind it was not tested.`
       : null,
@@ -502,7 +508,7 @@ export function scanChecksSentence({ ran, reported, inconclusive, skipped }: Cam
   const unread =
     inconclusive === 0
       ? ""
-      : ` ${inconclusive} ${inconclusive === 1 ? "was" : "were"} inconclusive because answers were missing or could not be read,`;
+      : ` ${inconclusive} ${inconclusive === 1 ? "was" : "were"} inconclusive because answers were missing or could not be read or the Campaign reached its limits,`;
   return `${plural(ran, "check", "checks")} ran, ${reported} reported a finding,${unread} ${skipped} ${
     skipped === 1 ? "was" : "were"
   } skipped.`;

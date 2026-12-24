@@ -601,7 +601,7 @@ describe("a personal answer in a cache that many share (SC-17)", () => {
       asked !== "/ledger" ? none : /^Bearer /.test(headers.authorization ?? "") ? json(statement) : denied;
     const seen = new Set<string>();
     // Slower and slower answers: at some of them the time ends right after the changed copy.
-    for (let takes = 40_000; takes <= 80_000; takes += 1000) {
+    for (let takes = 64_000; takes <= 128_000; takes += 1000) {
       const result = await scan(answer, { endpoints: [{ path: "/ledger", query: [] }], accounts: [A], takes });
       const sent = result.rows.filter((row) => row.account === "changed").length;
       const [finding] = of(result, "credential_not_checked");

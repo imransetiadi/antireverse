@@ -722,6 +722,24 @@ export function isInsideWindow(window: RoeWindow, at: string | Date): boolean {
   return false;
 }
 
+const MINUTE_MS = 60_000;
+/** How far ahead `windowClosesInMs` looks: longer than any Campaign may take. */
+const WINDOW_LOOK_AHEAD_MS = 60 * MINUTE_MS;
+
+/** Milliseconds until the window closes: 0 when it is closed, null when it stays open for the next hour. */
+export function windowClosesInMs(window: RoeWindow, at: Date): number | null {
+  if (!isInsideWindow(window, at)) return 0;
+  const from = at.getTime();
+  // Windows open and close on whole minutes.
+  for (
+    let next = (Math.floor(from / MINUTE_MS) + 1) * MINUTE_MS;
+    next - from <= WINDOW_LOOK_AHEAD_MS;
+    next += MINUTE_MS
+  )
+    if (!isInsideWindow(window, new Date(next))) return next - from;
+  return null;
+}
+
 const refuse = (reason: AuthorizeReason): AuthorizeResult => ({ allowed: false, reason });
 
 // Whether the last successful ownership check happened before the test (up to `authorizeClockSkewS` after it

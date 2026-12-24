@@ -340,6 +340,8 @@ describe("whose record it is", () => {
         endpoints: kinds
           .map((kind) => ({ path: `/v1/${kind}/7` }))
           .concat(kinds.map((kind) => ({ path: `/v1/${kind}` }))),
+        // Some 220 requests until the time is over.
+        takes: 11_000,
       },
     );
     const { compared = 0, uncompared = 0 } = run.coverage.accounts ?? {};
@@ -350,13 +352,20 @@ describe("whose record it is", () => {
 
   it("a record that account A opens only at the end is compared too, or counted", async () => {
     // Open endpoints fill the first rounds: the notes are asked for with what is left of the budget.
-    const open = Array.from({ length: 170 }, (_, n) => ({
+    const open = Array.from({ length: 330 }, (_, n) => ({
       path: `/v1/open-${String.fromCharCode(97 + (n % 26))}${String.fromCharCode(97 + Math.floor(n / 26))}`,
     }));
+    const described = JSON.stringify({
+      openapi: "3.1.0",
+      paths: Object.fromEntries(
+        [...open.slice(200), { path: "/v1/notes" }, { path: "/v1/notes/7" }].map(({ path }) => [path, { get: {} }]),
+      ),
+    });
     const run = await scan(
       (path, _n, headers): FakeAnswer => {
         const secure = { "strict-transport-security": "max-age=1" };
         const who = headers.authorization === A ? "A" : headers.authorization === B ? "B" : null;
+        if (path === "/openapi.json") return { headers: secure, body: described };
         if (path.startsWith("/v1/open-")) return { headers: secure, body: '{"colour":"red"}' };
         if (!path.startsWith("/v1/notes")) return { status: 404, headers: secure, body: '{"error":"Not found"}' };
         if (who === null) return { status: 401, headers: secure, body: '{"error":"Unauthorized"}' };
@@ -365,7 +374,7 @@ describe("whose record it is", () => {
       },
       {
         accounts: [bearer(A), bearer(B)],
-        endpoints: [...open, { path: "/v1/notes" }, { path: "/v1/notes/7" }],
+        endpoints: open.slice(0, 200),
       },
     );
     expect(run.rows.some((row) => row.account === "A" && row.target === "/v1/notes/7")).toBe(true);

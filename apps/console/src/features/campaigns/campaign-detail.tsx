@@ -39,6 +39,9 @@ import { StopCampaign } from "./stop-campaign.tsx";
 /** How often the page of a queued or running Campaign reads its data again. */
 export const REFRESH_SECONDS = 5;
 
+/** Rows of the request log on the page of an active Campaign, which reads itself again so often: the last ones (D-455). */
+const REQUESTS_SHOWN_WHILE_ACTIVE = 100;
+
 const SECTION = "flex flex-col gap-3";
 const SECTION_TITLE = "heading-4";
 const MONO = "code-3 break-all";
@@ -71,8 +74,7 @@ function When({ iso, none, testId }: { iso: string | null; none: string; testId?
 
 /** Why the Campaign is where it is: what it waits for or does, or why it ended, in a plain sentence. */
 function whyText(campaign: Campaign): string {
-  if (campaign.end_reason !== null)
-    return endReasonText(campaign.end_reason, campaign.engine, campaign.accounts !== undefined);
+  if (campaign.end_reason !== null) return endReasonText(campaign.end_reason, campaign.engine);
   if (campaign.status === "running") return t("campaign.end.active.running", { seconds: REFRESH_SECONDS });
   return t("campaign.end.active.queued");
 }
@@ -521,6 +523,7 @@ export function CampaignView({ report, requests, confirmStop, notice }: Campaign
   const { campaign } = report;
   const active = isActive(campaign.status);
   const kind = campaignEngineKind(report.engine);
+  const shown = active ? requests.slice(-REQUESTS_SHOWN_WHILE_ACTIVE) : requests;
   return (
     <>
       {active ? <AutoRefresh seconds={REFRESH_SECONDS} /> : null}
@@ -622,7 +625,12 @@ export function CampaignView({ report, requests, confirmStop, notice }: Campaign
         <p data-testid="campaign-requests-lead" className="body-5 text-fg-muted">
           {t("campaign.requests.lead", { max: CAMPAIGN_LIMITS.storedRequestsMax })}
         </p>
-        <RequestLog requests={requests} />
+        {shown.length < requests.length ? (
+          <p data-testid="campaign-requests-last" className="body-5 text-fg-muted">
+            {t("campaign.requests.last", { shown: shown.length, count: requests.length })}
+          </p>
+        ) : null}
+        <RequestLog requests={shown} />
       </section>
 
       <section aria-labelledby="campaign-report-title" data-testid="campaign-report" className={SECTION}>

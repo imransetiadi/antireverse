@@ -2143,6 +2143,10 @@ export const en = {
     "The Rules of Engagement were replaced by a newer version after this Campaign was created.",
   "campaign.end.request_budget": "The budget of {requests} requests was used up.",
   "campaign.end.time_budget": "The time budget of {minutes} minutes was used up.",
+  "campaign.end.checks_complete.scanner":
+    "The scanner came to its end. The report says what was tested and what was left.",
+  "campaign.end.request_budget.scanner": "All the requests that a Campaign may send were used up.",
+  "campaign.end.time_budget.scanner": "All the time that a Campaign may take was used up.",
   "campaign.end.not_in_catalog":
     "The engine asked for a request that is not one of its declared probes. The Campaign was ended at once.",
   "campaign.end.malformed_probe":
@@ -2226,9 +2230,9 @@ export const en = {
   "campaign.effect":
     "At most {requests} GET or HEAD requests, {rate} per second, for at most {minutes} minutes. No request bodies, cookies or credentials. Redirects are never followed.",
   "campaign.effect.scanner":
-    "Airverse learns the endpoints of the target from its pages, scripts and API description, adds those you list, and tests each one. At most {requests} GET or HEAD requests, {rate} per second, for at most {minutes} minutes. No request bodies, cookies or credentials. Redirects are never followed.",
+    "Airverse learns the endpoints of the target from its pages, scripts and API description, adds those you list, and tests each one. At most {requests} GET or HEAD requests, {rate} per second, for at most {minutes} minutes; it ends when nothing is left to test. No request bodies, cookies or credentials. Redirects are never followed.",
   "campaign.effect.scanner.accounts":
-    "With a test account: at most {requests} requests, for at most {minutes} minutes. Its value is sent with the requests that test what needs an account. At up to {changed} endpoints Airverse also tries a changed copy of a token or cookie, to see whether the target checks it.",
+    "With a test account: its value is sent with the requests that test what needs an account. At up to {changed} endpoints Airverse also tries a changed copy of a token or cookie, to see whether the target checks it. The session or token of an account has to last as long as the Campaign, up to {minutes} minutes.",
   "campaign.back": "All Campaigns",
   "campaign.title": "Campaign against {host}",
   "campaign.facts": "Status and counts",
@@ -2303,6 +2307,7 @@ export const en = {
   "campaign.requests.title": "Request log",
   "campaign.requests.lead":
     "Every probe the engine asked for, sent or refused. At most {max} rows are kept, and never a body.",
+  "campaign.requests.last": "The last {shown} of {count} rows. All of them are shown when the Campaign has ended.",
   "campaign.requests.caption": "Requests of this Campaign, oldest first",
   "campaign.requests.empty": "No request so far.",
   "campaign.requests.col.seq": "No.",
