@@ -1,4 +1,4 @@
-import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Advisory, EXAMPLE_ADVISORY } from "@antireverse/protocol";
@@ -81,6 +81,17 @@ describe("OSV zip source", () => {
     } finally {
       closeSync(descriptor);
     }
+  });
+
+  it("closes an archive that it opened, also when it is refused or not read to its end", async () => {
+    const good = write("good.zip", buildZip([{ name: "a.json", data: JSON.stringify(EXAMPLE_ADVISORY) }]));
+    const bad = write("bad.zip", Buffer.from("not an archive at all, and long enough"));
+    const open = () => readdirSync("/dev/fd").length;
+    const before = open();
+    await collect(osvZipSource(good));
+    await expect(collect(osvZipSource(bad))).rejects.toThrow(ZipError);
+    for await (const _ of osvZipSource(good).advisories()) break;
+    expect(open()).toBe(before);
   });
 
   it("refuses a file larger than the archive limit before reading it", async () => {

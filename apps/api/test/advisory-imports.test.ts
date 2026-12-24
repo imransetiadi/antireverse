@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { OwnedDb } from "../src/db/db.ts";
 import { type ComparisonJob, createComparisonJob } from "../src/exposure/comparison.ts";
 import { matchInventory } from "../src/exposure/match.ts";
+import { type RunningApi, startApi } from "../src/server.ts";
 import { fixtureSource, type SourceStats, type VulnerabilitySource } from "../src/vulns/source.ts";
 import { syncAdvisories } from "../src/vulns/sync.ts";
 import {
@@ -19,6 +20,7 @@ import {
   createOrganization,
   makeTestApi,
   type TestApi,
+  tick,
 } from "./helpers.ts";
 
 // Slice 65: what an import of the advisories leaves behind, and what the API makes of it.
@@ -234,6 +236,13 @@ describe("imports of the advisories", () => {
         q.query<{ package: string }>("SELECT package FROM advisory_packages ORDER BY 1"),
       );
       expect(rows.map((row) => row.package)).toEqual(["kept", "new-name"]);
+    });
+
+    it("takes a withdrawal although the date of the change stayed", async () => {
+      await load([advisory("GHSA-dddd-1", "one")]);
+      const withdrawn = advisory("GHSA-dddd-1", "one", { withdrawn: "2026-12-24T00:00:00Z" });
+      expect(await load([withdrawn])).toMatchObject({ updated: 1 });
+      expect(await load([withdrawn])).toMatchObject({ updated: 0, unchanged: 1 });
     });
 
     it("tells the request role when an import was made and compared, and nothing else", async () => {
@@ -498,5 +507,27 @@ describe("imports of the advisories", () => {
       await api.db.owner((q) => q.query("DELETE FROM advisory_imports"));
       expect(await lines(T0 - 2 * DAY_MS, 1)).toEqual([]);
     });
+  });
+});
+
+describe("the comparison in the server", () => {
+  let api: RunningApi | undefined;
+  afterAll(async () => {
+    await api?.close();
+  });
+
+  it("starts with the server, looks again and again, and ends with it", async () => {
+    const logger = captureLogger();
+    api = await startApi({ port: 0, logger, smtp: null, comparison: { firstRunMs: 10, everyMs: 10 } });
+    // The server reads its clock while the timer runs, so this import comes after its first look.
+    await tick(100);
+    await syncAdvisories(api.db, fixtureSource([mistyped]));
+    const compared = () => logger.lines.filter((line) => line.startsWith("exposure rematch")).length;
+    for (let i = 0; i < 500 && compared() === 0; i++) await tick(10);
+    expect(compared()).toBe(1);
+    await api.close();
+    api = undefined;
+    await tick(100);
+    expect(logger.lines.filter((line) => line.includes("comparison error"))).toEqual([]);
   });
 });

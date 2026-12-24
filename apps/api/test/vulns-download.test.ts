@@ -9,7 +9,7 @@ type Fetch = NonNullable<Parameters<typeof downloadTo>[2]>["fetch"];
 
 function answer(
   chunks: (Uint8Array | "stall")[],
-  init: { url?: string; status?: number; length?: number } = {},
+  init: { url?: string; status?: number; length?: number; encoding?: string } = {},
 ): Fetch {
   return async (_url, options) => {
     const signal = options?.signal as AbortSignal;
@@ -24,7 +24,10 @@ function answer(
         );
       },
     });
-    const headers = init.length === undefined ? {} : { "content-length": String(init.length) };
+    const headers = {
+      ...(init.length === undefined ? {} : { "content-length": String(init.length) }),
+      ...(init.encoding === undefined ? {} : { "content-encoding": init.encoding }),
+    };
     const response = new Response(body, { status: init.status ?? 200, headers });
     Object.defineProperty(response, "url", { value: init.url ?? URL_ });
     return response;
@@ -94,6 +97,10 @@ describe("download of the advisories", () => {
     await expect(into(answer([text("12345")], { length: 5 }), { maxBytes: 4 })).rejects.toThrow(/larger/);
     await expect(into(answer([text("123"), text("45")]), { maxBytes: 4 })).rejects.toThrow(/larger/);
     await expect(into(answer([text("123")], { length: 5 }))).rejects.toThrow(/incomplete/);
+    // Refused by what it announces, before the first byte.
+    await expect(into(answer(["stall"], { length: 5 }), { maxBytes: 4, stallMs: 2_000 })).rejects.toThrow(/larger/);
+    // Packed on the way: the length that was announced is the packed one.
+    expect(await into(answer([text("12345")], { length: 3, encoding: "gzip" }))).toBe("12345");
   });
 
   it("refuses anything but https, an error status, and a redirect away from https", async () => {

@@ -248,8 +248,6 @@ export function* readZip(source: Buffer | ZipBytes, limits: Partial<ZipLimits> =
   const directory = findDirectory(archive);
   const directoryEnd = directory.offset + directory.size;
   if (directory.entries > bound.entriesMax) throw new ZipError("The archive has more entries than the limit.");
-  // Before a list of that length is made: each entry needs a record.
-  if (directory.entries * CENTRAL_SIZE > directory.size) throw new ZipError("Malformed central directory.");
 
   const located: Located[] = [];
   const names = new Set<string>();

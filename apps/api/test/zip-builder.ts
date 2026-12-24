@@ -16,9 +16,11 @@ export interface TestEntry {
   flags?: number;
   /**
    * ZIP64: the central record holds 0xffffffff for these fields, and their real values stand in its extra field
-   * (`missing`: the extra field is left out).
+   * (`missing`: the extra field is left out; `short`: it lacks its last value).
    */
-  zip64?: { fields: readonly ("uncompressed" | "compressed" | "offset")[]; missing?: boolean };
+  zip64?: { fields: readonly ("uncompressed" | "compressed" | "offset")[]; missing?: boolean; short?: boolean };
+  /** The disk that the central record names. */
+  disk?: number;
 }
 
 export interface TestArchiveOptions {
@@ -26,8 +28,22 @@ export interface TestArchiveOptions {
   entryCount?: number;
   /** Replaces the central directory offset of the end record. */
   centralOffset?: number;
-  /** ZIP64 end records, as every archive of more than 65,535 entries has. Fields given replace the true ones. */
-  zip64?: { entryCount?: number; directorySize?: number; centralOffset?: number; endOffset?: number; disks?: number };
+  /**
+   * ZIP64 end records, as every archive of more than 65,535 entries has. Fields given replace the true ones; `small`
+   * goes into the end record of 32 bits, which else only points to these.
+   */
+  zip64?: {
+    entryCount?: number;
+    directorySize?: number;
+    centralOffset?: number;
+    endOffset?: number;
+    disks?: number;
+    recordSize?: number;
+    recordDisk?: number;
+    directoryDisk?: number;
+    entriesOnDisk?: number;
+    small?: { entries?: number; size?: number; offset?: number };
+  };
 }
 
 /** Builds a ZIP archive in memory: local headers and data, the central directory, the end record. */
@@ -67,6 +83,7 @@ export function buildZip(entries: TestEntry[], options: TestArchiveOptions = {})
     central.writeUInt32LE(compressed >>> 0, 20);
     central.writeUInt32LE(uncompressed >>> 0, 24);
     central.writeUInt16LE(name.length, 28);
+    central.writeUInt16LE(entry.disk ?? 0, 34);
     central.writeUInt32LE(offset >>> 0, 42);
     if (entry.zip64 === undefined) {
       centrals.push(central, name);
@@ -77,6 +94,7 @@ export function buildZip(entries: TestEntry[], options: TestArchiveOptions = {})
       if (wide.includes("uncompressed")) values.push(BigInt(uncompressed));
       if (wide.includes("compressed")) values.push(BigInt(compressed));
       if (wide.includes("offset")) values.push(BigInt(offset));
+      if (entry.zip64.short === true) values.pop();
       if (wide.includes("uncompressed")) central.writeUInt32LE(0xffffffff, 24);
       if (wide.includes("compressed")) central.writeUInt32LE(0xffffffff, 20);
       if (wide.includes("offset")) central.writeUInt32LE(0xffffffff, 42);
@@ -107,10 +125,12 @@ export function buildZip(entries: TestEntry[], options: TestArchiveOptions = {})
   const count = BigInt(forged.entryCount ?? entries.length);
   const record = Buffer.alloc(56);
   record.writeUInt32LE(0x06064b50, 0);
-  record.writeBigUInt64LE(44n, 4);
+  record.writeBigUInt64LE(BigInt(forged.recordSize ?? 44), 4);
   record.writeUInt16LE(45, 12);
   record.writeUInt16LE(45, 14);
-  record.writeBigUInt64LE(count, 24);
+  record.writeUInt32LE(forged.recordDisk ?? 0, 16);
+  record.writeUInt32LE(forged.directoryDisk ?? 0, 20);
+  record.writeBigUInt64LE(BigInt(forged.entriesOnDisk ?? count), 24);
   record.writeBigUInt64LE(count, 32);
   record.writeBigUInt64LE(BigInt(forged.directorySize ?? directory.length), 40);
   record.writeBigUInt64LE(BigInt(forged.centralOffset ?? offset), 48);
@@ -118,9 +138,9 @@ export function buildZip(entries: TestEntry[], options: TestArchiveOptions = {})
   locator.writeUInt32LE(0x07064b50, 0);
   locator.writeBigUInt64LE(BigInt(forged.endOffset ?? offset + directory.length), 8);
   locator.writeUInt32LE(forged.disks ?? 1, 16);
-  end.writeUInt16LE(0xffff, 8);
-  end.writeUInt16LE(0xffff, 10);
-  end.writeUInt32LE(0xffffffff, 12);
-  end.writeUInt32LE(0xffffffff, 16);
+  end.writeUInt16LE(forged.small?.entries ?? 0xffff, 8);
+  end.writeUInt16LE(forged.small?.entries ?? 0xffff, 10);
+  end.writeUInt32LE(forged.small?.size ?? 0xffffffff, 12);
+  end.writeUInt32LE(forged.small?.offset ?? 0xffffffff, 16);
   return Buffer.concat([...locals, directory, record, locator, end]);
 }

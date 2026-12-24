@@ -1,5 +1,8 @@
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type AdvisoryInput, EXAMPLE_ADVISORY, type Incident } from "@antireverse/protocol";
 import pg from "pg";
@@ -85,6 +88,20 @@ describe.skipIf(!ADMIN_URL)("imports of the advisories on a PostgreSQL server", 
     const jobs = [1, 2].map(() => createComparisonJob({ db, notifier, logger: captureLogger() }));
     expect((await Promise.all(jobs.map((job) => job.runOnce()))).sort()).toEqual(["compared", "none"]);
     expect(alerts.every((incident) => incident.rule === "vulnerable-component")).toBe(true);
+  });
+
+  it("the command fails when the source holds no advisory, and --daily without a server", async () => {
+    const empty = join(mkdtempSync(join(tmpdir(), "ar-empty-")), "none.json");
+    writeFileSync(empty, "[]");
+    try {
+      const nothing = await command(["--fixture", empty]).done;
+      expect(nothing).toEqual({ code: 1, output: expect.stringMatching(/holds no advisory/) });
+      // In a directory of its own: the default one may be another process's.
+      const local = await command(["--daily"], { AR_DATABASE_URL: "", AR_DATA_DIR: join(dirname(empty), "pg") }).done;
+      expect(local).toEqual({ code: 1, output: expect.stringMatching(/--daily needs AR_DATABASE_URL/) });
+    } finally {
+      rmSync(dirname(empty), { recursive: true, force: true });
+    }
   });
 
   it("a second import at the same time is refused, and one that ended makes way", async () => {

@@ -1,6 +1,9 @@
 import { randomBytes } from "node:crypto";
+import { closeSync, ftruncateSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { readZip, ZIP_LIMITS, type ZipBytes, ZipError } from "../src/vulns/zip.ts";
+import { openedZip, readZip, ZIP_LIMITS, type ZipBytes, ZipError } from "../src/vulns/zip.ts";
 import { buildZip } from "./zip-builder.ts";
 
 const all = (archive: Buffer, limits = {}) => [...readZip(archive, limits)];
@@ -77,6 +80,12 @@ describe("zip reader", () => {
     ]);
   });
 
+  it("keeps a small entry of any ratio: 4,096 bytes and not one more", () => {
+    const equal = (length: number) => all(buildZip([{ name: "a.json", data: "x".repeat(length) }]))[0]?.data;
+    expect(equal(4_096)?.length).toBe(4_096);
+    expect(equal(4_097)).toBeNull();
+  });
+
   it("refuses an archive that inflates to more than the limit in all; what is left out does not count", () => {
     const part = (name: string) => ({ name, data: JSON.stringify({ x: name.repeat(100) }), method: 0 });
     const archive = buildZip([part("a.json"), part("b.json"), part("c.json")]);
@@ -136,6 +145,31 @@ describe("zip reader", () => {
       expect(() => all(archive.subarray(0, length)), `cut at ${length}`).toThrow(ZipError);
     }
     expect(() => all(Buffer.from("not a zip at all"))).toThrow(ZipError);
+  });
+
+  it("refuses bytes after the end: another reader could take them for the archive", () => {
+    const archive = buildZip([{ name: "a.json", data: "{}" }]);
+    expect(() => all(Buffer.concat([archive, Buffer.from("x")]))).toThrow(ZipError);
+    expect(() => all(Buffer.concat([archive, buildZip([]).subarray(0, 21)]))).toThrow(ZipError);
+  });
+
+  it("refuses an entry of another disk", () => {
+    expect(() => all(buildZip([{ name: "a.json", data: "{}", disk: 1 }]))).toThrow(/Multi-disk/);
+  });
+
+  it("refuses a file that got shorter while it was read", () => {
+    const directory = mkdtempSync(join(tmpdir(), "ar-zip-"));
+    const path = join(directory, "a.zip");
+    writeFileSync(path, buildZip([{ name: "a.json", data: "x".repeat(4_000), method: 0 }]));
+    const descriptor = openSync(path, "r+");
+    try {
+      const bytes = openedZip(descriptor);
+      ftruncateSync(descriptor, 2_000);
+      expect(() => bytes.read(1_000, 3_000)).toThrow(/ended while it was read/);
+    } finally {
+      closeSync(descriptor);
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("refuses two central entries that share one local entry (L1: overlapping ranges)", () => {
@@ -227,6 +261,11 @@ describe("zip reader", () => {
     it("refuses an entry whose extra field lacks what its record points to", () => {
       const missing = [{ name: "a.json", data: "{}", zip64: { fields: ["offset"] as const, missing: true } }];
       expect(() => all(buildZip(missing))).toThrow(/ZIP64/);
+      const short = [
+        { name: "a.json", data: "{}", zip64: { fields: ["uncompressed", "offset"] as const, short: true } },
+      ];
+      // Something stands behind the short field: it must not be read as the value.
+      expect(() => all(buildZip([...short, ...two]))).toThrow(/ZIP64/);
     });
 
     it.each([
@@ -238,6 +277,13 @@ describe("zip reader", () => {
       ["fewer entries than the directory holds", { entryCount: 1 }],
       ["more entries than a number can count", { entryCount: 2 ** 60 }],
       ["several disks", { disks: 2 }],
+      ["an end record on another disk", { recordDisk: 1 }],
+      ["a directory on another disk", { directoryDisk: 1 }],
+      ["entries on other disks", { entriesOnDisk: 1 }],
+      ["an end record that does not reach to its locator", { recordSize: 43 }],
+      ["two end records with different numbers of entries", { small: { entries: 1 } }],
+      ["two end records with directories of different sizes", { small: { size: 1 } }],
+      ["two end records with directories in different places", { small: { offset: 1 } }],
     ])("refuses %s", (_, zip64) => {
       expect(() => all(buildZip(two, { zip64 }))).toThrow(ZipError);
     });
