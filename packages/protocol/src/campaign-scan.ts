@@ -19,7 +19,7 @@ export const CAMPAIGN_SCAN_LIMITS = deepFreeze({
   wideReadBytesMax: 512 * 1024,
   /** Such wide reads in one Campaign. */
   wideReadsMax: 8,
-  /** Refused requests a Campaign survives: with `requestsMax` they fit the 200 rows of the log. */
+  /** Refused requests a Campaign survives: with `requestsMax` they fit the rows of the log. */
   refusalsMax: 19,
   /** Findings one Campaign keeps, as `CAMPAIGN_LIMITS.findingsMax`. */
   findingsMax: 50,
@@ -40,6 +40,18 @@ export const CAMPAIGN_SCAN_LIMITS = deepFreeze({
   /** Query parameters of one endpoint that get a test value. */
   testedParamsMax: 4,
 } as const);
+
+/** The budgets of a scanner Campaign with test accounts (slice 55, D-392): every endpoint is asked for twice or more. */
+export const CAMPAIGN_SCAN_ACCOUNT_LIMITS = deepFreeze({
+  ...CAMPAIGN_SCAN_LIMITS,
+  requestsMax: 300,
+  wallTimeS: 1500,
+  responseBytesMax: 6 * 1024 * 1024,
+  /** Endpoints that get a changed copy of the credential, of different first path parts (D-394). */
+  changedMax: 3,
+} as const);
+export const scanLimits = (accounts: boolean): typeof CAMPAIGN_SCAN_LIMITS | typeof CAMPAIGN_SCAN_ACCOUNT_LIMITS =>
+  accounts ? CAMPAIGN_SCAN_ACCOUNT_LIMITS : CAMPAIGN_SCAN_LIMITS;
 
 /**
  * Paths asked for although the target did not show them, at `safe-active` only: where an API description usually is…
@@ -86,6 +98,13 @@ export const SCAN_PAYLOADS = deepFreeze({
   introspection: "{__schema{queryType{name}}}",
 } as const);
 
+/** The classes that need a test account (slice 55, D-393). */
+export const SCAN_ACCOUNT_CLASSES = [
+  "object_access_crossed",
+  "credential_not_checked",
+  "secret_field_signed_in",
+] as const;
+
 /** The classes only the scanner reports. The seven host-verified classes of the AI engine come on top. */
 export const SCAN_ONLY_CLASSES = [
   "declared_auth_missing",
@@ -98,6 +117,7 @@ export const SCAN_ONLY_CLASSES = [
   "api_description_public",
   "graphql_introspection",
   "hsts_missing",
+  ...SCAN_ACCOUNT_CLASSES,
 ] as const;
 export type ScanOnlyClass = (typeof SCAN_ONLY_CLASSES)[number];
 
@@ -195,9 +215,33 @@ const SCAN_ONLY_TABLE: Readonly<Record<ScanOnlyClass, ModelFindingEntry>> = deep
     description:
       "The response came over HTTPS without the Strict-Transport-Security header, which tells browsers never to use plain HTTP for this host.",
   },
+  object_access_crossed: {
+    id: "SC-11",
+    kind: "host-verified",
+    severity: "high",
+    title: "Record of another account readable",
+    description:
+      "Test account B got a record that account A's own list or profile shows and B's does not, and that nobody gets without a sign-in. Any signed-in user may be able to read the records of others by their identifier. Check whether B is meant to see it.",
+  },
+  credential_not_checked: {
+    id: "SC-12",
+    kind: "host-verified",
+    severity: "high",
+    title: "Credential not checked",
+    description:
+      "The endpoint refuses a request without a sign-in. It answered a credential that Airverse had changed, so that it is not valid, with the data it gives test account A. Anyone may be able to sign in with a credential they made up.",
+  },
+  secret_field_signed_in: {
+    id: "SC-13",
+    kind: "host-verified",
+    severity: "medium",
+    title: "Password or key in a signed-in response",
+    description:
+      "The response to test account A holds a field named as a password, a password hash or a private key, with a value. No client needs it. The value is not stored.",
+  },
 });
 
-/** The class table of Campaigns that store classes: the AI engine's twelve, word for word, and the scanner's ten. */
+/** The class table of Campaigns that store classes: the AI engine's twelve, word for word, and the scanner's own. */
 export type CampaignFindingClass = ModelFindingClass | ScanOnlyClass;
 export const CAMPAIGN_FINDING_TABLE: Readonly<Record<CampaignFindingClass, ModelFindingEntry>> = deepFreeze({
   ...MODEL_FINDING_TABLE,
@@ -236,6 +280,15 @@ export const SCAN_GUARD_WORDS = [
   "wipe",
   "erase",
   "optout",
+  // What ends a session or changes a key of whoever is signed in (slice 55).
+  "endsession",
+  "impersonate",
+  "refresh",
+  "regenerate",
+  "rotate",
+  "accept",
+  "checkout",
+  "close",
 ] as const;
 const GUARD = new Set<string>(SCAN_GUARD_WORDS);
 /** Words that say the same glued to another one: `deleteall`, `bulkdelete`. Not `deleted`, `removes`. */
@@ -258,6 +311,8 @@ const wordsOf = (text: string): string[] =>
  */
 export function scanGuards(path: string, names: readonly string[] = []): boolean {
   const listed = (word: string) => changesState(word) || GUARD.has(word);
+  // `/session/end`: as the name of a parameter the word says when something ends.
+  if (/\/end\/?$/i.test(path)) return true;
   return [...path.split("/"), ...names].some((part) =>
     wordsOf(part).some(
       (word, index, words) =>
@@ -270,9 +325,57 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
 const listed = (parts: readonly string[]): string =>
   parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 
+/** What the test accounts opened, of the `behind` endpoints that asked for a sign-in, and what was compared. */
+function accountsSentence(accounts: NonNullable<CampaignCoverage["accounts"]>, behind: number): string {
+  const { given, asked, opened, refused, failed, compared, uncompared, unproven, unnamed, not_accepted, expired } =
+    accounts;
+  if (asked === 0 && behind === 0) return "No endpoint asked for a sign-in: the test accounts were not used.";
+  const refusing =
+    behind === 0
+      ? `No endpoint asked for a sign-in. ${plural(asked, "was", "were")} requested as account A too`
+      : `${behind} refused access or asked for a sign-in`;
+  if (not_accepted.includes("A"))
+    return `${refusing}. The target gave account A nothing that it does not give everyone: its credential may not be valid. Nothing behind a sign-in was tested.`;
+  const left = Math.max(0, behind - opened - refused - failed);
+  const parts = [
+    opened > 0 ? `${opened} answered account A` : null,
+    refused > 0 ? `${refused} refused account A too` : null,
+    failed > 0 ? `${failed} answered account A with an error or a redirect` : null,
+    left > 0 ? plural(left, "was not tested as account A", "were not tested as account A") : null,
+  ].filter((part) => part !== null);
+  const more = compared > 0 ? "more " : "";
+  const sentences = [
+    behind === 0 ? `${refusing}.` : `${refusing}: ${parts.join(", ")}.`,
+    expired.includes("A")
+      ? "The target stopped accepting the credential of account A before the Campaign ended: not everything behind the sign-in was tested."
+      : null,
+  ];
+  if (given === 2 && not_accepted.includes("B"))
+    sentences.push(
+      "The target gave account B nothing that it does not give everyone: its credential may not be valid. No record of account A was compared with what B gets.",
+    );
+  else if (given === 2)
+    sentences.push(
+      `${plural(compared, "record of account A was", "records of account A were")} requested as account B.`,
+      uncompared > 0
+        ? `${uncompared} ${more}${uncompared === 1 ? "was" : "were"} not, because the Campaign reached its limits or ended first.`
+        : null,
+      unproven > 0
+        ? `${unproven} ${more}could not be compared: nothing showed that ${unproven === 1 ? "it is" : "they are"} A's alone.`
+        : null,
+      unnamed > 0
+        ? `${plural(unnamed, "list shows", "lists show")} records without an identifier that Airverse knows: those were not compared.`
+        : null,
+      expired.includes("B")
+        ? "The target stopped accepting the credential of account B before the Campaign ended."
+        : null,
+    );
+  return sentences.filter((part) => part !== null).join(" ");
+}
+
 /** What was covered, in sentences: the report's, the audit trail's and the Console's. */
 export function scanCoverageSentence(coverage: CampaignCoverage): string {
-  const { found, tested, sign_in, missing, unreadable, untested, writes } = coverage;
+  const { found, tested, sign_in, missing, unreadable, untested, writes, accounts } = coverage;
   const total = found.listed + found.description + found.link + found.script + found.seed;
   const where = [
     found.listed > 0 ? `${found.listed} from the list` : null,
@@ -292,7 +395,10 @@ export function scanCoverageSentence(coverage: CampaignCoverage): string {
     total === 0
       ? "No endpoint was found."
       : `${plural(total, "endpoint", "endpoints")} known (${listed(where)}), ${tested} tested.`,
-    sign_in > 0 ? `${sign_in} refused access or asked for a sign-in: what is behind it was not tested.` : null,
+    sign_in > 0 && accounts === undefined
+      ? `${sign_in} refused access or asked for a sign-in: what is behind it was not tested.`
+      : null,
+    accounts === undefined ? null : accountsSentence(accounts, sign_in),
     missing > 0 ? `${plural(missing, "does", "do")} not exist on the target.` : null,
     unreadable > 0
       ? `${unreadable} answered with something that is not plain text: only the status and the headers were checked.`
@@ -339,3 +445,21 @@ export const CAMPAIGN_SCAN_REPORT_LIMITS = deepFreeze([
   "A finding is confirmed when the same request showed the same again. Whether it matters for this application is for a person to judge.",
   "That the target is a staging system is a declaration by the creator of the Campaign. It was not verified.",
 ] as const);
+
+/** The same for a Campaign that was given `given` test accounts (slice 55). */
+export function scanReportLimits(given: number): string[] {
+  if (given === 0) return [...CAMPAIGN_SCAN_REPORT_LIMITS];
+  return CAMPAIGN_SCAN_REPORT_LIMITS.flatMap((limit) =>
+    limit.startsWith("Only GET and HEAD requests")
+      ? [
+          `Only GET and HEAD requests were sent, without a body, and no operation that writes. What is behind a sign-in was requested as the ${
+            given === 1 ? "test account that was" : "test accounts that were"
+          } given, and as nobody else: what other users or roles can reach was not tested.`,
+          ...(given === 1
+            ? ["Whether one account can read the records of another was not tested: that needs two."]
+            : []),
+          "The credentials were kept in memory until the Campaign ended. They are not stored.",
+        ]
+      : [limit],
+  );
+}

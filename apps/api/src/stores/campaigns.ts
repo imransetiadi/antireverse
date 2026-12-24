@@ -4,6 +4,7 @@ import {
   CAMPAIGN_MODEL_LIMITS,
   CAMPAIGN_SCAN_LIMITS,
   type Campaign,
+  type CampaignAccountShown,
   type CampaignAskedBucket,
   type CampaignChecks,
   type CampaignCoverage,
@@ -29,7 +30,7 @@ import type { GateControl, GateRecord } from "../campaign/gate.ts";
 import type { Queryable } from "../db/db.ts";
 
 // Pentest Campaigns of the transaction's Organization (slice 15a, migration 0039), their request log and Findings,
-// and the operator's switch. The counters of a Campaign are read from its request log (at most 200 rows), so they are
+// and the operator's switch. The counters of a Campaign are read from its request log (at most 320 rows), so they are
 // current while it runs.
 
 interface CampaignRow {
@@ -64,13 +65,14 @@ interface CampaignRow {
   staging_declared: boolean;
   endpoints_listed: number | null;
   coverage: CampaignCoverage | null;
+  accounts: CampaignAccountShown[] | null;
 }
 
 const COLUMNS = `c.id, c.target_id, c.host, c.roe_id, c.roe_sha256, c.intensity, c.engine, c.status, c.end_reason,
   c.created_by, c.pinned_address, c.checks_ran, c.checks_reported, c.checks_skipped, c.checks_inconclusive,
   c.findings_dropped, c.stop_requested_at,
   c.stop_requested_by, c.stop_reason, c.created_at, c.started_at, c.finished_at, c.model_processing, c.model_turns, c.app_id, c.staging_declared,
-  jsonb_array_length(c.endpoints) AS endpoints_listed, c.coverage,
+  jsonb_array_length(c.endpoints) AS endpoints_listed, c.coverage, c.accounts,
   (SELECT count(*)::int FROM campaign_requests r WHERE r.campaign_id = c.id AND r.outcome IN ('sending', 'sent'))
     AS requests_sent,
   (SELECT count(*)::int FROM campaign_requests r WHERE r.campaign_id = c.id AND r.outcome = 'refused')
@@ -88,7 +90,7 @@ function toCampaign(row: CampaignRow): Campaign {
     roe_sha256: row.roe_sha256,
     intensity: row.intensity,
     engine: row.engine,
-    notice: campaignNotice(row.engine),
+    notice: campaignNotice(row.engine, row.accounts !== null),
     status: row.status,
     end_reason: row.end_reason,
     staging_declared: row.staging_declared,
@@ -124,6 +126,8 @@ function toCampaign(row: CampaignRow): Campaign {
     // A scanner Campaign only (slice 52): how many endpoints its creator listed, and what was covered.
     ...(row.endpoints_listed === null ? {} : { endpoints_listed: row.endpoints_listed }),
     ...(row.coverage === null ? {} : { coverage: row.coverage }),
+    // …and the test accounts it was given, by the header each uses (slice 55).
+    ...(row.accounts === null ? {} : { accounts: row.accounts.map(({ name, header }) => ({ name, header })) }),
   };
 }
 
@@ -146,14 +150,16 @@ export interface NewCampaign {
   stagingDeclared?: boolean;
   /** A scanner Campaign: the endpoints the creator listed (slice 52). None: null in the database. */
   endpoints?: readonly CampaignEndpoint[];
+  /** A scanner Campaign: its test accounts, by name and header (slice 55). Never a value: there is no column for it. */
+  accounts?: readonly CampaignAccountShown[];
 }
 
 /** Stores a queued Campaign. A second queued or running one of the Organization raises a unique violation (23505). */
 export async function insertCampaign(q: Queryable, input: NewCampaign): Promise<Campaign> {
   await q.query(
     `INSERT INTO campaigns (organization_id, id, target_id, host, roe_id, roe_sha256, intensity, engine, status,
-       staging_declared, created_by, created_at, model_processing, app_id, endpoints)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'queued', $13, $9, $10::timestamptz, $11, $12, $14::jsonb)`,
+       staging_declared, created_by, created_at, model_processing, app_id, endpoints, accounts)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'queued', $13, $9, $10::timestamptz, $11, $12, $14::jsonb, $15::jsonb)`,
     [
       input.organizationId,
       input.id,
@@ -169,6 +175,7 @@ export async function insertCampaign(q: Queryable, input: NewCampaign): Promise<
       input.appId ?? null,
       input.stagingDeclared ?? true,
       input.endpoints === undefined || input.endpoints.length === 0 ? null : JSON.stringify(input.endpoints),
+      input.accounts === undefined ? null : JSON.stringify(input.accounts),
     ],
   );
   const stored = await findCampaign(q, input.id);
@@ -366,8 +373,8 @@ export async function insertCampaignRequest(
 ): Promise<void> {
   await q.query(
     `INSERT INTO campaign_requests (organization_id, campaign_id, seq, at, method, target, outcome, reason, status,
-       failure, bytes, ms, asked_chars, source)
-     VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+       failure, bytes, ms, asked_chars, source, account)
+     VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
     [
       organizationId,
       id,
@@ -385,6 +392,7 @@ export async function insertCampaignRequest(
       entry.outcome === "refused" ? campaignAskedBucket(entry.asked ?? 0) : null,
       // A model Campaign's sent rows say where the request came from; a refused row and a stand-in's say nothing.
       entry.outcome === "refused" ? null : (entry.source ?? null),
+      entry.outcome === "refused" ? null : (entry.account ?? null),
     ],
   );
 }
@@ -469,19 +477,21 @@ interface RequestRow {
   ms: number;
   asked_chars: CampaignAskedBucket | null;
   source: NonNullable<CampaignRequest["source"]> | null;
+  account: NonNullable<CampaignRequest["account"]> | null;
 }
 
 export async function listCampaignRequests(q: Queryable, id: string): Promise<CampaignRequest[]> {
   const { rows } = await q.query<RequestRow>(
-    `SELECT seq, at, method, target, outcome, reason, status, failure, bytes, ms, asked_chars, source FROM campaign_requests
+    `SELECT seq, at, method, target, outcome, reason, status, failure, bytes, ms, asked_chars, source, account FROM campaign_requests
      WHERE campaign_id = $1 ORDER BY seq LIMIT $2`,
     [id, CAMPAIGN_LIMITS.storedRequestsMax],
   );
-  return rows.map(({ source, ...row }) => ({
+  return rows.map(({ source, account, ...row }) => ({
     ...row,
     at: row.at.toISOString(),
     bytes: Number(row.bytes),
     ...(source === null ? {} : { source }),
+    ...(account === null ? {} : { account }),
   }));
 }
 

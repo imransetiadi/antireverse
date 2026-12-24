@@ -47,7 +47,7 @@ describe("campaign limits", () => {
       createdPerOrganizationPerDay: 5,
       createdPerTargetPerDay: 3,
       roeMaxAgeDays: 90,
-      storedRequestsMax: 200,
+      storedRequestsMax: 320,
       evidenceWindowMax: 200,
       retentionDays: 395,
     });

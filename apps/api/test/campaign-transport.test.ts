@@ -120,6 +120,31 @@ describe("pinnedRequest", () => {
     expect(seen[0]?.headers["transfer-encoding"]).toBeUndefined();
   });
 
+  it("signs a test account in with one header, and takes no other there (slice 55)", async () => {
+    for (const signIn of [
+      ["authorization", "Bearer made-up-token-1"],
+      ["cookie", `sid=${"m".repeat(4000)}; theme=dark`],
+      ["x-api-key", "made-up-key-1"],
+    ] as const) {
+      expect(await send({ signIn })).toMatchObject({ ok: true, status: 200 });
+      expect(seen.at(-1)?.headers).toMatchObject({ [signIn[0]]: signIn[1], host: HOST, connection: "close" });
+    }
+    const before = seen.length;
+    for (const signIn of [
+      ["host", "elsewhere.example"],
+      ["x-forwarded-for", "10.0.0.1"],
+      ["Authorization", "Bearer made-up-token-1"],
+      ["authorization", "Bearer made-up\r\nx-injected: 1"],
+      ["authorization", "short"],
+      ["authorization", "m".repeat(4097)],
+    ] as const) {
+      const error = await send({ signIn }).catch((thrown: unknown) => thrown);
+      expect(error, signIn[0]).toBeInstanceOf(TypeError);
+      expect(String(error)).not.toContain("made-up");
+    }
+    expect(seen).toHaveLength(before);
+  });
+
   it("sends a HEAD", async () => {
     const response = await send({ method: "HEAD", path: "/x" });
     expect(response).toMatchObject({ ok: true, status: 200 });

@@ -400,9 +400,18 @@ export function roeQueries(rules: { queries?: unknown } | null | undefined): Roe
   return rules?.queries === "allowed" ? "allowed" : "none";
 }
 
+/** Whether signed Rules of Engagement allow a Campaign to sign in with test accounts of the target (slice 55, D-390). */
+export const ROE_ACCOUNTS = ["none", "allowed"] as const;
+export type RoeAccounts = (typeof ROE_ACCOUNTS)[number];
+
+/** The `accounts` field of signed Rules: `none` unless they say `allowed`. Rules without the field mean `none`. */
+export function roeAccounts(rules: { accounts?: unknown } | null | undefined): RoeAccounts {
+  return rules?.accounts === "allowed" ? "allowed" : "none";
+}
+
 /**
- * What an admin signs: the five content fields that `rulesOfEngagementSha256` hashes, and — since slice 15b —
- * `queries`, which is hashed when it is `allowed`.
+ * What an admin signs: the five content fields that `rulesOfEngagementSha256` hashes, and `queries` (slice 15b) and
+ * `accounts` (slice 55), each of which is hashed when it is `allowed`.
  */
 export const RulesOfEngagementContentSchema = z.object({
   /** Targets of the Organization, each verified at signing (the API's check). */
@@ -429,6 +438,8 @@ export const RulesOfEngagementContentSchema = z.object({
    * `allowed`.
    */
   queries: z.enum(ROE_QUERIES, "Must be none or allowed.").optional(),
+  /** Whether a Campaign may send requests signed in as test accounts of the target. Absent means `none`, as above. */
+  accounts: z.enum(ROE_ACCOUNTS, "Must be none or allowed.").optional(),
 });
 export type RulesOfEngagementContent = z.infer<typeof RulesOfEngagementContentSchema>;
 

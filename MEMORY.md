@@ -503,6 +503,15 @@ A decision is recorded when it is **hard to reverse**, **surprising without cont
 | D-385 | The seven classes that host code verified for the AI engine keep their ids and texts and are shared; ten new ones are `SC-01` to `SC-10`; the AI model's list stays at twelve (Jev `extend_shared` 0.75, 0.70) | One table of Findings in the database and the Console; what a model may report does not grow unseen | accepted |
 | D-386 | Under Rules that do not allow query strings the scanner sends none, a link's own neither (Jev `no_query_at_all` 0.99, 0.99) | The person signed "Query strings: Not allowed". The words mean the same for every engine | accepted |
 | D-387 | The Events of a batch refused with 401 or 403 count as dropped in `shield.stats()` (Jev `count_as_dropped_here` 0.98, 0.98) | They were in no count. A test waited for that count until its loop ran out: 2.1 s on Linux, 4.8 s or more of 5 s on Windows, where it failed at last | accepted |
+| D-388 | Slice 55: the next part of the engine is test accounts (Jev `test_accounts` 0.79, 0.76) | Most of an API is behind a sign-in, and so is one customer reading the records of another | accepted |
+| D-389 | The credentials of test accounts are kept in the memory of the API process only (Jev `memory_only` 0.92, 0.90) | What is not stored cannot leak from a database, a backup or an export. The price: a restart refuses a queued Campaign | accepted |
+| D-390 | The signed Rules of Engagement must allow test accounts, in a field of their own (`accounts`), as with query strings (Jev `signed_field` 1.00, 1.00) | Signing in to a system is more than visiting it; nothing signed before says yes to it | accepted |
+| D-391 | A record of another account is reported only when A's list or profile shows it, the whole of B's does not, and nobody gets it without a sign-in (Jev `list_proof` 0.99, 0.99) | Two answers that are alike prove nothing: many records are shared | accepted |
+| D-392 | With test accounts a Campaign has 300 requests, 25 minutes and 6 MB (Jev `r300_25min` 0.75, 0.70) | Each endpoint is asked for up to three times. The rate stays one a second | accepted |
+| D-393 | Three new classes, SC-11 to SC-13; "a function for administrators that an ordinary account can open" is none of them (Jev `without_operator` 0.81, 0.77) | It would rest on a word in the address | accepted |
+| D-394 | Whether a credential is checked is tried with a changed copy of a token, key or cookie on at most three endpoints, never with HTTP Basic (Jev `tokens_and_cookies_three` 0.62, 0.54; asked again 0.40, 0.28) | A changed password may lock the account. Low both times: told to the owner; it can be taken out by itself | accepted |
+| D-395 | The launch form takes the header's name as text with suggestions and the value in a field that hides it; after a refusal the name is back, the value is not, and an account that was given is asked for until it is given again (Jev `header_text_kept` 0.60, 0.52) | A Campaign launched without its accounts by accident tests nothing behind the sign-in and uses up one of three a day | accepted |
+| D-396 | A password, token or session of fewer than eight characters is refused at launch (Jev `refuse_short_secret` 0.92, 0.90) | It could not be told from other text of an answer, so it could not be kept out of what is stored | accepted |
 | D-400 | The nineteen findings of the two reviews are corrected in two pull requests, both before 0.3.1 is proposed: 53a wrong code and broken pages (names, TypeScript, printer, loading, hashes, lines, label), 53b the file that carries what is planted (Jev `code_and_loading_then_holder` 0.62, 0.56) | A reviewer reads each part whole; the second part is a design of its own. Ticket 53 | accepted |
 | D-401 | (Replaced by D-409 in the same slice.) What imports a file that registers a worklet counts as the worklet's as well, with all it imports, unless that file asks first whether it runs in one (Jev `importers_unless_it_asks` 0.79, 0.76) | `addModule` with an address that is computed is not seen, and a worklet has nothing to decode strings with; a file that asks may be imported by the whole app, whose strings must not become plain. Ticket 53 | accepted |
 | D-402 | What is declared inside `declare global`, a declared module or namespace keeps its name in the whole file, a class of that name too (Jev `name_stays_in_the_file` 0.76, 0.70) | It adds to a type outside the file. Ticket 53 | accepted |
@@ -1024,6 +1033,18 @@ Next step for whoever continues:
 - **Lesson:** after a migration run the whole `api` project once; the file that lists the migrations belongs to no slice.
 - On the way: `notifier-email.test.ts` gave a mail 50 ms to be delivered and made `main` red on a busy runner; it waits for the mail now. The rule it proves still fails when it is broken.
 
+**2026-12-24, slice 55, test accounts: a Campaign that tests behind the sign-in**
+
+- Done (ticket 55, D-388 to D-396): `campaign-accounts.ts` in the protocol, the field `accounts` of the signed Rules, migration 0077, `credentials.ts` and `scan-accounts.ts` in `apps/api/src/campaign/`, the accounts in the launch form and on a Campaign's page, two users and eight weaknesses more in the reference API.
+- **Rule:** only the request gate holds a credential. The scanner says "as A". Whatever reads an answer of a target reads it after `mask`; nothing may read `response.body` or `response.headers` before.
+- **Rule:** what one account gets is reported only with a proof that it is not everybody's. A new check that compares answers uses `isSameAnswer` (values, not names) and a list that is whole; what it cannot prove it counts, and the coverage says so.
+- **Rule:** a sentence about what was tested is made from what was sent and answered, not from what was planned.
+- **Lesson:** a list of spellings is never complete. The first mask wrote a credential in the ways it knew and looked for each; the review found many more, and a body that took it 12 seconds. It now undoes the escapes of the answer once and looks for pieces of twelve characters: shorter code, one pass, and it finds what is cut or split too.
+- **Rule:** a limit on the length of an input stops the reading (`abort: true` in zod). Without it zod goes on to the patterns and rules of the whole object, with the text of any length: 100 KB took 12 seconds.
+- **Lesson:** "refused" and "not a success" are two things. Everything that was not 401 counted as "account A got in", so a rejected key looked like a tested API.
+- **Lesson:** a form that gives back what was typed gives back what was typed in the wrong field.
+- Next: slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), then CORS, records of one account, deeper database tests, the AI model as the second step.
+
 **2026-12-24, slice 53b, the file that carries what is planted**
 
 - PR 102 (53a) merged when all checks were green. One Windows job was run a second time: its red test was Shield's, and slice 52 corrected what it had found (D-387).
@@ -1061,7 +1082,7 @@ Next step for whoever continues:
 - **Rule:** whatever reads an answer of a target in the API's process gets a case in `campaign-scan-cost.test.ts`. The independent review held the process for two minutes with 64 KB: each step was bounded, their product was not. Bound the work of one answer, not of one step, and read what a document shares (`$ref`, an alias) once.
 - **Lesson:** a client that copies the fields it knows drops a new one without a word. The unit tests of the form, the action and the API were green; only the journey in a browser showed that the list never left the Console. `campaigns-api.test.ts` now compares the request with every field of the protocol's schema.
 - **Lesson:** a test that fails once on a slow machine may have been slow always. The Windows job took 4.8 of 5 seconds in every green run before; the reason was a real gap in Shield's statistics (D-387). Look at how long the test took when it was green before calling it a flake.
-- Next (ticket 52, "Left for later slices"): test accounts, CORS, more checks, the AI model as the second step.
+- Next (ticket 52, "Left for later slices"): test accounts (slice 55), CORS, more checks, the AI model as the second step.
 
 **2026-12-23, slice 47, a page that a bundler made still works after Harden**
 

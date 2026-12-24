@@ -117,6 +117,7 @@ describe("conflict reasons", () => {
       "campaign-rules-too-old",
       "campaign-intensity-exceeds",
       "campaign-verification-path-excluded",
+      "campaign-accounts-not-allowed",
       "campaign-ended",
       // Slice 18i (D-210): an admin key cannot lift App safe mode the operator holds.
       "safe-mode-held-by-operator",

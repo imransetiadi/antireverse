@@ -1,5 +1,11 @@
 // Isomorphic: this module is safe for browsers. It must not import a Node built-in.
 import { z } from "zod";
+import {
+  CAMPAIGN_ACCOUNT_NAMES,
+  CAMPAIGN_ACCOUNT_USES,
+  CampaignAccountShownSchema,
+  CampaignAccountsSchema,
+} from "./campaign-accounts.ts";
 import { CHANGED_BY_PATTERN, ID_PATTERNS } from "./constants.ts";
 import { AUTHORIZE_REASONS, exclusionMatchPath, type INTENSITIES, normaliseHost, normaliseTestPath } from "./prove.ts";
 import { readWith } from "./read-with.ts";
@@ -44,8 +50,8 @@ export const CAMPAIGN_LIMITS = deepFreeze({
   createdPerTargetPerDay: 3,
   /** Days after which signed Rules of Engagement no longer cover a new Campaign. */
   roeMaxAgeDays: 90,
-  /** Rows of the request log kept per Campaign. */
-  storedRequestsMax: 200,
+  /** Rows of the request log kept per Campaign: 200 before slice 55, whose Campaigns send up to 300 requests. */
+  storedRequestsMax: 320,
   /**
    * Characters of a Finding's evidence window: the short piece of a response around what a check matched. Nothing
    * else of a response body is kept anywhere (D-107).
@@ -99,6 +105,10 @@ export const CAMPAIGN_MODEL_NOTICE =
 export const CAMPAIGN_SCANNER_NOTICE =
   "Automated checks of the endpoints that were listed or found, without a sign-in. They can miss weaknesses. This is not a full penetration test.";
 
+/** The same for a Campaign of the scanner that was given test accounts (slice 55). */
+export const CAMPAIGN_SCANNER_ACCOUNTS_NOTICE =
+  "Automated checks of the endpoints that were listed or found, without a sign-in and with test accounts. They can miss weaknesses. This is not a full penetration test.";
+
 /** Which engine ran a Campaign. `model` names the AI model; the stand-in and the scanner have none. */
 export const CampaignEngineSchema = z.object({
   name: text(64).min(1),
@@ -142,11 +152,12 @@ export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number];
 export const CAMPAIGN_METHODS = ["GET", "HEAD"] as const;
 export type CampaignMethod = (typeof CAMPAIGN_METHODS)[number];
 
-/** The notice of a Campaign, by its engine. */
-export function campaignNotice(engine: Pick<CampaignEngine, "name">): string {
+/** The notice of a Campaign, by its engine and by whether it was given test accounts (the scanner only). */
+export function campaignNotice(engine: Pick<CampaignEngine, "name">, accounts = false): string {
   const kind = campaignEngineKind(engine);
   if (kind === "stand-in") return CAMPAIGN_STAND_IN_NOTICE;
-  return kind === "scanner" ? CAMPAIGN_SCANNER_NOTICE : CAMPAIGN_MODEL_NOTICE;
+  if (kind === "model") return CAMPAIGN_MODEL_NOTICE;
+  return accounts ? CAMPAIGN_SCANNER_ACCOUNTS_NOTICE : CAMPAIGN_SCANNER_NOTICE;
 }
 
 /**
@@ -228,6 +239,11 @@ export const CAMPAIGN_END_REASONS = [
   "rules_too_old",
   /** A start check: Campaigns are not enabled on this service. */
   "campaigns_disabled",
+  /**
+   * A start check: the Campaign was given test accounts and this process does not hold their credentials. They are
+   * kept in memory only (slice 55, D-389), so a restart loses those of a queued Campaign.
+   */
+  "credentials_lost",
   /** A start check: the host did not resolve, or an address it resolves to is not public. */
   "target_not_reachable",
   /** 20 probes were refused. */
@@ -672,6 +688,11 @@ export const CreateCampaignRequestSchema = z.object({
     .max(CAMPAIGN_ENDPOINTS_MAX)
     .refine((list) => JSON.stringify(list).length <= CAMPAIGN_ENDPOINTS_JSON_MAX, "The list is too long.")
     .optional(),
+  /**
+   * The scanner only (slice 55): one or two test accounts of the target. The signed Rules must allow them. The values
+   * are kept in the memory of the API process until the Campaign ends; no answer of the API returns them.
+   */
+  accounts: CampaignAccountsSchema.optional(),
 });
 export type CreateCampaignRequest = z.infer<typeof CreateCampaignRequestSchema>;
 
@@ -745,6 +766,33 @@ export const CampaignCoverageSchema = z.object({
   }),
   /** Operations that write, seen in an API description. None was sent. */
   writes: count(),
+  /** Only of a Campaign with test accounts (slice 55). `opened`, `refused` and `failed` are of those in `sign_in`. */
+  accounts: z
+    .object({
+      /** Accounts given at the launch. */
+      given: z.int().min(1).max(CAMPAIGN_ACCOUNT_NAMES.length),
+      /** Endpoints requested as account A, also those that refuse nobody and show strangers nothing. */
+      asked: count(),
+      /** Answered account A with a success. */
+      opened: count(),
+      /** Refused account A too. */
+      refused: count(),
+      /** Answered it with an error, or led it elsewhere. */
+      failed: count(),
+      /** Records of A that were requested as B. */
+      compared: count(),
+      /** Records of A that were not, because the Campaign had reached its limits or ended. */
+      uncompared: count(),
+      /** …because nothing showed that they are A's alone. */
+      unproven: count(),
+      /** Lists of A whose records have no identifier that was recognised. */
+      unnamed: count(),
+      /** Accounts that got nothing which the target does not give everyone: the credential may not be valid. */
+      not_accepted: z.array(z.enum(CAMPAIGN_ACCOUNT_NAMES)).max(CAMPAIGN_ACCOUNT_NAMES.length),
+      /** Accounts whose credential it accepted at first and then no longer. */
+      expired: z.array(z.enum(CAMPAIGN_ACCOUNT_NAMES)).max(CAMPAIGN_ACCOUNT_NAMES.length),
+    })
+    .optional(),
 });
 export type CampaignCoverage = z.infer<typeof CampaignCoverageSchema>;
 
@@ -798,6 +846,8 @@ export const CampaignSchema = z.object({
   model_turns: count().optional(),
   /** The scanner only (slice 52): how many endpoints the creator listed. */
   endpoints_listed: count().optional(),
+  /** The scanner only (slice 55): the test accounts it was given, by the header each uses. Never a value. */
+  accounts: z.array(CampaignAccountShownSchema).max(CAMPAIGN_ACCOUNT_NAMES.length).optional(),
   /** The scanner only: what was covered, once it ended. */
   coverage: CampaignCoverageSchema.optional(),
 });
@@ -874,6 +924,8 @@ export const CampaignRequestSchema = z.object({
     .enum(["link", "seed", "literal", "ownership", "repeat", "control", "description", "script", "listed"])
     .nullable()
     .optional(),
+  /** As which test account a sent request went out (slice 55). Absent or null: without a sign-in. */
+  account: z.enum(CAMPAIGN_ACCOUNT_USES).nullable().optional(),
 });
 export type CampaignRequest = z.infer<typeof CampaignRequestSchema>;
 
@@ -917,6 +969,8 @@ export const CampaignEvidenceSchema = z.object({
    * 1,024, 16,384 or 65,536 bytes) — kept in place of any text of the body.
    */
   size_bucket: z.union([z.literal(0), z.literal(1024), z.literal(16384), z.literal(65536)]).optional(),
+  /** As which test account the request went out (slice 55). Absent: without a sign-in. */
+  account: z.enum(CAMPAIGN_ACCOUNT_USES).optional(),
 });
 export type CampaignEvidence = z.infer<typeof CampaignEvidenceSchema>;
 
@@ -956,6 +1010,10 @@ export const CampaignFindingSchema = z.object({
       "api_description_public",
       "graphql_introspection",
       "hsts_missing",
+      // With test accounts (slice 55).
+      "object_access_crossed",
+      "credential_not_checked",
+      "secret_field_signed_in",
     ])
     .optional(),
   kind: z.enum(["host-verified", "ai-judged"]).optional(),
