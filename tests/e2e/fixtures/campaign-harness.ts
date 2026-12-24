@@ -194,6 +194,8 @@ export async function startHarness(
     /** `"environment"`: not passed at all, so that `AR_PROVE_CAMPAIGNS` decides, as it does outside tests. */
     enabled?: boolean | "environment";
     production?: boolean;
+    /** The engine of new Campaigns (slice 52). Default here: the stand-in, which most of these tests are about. */
+    creates?: "scanner" | "stand-in";
     /** Slice 15b: the model engine against a fake provider (test-only option of `startApi`). */
     model?: ModelEngineTesting;
     /** Tests only: another sandbox wrapper for engine children, or none (null), as on a host without one. */
@@ -248,6 +250,7 @@ export async function startHarness(
       ...(options.production === true
         ? {}
         : { testing: { ca: CA, port: target.port, allowLoopback: true, ...(options.real === true ? {} : FAST) } }),
+      creates: options.creates ?? "stand-in",
       engine: (run) => (engine.run ?? runCampaignEngine)(run),
       ...(options.model === undefined ? {} : { model: options.model }),
       ...(options.evaluation === undefined ? {} : { evaluation: options.evaluation }),

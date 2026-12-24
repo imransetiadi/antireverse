@@ -139,6 +139,12 @@ export const TIMING_FILES: readonly TimingFile[] = [
   },
   {
     project: "api",
+    file: "apps/api/test/campaign-scan-cost.test.ts",
+    kind: "cpu",
+    why: "Slice 52: what the scanner reads of one answer (512 KB) holds the process of the API under 1.5 s, on the texts that held it for 3 s to minutes. Alone 20 to 200 ms.",
+  },
+  {
+    project: "api",
     file: "apps/api/test/campaign-model-host.test.ts",
     kind: "start-up",
     why: "Slice 15b: a stop during a model call kills the engine child within 2 s, and hostile children are killed at a 400 ms idle watchdog: bounds on starting and stopping a process.",

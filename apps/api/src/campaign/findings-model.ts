@@ -16,6 +16,7 @@ import { randomBytes } from "node:crypto";
 import {
   CAMPAIGN_LIMITS,
   type CampaignEvidence,
+  type CampaignFindingClass,
   MODEL_FINDING_TABLE,
   MODEL_PAYLOADS,
   type ModelFindingClass,
@@ -27,7 +28,7 @@ import type { GateHeld } from "./gate.ts";
 import { evidenceWindow } from "./redact.ts";
 
 // A stack frame as Node prints it (the 15a pattern): every part is bounded and none can match a line break.
-const STACK_FRAME = /\n[ \t]{1,16}at [^\s()]{1,200} \([^\s()]{1,400}:\d{1,7}:\d{1,7}\)/;
+export const STACK_FRAME = /\n[ \t]{1,16}at [^\s()]{1,200} \([^\s()]{1,400}:\d{1,7}:\d{1,7}\)/;
 const LISTING_TITLE = /<title>Index of \/[^<\n]{0,200}<\/title>/i;
 const VERSION = /\d{1,4}\.\d{1,4}/;
 const SECURITY_HEADERS = ["content-security-policy", "x-content-type-options", "x-frame-options"] as const;
@@ -110,7 +111,7 @@ export function controlDiffers(target: string, control: GateHeld): boolean {
   return !isFile(file, control);
 }
 
-const around = (body: string, needle: string | RegExp): string | null => {
+export const around = (body: string, needle: string | RegExp): string | null => {
   const index = typeof needle === "string" ? body.indexOf(needle) : body.search(needle);
   if (index === -1) return null;
   const start = Math.max(0, index - WINDOW_LEAD);
@@ -164,12 +165,12 @@ function verify(name: ModelFindingClass, held: GateHeld): string | null {
 }
 
 /** The headers each host-verified class reads: all of a response's headers its Finding keeps, besides the media type. */
-const CLASS_HEADERS: Partial<Record<ModelFindingClass, readonly string[]>> = {
+const CLASS_HEADERS: Partial<Record<CampaignFindingClass, readonly string[]>> = {
   security_headers_missing: SECURITY_HEADERS,
   server_version: ["server", "x-powered-by"],
 };
 
-function keptHeaders(name: ModelFindingClass, held: GateHeld): Record<string, string> {
+function keptHeaders(name: CampaignFindingClass, held: GateHeld): Record<string, string> {
   const kept: Record<string, string> = {};
   const media = mediaTypeToken(held.headers["content-type"]);
   if (media !== null) kept["content-type"] = media;
@@ -195,22 +196,26 @@ export function modelFindingRefused(name: ModelFindingClass, held: GateHeld): bo
  * class's verifier does not match (the report is dropped). Never anything a model said.
  */
 export function judgeModelFinding(name: ModelFindingClass, held: GateHeld): CampaignEvidence | null {
-  const base = {
+  if (MODEL_FINDING_TABLE[name].kind === "ai-judged") {
+    return { ...evidenceOf(name, held, ""), size_bucket: modelSizeBucket(held.bodyBytes) };
+  }
+  const window = verify(name, held);
+  return window === null ? null : evidenceOf(name, held, window);
+}
+
+/** The evidence of a host-verified Finding: the status, the headers its class reads and `window`. */
+export function evidenceOf(name: CampaignFindingClass, held: GateHeld, window: string): CampaignEvidence {
+  // Stored as a piece of what the host held: a window the cleaning would change is not kept at all.
+  const stored = evidenceWindow(window);
+  return {
     method: held.method,
     target: held.target,
     status: held.status,
     truncated: held.truncated,
     location: held.location,
+    headers: keptHeaders(name, held),
+    excerpt: stored === window || held.body.includes(stored) ? stored : "",
   };
-  if (MODEL_FINDING_TABLE[name].kind === "ai-judged") {
-    return { ...base, headers: keptHeaders(name, held), excerpt: "", size_bucket: modelSizeBucket(held.bodyBytes) };
-  }
-  const window = verify(name, held);
-  if (window === null) return null;
-  // Stored as a piece of what the host held: a window the cleaning would change is not kept at all.
-  const stored = evidenceWindow(window);
-  const excerpt = stored === window || held.body.includes(stored) ? stored : "";
-  return { ...base, headers: keptHeaders(name, held), excerpt };
 }
 
 /**

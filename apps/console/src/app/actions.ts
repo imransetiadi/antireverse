@@ -21,6 +21,7 @@ import {
   type AuthorizeResult,
   CAMPAIGN_INTENSITIES,
   CAMPAIGN_LIMITS,
+  type CampaignEndpoint,
   type CampaignIntensity,
   CONTAINMENT_LIMITS,
   CONTAINMENT_TTLS,
@@ -67,6 +68,7 @@ import {
   ROE_LIMITS,
   type RuleLimit,
   RulesOfEngagementContentSchema,
+  readEndpointList,
   SignInEmailSchema,
   type SimulationResult,
   type StepUpOptions,
@@ -79,6 +81,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { confirmRecipientToken } from "@/features/alerts/confirm.ts";
 import { auditFilterFrom, auditQueryFrom } from "@/features/audit/query.ts";
+import { ENDPOINTS_TEXT_MAX } from "@/features/campaigns/labels.ts";
 import { suggestCidr } from "@/features/containment/format.ts";
 import { untilFromDate } from "@/features/findings/format.ts";
 import { isBroadEnforce, newlyBroad, newlyEnforced } from "@/features/policy/broad.ts";
@@ -117,6 +120,7 @@ import {
   getMe,
   getPolicy,
   getPolicyVersion,
+  getTarget,
   ignoreFinding,
   liftContainment,
   listAudit,
@@ -2073,6 +2077,8 @@ export async function checkAuthorizationAction(
 export interface NewCampaignValues {
   target: string;
   intensity: string;
+  /** The endpoints as typed (slice 52); empty where the form does not ask for them. */
+  endpoints: string;
 }
 
 export type CreateCampaignState = null | {
@@ -2096,7 +2102,24 @@ const CAMPAIGN_FIELD_REFUSAL: Readonly<Record<string, FieldError>> = {
   staging: { path: "staging", message: t("error.campaign.staging") },
   production_confirm: { path: "production_confirm", message: t("error.campaign.production") },
   model_processing: { path: "model_processing", message: t("error.campaign.modelProcessing") },
+  endpoints: { path: "endpoints", message: t("error.campaign.endpoints.none") },
 };
+
+/**
+ * The endpoints of a typed list or a pasted API description (slice 52). A list with a line that cannot be used is
+ * refused, so that a mistyped path is not left out unseen; of a description what can be requested is taken.
+ */
+function endpointsFrom(typed: string, host: string): { endpoints: CampaignEndpoint[] } | { error: FieldError } {
+  const read = readEndpointList(typed, host);
+  const error = (message: string) => ({ error: { path: "endpoints", message } });
+  if (read.kind === "list" && read.unusable > 0)
+    return error(
+      read.unusable === 1
+        ? t("error.campaign.endpoints.line", { host })
+        : t("error.campaign.endpoints.lines", { count: read.unusable, host }),
+    );
+  return read.endpoints.length === 0 ? error(t("error.campaign.endpoints.none")) : { endpoints: read.endpoints };
+}
 
 const CAMPAIGNS_UNAVAILABLE: Readonly<Record<CampaignsUnavailable, MessageKey>> = {
   disabled: "error.campaign.disabled",
@@ -2137,7 +2160,7 @@ function campaignLimited(retryAfter: number | undefined): string {
   return t("error.campaign.limited", { ...limits, minutes: Math.max(1, Math.ceil(retryAfter / 60)) });
 }
 
-/** Launches a Campaign and opens its page. A refusal keeps the target, the intensity and the reason. */
+/** Launches a Campaign and opens its page. A refusal keeps the target, the intensity, the endpoints and the reason. */
 export async function createCampaignAction(
   previous: CreateCampaignState,
   formData: FormData,
@@ -2149,7 +2172,12 @@ async function createCampaignChange(_previous: CreateCampaignState, formData: Fo
   const key = await readSession();
   if (!key) redirect(ROUTES.home);
 
-  const values: NewCampaignValues = { target: text(formData, "target"), intensity: text(formData, "intensity") };
+  const values: NewCampaignValues = {
+    target: text(formData, "target"),
+    intensity: text(formData, "intensity"),
+    // A browser sends a line break as two characters; the field counts one.
+    endpoints: text(formData, "endpoints").replaceAll("\r\n", "\n"),
+  };
   const refused = (errors: FieldError[]): CreateCampaignState => ({ ok: false, errors, values });
   const confirm = text(formData, "confirm");
   const read = reasonFrom(formData, true);
@@ -2158,6 +2186,8 @@ async function createCampaignChange(_previous: CreateCampaignState, formData: Fo
     errors.push({ path: "target", message: t("error.campaign.target.required") });
   if (!isCampaignIntensity(values.intensity))
     errors.push({ path: "intensity", message: t("error.campaign.intensity") });
+  if (values.endpoints.length >= ENDPOINTS_TEXT_MAX)
+    errors.push({ path: "endpoints", message: t("error.campaign.endpoints.long", { max: ENDPOINTS_TEXT_MAX }) });
   if (confirm.length === 0 || confirm.length > 300)
     errors.push({ path: "confirm", message: t("error.campaign.confirm") });
   // Slice 27: the declaration is chosen for this attempt: a staging or test system, or a production one, which also
@@ -2173,6 +2203,14 @@ async function createCampaignChange(_previous: CreateCampaignState, formData: Fo
 
   let campaignId: string;
   try {
+    let endpoints: CampaignEndpoint[] | undefined;
+    if (values.endpoints !== "") {
+      // Whole addresses are of this host or of none, so the list is read against the chosen target's.
+      const { target } = await getTarget(key, values.target);
+      const read = endpointsFrom(values.endpoints, target.host);
+      if ("error" in read) return refused([read.error]);
+      endpoints = read.endpoints;
+    }
     ({
       campaign: { id: campaignId },
     } = await createCampaign(
@@ -2186,6 +2224,7 @@ async function createCampaignChange(_previous: CreateCampaignState, formData: Fo
         // The consent of a model Campaign (slice 15b): the checkbox itself, ticked for this attempt. A stand-in
         // service's form has no such box, and nothing is sent.
         ...(formData.get("model_processing") === "on" ? { model_processing: true as const } : {}),
+        ...(endpoints === undefined ? {} : { endpoints }),
       },
       withReason(read.reason),
     ));
@@ -2198,10 +2237,11 @@ async function createCampaignChange(_previous: CreateCampaignState, formData: Fo
       return refused([{ path: "", message: t(CAMPAIGNS_UNAVAILABLE[error.kind]) }]);
     }
     if (error instanceof ConflictError) return refused([campaignConflict(error)]);
+    if (error instanceof NotFoundError) return refused([{ path: "target", message: t("error.campaign.target.gone") }]);
     if (error instanceof RateLimitedError) return refused([{ path: "", message: campaignLimited(error.retryAfter) }]);
     if (error instanceof ValidationError) {
       const known = error.errors.flatMap((entry) => {
-        const field = CAMPAIGN_FIELD_REFUSAL[entry.path];
+        const field = CAMPAIGN_FIELD_REFUSAL[entry.path.split(".")[0] as string];
         return field === undefined ? [] : [field];
       });
       return refused(known.length > 0 ? known : [{ path: "", message: t("error.api.failed") }]);

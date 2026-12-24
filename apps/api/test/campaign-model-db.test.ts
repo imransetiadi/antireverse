@@ -1,6 +1,6 @@
 import {
+  CAMPAIGN_FINDING_TABLE,
   CAMPAIGN_MODEL_LIMITS,
-  MODEL_FINDING_CLASSES,
   MODEL_FINDING_TABLE,
   modelEngineTag,
   STAND_IN_ENGINE,
@@ -368,19 +368,19 @@ describe("migration 0045: a model Campaign's Findings, request sources and conse
         ),
       );
       expect(rows).toEqual(
-        MODEL_FINDING_CLASSES.map((name) => {
-          const entry = MODEL_FINDING_TABLE[name];
-          return {
+        // The AI engine's twelve and the scanner's ten (slice 52).
+        Object.entries(CAMPAIGN_FINDING_TABLE)
+          .map(([name, entry]) => ({
             class: name,
             check_id: entry.id,
             kind: entry.kind,
             severity: entry.severity,
             title: entry.title,
             description: entry.description,
-          };
-        }).sort((a, b) => a.check_id.localeCompare(b.check_id)),
+          }))
+          .sort((a, b) => a.check_id.localeCompare(b.check_id)),
       );
-      expect(rows).toHaveLength(12);
+      expect(rows).toHaveLength(22);
       // The request role reads it and cannot change it: it is a function of the database owner's.
       expect(
         await sqlState(

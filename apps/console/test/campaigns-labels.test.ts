@@ -7,7 +7,10 @@ import {
   CAMPAIGN_STATUSES,
   EXAMPLE_RULES_OF_ENGAGEMENT,
   EXAMPLE_TARGET,
+  modelEngineTag,
   type RulesOfEngagementVersion,
+  SCANNER_ENGINE,
+  STAND_IN_ENGINE,
   type Target,
 } from "@antireverse/protocol";
 import { describe, expect, it } from "vitest";
@@ -20,6 +23,7 @@ import {
   isActive,
   offeredIntensities,
   REFUSAL_LABEL,
+  REQUEST_SOURCE_LABEL,
   SEND_FAILURE_LABEL,
   STATUS_LABEL,
 } from "@/features/campaigns/labels.ts";
@@ -48,29 +52,38 @@ describe("Campaign words", () => {
   it("has plain words for every status, end reason, refusal reason, send failure and Finding state", () => {
     for (const status of CAMPAIGN_STATUSES) expect(t(STATUS_LABEL[status])).toMatch(/^[A-Z][a-z]+$/);
     for (const reason of CAMPAIGN_END_REASONS) {
-      const text = endReasonText(reason);
-      expect(text.length).toBeGreaterThan(10);
-      expect(text).not.toContain("_");
-      expect(text).not.toContain("{");
+      for (const engine of [STAND_IN_ENGINE, SCANNER_ENGINE, modelEngineTag("claude-opus-5-5")]) {
+        const text = endReasonText(reason, engine);
+        expect(text.length).toBeGreaterThan(10);
+        expect(text).not.toContain("_");
+        expect(text).not.toContain("{");
+      }
       expect(END_REASON_LABEL[reason]).toBe(`campaign.end.${reason}`);
     }
     for (const reason of CAMPAIGN_REFUSAL_REASONS) expect(t(REFUSAL_LABEL[reason])).not.toContain("_");
+    for (const label of Object.values(REQUEST_SOURCE_LABEL)) expect(t(label)).toMatch(/^[A-Z]/);
     for (const failure of CAMPAIGN_SEND_FAILURES) expect(t(SEND_FAILURE_LABEL[failure])).not.toContain("_");
     for (const state of CAMPAIGN_FINDING_STATES) expect(t(FINDING_STATE_LABEL[state])).toMatch(/^[A-Z]/);
     expect(t(FINDING_STATE_LABEL.unverified)).toBe("Unverified");
     expect(t(FINDING_STATE_LABEL.confirmed)).toBe("Confirmed");
-    expect(endReasonText("request_budget")).toBe("The budget of 60 requests was used up.");
-    expect(endReasonText("refusal_limit")).toBe("20 probes were refused, so the Campaign was ended.");
-    expect(endReasonText("verification_path_excluded")).toBe(
+    expect(endReasonText("request_budget", STAND_IN_ENGINE)).toBe("The budget of 60 requests was used up.");
+    // Each engine has its own budgets.
+    expect(endReasonText("request_budget", SCANNER_ENGINE)).toBe("The budget of 180 requests was used up.");
+    expect(endReasonText("time_budget", SCANNER_ENGINE)).toBe("The time budget of 15 minutes was used up.");
+    expect(endReasonText("request_budget", modelEngineTag("claude-opus-5-5"))).toBe(
+      "The budget of 40 requests was used up.",
+    );
+    expect(endReasonText("refusal_limit", STAND_IN_ENGINE)).toBe("20 probes were refused, so the Campaign was ended.");
+    expect(endReasonText("verification_path_excluded", STAND_IN_ENGINE)).toBe(
       "The DNS record did not prove ownership at the start, and the Rules of Engagement exclude the path of the ownership file, the other way to prove it. No request was sent. Publish the DNS record, or sign Rules that do not exclude the path.",
     );
-    expect(endReasonText("target_not_verified")).toBe(
+    expect(endReasonText("target_not_verified", STAND_IN_ENGINE)).toBe(
       "Ownership of the target could not be confirmed: its last check is too old, or at the start the DNS record did not hold the token and the verification file was not served from the address the Campaign would use.",
     );
-    expect(endReasonText("nothing_sent")).toBe(
+    expect(endReasonText("nothing_sent", STAND_IN_ENGINE)).toBe(
       "No request was sent, so nothing was tested: every probe was refused (the Rules of Engagement may exclude the paths), or the engine asked for none.",
     );
-    expect(endReasonText("nothing_answered")).toBe(
+    expect(endReasonText("nothing_answered", STAND_IN_ENGINE)).toBe(
       "No request got a response: the target did not accept the connection, or its certificate is not valid for the host. Nothing was tested.",
     );
     expect(t(SEND_FAILURE_LABEL.invalid_response)).toBe("Invalid response");
@@ -78,7 +91,10 @@ describe("Campaign words", () => {
   });
 
   it("states the effect in the numbers of the protocol's limits", () => {
-    expect(campaignEffect()).toBe(
+    expect(campaignEffect(SCANNER_ENGINE)).toBe(
+      "Airverse learns the endpoints of the target from its pages, scripts and API description, adds those you list, and tests each one. At most 180 GET or HEAD requests, 1 per second, for at most 15 minutes. No request bodies, cookies or credentials. Redirects are never followed.",
+    );
+    expect(campaignEffect(STAND_IN_ENGINE)).toBe(
       "At most 60 GET or HEAD requests, 1 per second, for at most 5 minutes. No request bodies, cookies or credentials. Redirects are never followed.",
     );
   });

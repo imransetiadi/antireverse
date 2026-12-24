@@ -5,9 +5,12 @@ import {
   type Campaign,
   type CampaignCatalogProbe,
   type CampaignChecks,
+  type CampaignCoverage,
   type CampaignEndReason,
+  type CampaignEngine,
   campaignCatalog,
   campaignChecksSentence,
+  campaignEngineKind,
   campaignSentSentence,
   canonicalCampaignPath,
   challengeRecordName,
@@ -15,7 +18,8 @@ import {
   modelDroppedSentence,
   readWith,
   roeQueries,
-  STAND_IN_ENGINE,
+  scanCoverageSentence,
+  scanDroppedSentence,
   statusOfEndReason,
   VERIFICATION_FILE_PATH,
 } from "@antireverse/protocol";
@@ -40,6 +44,7 @@ import {
 } from "../prove/verify.ts";
 import {
   campaignControl,
+  campaignEndpoints,
   campaignQueue,
   campaignsWithoutOperatorEntry,
   claimCampaign,
@@ -72,6 +77,14 @@ import {
   modelJudge,
   runModelCampaign,
 } from "./model-host.ts";
+import {
+  createScanState,
+  runScanCampaign,
+  SCAN_GATE_PROFILE,
+  scanChecks,
+  scanCoverage,
+  scanJudge,
+} from "./scan-host.ts";
 
 /** The evaluation's observer of every model Campaign of this process (see `ModelObserver` in model-host.ts). */
 export interface CampaignModelObserver {
@@ -149,8 +162,13 @@ export interface CampaignRunnerOptions {
   probes?: readonly CampaignCatalogProbe[] | undefined;
   /** For tests only (see `CampaignTesting`). */
   testing?: CampaignTesting | undefined;
-  /** The model engine (slice 15b). Default: not selected — the stand-in runs. */
+  /** The model engine (slice 15b). Default: not selected. */
   model?: ModelEngine | undefined;
+  /**
+   * The engine of new Campaigns where the model engine is not selected (slice 52): `startApi` passes its choice, the
+   * scanner by default. Default here: the stand-in. A Campaign runs by the tag it was created with, whatever this is.
+   */
+  creates?: CampaignEngine | undefined;
   /**
    * Whether engine children run inside the operating system's sandbox on this host (D-175): what the start-up
    * self-test came to, and — tests only — another wrapper. A stand-in child is wrapped wherever there IS a wrapper,
@@ -177,6 +195,8 @@ export interface CampaignService {
   readonly enabled: boolean;
   /** Whether engine children run sandboxed on this host (D-175). Absent: not tested. */
   readonly sandbox?: Pick<EngineSandbox, "state" | "sandboxed" | "reason"> | undefined;
+  /** The engine of new Campaigns where the model engine is not selected (slice 52). Absent: the stand-in. */
+  readonly creates?: CampaignEngine | undefined;
   /** The model engine (slice 15b): whether it is selected and on. Absent: not selected. */
   readonly model?: Pick<ModelEngine, "state" | "spend" | "setDisabled" | "trip"> | undefined;
   /** Told that a Campaign was queued. */
@@ -281,6 +301,8 @@ interface CampaignEnd {
   findingsDropped?: number;
   /** A model Campaign: the model turns it used. */
   modelTurns?: number;
+  /** A scanner Campaign: what was covered. */
+  coverage?: CampaignCoverage;
 }
 
 /** Milliseconds a stop waits for a Campaign's run to end. The engine's worker is terminated at once; this is for a run that does not come back anyway. */
@@ -522,7 +544,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
   async function finish(
     organizationId: string,
     campaign: Pick<Campaign, "id">,
-    end: { reason: CampaignEndReason; started: boolean; checks: CampaignChecks | null; findingsDropped?: number },
+    end: CampaignEnd,
     operator?: OperatorStop,
   ): Promise<{ ended: boolean; entered: boolean }> {
     const at = now();
@@ -560,17 +582,22 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
         const dropped = end.findingsDropped ?? 0;
         // A model Campaign's dropped reports are not a stand-in's lost Findings (step B review, M1): the sentence
         // says what happened, and that the Campaign went on.
+        const kind = campaignEngineKind(before.engine);
         const lost =
           dropped === 0
             ? ""
-            : before.engine.name === STAND_IN_ENGINE.name
+            : kind === "stand-in"
               ? ` ${dropped} ${dropped === 1 ? "Finding" : "Findings"} could not be stored.`
-              : ` ${modelDroppedSentence(dropped)}`;
+              : ` ${kind === "scanner" ? scanDroppedSentence(dropped) : modelDroppedSentence(dropped)}`;
+        const covered =
+          end.coverage !== undefined
+            ? scanCoverageSentence(end.coverage)
+            : end.checks === null
+              ? ""
+              : campaignChecksSentence(end.checks);
         // Exactly what was sent, counted from the request log (every request is in it before it goes out).
         const summary = started
-          ? `The Campaign ended: ${status} (${reason}); ${campaignSentSentence(sent, await hasOwnershipRequest(q, campaign.id))}, ${before.requests_refused} refused. ${
-              end.checks === null ? "" : campaignChecksSentence(end.checks)
-            }${lost}`
+          ? `The Campaign ended: ${status} (${reason}); ${campaignSentSentence(sent, await hasOwnershipRequest(q, campaign.id))}, ${before.requests_refused} refused. ${covered}${lost}`
           : `The Campaign did not start: ${status} (${reason}). ${
               sent === 0 ? "Nothing was sent." : "The ownership check was requested; no probe was sent."
             }`;
@@ -611,13 +638,15 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
         current: await currentVersion(q),
         token: (await findTarget(q, campaign.target_id))?.token ?? null,
         lastSeq: await lastRequestSeq(q, campaignId),
+        endpoints: await campaignEndpoints(q, campaignId),
       };
     });
     if (facts === null || signal.aborted) return;
     const { campaign, control, current } = facts;
     if (!enabled) return void (await refuse("campaigns_disabled"));
     // A model Campaign runs with the broker or not at all (slice 15b): never as a stand-in's in its place.
-    const isModel = campaign.engine.name !== STAND_IN_ENGINE.name;
+    const kind = campaignEngineKind(campaign.engine);
+    const isModel = kind === "model";
     if (isModel) entry.model = true;
     // The operator turned model spending off: a model Campaign that was still queued ends as the operator's stop.
     if (isModel && modelEngine.state().reason === "model_disabled") return void (await refuse("operator_kill"));
@@ -698,11 +727,17 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
 
     // What the host holds of a model Campaign: the links it extracts and what the model has had sent.
     const modelState = isModel ? createModelState(campaign.intensity, roeQueries(current)) : null;
+    // …or of a scanner's (slice 52): the endpoints it knows, what it reported.
+    const scanState = kind === "scanner" ? createScanState(campaign.intensity, roeQueries(current)) : null;
     const gate = createGate({
       campaign: { id: campaign.id, host: campaign.host, roeId: campaign.roe_id, intensity: campaign.intensity },
       // What the engine may ask for: its declared catalog, read on this side from its definition — or, for a model
       // Campaign, the request grammar with the model Campaign's budgets (D-158).
-      ...(modelState === null ? { catalog: probes } : { judge: modelJudge(modelState), profile: MODEL_GATE_PROFILE }),
+      ...(modelState !== null
+        ? { judge: modelJudge(modelState), profile: MODEL_GATE_PROFILE }
+        : scanState !== null
+          ? { judge: scanJudge(scanState), profile: SCAN_GATE_PROFILE }
+          : { catalog: probes }),
       // An earlier process may have started this Campaign's checks: its log and its budgets go on from there.
       already: {
         seq: facts.lastSeq,
@@ -908,6 +943,53 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
         checks: null,
         findingsDropped: modelState.dropped,
         modelTurns: modelState.turns,
+      };
+      entry.end = end;
+      await finish(organizationId, campaign, end);
+      return;
+    }
+
+    if (scanState !== null) {
+      // --- A scanner Campaign (slice 52): host code, no child process. scan-host.ts decides, the gate sends. --------
+      try {
+        await runScanCampaign({
+          campaign: { host: campaign.host },
+          exclusions: current.exclusions,
+          endpoints: facts.endpoints,
+          gate,
+          state: scanState,
+          findings: {
+            async report(finding) {
+              try {
+                return await db.tx({ organizationId }, (q) =>
+                  reportModelFinding(q, organizationId, campaign.id, { ...finding, at: now() }),
+                );
+              } catch (error) {
+                logger.warn(`campaign finding not stored id=${campaign.id} ${(error as Error).name}`);
+                throw error;
+              }
+            },
+            confirm: (finding) =>
+              db.tx({ organizationId }, (q) => confirmModelFinding(q, campaign.id, finding.class, finding.path, now())),
+          },
+        });
+      } catch (error) {
+        // Its own code failed: nothing more is sent, and the Campaign says so.
+        logger.warn(`campaign scanner failed id=${campaign.id} ${(error as Error).name}`);
+      }
+      // As for the others: a stop is final, and nothing more may be sent.
+      const stopped = signal.aborted ? endReasonOf(signal.reason) : null;
+      if (!signal.aborted) controller.abort("engine_error");
+      let reason: CampaignEndReason =
+        stopped !== null && STOPS.has(stopped) ? stopped : (gate.ended() ?? stopped ?? "engine_error");
+      // A Finding that could not be stored: the report would silently lack it.
+      if (scanState.unstored > 0 && reason === "checks_complete") reason = "engine_error";
+      const end: CampaignEnd = {
+        reason,
+        started: true,
+        checks: scanChecks(scanState),
+        findingsDropped: scanState.unstored + scanState.omitted,
+        coverage: scanCoverage(scanState),
       };
       entry.end = end;
       await finish(organizationId, campaign, end);
@@ -1134,6 +1216,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
 
   return {
     enabled,
+    creates: options.creates,
     model: modelEngine,
     sandbox: options.sandbox,
     async start() {

@@ -38,6 +38,7 @@ const held = (over: Partial<GateHeld> = {}): GateHeld => ({
   location: null,
   bodyBytes: 13,
   locationHost: null,
+  facts: null,
   ...over,
 });
 const SECRET = "CUSTOMER-RECORD jane 4111-1111";

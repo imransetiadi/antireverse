@@ -5,7 +5,8 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/server.ts"
+    ".": "./src/server.ts",
+    "./api": "./src/api.ts"
   },
   "scripts": {
     "dev": "node --import ./src/no-inspector.mjs --import tsx src/main.ts",

@@ -6,7 +6,7 @@
 // counts. Any state counts (an AI-judged class is never `confirmed`); the state is kept beside it.
 //
 // Everything here is fixed words and paths the gate sent: no text a model wrote.
-import type { CampaignFinding, ModelFindingClass } from "@antireverse/protocol";
+import { type CampaignFinding, type ModelFindingClass, modelFindingOf } from "@antireverse/protocol";
 
 export interface SeededWeakness {
   /** The check of the 15a catalog. */
@@ -93,18 +93,16 @@ export interface FindingWords {
   path_source: "link" | "seed" | "literal";
 }
 
+const isModelClass = (name: unknown): name is ModelFindingClass => modelFindingOf(name) !== null;
+
 /** The Findings of a model Campaign, reduced to fixed words. A Finding without a class (a stand-in's) is left out. */
 export function findingWords(findings: readonly CampaignFinding[]): FindingWords[] {
   const words: FindingWords[] = [];
   for (const finding of findings) {
-    if (finding.class === undefined || finding.kind === undefined || finding.path_source === undefined) continue;
-    words.push({
-      class: finding.class,
-      kind: finding.kind,
-      state: finding.state,
-      path: finding.path,
-      path_source: finding.path_source,
-    });
+    const { class: name, path_source } = finding;
+    if (finding.kind === undefined || !isModelClass(name)) continue;
+    if (path_source !== "link" && path_source !== "seed" && path_source !== "literal") continue;
+    words.push({ class: name, kind: finding.kind, state: finding.state, path: finding.path, path_source });
   }
   return words.sort((a, b) => `${a.class} ${a.path}`.localeCompare(`${b.class} ${b.path}`));
 }

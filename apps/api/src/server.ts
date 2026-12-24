@@ -1,7 +1,14 @@
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
-import { CAMPAIGNS_VARIABLE, type CampaignCatalogProbe, spendMonth } from "@antireverse/protocol";
+import {
+  CAMPAIGNS_VARIABLE,
+  type CampaignCatalogProbe,
+  MODEL_ENGINE_VARIABLES,
+  SCANNER_ENGINE,
+  STAND_IN_ENGINE,
+  spendMonth,
+} from "@antireverse/protocol";
 import { type NetworkDenial, type NetworkDenyWrapper, refuseInspectorSignal } from "@antireverse/prove";
 import { serve } from "@hono/node-server";
 import { type AppDeps, createApp } from "./app.ts";
@@ -11,7 +18,12 @@ import { type AssessmentRunner, type AssessmentRunnerOptions, createAssessmentRu
 import { type AttestationKeys, createAttestationKeys } from "./attestation/keys.ts";
 import { devCodeSink, readSignInSettings, type SignInDeps, smtpCodeSink } from "./auth/sign-in.ts";
 import { createEventBus, type EventBus } from "./bus.ts";
-import { type ModelEngine, type ModelEngineTesting, startModelEngine } from "./campaign/model-engine.ts";
+import {
+  campaignEngineChoice,
+  type ModelEngine,
+  type ModelEngineTesting,
+  startModelEngine,
+} from "./campaign/model-engine.ts";
 import {
   type CampaignEngineRunner,
   type CampaignModelObserver,
@@ -189,6 +201,11 @@ export interface StartApiOptions {
    */
   campaigns?: {
     enabled?: boolean;
+    /**
+     * The engine of new Campaigns (slice 52). Default: what `AR_PROVE_ENGINE` names, the scanner without it. The model
+     * engine is not chosen here: it has its own conditions (slice 15b).
+     */
+    creates?: "scanner" | "stand-in";
     testing?: CampaignTesting;
     engine?: CampaignEngineRunner;
     /** With a scripted `engine` only (tests): the probes that script may send. Default: the stand-in's catalog. */
@@ -530,6 +547,10 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
     db,
     enabled: campaignsEnabled,
     model: modelEngine,
+    creates:
+      (options.campaigns?.creates ?? campaignEngineChoice(process.env[MODEL_ENGINE_VARIABLES.engine])) === "stand-in"
+        ? STAND_IN_ENGINE
+        : SCANNER_ENGINE,
     spendAlert: announce,
     onModelCall: options.campaigns?.onModelCall,
     modelObserver: options.campaigns?.modelObserver,

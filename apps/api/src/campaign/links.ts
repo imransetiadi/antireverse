@@ -37,8 +37,19 @@ export interface ExtractedLinks {
   dropped: number;
 }
 
+/** The attribute values of a page that may be links, in their order: at most `CANDIDATES_MAX`. */
+export function linkCandidates(body: string): string[] {
+  const candidates: string[] = [];
+  ATTRIBUTE.lastIndex = 0;
+  for (let match = ATTRIBUTE.exec(body); match !== null; match = ATTRIBUTE.exec(body)) {
+    candidates.push(match[1] ?? match[2] ?? match[3] ?? "");
+    if (candidates.length >= CANDIDATES_MAX) break;
+  }
+  return candidates;
+}
+
 /** One candidate, as a link of the Campaign's host — or null. */
-function sameHostLink(raw: string, at: { host: string; path: string }): HeldLink | null {
+export function sameHostLink(raw: string, at: { host: string; path: string }): HeldLink | null {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point.
   if (raw.length === 0 || raw.length > 300 || /[\\\u0000-\u001f]/.test(raw)) return null;
   let url: URL;
@@ -95,11 +106,7 @@ export function extractLinks(
   if (typeof headers.location === "string" && headers.location !== "other-host" && headers.location !== "same-host") {
     candidates.push(headers.location);
   }
-  ATTRIBUTE.lastIndex = 0;
-  for (let match = ATTRIBUTE.exec(body); match !== null; match = ATTRIBUTE.exec(body)) {
-    candidates.push(match[1] ?? match[2] ?? match[3] ?? "");
-    if (candidates.length >= CANDIDATES_MAX) break;
-  }
+  candidates.push(...linkCandidates(body).slice(0, CANDIDATES_MAX - candidates.length));
   const links: HeldLink[] = [];
   const seen = new Set<string>();
   let dropped = 0;

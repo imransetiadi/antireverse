@@ -2,6 +2,7 @@
 // Identifier, key and bundle functions need node:crypto and live in "@antireverse/protocol/server".
 export * from "./accounts.ts";
 export * from "./api.ts";
+export * from "./api-description.ts";
 export * from "./assessment.ts";
 export * from "./attestation.ts";
 export * from "./audit.ts";
@@ -10,6 +11,7 @@ export * from "./billing.ts";
 export * from "./build.ts";
 export * from "./campaign.ts";
 export * from "./campaign-model.ts";
+export * from "./campaign-scan.ts";
 export * from "./campaign-spend.ts";
 export * from "./canaries.ts";
 export * from "./constants.ts";

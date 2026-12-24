@@ -1,0 +1,341 @@
+// Isomorphic: this module is safe for browsers. It must not import a Node built-in.
+import { CAMPAIGN_ENDPOINTS_MAX, type CampaignChecks, type CampaignCoverage } from "./campaign.ts";
+import { changesState, MODEL_FINDING_TABLE, type ModelFindingClass, type ModelFindingEntry } from "./campaign-model.ts";
+import { deepFreeze } from "./shared.ts";
+
+// The contract of the scanner (slice 52): a Campaign engine of rules, without an AI model. It learns the endpoints of
+// the target — from its own answers and from a list the creator gives — and tests each one. Its limits, the classes
+// of Finding it may report, what it says of its coverage, and the names it does not touch.
+
+/** The budgets of a scanner Campaign, fixed in code like `CAMPAIGN_LIMITS`. No setting changes them. */
+export const CAMPAIGN_SCAN_LIMITS = deepFreeze({
+  /** Requests sent, in all: the ownership file's when the file is the proof, control requests and repeats too. */
+  requestsMax: 180,
+  /** Seconds from the start to the end. */
+  wallTimeS: 900,
+  /** Response bytes read, in all. */
+  responseBytesMax: 4 * 1024 * 1024,
+  /** Bytes read of one API description or script; anything else: `CAMPAIGN_LIMITS.responseReadBytesMax`. */
+  wideReadBytesMax: 512 * 1024,
+  /** Such wide reads in one Campaign. */
+  wideReadsMax: 8,
+  /** Refused requests a Campaign survives: with `requestsMax` they fit the 200 rows of the log. */
+  refusalsMax: 19,
+  /** Findings one Campaign keeps, as `CAMPAIGN_LIMITS.findingsMax`. */
+  findingsMax: 50,
+  /** Endpoints one list or one API description gives. */
+  endpointsMax: CAMPAIGN_ENDPOINTS_MAX,
+  /** Endpoints known to one Campaign. */
+  knownMax: 400,
+  /** Paths looked at in one API description. */
+  descriptionPathsMax: 5000,
+  /** Lines looked at in a typed list. */
+  listedLinesMax: 5000,
+  /** Requests for the plain round (one for each endpoint) before test values get their turn. */
+  plainRequestsMax: 110,
+  /** Requests kept back for repeats while anything else is still sent. */
+  repeatsKept: 12,
+  /** Addresses of one shape (`/orders/1`, `/orders/2`) requested as endpoints. */
+  sameShapeMax: 2,
+  /** Query parameters of one endpoint that get a test value. */
+  testedParamsMax: 4,
+} as const);
+
+/**
+ * Paths asked for although the target did not show them, at `safe-active` only: where an API description usually is…
+ */
+export const SCAN_DESCRIPTION_PATHS = [
+  "/openapi.json",
+  "/swagger.json",
+  "/v3/api-docs",
+  "/v2/api-docs",
+  "/swagger/v1/swagger.json",
+  "/api-docs",
+  "/api/openapi.json",
+  "/api/swagger.json",
+  "/api-json",
+  "/docs-json",
+  "/api/docs-json",
+  "/api/v1/openapi.json",
+  "/openapi.yaml",
+] as const;
+/** …where an API usually starts… */
+export const SCAN_ROOT_PATHS = ["/api", "/api/v1", "/v1", "/graphql"] as const;
+/** …and pages meant for operators. Their shapes are in the API (`findings-scan.ts`). */
+export const SCAN_OPERATOR_PATHS = [
+  "/metrics",
+  "/actuator/env",
+  "/actuator/prometheus",
+  "/debug/vars",
+  "/debug/pprof/",
+  "/server-status",
+  "/phpinfo.php",
+] as const;
+
+/** The scanner's test values. Fixed text of ours: inert, and nothing in it reads or changes data. */
+export const SCAN_PAYLOADS = deepFreeze({
+  /** Ends a text literal where a value is glued into a database query. Alone it reads and changes nothing. */
+  quote: "'",
+  /** The plain value the quote is compared with. */
+  plain: "airverse",
+  /** In place of a number in a path. */
+  word: "airverse-probe",
+  /** A number no record is expected to have. */
+  absent: "987654321",
+  /** GraphQL introspection: asks for the name of one type. */
+  introspection: "{__schema{queryType{name}}}",
+} as const);
+
+/** The classes only the scanner reports. The seven host-verified classes of the AI engine come on top. */
+export const SCAN_ONLY_CLASSES = [
+  "declared_auth_missing",
+  "records_enumerable",
+  "secret_field_exposed",
+  "personal_data_exposed",
+  "database_error",
+  "unhandled_error",
+  "operator_page_exposed",
+  "api_description_public",
+  "graphql_introspection",
+  "hsts_missing",
+] as const;
+export type ScanOnlyClass = (typeof SCAN_ONLY_CLASSES)[number];
+
+/** Every class the scanner may report: what "checks" counts in its report. */
+export const SCAN_FINDING_CLASSES = [
+  "security_headers_missing",
+  "stack_trace",
+  "marker_reflected",
+  "open_redirect",
+  "directory_listing",
+  "server_version",
+  "well_known_exposed",
+  ...SCAN_ONLY_CLASSES,
+] as const satisfies readonly (ModelFindingClass | ScanOnlyClass)[];
+export type ScanFindingClass = (typeof SCAN_FINDING_CLASSES)[number];
+
+const SCAN_ONLY_TABLE: Readonly<Record<ScanOnlyClass, ModelFindingEntry>> = deepFreeze({
+  declared_auth_missing: {
+    id: "SC-01",
+    kind: "host-verified",
+    severity: "high",
+    title: "Declared sign-in not enforced",
+    description:
+      "The API's own description says that this endpoint needs a sign-in. It answered a request without one with data.",
+  },
+  records_enumerable: {
+    id: "SC-02",
+    kind: "host-verified",
+    severity: "medium",
+    title: "Records readable by counting",
+    description:
+      "Two neighbouring numbers in the path gave two different records, without a sign-in, and a number no record should have gave none. Anyone can read them all by counting. Check whether they are meant to be public.",
+  },
+  secret_field_exposed: {
+    id: "SC-03",
+    kind: "host-verified",
+    severity: "high",
+    title: "Secret field in an open response",
+    description:
+      "The response to a request without a sign-in holds a field named as a secret, such as a password or a private key, with a value. The value is not stored.",
+  },
+  personal_data_exposed: {
+    id: "SC-04",
+    kind: "host-verified",
+    severity: "high",
+    title: "Personal data in an open response",
+    description:
+      "The response to a request without a sign-in holds the email addresses of at least two people. The addresses are not stored.",
+  },
+  database_error: {
+    id: "SC-05",
+    kind: "host-verified",
+    severity: "high",
+    title: "Database error after a quote",
+    description:
+      "A quote in a query value brought the error text of a database. The same request with a plain value did not. The value may be glued into a database query (SQL injection).",
+  },
+  unhandled_error: {
+    id: "SC-06",
+    kind: "host-verified",
+    severity: "low",
+    title: "Server error on an unexpected value",
+    description:
+      "A value the endpoint did not expect made it answer with a server error. The same request with a plain value did not.",
+  },
+  operator_page_exposed: {
+    id: "SC-07",
+    kind: "host-verified",
+    severity: "medium",
+    title: "Page for operators exposed",
+    description:
+      "A page meant for the operators of the system (metrics, environment, debug or status) answers without a sign-in. Its content is not stored.",
+  },
+  api_description_public: {
+    id: "SC-08",
+    kind: "host-verified",
+    severity: "low",
+    title: "API description is public",
+    description:
+      "The description of the API (OpenAPI or Swagger) can be read without a sign-in. It lists every endpoint. Check whether it is meant to be public.",
+  },
+  graphql_introspection: {
+    id: "SC-09",
+    kind: "host-verified",
+    severity: "low",
+    title: "GraphQL schema is public",
+    description:
+      "GraphQL introspection answers without a sign-in. It lists every type and operation. Check whether it is meant to be public.",
+  },
+  hsts_missing: {
+    id: "SC-10",
+    kind: "host-verified",
+    severity: "low",
+    title: "No Strict-Transport-Security",
+    description:
+      "The response came over HTTPS without the Strict-Transport-Security header, which tells browsers never to use plain HTTP for this host.",
+  },
+});
+
+/** The class table of Campaigns that store classes: the AI engine's twelve, word for word, and the scanner's ten. */
+export type CampaignFindingClass = ModelFindingClass | ScanOnlyClass;
+export const CAMPAIGN_FINDING_TABLE: Readonly<Record<CampaignFindingClass, ModelFindingEntry>> = deepFreeze({
+  ...MODEL_FINDING_TABLE,
+  ...SCAN_ONLY_TABLE,
+});
+
+/** Classes that are a property of the whole host: reported once in a Campaign, for the first answer that shows it. */
+export const SCAN_HOST_WIDE: ReadonlySet<ScanFindingClass> = new Set([
+  "security_headers_missing",
+  "server_version",
+  "hsts_missing",
+]);
+
+/** Words in an address that suggest a change or a heavy job, beside `MODEL_STATE_CHANGE_WORDS`. */
+export const SCAN_GUARD_WORDS = [
+  "signoff",
+  "logoff",
+  "shutdown",
+  "restart",
+  "reboot",
+  "heapdump",
+  "threaddump",
+  "disable",
+  "approve",
+  "reject",
+  "refund",
+  "withdraw",
+  "execute",
+  "trigger",
+  "flush",
+  "clear",
+  "kill",
+  "stop",
+  "send",
+  "truncate",
+  "wipe",
+  "erase",
+  "optout",
+] as const;
+const GUARD = new Set<string>(SCAN_GUARD_WORDS);
+/** Words that say the same glued to another one: `deleteall`, `bulkdelete`. Not `deleted`, `removes`. */
+const GLUED_START = /^(?:delete|remove|destroy|logout|signout|unsubscribe)(?!(?:d|s|r|ed|er)?$)/;
+const GLUED_END = /(?:delete|remove|destroy|logout|signout|unsubscribe)$/;
+
+/** The words of a text: split at whatever is no letter, and where a capital letter starts one. */
+const wordsOf = (text: string): string[] =>
+  text
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+    .split(/[^A-Za-z]+/)
+    .filter((word) => word !== "")
+    .map((word) => word.toLowerCase());
+
+/**
+ * Whether an address looks as if it changed something: a word of a segment, of a parameter's name or of its value —
+ * or two words beside each other (`sign_out`) — is on one of the two lists. A courtesy to systems that change things
+ * on GET, not a control: an address that hides what it does is not seen.
+ */
+export function scanGuards(path: string, names: readonly string[] = []): boolean {
+  const listed = (word: string) => changesState(word) || GUARD.has(word);
+  return [...path.split("/"), ...names].some((part) =>
+    wordsOf(part).some(
+      (word, index, words) =>
+        listed(word) || GLUED_START.test(word) || GLUED_END.test(word) || listed(`${word}${words[index + 1] ?? ""}`),
+    ),
+  );
+}
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+const listed = (parts: readonly string[]): string =>
+  parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+
+/** What was covered, in sentences: the report's, the audit trail's and the Console's. */
+export function scanCoverageSentence(coverage: CampaignCoverage): string {
+  const { found, tested, sign_in, missing, unreadable, untested, writes } = coverage;
+  const total = found.listed + found.description + found.link + found.script + found.seed;
+  const where = [
+    found.listed > 0 ? `${found.listed} from the list` : null,
+    found.description > 0 ? `${found.description} from the API description` : null,
+    found.link > 0 ? `${found.link} from links` : null,
+    found.script > 0 ? `${found.script} from scripts` : null,
+    found.seed > 0 ? `${found.seed} at usual places` : null,
+  ].filter((part) => part !== null);
+  const why = [
+    untested.budget > 0 ? `${untested.budget} because the Campaign reached its limits or ended first` : null,
+    untested.excluded > 0 ? `${untested.excluded} excluded by the Rules of Engagement` : null,
+    untested.guarded > 0 ? `${untested.guarded} with a name that suggests a change` : null,
+    untested.unknown_id > 0 ? `${untested.unknown_id} whose identifier would have to be made up` : null,
+    untested.no_answer > 0 ? `${untested.no_answer} without an answer` : null,
+  ].filter((part) => part !== null);
+  return [
+    total === 0
+      ? "No endpoint was found."
+      : `${plural(total, "endpoint", "endpoints")} known (${listed(where)}), ${tested} tested.`,
+    sign_in > 0 ? `${sign_in} refused access or asked for a sign-in: what is behind it was not tested.` : null,
+    missing > 0 ? `${plural(missing, "does", "do")} not exist on the target.` : null,
+    unreadable > 0
+      ? `${unreadable} answered with something that is not plain text: only the status and the headers were checked.`
+      : null,
+    why.length > 0 ? `Not tested: ${listed(why)}.` : null,
+    writes > 0
+      ? `${plural(writes, "operation that writes was", "operations that write were")} seen and not sent.`
+      : null,
+  ]
+    .filter((part) => part !== null)
+    .join(" ");
+}
+
+/** The checks of a scanner Campaign, counted: one check reads many answers. */
+export function scanChecksSentence({ ran, reported, inconclusive, skipped }: CampaignChecks): string {
+  const unread =
+    inconclusive === 0
+      ? ""
+      : ` ${inconclusive} ${inconclusive === 1 ? "was" : "were"} inconclusive because the answers are no plain text,`;
+  return `${plural(ran, "check", "checks")} ran, ${reported} reported a finding,${unread} ${skipped} ${
+    skipped === 1 ? "was" : "were"
+  } skipped.`;
+}
+
+/** The report's sentence for a scanner Campaign. It never says that nothing is wrong. */
+export function scanReportSummary(input: { coverage: CampaignCoverage; findings: number; sent: number }): string {
+  const found =
+    input.findings === 0
+      ? "0 findings. That is not a statement that the target has no weaknesses."
+      : `${plural(input.findings, "finding", "findings")}.`;
+  return `${scanCoverageSentence(input.coverage)} ${plural(input.sent, "request was", "requests were")} sent. ${found}`;
+}
+
+/** The report's sentence for Findings of a scanner Campaign that were not kept. */
+export function scanDroppedSentence(dropped: number): string {
+  return `${plural(dropped, "finding was", "findings were")} not kept: a Campaign keeps at most ${CAMPAIGN_SCAN_LIMITS.findingsMax}, and one that could not be stored is counted here too.`;
+}
+
+/** What a report of a scanner Campaign always says about its own limits. */
+export const CAMPAIGN_SCAN_REPORT_LIMITS = deepFreeze([
+  "Fixed checks were run on the endpoints that were listed or found. They find known kinds of weakness and do not understand what the application is for.",
+  "An endpoint that nobody listed and that the target did not show was not tested.",
+  "Only GET and HEAD requests were sent, without a body, cookies or credentials. Nothing behind a sign-in was tested, and no operation that writes.",
+  "A finding is confirmed when the same request showed the same again. Whether it matters for this application is for a person to judge.",
+  "That the target is a staging system is a declaration by the creator of the Campaign. It was not verified.",
+] as const);
