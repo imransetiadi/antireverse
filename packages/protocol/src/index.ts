@@ -15,6 +15,7 @@ export * from "./campaign-model.ts";
 export * from "./campaign-scan.ts";
 export * from "./campaign-spend.ts";
 export * from "./canaries.ts";
+export * from "./client-address.ts";
 export * from "./constants.ts";
 export * from "./containment.ts";
 export * from "./data-controls.ts";

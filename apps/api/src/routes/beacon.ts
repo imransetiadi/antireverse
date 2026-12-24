@@ -2,6 +2,7 @@ import { BEACON_LIMITS } from "@antireverse/protocol";
 import { type Context, Hono } from "hono";
 import type { AppEnv } from "../auth/authenticate.ts";
 import { discard } from "../body.ts";
+import type { ClientAddress } from "../client-address.ts";
 import type { BeaconRecorder } from "../detect/beacon.ts";
 
 /**
@@ -9,9 +10,6 @@ import type { BeaconRecorder } from "../detect/beacon.ts";
  * connection; past this the rest is cancelled and the connection closed. A real beacon is a few hundred bytes.
  */
 export const BEACON_DRAIN_CAP_BYTES = 16 * BEACON_LIMITS.bodyBytesMax;
-
-/** The client address of a request, or undefined. Reduced to its prefix by the recorder at once. */
-export type ClientAddress = (c: Context) => string | undefined;
 
 /** The body, at most `max` bytes; `oversize` when there was more (the rest is discarded, never parsed). */
 async function readBounded(c: Context, max: number): Promise<{ body: Uint8Array; oversize: boolean }> {

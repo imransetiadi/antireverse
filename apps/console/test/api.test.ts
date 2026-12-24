@@ -4,7 +4,6 @@ import { generateKey, newId } from "@antireverse/protocol/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
-  apiBaseUrl,
   createApp,
   createOrganization,
   getApp,
@@ -16,6 +15,7 @@ import {
   UnauthorizedError,
   ValidationError,
 } from "@/lib/api.ts";
+import { apiBaseUrl } from "@/lib/api-url.ts";
 
 const admin = generateKey("admin");
 const key = admin.key;

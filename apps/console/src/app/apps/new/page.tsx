@@ -3,8 +3,8 @@ import { AppShell } from "@/components/app-shell.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
 import { CreateAppForm } from "@/features/apps/create-app-form.tsx";
 import { policyPublicKey } from "@/features/policy/signing-key.ts";
-import { apiBaseUrl } from "@/lib/api.ts";
 import { requireSession } from "@/lib/guard.ts";
+import { publicApiUrl } from "@/lib/settings.ts";
 import { t } from "@/lib/t.ts";
 
 export const metadata: Metadata = { title: t("app.new.title") };
@@ -20,7 +20,7 @@ export default async function NewAppPage() {
       <PageHeader title={t("app.new.title")} />
       <p className="text-fg-muted">{t("app.new.lead")}</p>
       {/* Neither the API's base URL nor the policy public key is a secret; the set-up snippet needs both. */}
-      <CreateAppForm apiUrl={apiBaseUrl()} policyPublicKey={publicKey} />
+      <CreateAppForm apiUrl={publicApiUrl()} policyPublicKey={publicKey} />
     </AppShell>
   );
 }

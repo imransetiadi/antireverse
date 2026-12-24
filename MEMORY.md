@@ -582,6 +582,15 @@ A decision is recorded when it is **hard to reverse**, **surprising without cont
 | D-476 | All tests of slice 60 come after the SQL conditions (Jev `all_new_after_sql` 0.51, **confidence 0.41**; it marked one requirement as contradicted, which 360 compared models show to hold) | The review lost an SQL Finding at 80 endpoints with a parameter `lang` on each. Ticket 60 | accepted |
 | D-477 | A parameter with a value of its own is tried with operators too, although a server that ignores brackets then answers without the filter (Jev `keep_and_say_it` 0.77, 0.72) | Nothing of the answer is kept, and the README says it. Ticket 60 | accepted |
 | D-478 | At a 502, a 503 or no answer the test of operators stops (Jev `stop_inconclusive` 0.91, 0.89) | A request that may have brought the target down is not sent again. Ticket 60 | accepted |
+| D-490 | One setting, `AR_TRUSTED_PROXIES`, on the API and the Console. A request of a trusted peer with `X-Forwarded-For` came through a proxy and counts for the last entry that the setting does not name; without that header the Console's `X-Airverse-Client-Address` counts (Jev `one_list_forwarded_first` 0.71, 0.66, over `shared_secret` 0.18) | In containers and behind a proxy everybody was one network, with 30 sign-in codes a day for all. Ticket 61 | accepted |
+| D-491 | The package trusts `attached`: loopback and the private networks the container is directly attached to, as peers only (D-496) (Jev `own_network` 0.82, 0.79; `private_only` 0.72, 0.66) | Docker picks the range at the first start. A public range would let strangers beside the machine name addresses. Ticket 61 | accepted |
+| D-492 | `AR_PUBLIC_API_URL` is what the set-up code names; the Compose file requires it, elsewhere it falls back to `AR_API_URL` (Jev `required_in_package` 0.85, 0.82) | Customers copied `http://api:8787`. An older installation stops at its upgrade until the line is there. Ticket 61 | accepted |
+| D-493 | The Console walks `X-Forwarded-For` with the same setting (Jev `same_setting` 0.95, 0.94) | A CDN before the proxy made one visitor of many. Ticket 61 | accepted |
+| D-494 | The Console refuses to start on a setting it cannot read, as the API does (Jev `refuse_to_start` 1.00) | A wrong address would reach the customer. Ticket 61 | accepted |
+| D-495 | The five calls whose routes count or log networks carry the visitor's address (Jev asked twice, **no pick**: `none` 0.35 and 0.52, confidence 0.22 and 0.42; `where_it_is_counted` first of the candidates both times) | Slice 24i made the routes read it, and the Console sent it with one call of five: 30 step-up codes a day for all customers together. Ticket 61 | accepted |
+| D-496 | `attached` counts for the machine that hands the request over, never for an entry of `X-Forwarded-For`; networks that are named count for both (Jev `attached_for_the_peer_only` 0.65, **confidence 0.58**) | nginx in a container wrote the gateway's address, and the walk went on to what the visitor had written. Ticket 61 | accepted |
+| D-497 | A request with `X-Forwarded-For` is never the Console's, over loopback too (Jev `only_without_forwarded_for` 0.90, 0.87) | A proxy on the API's host handed on a visitor's `X-Airverse-Client-Address`. Ticket 61 | accepted |
+| D-498 | `AR_PUBLIC_API_URL` refuses what cannot be an address, and a name without a dot that is the host of `AR_API_URL` (Jev `only_impossible_ones` 0.53, **confidence 0.44**) | `http://api:8787` is the mistake this slice is about. Ticket 61 | accepted |
 | D-500 | Slice 62 looks for endpoints for administrators that an ordinary account or anybody can read (Jev `administrator_endpoints` 0.82, 0.79). What is one is told by a word in the path, or by a tag or scope of the API description (Jev `path_words_and_description` 1.00, 1.00) | A role cannot be seen from outside. Ticket 62 | accepted |
 | D-501 | Guessed: `admin`, `admin/users` and `admin/` with three known collections, under two starts of the API (Jev `two_and_known_collections` 0.46, **confidence 0.35**; `two_per_base` 0.43) | At most ten requests, last of all. Ticket 62 | accepted |
 | D-502 | Reported when it gives data to anybody or to account A, and a made-up address beside it does not; never for A when A's own profile names an administrator (Jev `data_to_anyone_or_a` 0.78, 0.74) | Ticket 62 | accepted |
@@ -1081,6 +1090,16 @@ Next step for whoever continues:
 - **Lesson:** a rule that lets more files through a pass brings that pass inputs that it never saw. Try the odd ones on purpose: empty, comments alone, a `#!` line, a worker, a file whose hash a page holds.
 - **Lesson:** when a second exception to a rule is being written, look at the rule. One changed line took three exceptions away.
 - Next: 0.3.1 is proposed to the owner on a card, then slice 49 (the carrier: a file that the pages load, and with room for the marker, D-437).
+
+**2026-12-24, slice 61, the right addresses when Airverse is hosted**
+
+- Done (ticket 61, D-490 to D-498, no migration): `packages/protocol/src/client-address.ts`, `apps/api/src/client-address.ts` (`origin` for public routes, `visitor` for the routes a person signs in or confirms with), `apps/console/src/lib/{settings,start}.ts` with `instrumentation.ts`, the Compose file, and a check on the running package in the job "Deployment images".
+- **Rule:** a limit by network is worth what its caller sends. Slice 24i made a route read the visitor's address and tested the route; nobody looked whether the Console sent it. A parameter that a limit depends on is not optional in the client.
+- **Rule:** a new limit by network takes `client.origin` or `client.visitor` in `app.ts`, never the socket's peer.
+- **Reviewed:** one independent review, three medium and five small findings, all reproduced and corrected (ticket 61). The corrections were read by nobody else.
+- **Lesson:** "trusted" is two questions: whose hand gave me this request, and whose entries do I step over. One list for both let a visitor behind a container's gateway choose their address.
+- **Lesson:** a check that forges must forge what would show. Forged addresses inside one /24 count as one network whether they are believed or not.
+- **Lesson:** a cloud session can run Docker after all: `dockerd` with folders of its own and `-H unix:///…`. The images build there when the build skips `npm ci` and copies `node_modules`.
 
 **2026-12-24, slice 57, more checks for APIs: another website, an old version, a session cookie, a shared cache**
 

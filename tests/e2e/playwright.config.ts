@@ -14,6 +14,8 @@ export const API_PORT = Number(process.env.E2E_API_PORT || 18_787);
 export const CONSOLE_PORT = Number(process.env.E2E_CONSOLE_PORT || 13_000);
 export const API_URL = `http://127.0.0.1:${API_PORT}`;
 export const CONSOLE_URL = `http://127.0.0.1:${CONSOLE_PORT}`;
+/** What the Console calls the API in the set-up code (slice 61): in a hosted installation not its own way to the API. */
+export const PUBLIC_API_URL = "https://api.airverse.example";
 
 const dataDir = join(mkdtempSync(join(tmpdir(), "antireverse-e2e-")), "pg");
 // The stand-in DNS of the e2e API (slice 14): a JSON file of TXT records the journey publishes and the API's resolver
@@ -96,6 +98,7 @@ export default defineConfig({
       env: {
         PORT: String(CONSOLE_PORT),
         AR_API_URL: API_URL,
+        AR_PUBLIC_API_URL: PUBLIC_API_URL,
         AR_NEXT_DIST_DIR: ".next/e2e",
         // Slice 28g: the Console's page-load script runs. The API has no such token, so SLO-08 stays "not measured".
         AR_VITALS_TOKEN: "e2e-console-vitals-token-".padEnd(48, "0"),
