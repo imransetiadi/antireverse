@@ -31,6 +31,7 @@ import {
   SCAN_OPERATOR_PATHS,
   SCAN_PAYLOADS,
   SCAN_ROOT_PATHS,
+  scanConditions,
   scanCoverageSentence,
   scanDroppedSentence,
   scanGuards,
@@ -97,6 +98,37 @@ describe("the budgets of the scanner", () => {
       introspection: "{__schema{queryType{name}}}",
     });
   });
+
+  it("its conditions only narrow: no OR, no comment, no second statement, no delay, nothing read (D-447)", () => {
+    const all = (["number", "text", "like"] as const).flatMap((way) =>
+      scanConditions("7", way).flatMap(({ yes, no }) => [yes, no]),
+    );
+    expect(all).toEqual([
+      ...["900000010-900000003", "900000010-900000002", "900000012-900000005", "900000012-900000004"],
+      ...["900000015-900000008", "900000015-900000007", "900000011-900000004", "900000011-900000003"],
+      ...["900000013-900000006", "900000013-900000005"],
+      ...["7", "7%"].flatMap((value) =>
+        [4821, 7352, 2964, 6137, 8405].flatMap((n) => [
+          `${value}' AND '${n + 1}' > '${n}`,
+          `${value}' AND '${n}' > '${n + 1}`,
+        ]),
+      ),
+    ]);
+    // The two of a pair have the same characters and words, and the calculations begin with the same number.
+    for (const { yes, no } of scanConditions("lamp", "text"))
+      expect([...yes].sort().join("")).toBe([...no].sort().join(""));
+    for (const { yes, no } of scanConditions("999999999", "number")) {
+      expect(yes.split("-")[0]).toBe(no.split("-")[0]);
+      expect(Number(yes.split("-")[0])).toBeLessThan(2 ** 31);
+    }
+    for (const value of all) expect(value).not.toMatch(/\bor\b|--|#|\/\*|;|\(|\|\||select|sleep|wait/i);
+    // The calculation of a number is an address the gate sends, and names no change.
+    for (const { yes, no } of scanConditions("1001", "number"))
+      for (const part of [yes, no]) {
+        expect(canonicalCampaignPath(`/orders/${part}`)).toBe(`/orders/${part}`);
+        expect(scanGuards(`/orders/${part}`)).toBe(false);
+      }
+  });
 });
 
 describe("the classes of Finding", () => {
@@ -106,12 +138,12 @@ describe("the classes of Finding", () => {
     const ids = Object.values(CAMPAIGN_FINDING_TABLE).map((entry) => entry.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(SCAN_ONLY_CLASSES.map((name) => CAMPAIGN_FINDING_TABLE[name].id)).toEqual(
-      Array.from({ length: 17 }, (_, n) => `SC-${String(n + 1).padStart(2, "0")}`),
+      Array.from({ length: 18 }, (_, n) => `SC-${String(n + 1).padStart(2, "0")}`),
     );
   });
 
   it("the scanner reports only what the host verified itself", () => {
-    expect(SCAN_FINDING_CLASSES).toHaveLength(24);
+    expect(SCAN_FINDING_CLASSES).toHaveLength(25);
     for (const name of SCAN_FINDING_CLASSES) {
       const entry = CAMPAIGN_FINDING_TABLE[name];
       expect(entry.kind).toBe("host-verified");

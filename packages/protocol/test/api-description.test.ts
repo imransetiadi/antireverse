@@ -48,6 +48,29 @@ describe("readApiDescription", () => {
     });
   });
 
+  it("keeps the example of a parameter that may be left out, and none that the document did not give (slice 58)", () => {
+    const parameters = [
+      { name: "kind", in: "query", example: "tools" },
+      { name: "page", in: "query", schema: { type: "integer", default: 1 } },
+      { name: "sort", in: "query", schema: { type: "string" } },
+      { name: "odd", in: "query", example: "a b" },
+      { name: "status", in: "query", required: true, example: "open" },
+    ];
+    const [endpoint] =
+      readApiDescription(JSON.stringify({ openapi: "3.0.3", paths: { "/items": { get: { parameters } } } }), HOST)
+        ?.endpoints ?? [];
+    expect(endpoint?.query).toEqual([
+      { name: "status", value: "open" },
+      { name: "kind", example: "tools" },
+      { name: "page", example: "1" },
+      { name: "sort" },
+      { name: "odd" },
+    ]);
+    expect(CampaignEndpointSchema.safeParse(endpoint).success).toBe(true);
+    const odd = { path: "/items", query: [{ name: "kind", example: "a b" }] };
+    expect(CampaignEndpointSchema.safeParse(odd).success).toBe(false);
+  });
+
   it("gives only endpoints that the request of a Campaign may hold", () => {
     for (const endpoint of readApiDescription(JSON.stringify(OPENAPI), HOST)?.endpoints ?? []) {
       expect(CampaignEndpointSchema.safeParse(endpoint).success, endpoint.path).toBe(true);

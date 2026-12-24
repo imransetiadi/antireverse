@@ -471,8 +471,9 @@ function readOperation(doc: Doc, item: Dict, operation: Dict): Operation {
       if (typeof name !== "string") continue;
       if (own(parameter, "in") === "path") inPath.set(name, valueFor(doc, parameter));
       else if (own(parameter, "in") === "query" && QUERY_NAME.test(name) && !RESERVED_NAMES.has(name)) {
-        const needed = own(parameter, "required") === true;
-        query.set(name, needed ? { name, value: valueFor(doc, parameter).text } : { name });
+        const { text, given } = valueFor(doc, parameter);
+        if (own(parameter, "required") === true) query.set(name, { name, value: text });
+        else query.set(name, given ? { name, example: text } : { name });
       }
     }
   }

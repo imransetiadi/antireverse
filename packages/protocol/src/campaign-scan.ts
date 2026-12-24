@@ -106,6 +106,28 @@ export const SCAN_PAYLOADS = deepFreeze({
   introspection: "{__schema{queryType{name}}}",
 } as const);
 
+/** Where a value may be put into a query: as a number, as a text, or as a text between two `%`. */
+export type ScanConditionWay = "number" | "text" | "like";
+/**
+ * True and false conditions in place of a value (slice 58, D-447, D-453), five pairs with numbers of their own. A
+ * database that gets them as part of its query gives for `yes` what it gives for the value. No `OR`, no comment sign
+ * that cuts off the rest of a query, no second statement, no delay. The two of a pair have the same words in another
+ * order, or begin with the same number: a search by words or by likeness, and a reader of the first number, tell them
+ * not apart. That number is a large one, so that such a reader opens no record; the false calculation gives the number
+ * after the value.
+ */
+export const scanConditions = (value: string, way: ScanConditionWay): readonly { yes: string; no: string }[] =>
+  way === "number"
+    ? [3, 5, 8, 4, 6].map((n) => {
+        const less = 900_000_000 + n;
+        const from = Number(value) + less;
+        return { yes: `${from}-${less}`, no: `${from}-${less - 1}` };
+      })
+    : [4821, 7352, 2964, 6137, 8405].map((n) => {
+        const before = `${value}${way === "like" ? "%" : ""}' AND '`;
+        return { yes: `${before}${n + 1}' > '${n}`, no: `${before}${n}' > '${n + 1}` };
+      });
+
 /**
  * The website that a request of the scanner says it comes from, where it tests who may read an answer (slice 57,
  * D-399). Fixed: a name under `.example` belongs to nobody, and no list of allowed websites holds it.
@@ -139,6 +161,7 @@ export const SCAN_ONLY_CLASSES = [
   "old_version_open",
   "session_cookie_unprotected",
   "personal_answer_cacheable",
+  "value_in_query",
 ] as const;
 export type ScanOnlyClass = (typeof SCAN_ONLY_CLASSES)[number];
 
@@ -291,6 +314,14 @@ const SCAN_ONLY_TABLE: Readonly<Record<ScanOnlyClass, ModelFindingEntry>> = deep
     title: "Signed-in response open to shared caches",
     description:
       "Nobody gets this response without a sign-in, and it is marked as one that a cache which many people share may keep and give to others, or a request without a sign-in got it right after test account A. Other endpoints may do the same.",
+  },
+  value_in_query: {
+    id: "SC-18",
+    kind: "host-verified",
+    severity: "high",
+    title: "Value becomes part of a database query",
+    description:
+      "One value of the request got a condition or a calculation, five true and five false ones. The response followed them: with a true one it was the plain request's, with a false one it was not. The value is glued into a query or an expression that the server runs (SQL injection). An endpoint that is meant to calculate shows the same. The scanner took no data through it.",
   },
 });
 

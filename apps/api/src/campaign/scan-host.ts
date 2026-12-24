@@ -44,10 +44,13 @@ import {
   SCAN_OPERATOR_PATHS,
   SCAN_PAYLOADS,
   SCAN_ROOT_PATHS,
+  type ScanConditionWay,
   type ScanFindingClass,
+  scanConditions,
   scanGuards,
 } from "@antireverse/protocol";
 import { bodyFacts } from "./body-facts.ts";
+import { CONDITION_ORDER, compare, saysNothing, waysFor } from "./conditions.ts";
 import { discoverEndpoints, endpointShape, isRecordId } from "./discover.ts";
 import { controlDiffers, judgeModelFinding, WELL_KNOWN_FILES, wellKnownControl } from "./findings-model.ts";
 import {
@@ -117,7 +120,8 @@ export interface ScanAsk {
 
 export interface Endpoint {
   path: string;
-  query: readonly { name: string; value?: string | undefined }[];
+  /** `value` goes with every request; `example` is what a test puts in where there is no value (D-450). */
+  query: readonly { name: string; value?: string | undefined; example?: string | undefined }[];
   source: CampaignEndpointSource;
   secured: boolean;
   /** The order it was learned in. */
@@ -493,7 +497,9 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     },
   ): void {
     // Where the Rules allow no query, an address is its path: `/search` and `/search?q=` are one.
-    const query = mayQuery(state) ? (found.query ?? []) : [];
+    const query = (mayQuery(state) ? (found.query ?? []) : []).map(({ name, value, example }) =>
+      example === undefined || scanGuards(found.path, [example]) ? { name, value } : { name, value, example },
+    );
     const names = query.map((entry) => entry.name);
     const words = query.flatMap((entry) => [entry.name, entry.value ?? ""]);
     const to = stateOf(found.path, words, found.madeUp === true && found.source !== "listed");
@@ -1022,12 +1028,125 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     return base === null ? null : { endpoint, base, send };
   }
 
-  /** The query of a test: every parameter with its own value or a plain one, `name` with the test value. */
+  /** The query of a test: every parameter with its own value, its example or a plain one; `over` with test values. */
   function testQuery(endpoint: Endpoint, over: Record<string, string>): Record<string, string> {
     const query: Record<string, string> = {};
-    for (const { name, value } of endpoint.query)
-      query[name] = value === undefined || value === "" ? SCAN_PAYLOADS.plain : value;
+    for (const { name, value, example } of endpoint.query) query[name] = value || example || SCAN_PAYLOADS.plain;
     return { ...query, ...over };
+  }
+
+  /** A value whose test ended without an answer to a condition, or for want of requests: nothing is clean then. */
+  let conditionsLeft = false;
+
+  /**
+   * Does the answer follow true and false conditions in one value (slice 58)? Ten of them (D-451); most values end the
+   * test with the first or second one. `at`: the request with another value in its place. `opens`: the paths it may
+   * lead to.
+   */
+  async function conditions(
+    { endpoint, send: ask }: Subject,
+    value: string,
+    plain: GateHeld,
+    ways: readonly ScanConditionWay[],
+    at: (value: string) => ScanAsk,
+    opens: (value: string) => readonly string[] = () => [],
+  ): Promise<void> {
+    const name = "value_in_query";
+    for (const way of ways) {
+      const compared = compare(plain);
+      if (compared === null) return;
+      const pairs = scanConditions(value, way);
+      const tries = CONDITION_ORDER.map((holds, n) => {
+        const pair = pairs[CONDITION_ORDER.slice(0, n).filter((other) => other === holds).length];
+        return { holds, tried: (holds ? pair?.yes : pair?.no) as string };
+      });
+      // A calculation leads to another record: none that the Rules exclude.
+      if (tries.some(({ tried }) => [at(tried).path, ...opens(tried)].some((path) => !allowed(path)))) return;
+      let other: Answer | null = null;
+      let fits = true;
+      for (const { holds, tried } of tries) {
+        const answer = await ask(at(tried));
+        if (answer === null || saysNothing(answer.held)) {
+          conditionsLeft = true;
+          fits = false;
+          break;
+        }
+        ran(name);
+        fits = holds ? compared.yes(answer.held) : compared.no(answer.held);
+        if (!holds) other ??= answer;
+        // A value that changes nothing, whatever it says, is not read.
+        if (!fits && !holds && compared.ignored(answer.held)) return;
+        if (!fits) break;
+      }
+      if (!fits || other === null) continue;
+      await report(name, other, endpoint.source, comparedEvidence(name, other.held), compared.no);
+      told.add(keyOf(name, endpoint.path));
+      return;
+    }
+  }
+
+  async function conditionsInQuery(subject: Subject, name: string): Promise<void> {
+    const { endpoint, base } = subject;
+    const ask = plainAsk(endpoint);
+    const at = (value: string): ScanAsk => ({ ...ask, query: { ...ask.query, [name]: value } });
+    const given = ask.query?.[name];
+    // Without a value the example is tried, and then the empty one: a search for nothing often gives everything.
+    const values = given ? [given] : [endpoint.query.find((entry) => entry.name === name)?.example ?? "", ""];
+    for (const value of new Set(values)) {
+      const plain = value === given ? base.held : (await subject.send(at(value)))?.held;
+      if (plain === undefined || compare(plain) === null) continue;
+      await conditions(subject, value, plain, waysFor(value), at);
+      return;
+    }
+  }
+
+  /** The last number of a path. A calculation needs no character that a path does not have. */
+  async function conditionsInPath(subject: Subject): Promise<void> {
+    const { endpoint, base } = subject;
+    const segments = endpoint.path.split("/");
+    const last = segments.findLastIndex((segment) => /^\d{1,9}$/.test(segment));
+    if (last === -1) return;
+    const path = (value: string | number): string => segments.with(last, String(value)).join("/");
+    const at = (value: string): ScanAsk => ({ ...plainAsk(endpoint), path: path(value) });
+    const opens = (value: string) => {
+      const [from = 0, less = 0] = value.split("-").map(Number);
+      return [path(from), path(from - less)];
+    };
+    await conditions(subject, segments[last] as string, base.held, ["number"], at, opens);
+  }
+
+  /** Conditions in the values of every endpoint that answered: last of all, with what the other tests left (D-452). */
+  async function tryConditions(): Promise<void> {
+    const rounds: (() => Promise<void>)[][] = Array.from({ length: 1 + L.testedParamsMax }, () => []);
+    const shapesDone = new Set<string>();
+    for (const endpoint of state.endpoints) {
+      const subject = subjectOf(endpoint);
+      const names = mayQuery(state) ? endpoint.query.map((entry) => entry.name).slice(0, L.testedParamsMax) : [];
+      const shape = endpointShape(endpoint.path, names);
+      if (subject === null || shapesDone.has(shape)) continue;
+      shapesDone.add(shape);
+      const add = (round: number, test: () => Promise<void>) =>
+        rounds[round]?.push(async () => {
+          const known = (["value_in_query", "database_error"] as const).some((name) =>
+            told.has(keyOf(name, endpoint.path)),
+          );
+          if (!known) await test();
+        });
+      // The first parameter of every endpoint, the numbers in paths, then further parameters.
+      names.forEach((name, index) => {
+        add(index === 0 ? 0 : 1 + index, () => conditionsInQuery(subject, name));
+      });
+      add(1, () => conditionsInPath(subject));
+    }
+    try {
+      for (const test of rounds.flat()) await test();
+    } catch (error) {
+      if (!(error instanceof NoRoom)) throw error;
+      // Not one was tried: then the check did not run, and says so.
+      conditionsLeft ||= state.checks.has("value_in_query");
+    }
+    if (conditionsLeft && state.checks.get("value_in_query") !== "reported")
+      state.checks.set("value_in_query", "inconclusive");
   }
 
   async function quote(subject: Subject, name: string): Promise<void> {
@@ -1199,8 +1318,9 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       await part(signed.round);
       await part(signed.compare);
       await part(signed.cacheable);
-      await part(signed.settle);
     }
+    if (mayTest(state)) await tryConditions();
+    if (signed !== null) await part(signed.settle);
     ended();
     gate.end("checks_complete");
   } catch (error) {
