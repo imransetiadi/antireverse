@@ -196,6 +196,11 @@ jobs:
           for i in $(seq 1 60); do code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/ || true); [ "${code:-000}" -lt 500 ] && [ "${code:-000}" != 000 ] && exit 0; sleep 3; done
           docker compose -f deploy/compose.yml logs console
           exit 1
+      # Slice 51. Docker's default filter refuses the sandbox of the engine child: every Campaign failed in the package.
+      - name: The Campaign engine runs in its sandbox
+        run: |
+          docker compose -f deploy/compose.yml --env-file deploy/.env exec -T api \
+            node --import tsx --input-type=module - < .github/scripts/campaign-engine.mjs
       # Slice 30d. deploy/.env lies in the folder the images are built from: it must not be in them.
       - name: No settings file in the images
         run: |

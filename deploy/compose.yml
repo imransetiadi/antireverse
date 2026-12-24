@@ -25,6 +25,11 @@ services:
       dockerfile: deploy/Dockerfile
       target: api
     restart: unless-stopped
+    # Docker's default filter of system calls, and `unshare` (slice 51): the engine child of a Pentest Campaign runs
+    # without network, in a namespace of its own. With the default filter alone every Campaign ends in `engine_error`.
+    # The path is read from this file's folder. The capabilities and AppArmor stay as Docker sets them.
+    security_opt:
+      - seccomp=./seccomp-api.json
     depends_on:
       postgres:
         condition: service_healthy
@@ -42,6 +47,7 @@ services:
       AR_VITALS_TOKEN: ${AR_VITALS_TOKEN:-}
       AR_PUBLIC_ORGANIZATIONS: ${AR_PUBLIC_ORGANIZATIONS:-}
       AR_REQUIRE_PASSKEYS: ${AR_REQUIRE_PASSKEYS:-}
+      AR_PROVE_CAMPAIGNS: ${AR_PROVE_CAMPAIGNS:-}
     volumes:
       - apidata:/data
     ports:
