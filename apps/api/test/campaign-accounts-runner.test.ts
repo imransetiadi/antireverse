@@ -73,7 +73,7 @@ describe("a Campaign with test accounts and the process that runs it", () => {
     { header: "authorization", value: reference.credentials.B },
   ];
   let n = 0;
-  async function seed(given: readonly CampaignAccount[]) {
+  async function seed(given: readonly CampaignAccount[], closes = "24:00") {
     const organizationId = (await createOrganization(api, `Accounts ${++n}`)).organization.id;
     const [targetId, roeId, campaignId, signer] = [newId("tgt"), newId("roe"), newId("cmp"), newId("key")];
     const token = generateVerificationToken();
@@ -89,7 +89,7 @@ describe("a Campaign with test accounts and the process that runs it", () => {
           scope: [targetId],
           exclusions: ["/v1/internal"],
           intensity: "safe-active",
-          window: { days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], from: "00:00", to: "24:00" },
+          window: { days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], from: "00:00", to: closes },
           contacts: ["s@acme.test"],
           queries: "allowed",
           accounts: "allowed",
@@ -127,13 +127,13 @@ describe("a Campaign with test accounts and the process that runs it", () => {
         ]),
     };
   }
-  const runner = () =>
+  const runner = (clock = now) =>
     createCampaignRunner({
       db: api.db,
       enabled: true,
       resolver,
-      authorize: createAuthorize({ db: api.db, now }),
-      now,
+      authorize: createAuthorize({ db: api.db, now: clock }),
+      now: clock,
       logger,
       creates: SCANNER_ENGINE,
       testing: {
@@ -169,6 +169,20 @@ describe("a Campaign with test accounts and the process that runs it", () => {
     }
     expect(started.holds(s.campaignId)).toBe(false);
     await started.stop();
+  });
+
+  it("a signed window that closes while it runs ends it in order, before the first request outside (D-458)", async () => {
+    const given = accounts();
+    const s = await seed(given, "10:01");
+    // A second for each request.
+    const started = runner(() => new Date(T0 + hits.length * 1000));
+    started.hold?.(s.campaignId, given);
+    await started.start();
+    await started.idle();
+    await started.stop();
+    expect(await s.read()).toMatchObject({ status: "completed", end_reason: "checks_complete" });
+    expect(hits.length).toBeGreaterThan(40);
+    expect(hits.length).toBeLessThan(60);
   });
 
   it("another process has lost them: refused with its own reason, before anything is looked up or sent", async () => {

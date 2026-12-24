@@ -26,7 +26,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   CAMPAIGN_ACCOUNT_NAMES,
-  CAMPAIGN_SCAN_ACCOUNT_LIMITS,
   CAMPAIGN_SCAN_LIMITS,
   type CampaignAccountUse,
   type CampaignChecks,
@@ -88,12 +87,10 @@ import {
 
 const L = CAMPAIGN_SCAN_LIMITS;
 
-const gateProfile = (
-  limits: Pick<typeof L | typeof CAMPAIGN_SCAN_ACCOUNT_LIMITS, "requestsMax" | "wallTimeS" | "responseBytesMax">,
-): GateProfile => ({
-  requestsMax: limits.requestsMax,
-  wallTimeS: limits.wallTimeS,
-  responseBytesMax: limits.responseBytesMax,
+export const SCAN_GATE_PROFILE: GateProfile = Object.freeze({
+  requestsMax: L.requestsMax,
+  wallTimeS: L.wallTimeS,
+  responseBytesMax: L.responseBytesMax,
   wideReadBytesMax: L.wideReadBytesMax,
   refusalsMax: L.refusalsMax,
   refusalEnd: "refusal_limit",
@@ -102,9 +99,6 @@ const gateProfile = (
   asked: () => 0,
   facts: bodyFacts,
 });
-export const SCAN_GATE_PROFILE: GateProfile = Object.freeze(gateProfile(CAMPAIGN_SCAN_LIMITS));
-/** With test accounts (D-392). */
-export const SCAN_ACCOUNTS_GATE_PROFILE: GateProfile = Object.freeze(gateProfile(CAMPAIGN_SCAN_ACCOUNT_LIMITS));
 
 /** What the scanner asks its judge for. */
 export interface ScanAsk {
@@ -143,6 +137,12 @@ export interface Endpoint {
   signed?: { state: "opened" | "refused" | "failed" | "missing" | "no_answer"; seq?: number };
 }
 
+/** One test of one endpoint, waiting for its turn. */
+interface PlannedTest {
+  endpoint: Endpoint;
+  run(): Promise<void>;
+}
+
 export interface ScanFindingStore {
   report(finding: {
     class: ScanFindingClass;
@@ -167,6 +167,8 @@ export interface ScanState {
   findings: number;
   /** Findings beyond the number a Campaign keeps. */
   omitted: number;
+  /** Endpoints with a test that got no turn, because the Campaign reached its limits (D-459). */
+  readonly cutShort: Set<Endpoint>;
   /** Findings that could not be stored: the Campaign then does not end as completed. */
   unstored: number;
   /** The test accounts (slice 55), or null: the Campaign was given none. */
@@ -188,6 +190,7 @@ export function createScanState(
     checks: new Map(),
     findings: 0,
     omitted: 0,
+    cutShort: new Set(),
     unstored: 0,
     accounts: accounts === undefined ? null : createAccountsState(accounts),
   };
@@ -259,6 +262,7 @@ export function scanCoverage(state: ScanState): CampaignCoverage {
     },
     writes: state.writes,
   };
+  let partly = 0;
   const as = { asked: 0, opened: 0, refused: 0, failed: 0 };
   const askedAsA = new Set(state.endpoints.filter((one) => one.signed !== undefined).map((one) => one.shape));
   for (const endpoint of state.endpoints) {
@@ -284,12 +288,14 @@ export function scanCoverage(state: ScanState): CampaignCoverage {
       coverage.tested += 1;
       if (endpoint.unreadable) coverage.unreadable += 1;
       if (to === "missing") coverage.missing += 1;
+      if (state.cutShort.has(endpoint)) partly += 1;
       if (to === "sign_in") {
         coverage.sign_in += 1;
         if (asA === "opened" || asA === "refused" || asA === "failed") as[asA] += 1;
       }
     }
   }
+  if (partly > 0) coverage.partly = partly;
   const { accounts } = state;
   if (accounts === null) return coverage;
   const lost = (how: "not_accepted" | "expired") =>
@@ -315,7 +321,7 @@ export interface ScanCampaignDeps {
   exclusions: readonly string[];
   /** The creator's list. */
   endpoints: readonly CampaignEndpoint[];
-  /** The Campaign's gate, created with `scanJudge(state)` and `SCAN_GATE_PROFILE`, or the one with accounts. */
+  /** The Campaign's gate, created with `scanJudge(state)` and `SCAN_GATE_PROFILE`. */
   gate: Gate;
   state: ScanState;
   findings: ScanFindingStore;
@@ -385,6 +391,12 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
   };
   const allowed = (path: string): boolean => !isPathExcluded(path, exclusions) && !scanGuards(path);
 
+  /** Whether one more request can be sent and answered, with `kept` left for repeats. */
+  function hasRoom(kept: number): boolean {
+    const room = gate.room();
+    return room.requests > kept && room.bytes >= 65_536 && room.ms > 0;
+  }
+
   /** Counts failures in a row, and asks a page that worked before a run of bad addresses ends the Campaign. */
   async function watch(held: GateHeld | null): Promise<void> {
     if (held !== null && held.status < 500) {
@@ -392,8 +404,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       return;
     }
     failing += 1;
-    const room = gate.room();
-    if (failing === HEALTH_AFTER && healthy !== null && room.requests > 0 && room.bytes >= 65_536 && room.ms > 0) {
+    if (failing === HEALTH_AFTER && healthy !== null && hasRoom(0)) {
       await gate.control(healthy.path);
       ended();
       failing = 0;
@@ -405,8 +416,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     ended();
     // The gate would refuse it, and a Campaign survives few refusals.
     if (!allowed(ask.path)) return null;
-    const room = gate.room();
-    if (room.requests <= kept || room.bytes < 65_536 || room.ms <= 0) throw new NoRoom();
+    if (!hasRoom(kept)) throw new NoRoom();
     const exchange = await gate.request(ask);
     ended();
     if (!exchange.ok) {
@@ -814,7 +824,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       const evidence = judgeModelFinding("well_known_exposed", answer.held);
       const beside = evidence === null ? null : wellKnownControl(answer.held.target);
       if (evidence === null || beside === null || !allowed(beside)) continue;
-      if (gate.room().requests === 0) throw new NoRoom();
+      if (!hasRoom(0)) throw new NoRoom();
       const control = await gate.control(beside);
       ended();
       const held = control.ok ? gate.held(control.seq) : null;
@@ -887,7 +897,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     const before = givesAnyone.get(beside.key);
     if (before !== undefined) return before;
     if (!allowed(beside.path)) return null;
-    if (gate.room().requests <= L.repeatsKept) throw new NoRoom();
+    if (!hasRoom(L.repeatsKept)) throw new NoRoom();
     const control = await gate.control(beside.path);
     ended();
     const held = control.ok ? gate.held(control.seq) : null;
@@ -1117,7 +1127,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
 
   /** Conditions in the values of every endpoint that answered: last of all, with what the other tests left (D-452). */
   async function tryConditions(): Promise<void> {
-    const rounds: (() => Promise<void>)[][] = Array.from({ length: 1 + L.testedParamsMax }, () => []);
+    const rounds: PlannedTest[][] = Array.from({ length: 1 + L.testedParamsMax }, () => []);
     const shapesDone = new Set<string>();
     for (const endpoint of state.endpoints) {
       const subject = subjectOf(endpoint);
@@ -1126,11 +1136,14 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       if (subject === null || shapesDone.has(shape)) continue;
       shapesDone.add(shape);
       const add = (round: number, test: () => Promise<void>) =>
-        rounds[round]?.push(async () => {
-          const known = (["value_in_query", "database_error"] as const).some((name) =>
-            told.has(keyOf(name, endpoint.path)),
-          );
-          if (!known) await test();
+        rounds[round]?.push({
+          endpoint,
+          async run() {
+            const known = (["value_in_query", "database_error"] as const).some((name) =>
+              told.has(keyOf(name, endpoint.path)),
+            );
+            if (!known) await test();
+          },
         });
       // The first parameter of every endpoint, the numbers in paths, then further parameters.
       names.forEach((name, index) => {
@@ -1138,13 +1151,8 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       });
       add(1, () => conditionsInPath(subject));
     }
-    try {
-      for (const test of rounds.flat()) await test();
-    } catch (error) {
-      if (!(error instanceof NoRoom)) throw error;
-      // Not one was tried: then the check did not run, and says so.
-      conditionsLeft ||= state.checks.has("value_in_query");
-    }
+    // Where not one was tried, the check did not run, and says so.
+    if (!(await runTests(rounds.flat()))) conditionsLeft ||= state.checks.has("value_in_query");
     if (conditionsLeft && state.checks.get("value_in_query") !== "reported")
       state.checks.set("value_in_query", "inconclusive");
   }
@@ -1198,10 +1206,15 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     });
   }
 
-  /** The tests of every endpoint that answered, the most telling first: each kind for all endpoints, then the next. */
-  function plan(): (() => Promise<void>)[] {
-    const kinds: (() => Promise<void>)[][] = Array.from({ length: 5 + L.testedParamsMax }, () => []);
-    const shapesDone = new Set<string>();
+  /** Shapes of endpoints whose tests were planned. */
+  const planned = new Set<string>();
+
+  /**
+   * The tests of every endpoint that answered and has none yet, the most telling first: each kind for all endpoints,
+   * then the next.
+   */
+  function plan(): PlannedTest[] {
+    const kinds: PlannedTest[][] = Array.from({ length: 5 + L.testedParamsMax }, () => []);
     for (const endpoint of state.endpoints) {
       const subject = subjectOf(endpoint);
       if (subject === null) continue;
@@ -1210,9 +1223,9 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       const open = base.held.account === null;
       const names = endpoint.query.map((entry) => entry.name);
       const shape = endpointShape(endpoint.path, names);
-      if (shapesDone.has(shape)) continue;
-      shapesDone.add(shape);
-      const add = (kind: number, test: () => Promise<void>) => (kinds[kind] as (() => Promise<void>)[]).push(test);
+      if (planned.has(shape)) continue;
+      planned.add(shape);
+      const add = (kind: number, run: () => Promise<void>) => kinds[kind]?.push({ endpoint, run });
       // An address that fails as it is shows nothing with a test value.
       if (base.held.status >= 500) continue;
       if (open && base.held.status === 200) add(0, () => countRecords(endpoint, base));
@@ -1236,13 +1249,26 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
 
   // --- The run ----------------------------------------------------------------------------------------------------
 
-  /** Runs one part; a part that finds no room for its next request is over, the Campaign is not. */
-  async function part(run: () => Promise<void>): Promise<void> {
+  /** Runs one part; a part that finds no room for its next request is over, the Campaign is not. False: it was cut. */
+  async function part(run: () => Promise<void>): Promise<boolean> {
     try {
       await run();
+      return true;
     } catch (error) {
       if (!(error instanceof NoRoom)) throw error;
+      return false;
     }
+  }
+
+  /** Runs tests, each in its turn. The report names how many endpoints had one that found no room. False: some had. */
+  async function runTests(tests: readonly PlannedTest[]): Promise<boolean> {
+    let all = true;
+    for (const { endpoint, run } of tests) {
+      if (await part(run)) continue;
+      state.cutShort.add(endpoint);
+      all = false;
+    }
+    return all;
   }
 
   /** The part that is signed in, or null: the Campaign was given no account. */
@@ -1255,7 +1281,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
           gate,
           send,
           async control(account) {
-            if (gate.room().requests <= L.repeatsKept) throw new NoRoom();
+            if (!hasRoom(L.repeatsKept)) throw new NoRoom();
             const control = await gate.control(madeUpPath(), account);
             ended();
             const held = control.ok ? gate.held(control.seq) : null;
@@ -1301,8 +1327,8 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     }
     await part(() => visitAll(L.plainRequestsMax));
     if (signed !== null) {
-      await part(signed.round);
-      await part(signed.compare);
+      await part(() => signed.round("first"));
+      await part(() => signed.compare("first"));
       await part(signed.tryChanged);
       await part(signed.cacheable);
     }
@@ -1311,15 +1337,19 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       await part(askFromElsewhere);
       await part(privateFiles);
       await part(operatorPages);
-      for (const test of plan()) await part(test);
+      await runTests(plan());
     }
     await part(() => visitAll(Number.POSITIVE_INFINITY));
     if (signed !== null) {
-      await part(signed.round);
-      await part(signed.compare);
+      await part(() => signed.round("last"));
+      await part(() => signed.compare("last"));
       await part(signed.cacheable);
     }
-    if (mayTest(state)) await tryConditions();
+    if (mayTest(state)) {
+      // What was answered only now.
+      await runTests(plan());
+      await tryConditions();
+    }
     if (signed !== null) await part(signed.settle);
     ended();
     gate.end("checks_complete");

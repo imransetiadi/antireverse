@@ -222,6 +222,26 @@ describe("migration 0077: a Campaign with test accounts", () => {
     await send(campaign.id, CAMPAIGN_LIMITS.storedRequestsMax, "A");
     expect(await sqlState(send(campaign.id, CAMPAIGN_LIMITS.storedRequestsMax + 1, "A"))).toBe("23514");
     expect(await scope((q) => listCampaignRequests(q, campaign.id))).toHaveLength(CAMPAIGN_LIMITS.storedRequestsMax);
+    await scope((q) =>
+      reportModelFinding(q, org, campaign.id, {
+        class: "secret_field_signed_in",
+        seq: CAMPAIGN_LIMITS.storedRequestsMax,
+        path: "/v1/orders/1",
+        path_source: "listed",
+        evidence: {
+          method: "GET",
+          target: "/v1/orders/1",
+          status: 200,
+          headers: {},
+          excerpt: "",
+          truncated: false,
+          location: null,
+          account: "A",
+        },
+        at: new Date(T),
+      }),
+    );
+    expect(await scope((q) => listCampaignFindings(q, campaign.id))).toHaveLength(1);
     await end(campaign.id);
   });
 

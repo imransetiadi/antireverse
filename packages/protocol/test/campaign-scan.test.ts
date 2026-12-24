@@ -67,9 +67,9 @@ describe("the three engines", () => {
 });
 
 describe("the budgets of the scanner", () => {
-  it("are fixed: D-383, and inside what the log and the pace allow", () => {
+  it("are fixed: D-454, and inside what the log and the pace allow", () => {
     expect(Object.isFrozen(CAMPAIGN_SCAN_LIMITS)).toBe(true);
-    expect(CAMPAIGN_SCAN_LIMITS).toMatchObject({ requestsMax: 180, wallTimeS: 900, refusalsMax: 19, findingsMax: 50 });
+    expect(CAMPAIGN_SCAN_LIMITS).toMatchObject({ requestsMax: 800, wallTimeS: 2400, refusalsMax: 19, findingsMax: 50 });
     // Every request and refusal has its row in the log, and one a second fits the time.
     expect(CAMPAIGN_SCAN_LIMITS.requestsMax + CAMPAIGN_SCAN_LIMITS.refusalsMax).toBeLessThan(
       CAMPAIGN_LIMITS.storedRequestsMax,
@@ -77,6 +77,8 @@ describe("the budgets of the scanner", () => {
     expect((CAMPAIGN_SCAN_LIMITS.requestsMax * CAMPAIGN_LIMITS.minSpacingMs) / 1000).toBeLessThan(
       CAMPAIGN_SCAN_LIMITS.wallTimeS,
     );
+    // The plain round leaves more than half of them for the tests.
+    expect(CAMPAIGN_SCAN_LIMITS.plainRequestsMax * 2).toBeLessThan(CAMPAIGN_SCAN_LIMITS.requestsMax);
     expect(CAMPAIGN_SCAN_LIMITS.wideReadsMax * CAMPAIGN_SCAN_LIMITS.wideReadBytesMax).toBeLessThanOrEqual(
       CAMPAIGN_SCAN_LIMITS.responseBytesMax,
     );
@@ -344,6 +346,14 @@ describe("what a Campaign covered, in words", () => {
         "Not tested: 4 because the Campaign reached its limits or ended first, 1 excluded by the Rules of Engagement, 2 with a name that suggests a change, 3 whose identifier would have to be made up and 1 without an answer. " +
         "1 operation that writes was seen and not sent.",
     );
+  });
+
+  it("an endpoint that was requested but not given every test is not told as tested alone (D-459)", () => {
+    const tested = { ...none, found: { ...none.found, listed: 200 }, tested: 200 };
+    expect(scanCoverageSentence(CampaignCoverageSchema.parse({ ...tested, partly: 83 }))).toBe(
+      "200 endpoints known (200 from the list), 200 tested. 83 of them were not given every test, because the Campaign reached its limits.",
+    );
+    expect(scanCoverageSentence({ ...tested, partly: 1 })).toContain("1 of them was not given every test, because");
   });
 
   it("no finding never reads as no weakness, and nothing found says so", () => {

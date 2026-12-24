@@ -86,7 +86,7 @@ describe("test accounts in the launch form", () => {
   it("says what a Campaign with an account does more, and the notice follows the first header", () => {
     form();
     expect(screen.getByTestId("campaign-effect-accounts").textContent).toBe(
-      "With a test account: at most 300 requests, for at most 25 minutes. Its value is sent with the requests that test what needs an account. At up to 3 endpoints Airverse also tries a changed copy of a token or cookie, to see whether the target checks it.",
+      "With a test account: its value is sent with the requests that test what needs an account. At up to 3 endpoints Airverse also tries a changed copy of a token or cookie, to see whether the target checks it. The session or token of an account has to last as long as the Campaign, up to 40 minutes.",
     );
     expect(screen.getByTestId("campaign-notice-text").textContent).toBe(CAMPAIGN_SCANNER_NOTICE);
     fireEvent.change(field("Header of account A"), { target: { value: "Authorization" } });
@@ -276,17 +276,17 @@ describe("test accounts on the page of a Campaign", () => {
     expect(within(other as HTMLElement).queryByTestId("finding-foreign-origin")).toBeNull();
   });
 
-  it("the budgets in the reason of its end are those of a Campaign with accounts", () => {
+  it("the reason of its end names no budget, which another version of Airverse may have had (D-456)", () => {
     const end = (end_reason: Campaign["end_reason"], campaign: Campaign = scanned) => {
       const { unmount } = show({ ...campaign, status: "stopped", end_reason });
       const text = screen.getByTestId("campaign-why").textContent;
       unmount();
       return text;
     };
-    expect(end("request_budget")).toBe("The budget of 300 requests was used up.");
-    expect(end("time_budget")).toBe("The time budget of 25 minutes was used up.");
+    expect(end("request_budget")).toBe("All the requests that a Campaign may send were used up.");
+    expect(end("time_budget")).toBe("All the time that a Campaign may take was used up.");
     const { accounts: _none, ...without } = scanned;
-    expect(end("request_budget", without)).toBe("The budget of 180 requests was used up.");
+    expect(end("request_budget", without)).toBe("All the requests that a Campaign may send were used up.");
     expect(end("credentials_lost")).toBe(
       "The API restarted before this Campaign began, and the values of its test accounts were in memory only. Launch a new Campaign and enter them again.",
     );

@@ -171,6 +171,11 @@ export interface GateDeps {
    */
   windowHolds?(path: string, aheadMs: number): Promise<boolean>;
   /**
+   * Milliseconds until that window closes, or null: not within the Campaign's time. Only `room` tells of it, so that an
+   * engine can stop in order before it (D-458); whether a request may go out is still `windowHolds`' and `authorize`'s.
+   */
+  windowMs?(): number | null;
+  /**
    * What is in this Campaign's log already (an earlier process started it and did not get to run it): the log and the
    * budgets go on from there, so that they hold per Campaign, not per attempt.
    */
@@ -350,6 +355,9 @@ interface Held {
   /** …and as if from the same website. */
   foreignOrigin: boolean;
 }
+
+/** What `room` leaves of the window: the checks before a request take time as well. */
+const WINDOW_MARGIN_MS = 5_000;
 
 /**
  * Bytes kept back before a request may start, beside its body: its headers (16 KB), the connection's TLS share
@@ -1110,7 +1118,13 @@ export function createGate(deps: GateDeps): Gate {
       return {
         requests: Math.max(0, requestsMax - sent),
         bytes: Math.max(0, responseBytesMax - bytes - READ_RESERVE),
-        ms: Math.max(0, wallMs - (deps.now() + wait + requestTimeoutMs - startedAt)),
+        ms: Math.max(
+          0,
+          Math.min(
+            wallMs - (deps.now() + wait + requestTimeoutMs - startedAt),
+            (deps.windowMs?.() ?? Number.POSITIVE_INFINITY) - wait - requestTimeoutMs - WINDOW_MARGIN_MS,
+          ),
+        ),
       };
     },
     ended: () => end,

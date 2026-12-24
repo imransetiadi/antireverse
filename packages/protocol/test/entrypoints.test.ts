@@ -681,7 +681,6 @@ describe("entry points", () => {
       "scanCoverageSentence",
       "scanDroppedSentence",
       "scanGuards",
-      "scanLimits",
       "scanReportLimits",
       "scanReportSummary",
       "scoreAssessment",
@@ -699,6 +698,7 @@ describe("entry points", () => {
       "verificationFileUrl",
       "verificationInstructions",
       "vitalsGood",
+      "windowClosesInMs",
       "withoutQuery",
       "withoutTrailingSlashes",
     ]);

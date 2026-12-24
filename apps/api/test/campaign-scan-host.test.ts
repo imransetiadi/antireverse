@@ -1,4 +1,5 @@
 import {
+  CAMPAIGN_LIMITS,
   CAMPAIGN_SCAN_LIMITS,
   CampaignCoverageSchema,
   SCAN_ACCOUNT_CLASSES,
@@ -154,21 +155,42 @@ describe("the scanner on the reference API (slice 52)", () => {
 describe("the scanner and its limits", () => {
   const record = (n: number) => JSON.stringify({ id: n, owner: `o${n}`, total: n });
   const many = Array.from({ length: 200 }, (_, n) => ({ path: `/v1/kind-${n.toString(36)}x/5` }));
+  /** As many again, which only the target's API description names. */
+  const described = JSON.stringify({
+    openapi: "3.1.0",
+    paths: Object.fromEntries(many.map((_, n) => [`/v2/kind-${n.toString(36)}y/list`, { get: {} }])),
+  });
 
   it("stops before the budget: the Campaign ends in order and says how many endpoints it did not reach", async () => {
-    const run = await scan((target) => ({ body: record(Number(target.split("/").at(-1)) || 1) }), { endpoints: many });
+    const run = await scan(
+      (target) => ({
+        body: target === "/openapi.json" ? described : record(Number(target.split("/").at(-1)) || 1),
+      }),
+      { endpoints: many },
+    );
     expect(run.end).toBe("checks_complete");
     expect(run.targets.length).toBeLessThanOrEqual(CAMPAIGN_SCAN_LIMITS.requestsMax);
-    expect(run.targets.length).toBeGreaterThan(160);
+    expect(run.targets.length).toBeGreaterThan(700);
     expect(run.coverage.untested.budget).toBeGreaterThan(50);
-    expect(run.rows.length).toBeLessThanOrEqual(200);
+    expect(run.rows.length).toBeLessThanOrEqual(CAMPAIGN_LIMITS.storedRequestsMax);
   });
 
   it("a slow target: ends in order before the time is over", async () => {
-    const run = await scan(() => ({ body: record(5) }), { endpoints: many, takes: 8000 });
+    const run = await scan((target) => ({ body: target === "/openapi.json" ? described : record(5) }), {
+      endpoints: many,
+      takes: 8000,
+    });
     expect(run.end).toBe("checks_complete");
     expect(run.seconds).toBeLessThanOrEqual(CAMPAIGN_SCAN_LIMITS.wallTimeS);
     expect(run.coverage.untested.budget).toBeGreaterThan(80);
+  });
+
+  it("a window that closes: ends in order before it, and says what was left (D-458)", async () => {
+    const run = await scan(() => ({ body: record(5) }), { endpoints: many, closesIn: 100 });
+    expect(run.end).toBe("checks_complete");
+    expect(run.seconds).toBeLessThan(100);
+    expect(run.targets.length).toBeGreaterThan(60);
+    expect(run.coverage.untested.budget).toBeGreaterThan(100);
   });
 
   it("large answers: ends in order before the bytes are spent", async () => {
