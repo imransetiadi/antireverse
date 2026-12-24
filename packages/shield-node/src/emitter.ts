@@ -190,6 +190,7 @@ export function createEmitter(options: EmitterOptions): Emitter {
         lastError = `ingest responded ${status}`;
         if (status === 401 || status === 403) {
           failedBatches += 1;
+          dropped += batch.count; // not sent again: only what comes later waits for the pause to end
           pausedUntil = options.now() + UNAUTHORIZED_PAUSE_MS;
           warn(
             "unauthorized",
