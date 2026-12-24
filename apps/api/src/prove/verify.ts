@@ -12,6 +12,7 @@ import {
   matchesDnsChallenge,
   matchesFileChallenge,
   normaliseHost,
+  readWith,
   TARGET_LIMITS,
   VERIFICATION_FILE_PATH,
   type VerificationMethod,
@@ -483,7 +484,7 @@ export function pinnedRequest(options: PinnedRequest, internals: PinnedRequestIn
       }
     }
     if (options.signIn !== undefined) {
-      const account = CampaignAccountSchema.safeParse({ header: options.signIn[0], value: options.signIn[1] });
+      const account = readWith(CampaignAccountSchema, { header: options.signIn[0], value: options.signIn[1] });
       if (!account.success || account.data.header !== options.signIn[0]) {
         throw new TypeError("Only the header of a test account may sign a pinned request in.");
       }
