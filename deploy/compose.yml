@@ -51,6 +51,8 @@ services:
       AR_PUBLIC_ORGANIZATIONS: ${AR_PUBLIC_ORGANIZATIONS:-}
       AR_REQUIRE_PASSKEYS: ${AR_REQUIRE_PASSKEYS:-}
       AR_PROVE_CAMPAIGNS: ${AR_PROVE_CAMPAIGNS:-}
+      # Slice 64. Empty but in an emergency: this version on a database that a newer one migrated (OPERATION.md §3.1).
+      AR_ACCEPT_NEWER_DATABASE: ${AR_ACCEPT_NEWER_DATABASE:-}
     volumes:
       - apidata:/data
     ports:

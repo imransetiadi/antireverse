@@ -1,5 +1,14 @@
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -15,6 +24,7 @@ import {
 import { bundleAudience } from "@antireverse/protocol/server";
 import { afterAll, describe, expect, it } from "vitest";
 import { readConfig } from "../src/config.ts";
+import { openDb } from "../src/db/db.ts";
 import { type RunningApi, startApi } from "../src/server.ts";
 import { createSigner } from "../src/signer.ts";
 import { bearer, captureLogger, json, put, sseReader, verifySignature, within, withReason } from "./helpers.ts";
@@ -35,6 +45,11 @@ describe("configuration", () => {
     });
     expect(readConfig({ PORT: "4321" }).port).toBe(4321);
     expect(readConfig({ HOST: "", PORT: "", AR_DATA_DIR: "" })).toEqual(readConfig({}));
+  });
+
+  it("reads AR_ACCEPT_NEWER_DATABASE, and an empty one as none", () => {
+    expect(readConfig({ AR_ACCEPT_NEWER_DATABASE: " 0099_x.sql " }).acceptNewerDatabase).toBe("0099_x.sql");
+    expect(readConfig({ AR_ACCEPT_NEWER_DATABASE: "" })).toEqual(readConfig({}));
   });
 
   it.each(["abc", "-1", "65536", "80.5", "8787 "])("refuses PORT=%s", (port) => {
@@ -90,6 +105,23 @@ describe("server", () => {
     const res = await fetch(`${next.url}/v1/organization`, { headers: bearer(admin_key.key) });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ organization });
+  });
+
+  it("starts on the database of a newer version only when told, and says so each time (slice 64)", async () => {
+    const newer = join(root, "newer", "pg");
+    const db = await openDb({ dataDir: newer });
+    await db.owner((q) => q.query("INSERT INTO schema_migrations (version, checksum) VALUES ('9999_newest.sql', 'x')"));
+    await db.close();
+    await expect(startApi({ port: 0, dataDir: newer, logger: captureLogger() })).rejects.toThrow(
+      "AR_ACCEPT_NEWER_DATABASE=9999_newest.sql",
+    );
+    // Nothing was made beside it: a restore into this directory finds it as the newer version left it.
+    expect(readdirSync(join(root, "newer"))).toEqual(["pg"]);
+    const logger = captureLogger();
+    const api = await startApi({ port: 0, dataDir: newer, logger, acceptNewerDatabase: "9999_newest.sql" });
+    running.push(api);
+    expect((await fetch(`${api.url}/healthz`)).status).toBe(200);
+    expect(logger.lines.filter((line) => line.includes("AR_ACCEPT_NEWER_DATABASE"))).toHaveLength(1);
   });
 
   it("keeps its signing key and its Policies across a restart, in a key file only its owner can read", async () => {

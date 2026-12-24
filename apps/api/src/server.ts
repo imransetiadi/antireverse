@@ -117,6 +117,8 @@ export interface StartApiOptions {
   dataDir?: string;
   /** A PostgreSQL server instead of PGlite (slice 28a). `dataDir` then only locates the secret key files. */
   databaseUrl?: string;
+  /** `AR_ACCEPT_NEWER_DATABASE` (slice 64): the newest migration of the database that this version does not have. */
+  acceptNewerDatabase?: string;
   /**
    * Signs Policy Bundles. Default: the key of `signing-key.json` beside the data directory, created on
    * the first start; without a data directory, a key in memory that is gone on close.
@@ -355,6 +357,8 @@ export async function startApi(options: StartApiOptions = {}): Promise<RunningAp
   const db = await openDb({
     ...(dataDir === undefined || options.databaseUrl !== undefined ? {} : { dataDir }),
     ...(options.databaseUrl === undefined ? {} : { databaseUrl: options.databaseUrl }),
+    acceptNewer: options.acceptNewerDatabase,
+    warn: (line) => logger.warn(line),
   });
   let signer: Signer;
   let auditSigner: Signer;

@@ -132,6 +132,22 @@ describe.skipIf(!ADMIN_URL)("PostgreSQL server backend", () => {
     await second.close();
   });
 
+  it("refuses a database that a newer version migrated, unless its newest migration is named (slice 64)", async () => {
+    const newest = "9999_newest.sql";
+    await db.owner((q) => q.query("INSERT INTO schema_migrations (version, checksum) VALUES ($1, 'x')", [newest]));
+    try {
+      await expect(openDb({ databaseUrl: url })).rejects.toThrow(`AR_ACCEPT_NEWER_DATABASE=${newest}`);
+      const warnings: string[] = [];
+      const other = await openDb({ databaseUrl: url, acceptNewer: newest, warn: (line) => warnings.push(line) });
+      const { rows } = await other.tx("none", (q) => q.query<{ u: string }>("SELECT current_user AS u"));
+      await other.close();
+      expect(rows[0]?.u).toBe("ar_app");
+      expect(warnings).toHaveLength(1);
+    } finally {
+      await db.owner((q) => q.query("DELETE FROM schema_migrations WHERE version = $1", [newest]));
+    }
+  });
+
   it("migrates a second database on the same server, where ar_app already exists", async () => {
     const second = `${name}_2`;
     const admin = new pg.Client({ connectionString: ADMIN_URL });

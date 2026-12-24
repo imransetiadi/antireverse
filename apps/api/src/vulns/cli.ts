@@ -67,7 +67,11 @@ async function sync(args: { file?: string; fixture?: string }, temporary: string
   }
 
   const config = readConfig(process.env);
-  const db = await openDb({ dataDir: config.dataDir });
+  const db = await openDb({
+    dataDir: config.dataDir,
+    acceptNewer: config.acceptNewerDatabase,
+    warn: (line) => log.warn(line),
+  });
   const notifier = createNotifier({
     db,
     allowPrivate: process.env.AR_ALLOW_PRIVATE_ALERT_URLS === "1",

@@ -7,6 +7,8 @@ export interface Config {
   dataDir: string;
   /** A PostgreSQL server (AR_DATABASE_URL, slice 28a). Set: the data lives there, and the data directory holds only the secret key files. */
   databaseUrl?: string;
+  /** `AR_ACCEPT_NEWER_DATABASE` (slice 64): the newest migration of the database that this version does not have. */
+  acceptNewerDatabase?: string;
 }
 
 export const DEFAULT_HOST = "127.0.0.1";
@@ -15,7 +17,8 @@ export const DEFAULT_PORT = 8787;
 export const DEFAULT_DATA_DIR = fileURLToPath(new URL("../.data/pg", import.meta.url));
 
 /**
- * Reads `HOST`, `PORT`, `AR_DATA_DIR` and `AR_DATABASE_URL`; an unset or empty variable takes its default.
+ * Reads `HOST`, `PORT`, `AR_DATA_DIR`, `AR_DATABASE_URL` and `AR_ACCEPT_NEWER_DATABASE`; an unset or empty variable
+ * takes its default.
  * `PORT=0` asks the operating system for a free port.
  */
 export function readConfig(env: Record<string, string | undefined>): Config {
@@ -31,5 +34,7 @@ export function readConfig(env: Record<string, string | undefined>): Config {
     }
     config.databaseUrl = env.AR_DATABASE_URL;
   }
+  const accept = env.AR_ACCEPT_NEWER_DATABASE?.trim();
+  if (accept) config.acceptNewerDatabase = accept;
   return config;
 }
