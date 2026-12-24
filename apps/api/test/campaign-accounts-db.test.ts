@@ -2,6 +2,7 @@ import {
   CAMPAIGN_FINDING_TABLE,
   CAMPAIGN_LIMITS,
   CAMPAIGN_SCANNER_ACCOUNTS_NOTICE,
+  type CampaignAccountUse,
   type CampaignCoverage,
   CampaignSchema,
   modelEngineTag,
@@ -73,7 +74,7 @@ describe("migration 0077: a Campaign with test accounts", () => {
         ...(coverage === undefined ? {} : { coverage }),
       }),
     );
-  const send = async (id: string, seq: number, account?: "A" | "B" | "changed") => {
+  const send = async (id: string, seq: number, account?: CampaignAccountUse) => {
     const row = { seq, method: "GET", target: "/v1/orders/1", asked: null, reason: null, failure: null } as const;
     const sending = { ...row, outcome: "sending", status: null, bytes: 0, ms: 0, source: "listed" } as const;
     await scope((q) =>
@@ -99,8 +100,22 @@ describe("migration 0077: a Campaign with test accounts", () => {
     await send(campaign.id, 3, "B");
     await send(campaign.id, 4, "changed");
     await send(campaign.id, 5, "A");
+    await send(campaign.id, 6, "unsigned");
+    await send(campaign.id, 7, "known_secret");
+    await send(campaign.id, 8, "unsigned_mixed");
+    await send(campaign.id, 9, "signature_removed");
     const rows = await scope((q) => listCampaignRequests(q, campaign.id));
-    expect(rows.map((row) => row.account)).toEqual([undefined, "A", "B", "changed", "A"]);
+    expect(rows.map((row) => row.account)).toEqual([
+      undefined,
+      "A",
+      "B",
+      "changed",
+      "A",
+      "unsigned",
+      "known_secret",
+      "unsigned_mixed",
+      "signature_removed",
+    ]);
     for (const [index, name] of SCAN_ACCOUNT_CLASSES.entries())
       await scope((q) =>
         reportModelFinding(q, org, campaign.id, {
@@ -116,7 +131,7 @@ describe("migration 0077: a Campaign with test accounts", () => {
             excerpt: "",
             truncated: false,
             location: null,
-            account: (["B", "changed", "A", "A"] as const)[index],
+            account: (["B", "changed", "A", "A", "unsigned", "known_secret"] as const)[index],
           },
           at: new Date(T),
         }),
@@ -127,6 +142,8 @@ describe("migration 0077: a Campaign with test accounts", () => {
       ["SC-12", "changed"],
       ["SC-13", "A"],
       ["SC-17", "A"],
+      ["SC-23", "unsigned"],
+      ["SC-24", "known_secret"],
     ]);
     const coverage: CampaignCoverage = {
       found: { listed: 1, description: 0, link: 0, script: 0, seed: 0 },

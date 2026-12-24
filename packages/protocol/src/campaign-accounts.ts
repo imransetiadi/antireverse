@@ -10,8 +10,18 @@ import { deepFreeze } from "./shared.ts";
 export const CAMPAIGN_ACCOUNT_NAMES = ["A", "B"] as const;
 export type CampaignAccountName = (typeof CAMPAIGN_ACCOUNT_NAMES)[number];
 
-/** As whom a request went out: one of the accounts, or `changed`: with a copy of A's credential that is not valid. */
-export const CAMPAIGN_ACCOUNT_USES = [...CAMPAIGN_ACCOUNT_NAMES, "changed"] as const;
+/**
+ * Tokens that Airverse writes itself (slice 63): they say what A's token says, and nobody signed them — in small or
+ * in mixed letters, or with A's own header — or a well-known secret did.
+ */
+export const MADE_TOKEN_USES = ["unsigned", "unsigned_mixed", "signature_removed", "known_secret"] as const;
+export type MadeTokenUse = (typeof MADE_TOKEN_USES)[number];
+
+/**
+ * As whom a request went out: one of the accounts, `changed`: with a copy of A's credential that is not valid, or
+ * with a token that Airverse wrote.
+ */
+export const CAMPAIGN_ACCOUNT_USES = [...CAMPAIGN_ACCOUNT_NAMES, "changed", ...MADE_TOKEN_USES] as const;
 export type CampaignAccountUse = (typeof CAMPAIGN_ACCOUNT_USES)[number];
 
 export const CAMPAIGN_ACCOUNT_LIMITS = deepFreeze({

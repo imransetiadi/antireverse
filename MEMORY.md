@@ -601,6 +601,14 @@ A decision is recorded when it is **hard to reverse**, **surprising without cont
 | D-507 | Only a class that has a Finding already leaves the kept places free, and what waited gets the places that are not used (Jev `first_of_a_class_always_and_give_back` 0.48, **confidence 0.38**; without giving back 0.43) | The review lost the only SQL Finding of an API of 80 endpoints. Ticket 62 | accepted |
 | D-508 | `/admin` itself is not guessed (Jev `drop_the_bare_guess` 0.49, **confidence 0.39**; with two controls 0.45) | Where names of people stand there, it is a user called admin. Ticket 62 | accepted |
 | D-509 | A scope that a whole API description asks for says nothing of one endpoint, and the README says so (Jev `ask_user` 0.50, **confidence 0.37**; the owner is told) | One general line would make every endpoint one for administrators. Ticket 62 | accepted, open to the owner |
+| D-510 | Slice 63 tries tokens that Airverse writes itself: three without a signature, and one signed with a well-known secret if one of about 160 signed A's token (Jev `unsigned_and_known_secrets` 0.69, 0.63; the slice itself `tokens` 0.54, **confidence 0.46**) | Either fault lets anybody sign in as any user. Ticket 63 | accepted |
+| D-511 | Such a token says exactly what the token of test account A says (Jev `exactly_what_a_says` 0.78, 0.73) | Whoever accepts it signs in the test account and nobody else. Ticket 63 | accepted |
+| D-512 | Two classes, SC-23 and SC-24 (Jev `two_classes` 0.69, 0.61) | One is corrected in the library's settings, the other with a new secret. Ticket 63 | accepted |
+| D-513 | They are tried on one endpoint that refused the changed copy (Jev `after_changed_on_one_endpoint` 0.56, **confidence 0.47**) | Where that is accepted the signature is not looked at, and SC-12 says so. Ticket 63 | accepted, the time is D-515 |
+| D-514 | Their requests came from those that are kept for repeats (Jev `none` of the three ways 0.52, **confidence 0.42**) | Ticket 63 | replaced by D-515 and D-517 |
+| D-515 | They come after every other test (Jev `last_of_all` 0.54, **confidence 0.45**; with valid requests in between 0.32) | A target that locks the account or says 429 after a few bad tokens made the Campaign lose its other Findings. Ticket 63 | accepted |
+| D-516 | One is reported when it was accepted three times, with the changed copy refused twice in between (Jev `accepted_three_times` 0.53, **confidence 0.44**) | A cache of one second that others fill made one of five Campaigns report a false Finding. Ticket 63 | accepted |
+| D-517 | 8 requests are left for them, 13 with a well-known secret (Jev `set_aside` 0.55, **confidence 0.46**; `none` 0.32) | On an API of 80 endpoints and more the other tests use all 800, and a third of the weak models kept their weakness unseen. 4 of 640 lose one other Finding. Ticket 63 | accepted |
 | D-520 | Slice 64: an older API on the database of a newer version (Jev `older_api_newer_database` 0.66, 0.62, over finding slow API probing 0.25) | A forgotten restore after an upgrade was silent. Ticket 64 | accepted |
 | D-521 | Refuse to start, and `AR_ACCEPT_NEWER_DATABASE=<exactly the newest migration of the database>` starts it all the same with a warning (Jev `refuse_naming_the_version` 0.88, 0.86) | The restore loses what was written since the upgrade, and two releases were measured to work on the newer schema but for exports, retention and Console pages that list something of a new kind. A plain switch would stay in force for the next version. Ticket 64 | accepted |
 | D-305 | The packages of this checkout are tried with the API of the newest release, from its commit and in its own process (Jev `permanent_newest_release` 0.64, 0.58) | A bot upgrades what comes from npm long before anybody upgrades the API | accepted |
@@ -1120,6 +1128,16 @@ Next step for whoever continues:
 - **Reviewed:** one independent review, twelve findings, two of them heavy (ticket 57): guesses that ended the Campaign, and any identifier taken for a record.
 - **Lesson:** a change in `apps/api/src` also needs `test/hostile-body.test.ts`: it reads the source and allows only `readWith` for a schema. The tests of the slice were green and CI was not.
 - Next: slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), then records of one account by counting, deeper database tests, the AI model as the second step.
+
+**2026-12-24, slice 63, tokens that anyone can write**
+
+- Done (ticket 63, D-510 to D-517): classes SC-23 and SC-24, migration 0084, `made-tokens.ts` and `known-secrets.ts`, `tryTokens` in `scan-accounts.ts`, the requests that are left for it in `scan-host.ts`, two weaknesses in the reference API.
+- **Rule:** a test that looks like an attack on the sign-in comes last. The target may lock the account or end the Campaign because of it.
+- **Rule:** "clean" needs a control as "found" does: the valid token still works, the answer is no failure, and nothing else was changed with it.
+- **Rule:** one accepted answer proves nothing where a cache may stand in front. Ask again with the control in between, more than once.
+- **Rule:** what comes last gets nothing on a large API unless requests are left for it. Measure both what it costs the others and what it misses.
+- **Reviewed:** one independent review, eleven findings, one of them heavy (ticket 63); corrected test first. The corrections were read by nobody else, but the reviewer's scripts were run again.
+- Next: SC-12 after one acceptance (a false Finding behind a short cache, ticket 63), records of one account by counting, slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), the AI model as the second step.
 
 **2026-12-24, slice 62, endpoints for administrators**
 

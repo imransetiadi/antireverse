@@ -132,7 +132,7 @@ describe("a scanner Campaign on the list, the detail page and the report", () =>
   it("counts checks that could not be read as checks, not as responses", () => {
     show({ campaign: { ...scanned, checks: { ran: 12, reported: 1, inconclusive: 3, skipped: 2 } } });
     expect(screen.getByTestId("campaign-checks").textContent).toBe(
-      "12 checks ran, 1 reported a finding, 3 were inconclusive because answers were missing or could not be read or the Campaign reached its limits, 2 were skipped.",
+      "12 checks ran, 1 reported a finding, 3 were inconclusive because answers were missing, could not be read or compared, or the Campaign reached its limits, 2 were skipped.",
     );
   });
 

@@ -12,13 +12,33 @@ import {
   CREDENTIAL_SCHEME,
   campaignSecrets,
   cookiesOf,
+  MADE_TOKEN_USES,
+  type MadeTokenUse,
 } from "@antireverse/protocol";
+import { JWT, tokenMaker } from "./made-tokens.ts";
 
 export const CREDENTIAL_MASK = "[credential]";
 
+/** What the scanner knows of the accounts when it starts: nothing that signs in. */
+export interface AccountsGiven {
+  /** How many were given. */
+  readonly given: number;
+  /** The credential of A has a copy that is not valid and is no password. */
+  readonly changed: boolean;
+  /** The name of the header that signs A in. */
+  readonly header: string;
+  /** The tokens that Airverse wrote and that say what A's says (slice 63). None: A has no JSON Web Token. */
+  readonly tokens: readonly MadeTokenUse[];
+  /** No other value was changed with one of them, so that a refusal is one of the token. */
+  readonly alone: boolean;
+  /** A's token is signed with a secret that two sides share, and that is no well-known one. */
+  readonly ownSecret: boolean;
+}
+
 export interface CampaignCredentials {
   readonly names: readonly CampaignAccountName[];
-  /** The header that signs in as `use`, or null: no such account, no changed copy of this kind, or dropped. */
+  given(): AccountsGiven;
+  /** The header that signs in as `use`, or null: no such account, no copy or token of this kind, or dropped. */
   header(use: CampaignAccountUse): readonly [name: string, value: string] | null;
   /** The bytes of an answer without the credentials: everything else stays as it is. */
   mask(body: Buffer): Buffer;
@@ -27,7 +47,6 @@ export interface CampaignCredentials {
   drop(): void;
 }
 
-const JWT = /^([\w-]{8,}\.[\w-]{2,})\.([\w-]{16,})$/;
 /** Schemes whose value holds a password, or is made of one. */
 const PASSWORD_SCHEME = /^(?:basic|digest|negotiate|ntlm|hawk|aws4-hmac-sha256)$/i;
 /** Letters and digits a value needs before a random one in its place cannot be right by chance. */
@@ -44,7 +63,7 @@ const scrambled = (text: string): string =>
 function changedToken(token: string): string | null {
   const jwt = JWT.exec(token);
   const keep = jwt === null ? "" : `${jwt[1]}.`;
-  const rest = jwt === null ? token : (jwt[2] as string);
+  const rest = jwt === null ? token : (jwt[4] as string);
   if (rest.replace(/[^A-Za-z0-9]/g, "").length < RANDOM_MIN) return null;
   for (;;) {
     const other = scrambled(rest);
@@ -55,26 +74,40 @@ function changedToken(token: string): string | null {
 /** Values that say how a page is shown and nobody's session: `dark`, `en-US`, `1`. */
 const ORDINARY = /^(?:[a-z]{0,14}|[a-z]{2}[-_][a-z]{2}|\d{1,3})$/i;
 
-/** A copy of the value that signs nobody in, or null where the copy would be a wrong password (D-394). */
-function changedValue({ header, value }: CampaignAccount): string | null {
+/**
+ * The value with every token in it replaced, or null where a copy would be a wrong password (D-394): by what `made`
+ * gives for it, else by a changed one. Null too where `made` gives nothing for any.
+ */
+function copyOf({ header, value }: CampaignAccount, made?: (token: string) => string | null): string | null {
+  let any = false;
+  const other = (token: string): string | null => {
+    const mine = made?.(token) ?? null;
+    any ||= mine !== null;
+    return mine ?? changedToken(token);
+  };
+  const done = (copy: string | null): string | null => (made === undefined || any ? copy : null);
   if (header === "cookie") {
-    let any = false;
+    let changed = false;
     const pairs: string[] = [];
     for (const cookie of cookiesOf(value)) {
-      const other = changedToken(cookie.value);
+      const copy = other(cookie.value);
       // It may be the session: a copy with it is a valid one.
-      if (other === null && !ORDINARY.test(cookie.value)) return null;
-      any ||= other !== null;
-      pairs.push(`${cookie.name}=${other ?? cookie.value}`);
+      if (copy === null && !ORDINARY.test(cookie.value)) return null;
+      changed ||= copy !== null;
+      pairs.push(`${cookie.name}=${copy ?? cookie.value}`);
     }
-    return any ? pairs.join("; ") : null;
+    return done(changed ? pairs.join("; ") : null);
   }
   const scheme = CREDENTIAL_SCHEME.exec(value);
-  if (scheme === null) return changedToken(value);
+  if (scheme === null) return done(other(value));
   if (PASSWORD_SCHEME.test(scheme[1] as string)) return null;
-  const token = changedToken(scheme[2] as string);
-  return token === null ? null : `${scheme[1]} ${token}`;
+  const token = other(scheme[2] as string);
+  return done(token === null ? null : `${scheme[1]} ${token}`);
 }
+
+/** The tokens in a value: the only one, or those of its cookies. */
+const tokensOf = ({ header, value }: CampaignAccount): string[] =>
+  header === "cookie" ? cookiesOf(value).map((cookie) => cookie.value) : [CREDENTIAL_SCHEME.exec(value)?.[2] ?? value];
 
 const HEX = /^[0-9a-f]+$/;
 const hexAt = (text: string, from: number, digits: number): number => {
@@ -175,26 +208,41 @@ export function createCredentials(accounts: readonly CampaignAccount[]): Campaig
     if (same === undefined) to.set(piece.length, new Set([piece]));
     else same.add(piece);
   };
-  const secret = (account: CampaignAccount): void => {
-    for (const { text } of secretsOf(account).map(plainOf)) {
-      if (text.length < MIN) continue;
-      const size = Math.min(PIECE, text.length);
-      for (let at = 0; at + size <= text.length; at++) add(pieces, text.slice(at, at + size));
-      for (let length = MIN; length < size; length++) add(beginnings, text.slice(0, length));
-    }
+  const hide = (secret: string): void => {
+    const { text } = plainOf(secret);
+    if (text.length < MIN) return;
+    const size = Math.min(PIECE, text.length);
+    for (let at = 0; at + size <= text.length; at++) add(pieces, text.slice(at, at + size));
+    for (let length = MIN; length < size; length++) add(beginnings, text.slice(0, length));
   };
   CAMPAIGN_ACCOUNT_NAMES.forEach((name, index) => {
     const account = accounts[index];
     if (account === undefined) return;
     headers.set(name, [account.header, account.value]);
-    secret(account);
+    secretsOf(account).forEach(hide);
   });
   const first = accounts[0];
-  const changed = first === undefined ? null : changedValue(first);
-  if (first !== undefined && changed !== null) {
-    headers.set("changed", [first.header, changed]);
-    secret({ ...first, value: changed });
-  }
+  const makers = new Map((first === undefined ? [] : tokensOf(first)).map((token) => [token, tokenMaker(token)]));
+  if (first !== undefined)
+    for (const use of ["changed", ...MADE_TOKEN_USES] as const) {
+      const value = copyOf(first, use === "changed" ? undefined : (token) => makers.get(token)?.make(use) ?? null);
+      if (value === null) continue;
+      headers.set(use, [first.header, value]);
+      secretsOf({ ...first, value }).forEach(hide);
+    }
+  // A shorter one is a word that stands in many answers: `password`.
+  for (const maker of makers.values()) if ((maker?.word?.length ?? 0) >= PIECE) hide(maker?.word as string);
+  const tokens = MADE_TOKEN_USES.filter((use) => headers.has(use));
+  const known: AccountsGiven = {
+    given: Math.min(accounts.length, CAMPAIGN_ACCOUNT_NAMES.length),
+    changed: headers.has("changed"),
+    header: first?.header ?? "",
+    tokens,
+    alone: [...makers].every(([token, maker]) =>
+      maker === null ? changedToken(token) === null : tokens.every((use) => maker.make(use) !== null),
+    ),
+    ownSecret: tokens.length > 0 && !tokens.includes("known_secret") && [...makers.values()].some((m) => m?.ownSecret),
+  };
   /** `text` without them. The work is the length of the text, whatever is in it and in the credentials. */
   function clean(text: string): string {
     const plain = plainOf(text);
@@ -229,6 +277,7 @@ export function createCredentials(accounts: readonly CampaignAccount[]): Campaig
 
   return {
     names: CAMPAIGN_ACCOUNT_NAMES.filter((name) => headers.has(name)),
+    given: () => known,
     header: (use) => headers.get(use) ?? null,
     mask(body) {
       // One character for one byte: what is not a credential comes out as it went in, whatever it is.

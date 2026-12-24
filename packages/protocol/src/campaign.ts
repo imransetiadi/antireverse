@@ -1039,6 +1039,8 @@ export const CampaignFindingSchema = z.object({
       "template_evaluated",
       "operator_accepted",
       "administrator_endpoint_open",
+      "unsigned_token_accepted",
+      "known_secret_accepted",
     ])
     .optional(),
   kind: z.enum(["host-verified", "ai-judged"]).optional(),
