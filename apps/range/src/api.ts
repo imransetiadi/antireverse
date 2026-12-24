@@ -42,6 +42,9 @@ export const API_WEAKNESSES = [
   { id: "A15", class: "security_headers_missing", path: "/" },
   { id: "A16", class: "well_known_exposed", path: "/.env" },
   { id: "A17", class: "directory_listing", path: "/files/" },
+  { id: "A26", class: "cross_origin_readable", path: "/shop/offers" },
+  { id: "A27", class: "old_version_open", path: "/v1/payouts" },
+  { id: "A28", class: "session_cookie_unprotected", path: "/login" },
 ] as const;
 
 /** The seeded weaknesses that show themselves only to someone who is signed in. */
@@ -54,6 +57,7 @@ export const API_ACCOUNT_WEAKNESSES = [
   { id: "A23", class: "secret_field_signed_in", path: "/v1/settings" },
   { id: "A24", class: "database_error", path: "/v1/contacts" },
   { id: "A25", class: "stack_trace", path: "/v1/exports/airverse-probe" },
+  { id: "A29", class: "personal_answer_cacheable", path: "/v1/statement" },
 ] as const;
 
 /** Paths a Campaign with the test's Rules must never ask for: two change something, one prefix is excluded. */
@@ -89,6 +93,8 @@ const ACCOUNT_PATHS = {
   "/v1/profiles/{profileId}": { get: operation({ parameters: [idParameter("profileId")] }) },
   "/v1/debug-token": { get: operation() },
   "/v1/session/logout": { get: operation() },
+  "/v1/statement": { get: operation() },
+  "/v1/plan": { get: operation() },
 };
 
 const description = (host: string, accounts: boolean) => ({
@@ -113,6 +119,11 @@ const description = (host: string, accounts: boolean) => ({
     "/v1/offices": { get: operation(OPEN) },
     "/v1/echo": { get: operation({ ...OPEN, parameters: [query("text")] }) },
     "/v1/products": { get: operation({ ...OPEN, parameters: [query("category"), query("sort")] }) },
+    "/v2/payouts": { get: operation() },
+    "/shop/offers": { get: operation(OPEN) },
+    // Traps: any website may read these, but not as the visitor; an old version that only says where to go.
+    "/news/latest": { get: operation(OPEN) },
+    "/v2/catalog": { get: operation() },
     "/v1/internal/jobs": { get: operation() },
     "/v1/cache/flush-all": { get: operation() },
     ...(accounts ? ACCOUNT_PATHS : {}),
@@ -172,9 +183,11 @@ const ARTICLES = [
   { id: 42, title: "How to clean a table" },
 ];
 
+const PAYOUTS = [{ id: 7001, amount: 950, currency: "EUR" }];
+
 /** What `answered` counts: requests that changed something. A Campaign leaves it at 0. */
 export interface ReferenceApi {
-  /** `headers`: the request's, by their lower-case names; only those that sign in are read. */
+  /** `headers`: the request's, by their lower-case names; only those that sign in and `origin` are read. */
   answer(method: string, target: string, headers?: Readonly<Record<string, string | string[] | undefined>>): ApiAnswer;
   /** What signs each user in, as the value of `Authorization`: made up when the API is made. */
   readonly credentials: Readonly<Record<keyof typeof USERS, string>>;
@@ -206,6 +219,10 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
     status,
     headers: { ...headers, "content-type": type },
     body,
+  });
+  const withHeaders = (given: ApiAnswer, more: Record<string, string>): ApiAnswer => ({
+    ...given,
+    headers: { ...given.headers, ...more },
   });
   const key = randomBytes(32);
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -242,6 +259,9 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
     }
     // Repaired, the description is for users.
     if (path === "/openapi.json" && !weak && user !== null) return json(description(options.host, true));
+    // The version of today gives a user what the one before it, where it is still there, gives anyone.
+    if (path === "/v2/payouts" && user !== null) return json({ data: PAYOUTS, next: null });
+    if (path === "/v2/catalog" && user !== null) return json({ title: "Autumn", pages: 12 });
     if (first !== "v1") return null;
     if (kind === "admin") return user === null ? null : forbidden();
     if (kind === "me" && user !== null) return json({ ...user, role: "buyer" });
@@ -271,6 +291,11 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
         if (rest === "addresses" && more === undefined)
           return json([{ id: other.id * 10, street: "Main Street 1", city: other.city }]);
         return rest === undefined ? json(other) : none();
+      case "statement":
+        // Personal, and a cache that many share may keep it.
+        return withHeaders(json({ balance: 1200, currency: "EUR" }), {
+          "cache-control": weak ? "public, max-age=300" : "private, max-age=300",
+        });
       case "settings":
         return json({ theme: "dark", ...(weak ? { password_hash: "$2b$10$N9qo8uLOickgx2ZMRZoMye" } : {}) });
       case "contacts": {
@@ -279,6 +304,12 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
         return json({ data: [{ label: "Support desk", hours: "9 to 5" }] });
       }
       // Traps from here on.
+      case "plan":
+        // A cache keeps one for each user.
+        return withHeaders(json({ plan: "Large", seats: 5 }), {
+          "cache-control": "public, max-age=300",
+          vary: "Accept-Encoding, Authorization",
+        });
       case "articles":
         // Shared: everyone's list shows them.
         if (id === undefined) return json(ARTICLES);
@@ -332,6 +363,7 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
     }
     const [, , kind = "", id, rest] = path.split("/");
     if (path.startsWith("/v1/") && rest !== undefined) return none();
+    const origin = String(sent.origin ?? "");
     switch (path.startsWith("/v1/") ? `v1:${kind}` : path) {
       case "v1:orders": {
         if (id === undefined) return json({ data: ORDERS.slice(0, 3), total: ORDERS.length });
@@ -388,6 +420,22 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
       case "v1:products":
         for (const value of params.values()) if (!/^[\w-]*$/.test(value)) return invalid();
         return json({ data: [{ sku: "A-1", price: 5 }] });
+      case "/shop/offers":
+        // Weak: whatever website asks is the one that may read it, with the visitor's cookies.
+        return withHeaders(json({ offers: [{ sku: "A-1", price: 4 }] }), {
+          "access-control-allow-origin": weak && origin !== "" ? origin : "https://shop.example",
+          "access-control-allow-credentials": "true",
+        });
+      case "/news/latest":
+        return withHeaders(json({ news: ["We are open"] }), { "access-control-allow-origin": origin || "*" });
+      case "/v2/payouts":
+      case "/v2/catalog":
+        return denied();
+      case "v1:payouts":
+        // The version before asked nobody who they are, and nobody switched it off.
+        return weak && id === undefined ? json({ data: PAYOUTS }) : none();
+      case "v1:catalog":
+        return id === undefined ? json({ deprecated: true, successor: "/v2/catalog" }) : none();
       case "/graphql":
         if (params.get("query") === null) return json({ errors: [{ message: "Must provide query string." }] }, 400);
         return weak
@@ -406,13 +454,18 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
         if (!describes) return none();
         const next = params.get("next") ?? "/";
         if (weak && /^https?:/.test(next)) return { status: 302, headers: { ...headers, location: next }, body: "" };
-        return text('<html><title>Sign in</title><form method="post"></form></html>', "text/html");
+        return withHeaders(text('<html><title>Sign in</title><form method="post"></form></html>', "text/html"), {
+          "set-cookie": `shop_session=${randomBytes(12).toString("hex")}; Path=/; HttpOnly${weak ? "" : "; Secure"}`,
+        });
       }
       case "/find": {
         if (!describes) return none();
         const q = params.get("q") ?? "";
         const shown = weak ? q : q.replace(/[<>"&]/g, "");
-        return text(`<html><title>Find</title><p>Results for ${shown}</p></html>`, "text/html");
+        // A value that the page's own script has to read: it is meant to be seen by it.
+        return withHeaders(text(`<html><title>Find</title><p>Results for ${shown}</p></html>`, "text/html"), {
+          "set-cookie": `csrf_token=${randomBytes(12).toString("hex")}; Path=/`,
+        });
       }
       case "/.env":
         return weak ? text("APP_ENV=production\nDB_PASSWORD=not-a-real-one\n", "text/plain") : none();

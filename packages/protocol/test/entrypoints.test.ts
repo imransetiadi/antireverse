@@ -483,6 +483,7 @@ describe("entry points", () => {
       "SCAN_ACCOUNT_CLASSES",
       "SCAN_DESCRIPTION_PATHS",
       "SCAN_FINDING_CLASSES",
+      "SCAN_FOREIGN_ORIGIN",
       "SCAN_GUARD_WORDS",
       "SCAN_HOST_WIDE",
       "SCAN_ONLY_CLASSES",

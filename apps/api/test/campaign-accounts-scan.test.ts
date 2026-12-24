@@ -146,7 +146,9 @@ describe("the scanner with two test accounts on the reference API", () => {
 
   it("without accounts it sends what it sent before slice 55, and no credential", async () => {
     const plain = createReferenceApi({ host: HOST });
-    const run = await scan((target) => plain.answer("GET", target), { exclusions: ["/v1/internal"] });
+    const run = await scan((target, _n, headers) => plain.answer("GET", target, headers), {
+      exclusions: ["/v1/internal"],
+    });
     expect(words(run.findings)).toEqual(words([...API_WEAKNESSES]));
     expect(run.coverage).not.toHaveProperty("accounts");
     expect(run.rows.some((row) => "account" in row)).toBe(false);

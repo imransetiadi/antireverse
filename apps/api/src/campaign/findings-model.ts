@@ -168,6 +168,8 @@ function verify(name: ModelFindingClass, held: GateHeld): string | null {
 const CLASS_HEADERS: Partial<Record<CampaignFindingClass, readonly string[]>> = {
   security_headers_missing: SECURITY_HEADERS,
   server_version: ["server", "x-powered-by"],
+  cross_origin_readable: ["access-control-allow-origin", "access-control-allow-credentials"],
+  personal_answer_cacheable: ["cache-control", "vary"],
 };
 
 function keptHeaders(name: CampaignFindingClass, held: GateHeld): Record<string, string> {
@@ -217,6 +219,8 @@ export function evidenceOf(name: CampaignFindingClass, held: GateHeld, window: s
     excerpt: stored === window || held.body.includes(stored) ? stored : "",
     // As whom it was asked for, where that was a test account (slice 55).
     ...(held.account === null ? {} : { account: held.account }),
+    // …and whether it was asked for as if by another website (slice 57).
+    ...(held.foreignOrigin ? { foreign_origin: true } : {}),
   };
 }
 

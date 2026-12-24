@@ -574,6 +574,8 @@ const KEPT_HEADERS = [
   "x-frame-options",
   "referrer-policy",
   "access-control-allow-origin",
+  "access-control-allow-credentials",
+  "vary",
 ] as const;
 /**
  * Headers of which only the presence is kept: a Content-Security-Policy carries a nonce per response and may carry a

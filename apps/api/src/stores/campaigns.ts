@@ -373,8 +373,8 @@ export async function insertCampaignRequest(
 ): Promise<void> {
   await q.query(
     `INSERT INTO campaign_requests (organization_id, campaign_id, seq, at, method, target, outcome, reason, status,
-       failure, bytes, ms, asked_chars, source, account)
-     VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+       failure, bytes, ms, asked_chars, source, account, foreign_origin)
+     VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
     [
       organizationId,
       id,
@@ -393,6 +393,7 @@ export async function insertCampaignRequest(
       // A model Campaign's sent rows say where the request came from; a refused row and a stand-in's say nothing.
       entry.outcome === "refused" ? null : (entry.source ?? null),
       entry.outcome === "refused" ? null : (entry.account ?? null),
+      entry.outcome !== "refused" && entry.foreignOrigin === true,
     ],
   );
 }
@@ -478,20 +479,23 @@ interface RequestRow {
   asked_chars: CampaignAskedBucket | null;
   source: NonNullable<CampaignRequest["source"]> | null;
   account: NonNullable<CampaignRequest["account"]> | null;
+  foreign_origin: boolean;
 }
 
 export async function listCampaignRequests(q: Queryable, id: string): Promise<CampaignRequest[]> {
   const { rows } = await q.query<RequestRow>(
-    `SELECT seq, at, method, target, outcome, reason, status, failure, bytes, ms, asked_chars, source, account FROM campaign_requests
-     WHERE campaign_id = $1 ORDER BY seq LIMIT $2`,
+    `SELECT seq, at, method, target, outcome, reason, status, failure, bytes, ms, asked_chars, source, account,
+       foreign_origin
+     FROM campaign_requests WHERE campaign_id = $1 ORDER BY seq LIMIT $2`,
     [id, CAMPAIGN_LIMITS.storedRequestsMax],
   );
-  return rows.map(({ source, account, ...row }) => ({
+  return rows.map(({ source, account, foreign_origin, ...row }) => ({
     ...row,
     at: row.at.toISOString(),
     bytes: Number(row.bytes),
     ...(source === null ? {} : { source }),
     ...(account === null ? {} : { account }),
+    ...(foreign_origin ? { foreign_origin } : {}),
   }));
 }
 

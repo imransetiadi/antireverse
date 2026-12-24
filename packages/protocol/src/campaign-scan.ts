@@ -39,6 +39,12 @@ export const CAMPAIGN_SCAN_LIMITS = deepFreeze({
   sameShapeMax: 2,
   /** Query parameters of one endpoint that get a test value. */
   testedParamsMax: 4,
+  /** Endpoints asked for as if by another website's script, of different first path parts (slice 57, D-441). */
+  foreignOriginMax: 3,
+  /** Endpoints that want a sign-in and are asked for in an earlier version, at most two versions each (D-442). */
+  oldVersionsMax: 4,
+  /** Findings of session cookies without a flag: one for each answer that gives a new one (D-444). */
+  sessionCookiesMax: 5,
 } as const);
 
 /** The budgets of a scanner Campaign with test accounts (slice 55, D-392): every endpoint is asked for twice or more. */
@@ -49,6 +55,8 @@ export const CAMPAIGN_SCAN_ACCOUNT_LIMITS = deepFreeze({
   responseBytesMax: 6 * 1024 * 1024,
   /** Endpoints that get a changed copy of the credential, of different first path parts (D-394). */
   changedMax: 3,
+  /** Endpoints reported because a shared cache may keep what they give an account (slice 57, D-440). */
+  cacheableMax: 10,
 } as const);
 export const scanLimits = (accounts: boolean): typeof CAMPAIGN_SCAN_LIMITS | typeof CAMPAIGN_SCAN_ACCOUNT_LIMITS =>
   accounts ? CAMPAIGN_SCAN_ACCOUNT_LIMITS : CAMPAIGN_SCAN_LIMITS;
@@ -98,11 +106,18 @@ export const SCAN_PAYLOADS = deepFreeze({
   introspection: "{__schema{queryType{name}}}",
 } as const);
 
+/**
+ * The website that a request of the scanner says it comes from, where it tests who may read an answer (slice 57,
+ * D-399). Fixed: a name under `.example` belongs to nobody, and no list of allowed websites holds it.
+ */
+export const SCAN_FOREIGN_ORIGIN = "https://airverse-canary.example";
+
 /** The classes that need a test account (slice 55, D-393). */
 export const SCAN_ACCOUNT_CLASSES = [
   "object_access_crossed",
   "credential_not_checked",
   "secret_field_signed_in",
+  "personal_answer_cacheable",
 ] as const;
 
 /** The classes only the scanner reports. The seven host-verified classes of the AI engine come on top. */
@@ -117,7 +132,13 @@ export const SCAN_ONLY_CLASSES = [
   "api_description_public",
   "graphql_introspection",
   "hsts_missing",
-  ...SCAN_ACCOUNT_CLASSES,
+  "object_access_crossed",
+  "credential_not_checked",
+  "secret_field_signed_in",
+  "cross_origin_readable",
+  "old_version_open",
+  "session_cookie_unprotected",
+  "personal_answer_cacheable",
 ] as const;
 export type ScanOnlyClass = (typeof SCAN_ONLY_CLASSES)[number];
 
@@ -239,6 +260,38 @@ const SCAN_ONLY_TABLE: Readonly<Record<ScanOnlyClass, ModelFindingEntry>> = deep
     description:
       "The response to test account A holds a field named as a password, a password hash or a private key, with a value. No client needs it. The value is not stored.",
   },
+  cross_origin_readable: {
+    id: "SC-14",
+    kind: "host-verified",
+    severity: "medium",
+    title: "Any website may read with the visitor's cookies",
+    description:
+      "Asked as if by a script of a website that Airverse made up, the response allows that website to read it together with the visitor's cookies. Where people sign in with a cookie that browsers send to other sites' requests (SameSite=None), any page they visit can read what they see. An API that takes only tokens in a header is not at risk from it.",
+  },
+  old_version_open: {
+    id: "SC-15",
+    kind: "host-verified",
+    severity: "high",
+    title: "Old version of the API without the sign-in",
+    description:
+      "The endpoint asks for a sign-in. The same address of an earlier version of the API answered a request without one with data. Check whether the earlier version is still meant to be there.",
+  },
+  session_cookie_unprotected: {
+    id: "SC-16",
+    kind: "host-verified",
+    severity: "low",
+    title: "Session cookie without Secure or HttpOnly",
+    description:
+      "The response sets a cookie that is named like a session or a token without Secure, which keeps it off plain HTTP, or without HttpOnly, which keeps it from scripts of the page. Its value is not stored.",
+  },
+  personal_answer_cacheable: {
+    id: "SC-17",
+    kind: "host-verified",
+    severity: "medium",
+    title: "Signed-in response open to shared caches",
+    description:
+      "Nobody gets this response without a sign-in, and it is marked as one that a cache which many people share may keep and give to others, or a request without a sign-in got it right after test account A. Other endpoints may do the same.",
+  },
 });
 
 /** The class table of Campaigns that store classes: the AI engine's twelve, word for word, and the scanner's own. */
@@ -253,6 +306,7 @@ export const SCAN_HOST_WIDE: ReadonlySet<ScanFindingClass> = new Set([
   "security_headers_missing",
   "server_version",
   "hsts_missing",
+  "cross_origin_readable",
 ]);
 
 /** Words in an address that suggest a change or a heavy job, beside `MODEL_STATE_CHANGE_WORDS`. */
@@ -417,7 +471,7 @@ export function scanChecksSentence({ ran, reported, inconclusive, skipped }: Cam
   const unread =
     inconclusive === 0
       ? ""
-      : ` ${inconclusive} ${inconclusive === 1 ? "was" : "were"} inconclusive because the answers are no plain text,`;
+      : ` ${inconclusive} ${inconclusive === 1 ? "was" : "were"} inconclusive because answers were missing or could not be read,`;
   return `${plural(ran, "check", "checks")} ran, ${reported} reported a finding,${unread} ${skipped} ${
     skipped === 1 ? "was" : "were"
   } skipped.`;

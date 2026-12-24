@@ -926,6 +926,8 @@ export const CampaignRequestSchema = z.object({
     .optional(),
   /** As which test account a sent request went out (slice 55). Absent or null: without a sign-in. */
   account: z.enum(CAMPAIGN_ACCOUNT_USES).nullable().optional(),
+  /** The request said that it came from another website, `SCAN_FOREIGN_ORIGIN` (slice 57). Absent: it did not. */
+  foreign_origin: z.literal(true).optional(),
 });
 export type CampaignRequest = z.infer<typeof CampaignRequestSchema>;
 
@@ -971,6 +973,8 @@ export const CampaignEvidenceSchema = z.object({
   size_bucket: z.union([z.literal(0), z.literal(1024), z.literal(16384), z.literal(65536)]).optional(),
   /** As which test account the request went out (slice 55). Absent: without a sign-in. */
   account: z.enum(CAMPAIGN_ACCOUNT_USES).optional(),
+  /** The request said that it came from another website (slice 57). */
+  foreign_origin: z.literal(true).optional(),
 });
 export type CampaignEvidence = z.infer<typeof CampaignEvidenceSchema>;
 
@@ -1014,6 +1018,11 @@ export const CampaignFindingSchema = z.object({
       "object_access_crossed",
       "credential_not_checked",
       "secret_field_signed_in",
+      // More checks for APIs (slice 57).
+      "cross_origin_readable",
+      "old_version_open",
+      "session_cookie_unprotected",
+      "personal_answer_cacheable",
     ])
     .optional(),
   kind: z.enum(["host-verified", "ai-judged"]).optional(),

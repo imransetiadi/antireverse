@@ -59,6 +59,8 @@ export interface Hit {
   userAgent: string | undefined;
   campaign: string | undefined;
   cookie: boolean;
+  /** The website the request says it comes from; undefined for almost all of them (slice 57). */
+  origin?: string | undefined;
   bodyBytes: number;
   /** Whether the client dropped the connection before the response ended. */
   aborted: boolean;
@@ -123,6 +125,7 @@ export async function startTarget(): Promise<Target> {
       userAgent: req.headers["user-agent"],
       campaign: [req.headers["x-airverse-campaign"]].flat()[0],
       cookie: req.headers.cookie !== undefined || req.headers.authorization !== undefined,
+      origin: req.headers.origin,
       bodyBytes: 0,
       aborted: false,
     };
