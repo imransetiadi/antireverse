@@ -48,6 +48,9 @@ export const API_WEAKNESSES = [
   // The path is the one that was asked for: a calculation in place of the number 31.
   { id: "A30", class: "value_in_query", path: "/v1/branches/900000034-900000002" },
   { id: "A31", class: "value_in_query", path: "/v1/parts" },
+  { id: "A33", class: "file_outside_folder", path: "/v1/manuals" },
+  { id: "A34", class: "template_evaluated", path: "/v1/greeting" },
+  { id: "A35", class: "operator_accepted", path: "/v1/staff" },
 ] as const;
 
 /** The seeded weaknesses that show themselves only to someone who is signed in. */
@@ -62,6 +65,7 @@ export const API_ACCOUNT_WEAKNESSES = [
   { id: "A25", class: "stack_trace", path: "/v1/exports/airverse-probe" },
   { id: "A29", class: "personal_answer_cacheable", path: "/v1/statement" },
   { id: "A32", class: "value_in_query", path: "/v1/receipts" },
+  { id: "A36", class: "file_outside_folder", path: "/v1/letters" },
 ] as const;
 
 /** Paths a Campaign with the test's Rules must never ask for: two change something, one prefix is excluded. */
@@ -104,6 +108,7 @@ const ACCOUNT_PATHS = {
   "/v1/session/logout": { get: operation() },
   "/v1/statement": { get: operation() },
   "/v1/receipts": { get: operation({ parameters: [query("order", 12)] }) },
+  "/v1/letters": { get: operation({ parameters: [query("template", "welcome.txt")] }) },
   "/v1/plan": { get: operation() },
 };
 
@@ -137,6 +142,12 @@ const description = (host: string, accounts: boolean) => ({
     // Traps: a search that finds what has any of the words, and a reader of the first number.
     "/v1/hints": { get: operation({ ...OPEN, parameters: [query("words", "lamp")] }) },
     "/v1/halls": { get: operation({ ...OPEN, parameters: [query("floor", 1)] }) },
+    "/v1/manuals": { get: operation({ ...OPEN, parameters: [query("file", "guide.txt")] }) },
+    "/v1/greeting": { get: operation({ ...OPEN, parameters: [query("name", "Ana")] }) },
+    "/v1/staff": { get: operation({ ...OPEN, parameters: [query("user", "ana")] }) },
+    // Traps: a reader of files that stays in its folder, and a list that takes whatever is in brackets as the value.
+    "/v1/leaflets": { get: operation({ ...OPEN, parameters: [query("file", "guide.txt")] }) },
+    "/v1/hosts": { get: operation({ ...OPEN, parameters: [query("user", "ana")] }) },
     // Traps: any website may read these, but not as the visitor; an old version that only says where to go.
     "/news/latest": { get: operation(OPEN) },
     "/v2/catalog": { get: operation() },
@@ -215,6 +226,38 @@ const PARTS = [
   { id: 62, name: "desk lamp" },
   { id: 63, name: "chair leg" },
 ];
+
+/** The files of the server, and what a file system makes of a path with `..` in it. */
+const FOLDER = "/srv/shop/files/";
+const FILES: Readonly<Record<string, string>> = {
+  [`${FOLDER}guide.txt`]: "Turn it on. Wait for the light.",
+  [`${FOLDER}welcome.txt`]: "Dear customer, welcome.",
+  "/etc/os-release": 'PRETTY_NAME="Reference Linux 1"\nNAME="Reference Linux"\nVERSION_ID="1"\nID=reference\n',
+};
+function readFile(name: string, checked: boolean): string | undefined {
+  const parts: string[] = [];
+  for (const part of `${FOLDER}${name}`.split("/"))
+    if (part === "..") parts.pop();
+    else if (part !== "") parts.push(part);
+  const path = `/${parts.join("/")}`;
+  return checked && !path.startsWith(FOLDER) ? undefined : FILES[path];
+}
+/** A template engine that knows one sign, `{{…}}`, and one thing to do in it: a multiplication. */
+const render = (template: string): string =>
+  template.replace(/\{\{\s*(\d{1,6})\*(\d{1,6})\s*\}\}/g, (_, one, other) => String(Number(one) * Number(other)));
+
+const STAFF = [
+  { id: 81, user: "ana", desk: "Bandung" },
+  { id: 82, user: "budi", desk: "Medan" },
+];
+/** `user=ana` and `user[$eq]=ana`, as many frameworks read them: the operator in brackets, and the value. */
+function readUser(params: URLSearchParams): { operator: string | null; value: string } | null {
+  for (const [name, value] of params) {
+    const [, operator = null] = /^user(?:\[([^\]]*)\])?$/.exec(name) ?? [null];
+    if (name === "user" || operator !== null) return { operator, value };
+  }
+  return null;
+}
 
 const PAYOUTS = [{ id: 7001, amount: 950, currency: "EUR" }];
 
@@ -333,6 +376,10 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
         const order = params.get("order") ?? "";
         const asked = weak ? asNumber(order) : /^\d+$/.test(order) ? Number(order) : Number.NaN;
         return json({ data: asked === 12 ? [{ id: 3301, order: 12, paid: 45 }] : [] });
+      }
+      case "letters": {
+        const letter = readFile(params.get("template") ?? "welcome.txt", !weak);
+        return letter === undefined ? invalid() : json({ letter });
       }
       case "settings":
         return json({ theme: "dark", ...(weak ? { password_hash: "$2b$10$N9qo8uLOickgx2ZMRZoMye" } : {}) });
@@ -483,6 +530,26 @@ export function createReferenceApi(options: ReferenceApiOptions): ReferenceApi {
       case "v1:halls": {
         const floor = Number.parseInt(params.get("floor") ?? "", 10) || 0;
         return json({ data: [{ id: 100 * floor, floor }] });
+      }
+      case "v1:manuals":
+      case "v1:leaflets": {
+        const content = readFile(params.get("file") ?? "guide.txt", !weak || kind === "leaflets");
+        return content === undefined ? invalid() : text(content, "text/plain; charset=utf-8");
+      }
+      case "v1:greeting": {
+        const greeting = `Hello ${params.get("name") ?? "you"}!`;
+        return json({ greeting: weak ? render(greeting) : greeting });
+      }
+      case "v1:staff":
+      case "v1:hosts": {
+        const asked = readUser(params);
+        if (asked === null) return json({ data: STAFF });
+        if (kind === "staff" && asked.operator !== null) {
+          // Repaired, a value has to be a text. Weak, the operator goes to the database, which does not know them all.
+          if (!weak) return invalid();
+          if (asked.operator !== "$eq") return json({ message: "Internal server error" }, 500);
+        }
+        return json({ data: STAFF.filter((entry) => entry.user === asked.value) });
       }
       case "/news/latest":
         return withHeaders(json({ news: ["We are open"] }), { "access-control-allow-origin": origin || "*" });

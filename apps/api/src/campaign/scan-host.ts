@@ -21,11 +21,15 @@
 // Then two questions about the API as a whole (slice 57): whether an earlier version of it still answers without the
 // sign-in, and whether another website may read its answers.
 //
+// Last, with the requests that are left: true and false conditions for a database query (slice 58), then files,
+// templates and the operators of document databases (slice 60). A class is clean only if all its values had their turn.
+//
 // With test accounts (slice 55) what asked for a sign-in is asked for again as account A right after the known
 // endpoints (scan-accounts.ts), and the tests of what A opened run as A. Without them nothing here is different.
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   CAMPAIGN_ACCOUNT_NAMES,
+  CAMPAIGN_LIMITS,
   CAMPAIGN_SCAN_LIMITS,
   type CampaignAccountUse,
   type CampaignChecks,
@@ -38,11 +42,14 @@ import {
   isPathExcluded,
   SCAN_ACCOUNT_CLASSES,
   SCAN_DESCRIPTION_PATHS,
+  SCAN_FILE_VALUES,
   SCAN_FINDING_CLASSES,
   SCAN_HOST_WIDE,
   SCAN_OPERATOR_PATHS,
+  SCAN_OPERATORS,
   SCAN_PAYLOADS,
   SCAN_ROOT_PATHS,
+  SCAN_TEMPLATE_VALUES,
   type ScanConditionWay,
   type ScanFindingClass,
   scanConditions,
@@ -97,6 +104,7 @@ export const SCAN_GATE_PROFILE: GateProfile = Object.freeze({
   // The scanner's own mistake in an address costs that request, not the Campaign.
   survivable: Object.freeze(["malformed_probe", "path_not_canonical", "query_not_canonical"] as const),
   asked: () => 0,
+  queryOperators: Object.values(SCAN_OPERATORS),
   facts: bodyFacts,
 });
 
@@ -346,6 +354,32 @@ const PRIORITY: Record<CampaignEndpointSource, number> = { listed: 0, descriptio
 /** Parameters whose value may be where a redirect leads. */
 const REDIRECT_NAME =
   /^(?:next|url|uri|to|goto|dest|destination|continue|target|forward|callback|return|return_?(?:to|url|uri|path)|redirect|redirect_?(?:to|url|uri)|back|back_?url|success_?url|cancel_?url|service)$/i;
+/** What a parameter that says which file is read is named after (slice 60, D-470)… */
+const FILE_WORDS = new Set(
+  (
+    "file files filename filepath path pathname dir directory folder doc document template tpl include inc download " +
+    "attachment report image img picture photo avatar logo lang language locale theme layout view asset resource src " +
+    "config log pdf"
+  ).split(" "),
+);
+/** …and values that are the name of one. */
+const FILE_VALUE =
+  /^[\w.-]{1,60}\.(?:pdf|txt|csv|html?|xml|json|jpe?g|png|gif|svg|webp|docx?|xlsx?|pptx?|zip|log|md|tpl|php|ya?ml|js|css|mp[34])$/i;
+/** Whether a parameter names a file: `file`, `imagePath`, `template_name`, not `file_size`; a page by its name. */
+function namesFile(name: string, value: string): boolean {
+  const words = name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter((word) => word !== "");
+  while (words.length > 1 && /^(?:name|path)$/.test(words.at(-1) as string)) words.pop();
+  const word = words.at(-1) ?? "";
+  return FILE_WORDS.has(word) || (word === "page" && /^[a-z]/i.test(value)) || FILE_VALUE.test(value);
+}
+/** A quote as an answer may write it: as it is, or for a page, or for JSON. */
+const QUOTE_FORMS = ["'", "&#39;", "&#039;", "&#x27;", "&apos;", "\\'", "\\u0027"] as const;
+/** Values that come back and are tried as a template before the operators: some APIs repeat every one (D-475). */
+const TEMPLATES_FIRST = 10;
 const GRAPHQL = /(?:^|\/)(?:graphql|gql)\/?$/i;
 const PLACEHOLDER = /^(?:1|00000000-0000-4000-8000-000000000001)$/;
 /** The part of a path that says which version of the API it is: `v2`. */
@@ -1045,66 +1079,112 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     return { ...query, ...over };
   }
 
-  /** A value whose test ended without an answer to a condition, or for want of requests: nothing is clean then. */
-  let conditionsLeft = false;
+  /** Classes with a value whose test ended without an answer, or for want of requests: nothing is clean then. */
+  const left = new Set<ScanFindingClass>();
+
+  /** One request of a comparison: whether the answer should be the plain one still. */
+  interface Try {
+    readonly holds: boolean;
+    readonly ask: ScanAsk;
+    /** Paths it may lead to, beside its own. */
+    readonly opens?: readonly string[];
+    /** A server error (500) is an answer to it as well. 502, 503 and none are not: it may have gone down (D-478). */
+    readonly mayFail?: boolean;
+  }
 
   /**
-   * Does the answer follow true and false conditions in one value (slice 58)? Ten of them (D-451); most values end the
-   * test with the first or second one. `at`: the request with another value in its place. `opens`: the paths it may
-   * lead to.
+   * Does the answer follow what is tried, one after the other? Most values end the test with the first or second
+   * request. True: nothing else has to be tried on this value.
+   */
+  async function follows(
+    name: "value_in_query" | "operator_accepted",
+    { endpoint, send: ask }: Subject,
+    plain: GateHeld,
+    tries: readonly Try[],
+  ): Promise<boolean> {
+    const compared = compare(plain);
+    if (compared === null) return true;
+    // A calculation leads to another record: none that the Rules exclude.
+    if (tries.some((one) => [one.ask.path, ...(one.opens ?? [])].some((path) => !allowed(path)))) return true;
+    let other: { answer: Answer; mayFail: boolean } | null = null;
+    for (const one of tries) {
+      const answer = await ask(one.ask);
+      const mayFail = one.mayFail === true;
+      const failed = mayFail && answer?.held.status === 500;
+      if (answer === null || (saysNothing(answer.held) && !failed)) {
+        left.add(name);
+        return false;
+      }
+      ran(name);
+      if (!one.holds) other ??= { answer, mayFail };
+      if (failed) continue;
+      if (one.holds ? compared.yes(answer.held) : compared.no(answer.held)) continue;
+      // A value that changes nothing, whatever it says, is not read.
+      return !one.holds && compared.ignored(answer.held);
+    }
+    if (other === null) return false;
+    const { answer, mayFail } = other;
+    await report(name, answer, endpoint.source, comparedEvidence(name, answer.held), (repeat) => {
+      return (mayFail && repeat.status === 500) || compared.no(repeat);
+    });
+    told.add(keyOf(name, endpoint.path));
+    return true;
+  }
+
+  /** `yes` and `no` in the order of D-451, each with how many of its kind came before it. */
+  const inOrder = <T>(make: (holds: boolean, before: number) => T): T[] =>
+    CONDITION_ORDER.map((holds, n) =>
+      make(holds, CONDITION_ORDER.slice(0, n).filter((other) => other === holds).length),
+    );
+
+  /**
+   * Does the answer follow true and false conditions in one value (slice 58)? `at`: the request with another value in
+   * its place. `opens`: the paths it may lead to.
    */
   async function conditions(
-    { endpoint, send: ask }: Subject,
+    subject: Subject,
     value: string,
     plain: GateHeld,
     ways: readonly ScanConditionWay[],
     at: (value: string) => ScanAsk,
     opens: (value: string) => readonly string[] = () => [],
   ): Promise<void> {
-    const name = "value_in_query";
     for (const way of ways) {
-      const compared = compare(plain);
-      if (compared === null) return;
       const pairs = scanConditions(value, way);
-      const tries = CONDITION_ORDER.map((holds, n) => {
-        const pair = pairs[CONDITION_ORDER.slice(0, n).filter((other) => other === holds).length];
-        return { holds, tried: (holds ? pair?.yes : pair?.no) as string };
+      const tries = inOrder((holds, before): Try => {
+        const pair = pairs[before];
+        const tried = (holds ? pair?.yes : pair?.no) as string;
+        return { holds, ask: at(tried), opens: opens(tried) };
       });
-      // A calculation leads to another record: none that the Rules exclude.
-      if (tries.some(({ tried }) => [at(tried).path, ...opens(tried)].some((path) => !allowed(path)))) return;
-      let other: Answer | null = null;
-      let fits = true;
-      for (const { holds, tried } of tries) {
-        const answer = await ask(at(tried));
-        if (answer === null || saysNothing(answer.held)) {
-          conditionsLeft = true;
-          fits = false;
-          break;
-        }
-        ran(name);
-        fits = holds ? compared.yes(answer.held) : compared.no(answer.held);
-        if (!holds) other ??= answer;
-        // A value that changes nothing, whatever it says, is not read.
-        if (!fits && !holds && compared.ignored(answer.held)) return;
-        if (!fits) break;
-      }
-      if (!fits || other === null) continue;
-      await report(name, other, endpoint.source, comparedEvidence(name, other.held), compared.no);
-      told.add(keyOf(name, endpoint.path));
-      return;
+      if (await follows("value_in_query", subject, plain, tries)) return;
     }
   }
 
+  /** What an endpoint answers with an example in place of a value: asked for once. */
+  const withExample = new Map<string, GateHeld | null>();
+  async function plainWith({ endpoint, base, send: ask }: Subject, name: string, value: string) {
+    const plain = plainAsk(endpoint);
+    if (plain.query?.[name] === value) return base.held;
+    const query = { ...plain.query, [name]: value };
+    // With its other parameters: two endpoints may have one path.
+    const key = JSON.stringify([endpoint.path, query]);
+    const before = withExample.get(key);
+    if (before !== undefined) return before;
+    const held = (await ask({ ...plain, query }))?.held ?? null;
+    withExample.set(key, held);
+    return held;
+  }
+
   async function conditionsInQuery(subject: Subject, name: string): Promise<void> {
-    const { endpoint, base } = subject;
+    const { endpoint } = subject;
     const ask = plainAsk(endpoint);
     const at = (value: string): ScanAsk => ({ ...ask, query: { ...ask.query, [name]: value } });
     const given = ask.query?.[name];
     // Without a value the example is tried, and then the empty one: a search for nothing often gives everything.
     const values = given ? [given] : [endpoint.query.find((entry) => entry.name === name)?.example ?? "", ""];
     for (const value of new Set(values)) {
-      const plain = value === given ? base.held : (await subject.send(at(value)))?.held;
-      if (plain === undefined || compare(plain) === null) continue;
+      const plain = await plainWith(subject, name, value);
+      if (plain === null || compare(plain) === null) continue;
       await conditions(subject, value, plain, waysFor(value), at);
       return;
     }
@@ -1125,9 +1205,39 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     await conditions(subject, segments[last] as string, base.held, ["number"], at, opens);
   }
 
-  /** Conditions in the values of every endpoint that answered: last of all, with what the other tests left (D-452). */
-  async function tryConditions(): Promise<void> {
+  /**
+   * Does a parameter take the operators of a document database (slice 60, D-472)? `user[$eq]=…` with its own value,
+   * and in turns with another one and as an operator that does not exist: a server that reads any value in brackets
+   * gives its plain answer for the last one, a database fails or finds nothing. A server that does not know brackets
+   * answers as without the parameter (D-477).
+   */
+  async function operators(subject: Subject, name: string): Promise<void> {
+    const { endpoint } = subject;
+    const entry = endpoint.query.find((one) => one.name === name);
+    const value = entry?.value || entry?.example;
+    if (!value || name.length + SCAN_OPERATORS.unknown.length + 2 > CAMPAIGN_LIMITS.queryNameMax) return;
+    const plain = await plainWith(subject, name, value);
+    if (plain === null) return;
+    const ask = plainAsk(endpoint);
+    const { [name]: _, ...others } = ask.query ?? {};
+    const at = (operator: string, tried: string): ScanAsk => ({
+      ...ask,
+      query: { ...others, [`${name}[${operator}]`]: tried },
+    });
+    const other = /^\d+(?:\.\d+)?$/.test(value) ? SCAN_PAYLOADS.absent : SCAN_PAYLOADS.word;
+    const tries = inOrder((holds, before): Try => {
+      if (holds) return { holds, ask: at(SCAN_OPERATORS.equal, value) };
+      // A database that wants a date or an identifier fails on another text.
+      if (before % 2 === 0) return { holds, ask: at(SCAN_OPERATORS.equal, other), mayFail: true };
+      return { holds, ask: at(SCAN_OPERATORS.unknown, value), mayFail: true };
+    });
+    await follows("operator_accepted", subject, plain, tries);
+  }
+
+  /** The tests that compare answers, of every endpoint that answered: conditions, and operators. */
+  function planComparisons(): Record<"conditions" | "operators", PlannedTest[]> {
     const rounds: PlannedTest[][] = Array.from({ length: 1 + L.testedParamsMax }, () => []);
+    const last: PlannedTest[] = [];
     const shapesDone = new Set<string>();
     for (const endpoint of state.endpoints) {
       const subject = subjectOf(endpoint);
@@ -1135,26 +1245,29 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       const shape = endpointShape(endpoint.path, names);
       if (subject === null || shapesDone.has(shape)) continue;
       shapesDone.add(shape);
+      const unless = (known: readonly ScanFindingClass[], test: () => Promise<void>): PlannedTest => ({
+        endpoint,
+        async run() {
+          if (!known.some((name) => told.has(keyOf(name, endpoint.path)))) await test();
+        },
+      });
       const add = (round: number, test: () => Promise<void>) =>
-        rounds[round]?.push({
-          endpoint,
-          async run() {
-            const known = (["value_in_query", "database_error"] as const).some((name) =>
-              told.has(keyOf(name, endpoint.path)),
-            );
-            if (!known) await test();
-          },
-        });
+        rounds[round]?.push(unless(["value_in_query", "database_error"], test));
       // The first parameter of every endpoint, the numbers in paths, then further parameters.
       names.forEach((name, index) => {
         add(index === 0 ? 0 : 1 + index, () => conditionsInQuery(subject, name));
+        last.push(unless(["operator_accepted"], () => operators(subject, name)));
       });
       add(1, () => conditionsInPath(subject));
     }
+    return { conditions: rounds.flat(), operators: last };
+  }
+
+  /** Runs the tests of one class. It is clean only if every one of them had its turn and its answers. */
+  async function finish(name: ScanFindingClass, tests: readonly PlannedTest[]): Promise<void> {
     // Where not one was tried, the check did not run, and says so.
-    if (!(await runTests(rounds.flat()))) conditionsLeft ||= state.checks.has("value_in_query");
-    if (conditionsLeft && state.checks.get("value_in_query") !== "reported")
-      state.checks.set("value_in_query", "inconclusive");
+    if (!(await runTests(tests)) && state.checks.has(name)) left.add(name);
+    if (left.has(name) && state.checks.get(name) !== "reported") state.checks.set(name, "inconclusive");
   }
 
   async function quote(subject: Subject, name: string): Promise<void> {
@@ -1165,6 +1278,8 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       query: { ...query, [name]: `${query[name]}${SCAN_PAYLOADS.quote}` },
       source: endpoint.source,
     });
+    if (answer !== null && QUOTE_FORMS.some((form) => answer.held.body.includes(`${query[name]}${form}`)))
+      templateTests.push({ endpoint, run: () => templates(subject, name) });
     await judgeError(
       subject,
       answer,
@@ -1195,6 +1310,83 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     });
   }
 
+  /**
+   * Does a value leave the folder that files are read from (slice 60, D-470)? What the server gives for a name it does
+   * not know is asked for only when an answer shows the file.
+   */
+  async function files({ endpoint, base, send: ask }: Subject, name: string): Promise<void> {
+    const kind = "file_outside_folder";
+    const shows = (held: GateHeld) => judgeScanFinding(kind, held) !== null;
+    const as = (value: string): ScanAsk => ({
+      path: endpoint.path,
+      query: testQuery(endpoint, { [name]: value }),
+      source: endpoint.source,
+    });
+    for (const value of SCAN_FILE_VALUES) {
+      if (told.has(keyOf(kind, endpoint.path))) return;
+      const answer = await ask(as(value));
+      if (answer === null || answer.held.withheld) left.add(kind);
+      if (answer === null) continue;
+      judged(kind, answer.held);
+      const evidence = judgeScanFinding(kind, answer.held);
+      if (evidence === null) continue;
+      const control = await ask(as(SCAN_PAYLOADS.word), 0);
+      if (control === null) left.add(kind);
+      // An answer that always shows such a text read no file.
+      if (control === null || shows(control.held) || shows(base.held)) return;
+      await report(kind, answer, endpoint.source, evidence, shows);
+      // It is there after all: only the file that was asked for first was not.
+      if (endpoint.state === "missing") endpoint.state = "answered";
+      else if (endpoint.signed?.state === "missing") endpoint.signed = { ...endpoint.signed, state: "opened" };
+    }
+  }
+
+  /** What the file tests of an endpoint start from. That a made-up name gives 404 does not say that it is missing. */
+  function readerOf(endpoint: Endpoint): Subject | null {
+    const subject = subjectOf(endpoint);
+    if (subject !== null || (endpoint.source !== "listed" && endpoint.source !== "description")) return subject;
+    const base = answerOf(endpoint);
+    if (base === null) return null;
+    if (endpoint.state === "missing") return { endpoint, base, send };
+    return signed !== null && endpoint.signed?.state === "missing"
+      ? { endpoint, base, send: (ask, kept) => signed.test(endpoint, ask, kept) }
+      : null;
+  }
+
+  function planFiles(): PlannedTest[] {
+    const shapesDone = new Set<string>();
+    return state.endpoints.flatMap((endpoint) => {
+      const names = mayQuery(state)
+        ? endpoint.query.filter(({ name, value, example }) => namesFile(name, value || example || "")).slice(0, 2)
+        : [];
+      const subject = names.length === 0 ? null : readerOf(endpoint);
+      const shape = endpointShape(
+        endpoint.path,
+        endpoint.query.map((entry) => entry.name),
+      );
+      if (subject === null || subject.base.held.status >= 500 || shapesDone.has(shape)) return [];
+      shapesDone.add(shape);
+      return names.map(({ name }) => ({ endpoint, run: () => files(subject, name) }));
+    });
+  }
+
+  /** Is a value that comes back run as a template first (slice 60, D-471)? */
+  async function templates(subject: Subject, name: string): Promise<void> {
+    const { endpoint } = subject;
+    const kind = "template_evaluated";
+    for (const value of SCAN_TEMPLATE_VALUES) {
+      if (told.has(keyOf(kind, endpoint.path))) return;
+      const query = testQuery(endpoint, { [name]: value });
+      const answer = await subject.send({ path: endpoint.path, query, source: endpoint.source });
+      if (answer === null || answer.held.withheld) left.add(kind);
+      if (answer === null) continue;
+      judged(kind, answer.held);
+      const evidence = judgeScanFinding(kind, answer.held);
+      if (evidence !== null)
+        await report(kind, answer, endpoint.source, evidence, (repeat) => judgeScanFinding(kind, repeat) !== null);
+    }
+  }
+
   async function introspect(endpoint: Endpoint): Promise<void> {
     const query = { query: SCAN_PAYLOADS.introspection };
     const answer = await send({ path: endpoint.path, query, source: endpoint.source });
@@ -1208,6 +1400,8 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
 
   /** Shapes of endpoints whose tests were planned. */
   const planned = new Set<string>();
+  /** Templates, for each value that came back in the answer to a quote. */
+  const templateTests: PlannedTest[] = [];
 
   /**
    * The tests of every endpoint that answered and has none yet, the most telling first: each kind for all endpoints,
@@ -1348,7 +1542,13 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     if (mayTest(state)) {
       // What was answered only now.
       await runTests(plan());
-      await tryConditions();
+      // Last of all, with what the other tests left (D-452): the newer kinds after the older ones (D-476).
+      const comparisons = planComparisons();
+      await finish("value_in_query", comparisons.conditions);
+      await finish("file_outside_folder", planFiles());
+      await finish("template_evaluated", templateTests.slice(0, TEMPLATES_FIRST));
+      await finish("operator_accepted", comparisons.operators);
+      await finish("template_evaluated", templateTests.slice(TEMPLATES_FIRST));
     }
     if (signed !== null) await part(signed.settle);
     ended();

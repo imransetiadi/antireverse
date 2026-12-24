@@ -298,7 +298,8 @@ describe("refusals", () => {
       expect(h.authorized).toEqual([]);
       expect(h.sent).toEqual([]);
     }
-    for (const query of [{ "x y": "1" }, { x: "a\nb" }]) {
+    // The operators of slice 60 are the scanner's: no other engine may send one.
+    for (const query of [{ "x y": "1" }, { x: "a\nb" }, { "x[$eq]": "1" }, { "x[$airverse]": "1" }]) {
       const h = fresh();
       expect(refusal(await h.gate.request({ method: "GET", path: "/a", query }))).toBe("query_not_canonical");
       expect(h.authorized).toEqual([]);

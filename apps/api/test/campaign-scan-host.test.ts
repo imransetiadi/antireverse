@@ -78,7 +78,7 @@ describe("the scanner on the reference API (slice 52)", () => {
     const { found, tested, untested, writes, sign_in } = CampaignCoverageSchema.parse(run.coverage);
     const total = Object.values(found).reduce((sum, n) => sum + n, 0);
     expect(tested + Object.values(untested).reduce((sum, n) => sum + n, 0)).toBe(total);
-    expect(found.description).toBe(26);
+    expect(found.description).toBe(31);
     expect(untested).toEqual({ budget: 0, excluded: 1, guarded: 2, no_answer: 0, unknown_id: 0 });
     // POST and DELETE of the description.
     expect(writes).toBe(3);
