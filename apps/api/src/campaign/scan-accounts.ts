@@ -9,9 +9,11 @@ import {
   CAMPAIGN_SCAN_ACCOUNT_LIMITS,
   type CampaignAccountName,
   type CampaignEndpointSource,
+  type MadeTokenUse,
   type ScanFindingClass,
 } from "@antireverse/protocol";
 import type { RecordsShown } from "./body-facts.ts";
+import type { AccountsGiven } from "./credentials.ts";
 import { isRecordId } from "./discover.ts";
 import {
   asksSignIn,
@@ -39,6 +41,23 @@ const CROSSED_FIRST_MAX = 80;
 const ADMINISTRATORS_FIRST_MAX = 10;
 /** Pages about oneself that come before them: they say whether A is an administrator. */
 const SELVES_FIRST_MAX = 5;
+/**
+ * The tokens that Airverse writes itself, by what one that is accepted shows. The one that a well-known secret signs
+ * goes first: where the secret is right it is no bad token to a target that counts those. Of the others it ends with
+ * the first that is accepted.
+ */
+const TOKEN_TESTS = [
+  { name: "known_secret_accepted", uses: ["known_secret"] },
+  { name: "unsigned_token_accepted", uses: ["unsigned", "unsigned_mixed", "signature_removed"] },
+] as const satisfies readonly { name: ScanFindingClass; uses: readonly MadeTokenUse[] }[];
+type TokenClass = (typeof TOKEN_TESTS)[number]["name"];
+/** The tests that these tokens are there for. */
+export const tokenTests = (tokens: readonly MadeTokenUse[]): { name: TokenClass; uses: readonly MadeTokenUse[] }[] =>
+  TOKEN_TESTS.map(({ name, uses }) => ({ name, uses: uses.filter((use) => tokens.includes(use)) })).filter(
+    ({ uses }) => uses.length > 0,
+  );
+/** What a system in front of the target says when it gets no answer from it: nothing of a credential. */
+const GATEWAY: ReadonlySet<number> = new Set([502, 503, 504]);
 /** Requests in a row that were no success, after which it is asked whether the credential works (still). */
 const REFUSED_MAX = 5;
 /** …of an account that never had one: a 403 may be the rights of the account, a 400 the address. */
@@ -53,13 +72,7 @@ const PEOPLE =
   /^(?:users?|accounts?|customers?|members?|profiles?|people|persons?|clients?|employees?|patients?|students?|subscribers?)$/i;
 
 /** What the report says of the accounts, beside the state of each endpoint. */
-export interface AccountsState {
-  /** How many were given. */
-  readonly given: number;
-  /** The credential of A has a copy that is not valid and is no password. */
-  readonly changed: boolean;
-  /** The name of the header that signs A in. */
-  readonly header: string;
+export interface AccountsState extends AccountsGiven {
   /** Shapes of A's records that were asked for as B. */
   readonly compared: Set<string>;
   /** …that were not, because a budget was spent. */
@@ -74,9 +87,6 @@ export interface AccountsState {
   readonly lost: Map<CampaignAccountName, "not_accepted" | "expired">;
 }
 
-/** What the scanner knows of the accounts when it starts. */
-export type AccountsGiven = Pick<AccountsState, "given" | "changed" | "header">;
-
 export const createAccountsState = (accounts: AccountsGiven): AccountsState => ({
   ...accounts,
   compared: new Set(),
@@ -87,12 +97,23 @@ export const createAccountsState = (accounts: AccountsGiven): AccountsState => (
   lost: new Map(),
 });
 
+/** The endpoint on which made-up tokens are tried, and what its answers mean. */
+interface TokenPlace {
+  readonly ask: ScanAsk;
+  /** It is what A gets there. */
+  isMine(held: GateHeld): boolean;
+  /** It says no, as it does to the changed copy. */
+  isRefused(held: GateHeld): boolean;
+}
+
 /** What this part uses of the scanner. */
 export interface AccountsHost {
   state: ScanState;
   accounts: AccountsState;
   gate: Gate;
   send(ask: ScanAsk, kept?: number): Promise<Answer | null>;
+  /** The repeat of a request, the only one there is of it. Null: not answered, or no room for it. */
+  repeat(seq: number): Promise<GateHeld | null>;
   /** A made-up path as account A; null: not asked for or not answered. */
   control(account: CampaignAccountName): Promise<Answer | null>;
   /** What the target says of a path it does not have, without a sign-in. */
@@ -127,6 +148,10 @@ export interface SignedPart {
   compare(which: Round): Promise<void>;
   /** The credential that is not valid. */
   tryChanged(): Promise<void>;
+  /** The requests that `tryTokens` takes at most: none where it has nothing to try, or no endpoint to try it on. */
+  tokensNeed(): number;
+  /** The tokens that Airverse writes itself. After every other test. */
+  tryTokens(): Promise<void>;
   /** The answers to A alone that a cache may keep for everyone (slice 57). After what is worse: they may be many. */
   cacheable(): Promise<void>;
   /** One request as A to an address that refused the plain one (`plain`). Null: refused, not answered, or A is lost. */
@@ -541,6 +566,8 @@ export function createSignedPart(host: AccountsHost): SignedPart {
    * answers without looking at the credential has its answer still, however short it keeps one; whoever gets that
    * answer without a sign-in then has it from there (D-443).
    */
+  /** The endpoints that refused the changed copy, and how. */
+  const refusing: { endpoint: Endpoint; status: number }[] = [];
   async function tryChanged(): Promise<void> {
     if (!accounts.changed || !tests) return;
     for (const { endpoint } of forChanged()) {
@@ -550,10 +577,17 @@ export function createSignedPart(host: AccountsHost): SignedPart {
       if (lost(a)) return;
       if (mine?.success !== true || !givesData(mine.answer.held)) continue;
       const isMine = (held: GateHeld): boolean => isAcceptedAs(mine.answer.held, held);
+      // It works, and no well-known secret signed it: that needs no request.
+      if (accounts.ownSecret) host.ran("known_secret_accepted");
       const answer = await send({ ...ask, account: "changed" });
       if (answer === null) continue;
       if (!isMine(answer.held)) {
-        host.ran("credential_not_checked");
+        const { status } = answer.held;
+        if (GATEWAY.has(status)) host.unread("credential_not_checked");
+        else {
+          host.ran("credential_not_checked");
+          refusing.push({ endpoint, status });
+        }
         continue;
       }
       let stranger: Answer | null | undefined;
@@ -574,6 +608,83 @@ export function createSignedPart(host: AccountsHost): SignedPart {
         await host.report("credential_not_checked", answer, endpoint.source, evidence, isMine);
       }
     }
+  }
+
+  /**
+   * Tokens that say what A's says (slice 63), on one endpoint that refused the changed copy (D-513). After every other
+   * test (D-515): a target may lock the account, or want no more requests, after so many bad ones.
+   */
+  async function tryTokens(): Promise<void> {
+    const wanted = tokenTests(accounts.tokens);
+    if (!tests || wanted.length === 0 || refusing.length === 0) return;
+    // Until they were judged nothing is known, whatever ends the test.
+    for (const { name } of wanted) host.unread(name);
+    if (lost(a)) return;
+    // An error of its own may be how an endpoint refuses, and is taken where no other does.
+    const inOrder = [...refusing].sort((one, other) => Number(one.status >= 500) - Number(other.status >= 500));
+    for (const { endpoint, status } of inOrder) {
+      const ask = plainAsk(endpoint);
+      const mine = await steadyAsA(endpoint, ask);
+      if (mine === null) continue;
+      const isMine = (held: GateHeld): boolean => isAcceptedAs(mine, held);
+      const isRefused = (held: GateHeld): boolean => !isMine(held) && (held.status < 500 || held.status === status);
+      const place: TokenPlace = { ask, isMine, isRefused };
+      const refused: TokenClass[] = [];
+      for (const { name, uses } of wanted) if (await areRefused(name, uses, place)) refused.push(name);
+      // A refusal says something only if A's own token is still accepted, and nothing else was changed with it.
+      const still = refused.length > 0 && accounts.alone ? await sendLast({ ...ask, account: a.name }) : null;
+      if (still !== null && isMine(still.held)) for (const name of refused) host.ran(name);
+      return;
+    }
+  }
+
+  /** The last test keeps nothing for others. */
+  const sendLast = (ask: ScanAsk): Promise<Answer | null> => send(ask, 0);
+
+  /** What A gets, if it is the same from one request to the next: else nobody's answer could be told to be A's. */
+  async function steadyAsA(endpoint: Endpoint, ask: ScanAsk): Promise<GateHeld | null> {
+    const asA = async (): Promise<GateHeld | null> => {
+      const answer = await sendLast({ ...ask, account: a.name });
+      return answer !== null && isSuccess(answer, refuses(answer)) && givesData(answer.held) ? answer.held : null;
+    };
+    const before = signedOf(endpoint)?.held;
+    const now = await asA();
+    if (before === undefined || now === null || isAcceptedAs(before, now)) return now;
+    // It is long ago: the values may have changed once.
+    const again = await asA();
+    return again !== null && isAcceptedAs(now, again) ? again : null;
+  }
+
+  /** Whether all of these tokens are refused. One that is accepted is reported, if that is no chance. */
+  async function areRefused(name: TokenClass, uses: readonly MadeTokenUse[], place: TokenPlace): Promise<boolean> {
+    let all = true;
+    for (const account of uses) {
+      const answer = await sendLast({ ...place.ask, account });
+      if (answer !== null && place.isMine(answer.held)) {
+        await prove(name, account, place);
+        return false;
+      }
+      all &&= answer !== null && place.isRefused(answer.held);
+    }
+    return all;
+  }
+
+  /**
+   * A token was accepted. Reported if it is three times in all, with the changed copy refused in between (D-516): a
+   * cache that others fill, or a check that is off for a moment, answers now and then.
+   */
+  async function prove(name: TokenClass, account: MadeTokenUse, place: TokenPlace): Promise<void> {
+    const { ask, isMine, isRefused } = place;
+    const changedIsRefused = async (): Promise<boolean> => {
+      const changed = await sendLast({ ...ask, account: "changed" });
+      return changed !== null && isRefused(changed.held);
+    };
+    if (!(await changedIsRefused())) return;
+    const answer = await sendLast({ ...ask, account });
+    if (answer === null || !isMine(answer.held) || !(await changedIsRefused())) return;
+    const repeat = await host.repeat(answer.seq);
+    if (repeat === null || !isMine(repeat)) return;
+    await host.report(name, answer, ask.source, comparedEvidence(name, answer.held), isMine);
   }
 
   const keptForAll = new Set<string>();
@@ -600,6 +711,12 @@ export function createSignedPart(host: AccountsHost): SignedPart {
     round,
     compare,
     tryChanged,
+    tryTokens,
+    tokensNeed() {
+      const wanted = refusing.length === 0 ? [] : tokenTests(accounts.tokens);
+      // A; each token until one is accepted; for the last of a kind the two changed copies and the two more times.
+      return wanted.reduce((sum, { uses }) => sum + uses.length + 4, wanted.length > 0 ? 1 : 0);
+    },
     cacheable,
     async read(ask, plain) {
       const got = await sendAs(a, ask, plain);

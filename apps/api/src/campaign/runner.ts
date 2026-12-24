@@ -764,19 +764,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
     const credentials = given === undefined ? undefined : createCredentials(given);
     entry.credentials = credentials;
     const scanState =
-      kind === "scanner"
-        ? createScanState(
-            campaign.intensity,
-            roeQueries(current),
-            credentials === undefined
-              ? undefined
-              : {
-                  given: credentials.names.length,
-                  changed: credentials.header("changed") !== null,
-                  header: credentials.header("A")?.[0] ?? "",
-                },
-          )
-        : null;
+      kind === "scanner" ? createScanState(campaign.intensity, roeQueries(current), credentials?.given()) : null;
     const startingAt = now();
     const closesIn = windowClosesInMs(current.window, startingAt);
     const closesAt = closesIn === null ? null : startingAt.getTime() + closesIn;

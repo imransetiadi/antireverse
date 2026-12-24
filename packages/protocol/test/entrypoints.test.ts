@@ -371,6 +371,7 @@ describe("entry points", () => {
       "LogicPublicSchema",
       "LogicSubmissionSchema",
       "LogicVectorSchema",
+      "MADE_TOKEN_USES",
       "MEMBER_ROLES",
       "MICRO_USD",
       "MODEL_ENGINE_OFF_REASONS",

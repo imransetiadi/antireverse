@@ -1,4 +1,5 @@
 import {
+  CAMPAIGN_ACCOUNT_USES,
   CAMPAIGN_FINDING_TABLE,
   CAMPAIGN_SCANNER_ACCOUNTS_NOTICE,
   CAMPAIGN_SCANNER_NOTICE,
@@ -86,7 +87,7 @@ describe("test accounts in the launch form", () => {
   it("says what a Campaign with an account does more, and the notice follows the first header", () => {
     form();
     expect(screen.getByTestId("campaign-effect-accounts").textContent).toBe(
-      "With a test account: its value is sent with the requests that test what needs an account. At up to 3 endpoints Airverse also tries a changed copy of a token or cookie, to see whether the target checks it. The session or token of an account has to last as long as the Campaign, up to 40 minutes.",
+      "With a test account: its value is sent with the requests that test what needs an account. At up to 3 endpoints Airverse also tries a changed copy of a token or cookie, to see whether the target checks it. At one of them it tries up to 4 tokens of its own as well: they say what the token of account A says, without a signature or signed with a publicly known secret. The session or token of an account has to last as long as the Campaign, up to 40 minutes.",
     );
     expect(screen.getByTestId("campaign-notice-text").textContent).toBe(CAMPAIGN_SCANNER_NOTICE);
     fireEvent.change(field("Header of account A"), { target: { value: "Authorization" } });
@@ -227,11 +228,11 @@ describe("test accounts on the page of a Campaign", () => {
   });
 
   it("the request log says as whom each request went out", () => {
-    const uses = ["A", "B", "changed"] as const;
+    const uses = CAMPAIGN_ACCOUNT_USES;
     show(scanned, [
       sentRequest,
       ...uses.map((account, index) => ({ ...sentRequest, seq: index + 2, account })),
-      { ...refusedRequest, seq: 9, account: null },
+      { ...refusedRequest, seq: 12, account: null },
     ]);
     const rows = screen.getAllByTestId("request-row");
     expect(rows.map((row) => within(row).queryByTestId("request-account")?.textContent ?? null)).toEqual([
@@ -239,6 +240,10 @@ describe("test accounts on the page of a Campaign", () => {
       "Signed in as test account A",
       "Signed in as test account B",
       "With a changed credential that is not valid",
+      "With a token that says it is not signed",
+      "With a token that says it is not signed, in mixed letters",
+      "With the token of account A without its signature",
+      "With a token that Airverse signed with a publicly known secret",
       null,
     ]);
   });

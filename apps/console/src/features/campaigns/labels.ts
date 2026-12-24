@@ -21,6 +21,7 @@ import {
   type Intensity,
   intensityRank,
   isPathExcluded,
+  MADE_TOKEN_USES,
   type RulesOfEngagementVersion,
   readEndpointList,
   scanChecksSentence,
@@ -204,6 +205,10 @@ export const REQUEST_ACCOUNT_LABEL: Readonly<Record<CampaignAccountUse, MessageK
   A: "campaign.requests.account.A",
   B: "campaign.requests.account.B",
   changed: "campaign.requests.account.changed",
+  unsigned: "campaign.requests.account.unsigned",
+  unsigned_mixed: "campaign.requests.account.unsigned_mixed",
+  signature_removed: "campaign.requests.account.signature_removed",
+  known_secret: "campaign.requests.account.known_secret",
 };
 
 /** Characters shown of a path the AI model wrote (D-177). */
@@ -233,7 +238,11 @@ export function campaignEffect(engine: Pick<CampaignEngine, "name">): string {
 /** What a scanner Campaign with a test account does more (slice 55). */
 export function accountsEffect(): string {
   const { wallTimeS, changedMax } = CAMPAIGN_SCAN_ACCOUNT_LIMITS;
-  return t("campaign.effect.scanner.accounts", { minutes: wallTimeS / 60, changed: changedMax });
+  return t("campaign.effect.scanner.accounts", {
+    minutes: wallTimeS / 60,
+    changed: changedMax,
+    tokens: MADE_TOKEN_USES.length,
+  });
 }
 
 /** True for the one header in which most targets expect a scheme (`Bearer`) before the token (slice 55). */

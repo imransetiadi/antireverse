@@ -2036,6 +2036,10 @@ export const en = {
   "campaign.requests.account.A": "Signed in as test account A",
   "campaign.requests.account.B": "Signed in as test account B",
   "campaign.requests.account.changed": "With a changed credential that is not valid",
+  "campaign.requests.account.unsigned": "With a token that says it is not signed",
+  "campaign.requests.account.unsigned_mixed": "With a token that says it is not signed, in mixed letters",
+  "campaign.requests.account.signature_removed": "With the token of account A without its signature",
+  "campaign.requests.account.known_secret": "With a token that Airverse signed with a publicly known secret",
   "campaign.requests.foreign-origin": "As if by a script of another website, {origin}",
   "campaign.checks.listed": "The creator listed {count} endpoints to test.",
   "campaign.checks.listed.one": "The creator listed 1 endpoint to test.",
@@ -2232,7 +2236,7 @@ export const en = {
   "campaign.effect.scanner":
     "Airverse learns the endpoints of the target from its pages, scripts and API description, adds those you list, and tests each one. At most {requests} GET or HEAD requests, {rate} per second, for at most {minutes} minutes; it ends when nothing is left to test. No request bodies, cookies or credentials. Redirects are never followed.",
   "campaign.effect.scanner.accounts":
-    "With a test account: its value is sent with the requests that test what needs an account. At up to {changed} endpoints Airverse also tries a changed copy of a token or cookie, to see whether the target checks it. The session or token of an account has to last as long as the Campaign, up to {minutes} minutes.",
+    "With a test account: its value is sent with the requests that test what needs an account. At up to {changed} endpoints Airverse also tries a changed copy of a token or cookie, to see whether the target checks it. At one of them it tries up to {tokens} tokens of its own as well: they say what the token of account A says, without a signature or signed with a publicly known secret. The session or token of an account has to last as long as the Campaign, up to {minutes} minutes.",
   "campaign.back": "All Campaigns",
   "campaign.title": "Campaign against {host}",
   "campaign.facts": "Status and counts",

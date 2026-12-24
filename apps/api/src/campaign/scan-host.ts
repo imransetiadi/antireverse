@@ -25,7 +25,8 @@
 // templates and the operators of document databases (slice 60). A class is clean only if all its values had their turn.
 //
 // Whether an endpoint for administrators answers somebody who is none (slice 62, scan-administrators.ts) is judged on
-// answers that are there anyway, after every older test; the addresses of such endpoints that nobody told come last.
+// answers that are there anyway, after every older test; then come the addresses of such endpoints that nobody told.
+// The very last requests are for the tokens that Airverse writes itself (slice 63).
 //
 // With test accounts (slice 55) what asked for a sign-in is asked for again as account A right after the known
 // endpoints (scan-accounts.ts), and the tests of what A opened run as A. Without them nothing here is different.
@@ -62,6 +63,7 @@ import {
 } from "@antireverse/protocol";
 import { bodyFacts } from "./body-facts.ts";
 import { CONDITION_ORDER, compare, saysNothing, waysFor } from "./conditions.ts";
+import type { AccountsGiven } from "./credentials.ts";
 import { discoverEndpoints, endpointShape, isRecordId } from "./discover.ts";
 import { controlDiffers, judgeModelFinding, WELL_KNOWN_FILES, wellKnownControl } from "./findings-model.ts";
 import {
@@ -90,13 +92,13 @@ import {
 } from "./findings-scan.ts";
 import type { Gate, GateHeld, GateJudged, GateProfile } from "./gate.ts";
 import {
-  type AccountsGiven,
   type AccountsState,
   createAccountsState,
   createSignedPart,
   farApart,
   SELF,
   type SignedPart,
+  tokenTests,
 } from "./scan-accounts.ts";
 import { createAdministratorsPart } from "./scan-administrators.ts";
 
@@ -195,7 +197,7 @@ export interface ScanState {
   readonly accounts: AccountsState | null;
 }
 
-/** `accounts`: how many were given, the first one's header, and whether its credential has a changed copy. */
+/** `accounts`: what is known of the test accounts, if any were given. */
 export function createScanState(
   intensity: CampaignIntensity,
   queries: "none" | "allowed",
@@ -249,6 +251,7 @@ export function scanJudge(state: ScanState): (asked: unknown) => GateJudged {
 function mayAsk(state: ScanState, account: CampaignAccountUse): boolean {
   if (state.accounts === null) return false;
   if (account === "changed") return mayTest(state) && state.accounts.changed;
+  if (account !== "A" && account !== "B") return mayTest(state) && state.accounts.tokens.includes(account);
   const index = CAMPAIGN_ACCOUNT_NAMES.indexOf(account);
   return index < state.accounts.given && (index === 0 || mayTest(state));
 }
@@ -441,7 +444,9 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
   /** What was reported: a class once for a shape, or once for the host. */
   const told = new Set<string>();
   /** The classes whose place in the report is still kept for them. */
-  const waiting = new Set<ScanFindingClass>(mayTest(state) ? LATE_CLASSES : []);
+  const waiting = new Set<ScanFindingClass>(
+    mayTest(state) ? [...LATE_CLASSES, ...tokenTests(state.accounts?.tokens ?? []).map(({ name }) => name)] : [],
+  );
   /** The classes that have a Finding in the report, and what found no place because of the ones that are kept. */
   const inReport = new Set<ScanFindingClass>();
   const noPlace: Found[] = [];
@@ -471,10 +476,13 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
   };
   const allowed = (path: string): boolean => !isPathExcluded(path, exclusions) && !scanGuards(path);
 
+  /** What is left for the tokens that Airverse writes itself, as long as they have not had their turn (D-517). */
+  let heldForTokens = 0;
+
   /** Whether one more request can be sent and answered, with `kept` left for repeats. */
   function hasRoom(kept: number): boolean {
     const room = gate.room();
-    return room.requests > kept && room.bytes >= 65_536 && room.ms > 0;
+    return room.requests > kept + heldForTokens && room.bytes >= 65_536 && room.ms > 0;
   }
 
   /** Counts failures in a row, and asks a page that worked before a run of bad addresses ends the Campaign. */
@@ -515,7 +523,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     if (before !== undefined) return before;
     const room = gate.room();
     let held: GateHeld | null = null;
-    if (room.requests > 0 && room.bytes > 0 && room.ms > 0) {
+    if (room.requests > heldForTokens && room.bytes > 0 && room.ms > 0) {
       const again = await gate.repeat(seq);
       ended();
       if (again.ok) held = gate.held(again.seq);
@@ -1558,6 +1566,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
           accounts: state.accounts,
           gate,
           send,
+          repeat: repeatOf,
           async control(account) {
             if (!hasRoom(L.repeatsKept)) throw new NoRoom();
             const control = await gate.control(madeUpPath(), account);
@@ -1621,6 +1630,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       await part(() => signed.round("first"));
       await part(() => signed.compare("first"));
       await part(signed.tryChanged);
+      heldForTokens = signed.tokensNeed();
       await part(signed.cacheable);
     }
     if (mayTest(state)) {
@@ -1659,7 +1669,15 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       await finish("administrator_endpoint_open", administrators.tests(true));
       await runTests(plan());
     }
-    if (signed !== null) await part(signed.settle);
+    if (signed !== null) {
+      await part(signed.settle);
+      // Nothing comes after them: a target that locks the account or says 429 because of them costs no other test its
+      // turn (D-515).
+      heldForTokens = 0;
+      await part(signed.tryTokens);
+      await finish("known_secret_accepted", []);
+      await finish("unsigned_token_accepted", []);
+    }
     ended();
     gate.end("checks_complete");
   } catch (error) {

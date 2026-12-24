@@ -165,6 +165,8 @@ export const SCAN_ACCOUNT_CLASSES = [
   "credential_not_checked",
   "secret_field_signed_in",
   "personal_answer_cacheable",
+  "unsigned_token_accepted",
+  "known_secret_accepted",
 ] as const;
 
 /** The classes only the scanner reports. The seven host-verified classes of the AI engine come on top. */
@@ -191,6 +193,8 @@ export const SCAN_ONLY_CLASSES = [
   "template_evaluated",
   "operator_accepted",
   "administrator_endpoint_open",
+  "unsigned_token_accepted",
+  "known_secret_accepted",
 ] as const;
 export type ScanOnlyClass = (typeof SCAN_ONLY_CLASSES)[number];
 
@@ -383,6 +387,22 @@ const SCAN_ONLY_TABLE: Readonly<Record<ScanOnlyClass, ModelFindingEntry>> = deep
     title: "Endpoint for administrators readable",
     description:
       "Its address or the API's own description says that this endpoint is for administrators. It gave data to a request without a sign-in, or to test account A, which is meant to be an ordinary user. Others like it may do the same. Check who may read it. Nothing is wrong if account A is an administrator. The data is not stored.",
+  },
+  unsigned_token_accepted: {
+    id: "SC-23",
+    kind: "host-verified",
+    severity: "high",
+    title: "Token without a signature accepted",
+    description:
+      "The endpoint refuses a token whose signature is wrong. It accepted one without any signature, written by Airverse, and gave it the data it gives test account A. Anyone can write such a token for any user. Let the library that checks tokens accept only the algorithm you sign with, never none, and refuse a token whose signature is missing.",
+  },
+  known_secret_accepted: {
+    id: "SC-24",
+    kind: "host-verified",
+    severity: "high",
+    title: "Token signed with a well-known secret",
+    description:
+      "Tokens are signed with a secret that stands in tutorials or in the documentation of a library, or is an ordinary word. Airverse found it from the token of test account A and signed a token of its own, which the endpoint accepted. Anyone can write a token for any user. Set a long random secret: every token given out before then stops working. The secret is not stored.",
   },
 });
 
@@ -634,7 +654,7 @@ export function scanChecksSentence({ ran, reported, inconclusive, skipped }: Cam
   const unread =
     inconclusive === 0
       ? ""
-      : ` ${inconclusive} ${inconclusive === 1 ? "was" : "were"} inconclusive because answers were missing or could not be read or the Campaign reached its limits,`;
+      : ` ${inconclusive} ${inconclusive === 1 ? "was" : "were"} inconclusive because answers were missing, could not be read or compared, or the Campaign reached its limits,`;
   return `${plural(ran, "check", "checks")} ran, ${reported} reported a finding,${unread} ${skipped} ${
     skipped === 1 ? "was" : "were"
   } skipped.`;
