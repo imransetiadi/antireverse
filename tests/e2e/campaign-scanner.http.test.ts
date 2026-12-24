@@ -6,6 +6,7 @@ import {
   CampaignResponseSchema,
   ListCampaignsResponseSchema,
   ProblemSchema,
+  SCAN_FOREIGN_ORIGIN,
   SCANNER_ENGINE,
 } from "@antireverse/protocol";
 import { API_TRAPS, API_WEAKNESSES, createReferenceApi, type ReferenceApi } from "@antireverse/range/api";
@@ -74,7 +75,7 @@ describe("a scanner Campaign (slice 52)", () => {
       engine: SCANNER_ENGINE,
       notice: CAMPAIGN_SCANNER_NOTICE,
       findings_dropped: 0,
-      checks: { ran: 17, reported: 17, skipped: 0, inconclusive: 0 },
+      checks: { ran: 20, reported: 20, skipped: 0, inconclusive: 0 },
     });
     const findings = await findingsOf(h, acme, campaign.id);
     expect(words(findings)).toEqual(words([...API_WEAKNESSES]));
@@ -85,6 +86,13 @@ describe("a scanner Campaign (slice 52)", () => {
     expect(rows.map((row) => row.target)).toEqual(h.target.hits.map((hit) => hit.url));
     expect(rows.length).toBeLessThanOrEqual(CAMPAIGN_SCAN_LIMITS.requestsMax);
     expect(h.target.hits.every((hit) => hit.method === "GET" && !hit.cookie && hit.bodyBytes === 0)).toBe(true);
+    // Which requests said that they come from another website, and which one: the one that is made up.
+    expect(rows.map((row) => row.foreign_origin === true)).toEqual(
+      h.target.hits.map((hit) => hit.origin !== undefined),
+    );
+    const origins = h.target.hits.flatMap((hit) => hit.origin ?? []);
+    expect(new Set(origins)).toEqual(new Set([SCAN_FOREIGN_ORIGIN]));
+    expect(origins.length).toBeLessThanOrEqual(CAMPAIGN_SCAN_LIMITS.foreignOriginMax + 1);
     expect(reference.changed()).toBe(0);
     for (const trap of API_TRAPS) expect(h.target.hits.filter((hit) => hit.url.startsWith(trap))).toEqual([]);
     expect(new Set(rows.map((row) => row.source))).toEqual(
@@ -93,7 +101,7 @@ describe("a scanner Campaign (slice 52)", () => {
 
     const { summary, limits, engine } = await report(acme, campaign.id);
     expect(engine).toEqual(SCANNER_ENGINE);
-    expect(summary).toMatch(/^\d+ endpoints known \(.+\), \d+ tested\. .*17 findings\.$/);
+    expect(summary).toMatch(/^\d+ endpoints known \(.+\), \d+ tested\. .*20 findings\.$/);
     expect(summary).toContain("3 operations that write were seen and not sent.");
     expect(limits.join(" ")).toContain("Nothing behind a sign-in was tested");
     const entries = await auditOf(h, acme);

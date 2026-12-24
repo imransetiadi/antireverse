@@ -7,6 +7,7 @@ import {
   type CampaignEvidence,
   type CampaignIntensity,
   isPathExcluded,
+  SCAN_FOREIGN_ORIGIN,
   type ScanFindingClass,
 } from "@antireverse/protocol";
 import { createCredentials } from "../src/campaign/credentials.ts";
@@ -69,7 +70,11 @@ export async function scan(
     options.queries ?? "allowed",
     credentials === undefined
       ? undefined
-      : { given: credentials.names.length, changed: credentials.header("changed") !== null },
+      : {
+          given: credentials.names.length,
+          changed: credentials.header("changed") !== null,
+          header: credentials.header("A")?.[0] ?? "",
+        },
   );
   let clock = 1_000_000;
   const sent: GateSend[] = [];
@@ -92,6 +97,8 @@ export async function scan(
       const given = answer(send.target, sent.length, {
         ...send.headers,
         ...(send.signIn === undefined ? {} : { [send.signIn[0]]: send.signIn[1] }),
+        // As the transport writes it (verify.ts).
+        ...(send.foreignOrigin === true ? { origin: SCAN_FOREIGN_ORIGIN } : {}),
       });
       if (given === null) return { ok: false, reason: "timeout", bytesRead: 100 };
       const whole = Buffer.from(given.body ?? "");

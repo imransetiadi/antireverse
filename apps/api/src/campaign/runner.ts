@@ -770,7 +770,11 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
             roeQueries(current),
             credentials === undefined
               ? undefined
-              : { given: credentials.names.length, changed: credentials.header("changed") !== null },
+              : {
+                  given: credentials.names.length,
+                  changed: credentials.header("changed") !== null,
+                  header: credentials.header("A")?.[0] ?? "",
+                },
           )
         : null;
     const gate = createGate({
@@ -824,6 +828,7 @@ export function createCampaignRunner(options: CampaignRunnerOptions): CampaignRu
           path: send.target,
           headers: send.headers,
           signIn: send.signIn,
+          foreignOrigin: send.foreignOrigin,
           signal: send.signal,
           bodyBytesMax: send.bodyBytesMax,
           testing: transportTesting,

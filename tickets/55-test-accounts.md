@@ -44,7 +44,7 @@ With test accounts 300 requests, 25 minutes and 6 MB (D-392). Without: as before
 - A record of A's that no list or profile of A's shows cannot be compared, and one that B's list may hold on a later page is not reported. Both are counted. So are the records that the limits of the Campaign left out, and the lists whose records have no identifier that Airverse knows.
 - A target that wants to get a credential of its own test account past the mask can: by turning it round, by encrypting it, in pieces of fewer than twelve characters. The mask is for a target that repeats what it was sent, not for one that hides it.
 - When account A gets nothing that strangers do not get, the report says that its credential may not be valid. It cannot tell an expired token from an account without rights.
-- A cache of the target that ignores the credential may give a changed one the answer it kept for A. That is reported as SC-12, and it is a weakness, but one of the cache.
+- A cache of the target that ignores the credential may give a changed one the answer it kept for A. That was reported as SC-12, and it is a weakness, but one of the cache. Since slice 57 it is told apart (SC-17).
 - Two accounts of one role show nothing about what a third role may do.
 - Whether the credential is checked is not tested for HTTP Basic: a changed copy is a wrong password, and that may lock the account (D-394).
 

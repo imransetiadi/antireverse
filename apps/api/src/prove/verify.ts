@@ -13,6 +13,7 @@ import {
   matchesFileChallenge,
   normaliseHost,
   readWith,
+  SCAN_FOREIGN_ORIGIN,
   TARGET_LIMITS,
   VERIFICATION_FILE_PATH,
   type VerificationMethod,
@@ -362,6 +363,11 @@ export interface PinnedRequest {
    * a Campaign that was given accounts sets it. Absent: no credential goes out.
    */
   signIn?: readonly [name: string, value: string] | undefined;
+  /**
+   * The request says, in its `Origin` header, that a script of another website sends it (slice 57, D-399). Which one is
+   * fixed: `SCAN_FOREIGN_ORIGIN`, a name that belongs to nobody. Only the gate of a scanner Campaign sets it.
+   */
+  foreignOrigin?: true | undefined;
   /** Aborting ends the request (`timeout`). */
   signal: AbortSignal;
   /** Bytes of the body read at most; the connection is then dropped and the response says `truncated`. */
@@ -450,7 +456,7 @@ const REQUEST_TARGET = /^\/(?!\/)[\x21-\x7e]*$/;
  *   of a request can reach another address. The certificate is validated for the name (TLS 1.2 or later), whatever
  *   `NODE_TLS_REJECT_UNAUTHORIZED` says.
  * - GET or HEAD only, never a body, no keep-alive; `accept-encoding: identity`. No cookie and no credential but the
- *   one given as `signIn`.
+ *   one given as `signIn`. An `Origin` only for `foreignOrigin`, and only the one made-up website.
  * - A redirect is never followed: a 3xx is answered like any other status. A status outside 100–599, or more than
  *   16 KB of response headers, is `invalid_response`.
  * - At most `bodyBytesMax` bytes of body are read; then the socket is destroyed.
@@ -592,6 +598,7 @@ export function pinnedRequest(options: PinnedRequest, internals: PinnedRequestIn
           method,
           headers: {
             ...(options.signIn === undefined ? {} : { [options.signIn[0]]: options.signIn[1] }),
+            ...(options.foreignOrigin === true ? { origin: SCAN_FOREIGN_ORIGIN } : {}),
             ...options.headers,
             host,
             "accept-encoding": "identity",

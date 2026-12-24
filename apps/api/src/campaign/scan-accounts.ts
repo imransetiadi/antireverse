@@ -14,12 +14,13 @@ import {
 import type { RecordsShown } from "./body-facts.ts";
 import { isRecordId } from "./discover.ts";
 import {
-  accountEvidence,
   asksSignIn,
+  comparedEvidence,
   givesData,
   holdsMostOf,
   holdsPrivate,
   isAcceptedAs,
+  isKeptForAll,
   isMissing,
   isSameAnswer,
   type Unknown,
@@ -51,6 +52,8 @@ export interface AccountsState {
   readonly given: number;
   /** The credential of A has a copy that is not valid and is no password. */
   readonly changed: boolean;
+  /** The name of the header that signs A in. */
+  readonly header: string;
   /** Shapes of A's records that were asked for as B. */
   readonly compared: Set<string>;
   /** …that were not, because a budget was spent. */
@@ -63,9 +66,11 @@ export interface AccountsState {
   readonly lost: Map<CampaignAccountName, "not_accepted" | "expired">;
 }
 
-export const createAccountsState = (given: number, changed: boolean): AccountsState => ({
-  given,
-  changed,
+/** What the scanner knows of the accounts when it starts. */
+export type AccountsGiven = Pick<AccountsState, "given" | "changed" | "header">;
+
+export const createAccountsState = (accounts: AccountsGiven): AccountsState => ({
+  ...accounts,
   compared: new Set(),
   uncompared: new Set(),
   unproven: new Set(),
@@ -90,11 +95,15 @@ export interface AccountsHost {
   /** Real identifiers for the made-up ones under `base`. */
   useIds(base: string, ids: readonly string[]): void;
   ran(name: ScanFindingClass): void;
+  /** It was tried and says nothing. */
+  unread(name: ScanFindingClass): void;
+  /** Whether `send` threw this because a budget has no room for another request. */
+  isOver(error: unknown): boolean;
   report(
     name: ScanFindingClass,
     answer: Answer,
     source: CampaignEndpointSource,
-    evidence: ReturnType<typeof accountEvidence>,
+    evidence: ReturnType<typeof comparedEvidence>,
     again: (repeat: GateHeld) => boolean,
   ): Promise<void>;
 }
@@ -106,6 +115,8 @@ export interface SignedPart {
   compare(): Promise<void>;
   /** The credential that is not valid. */
   tryChanged(): Promise<void>;
+  /** The answers to A alone that a cache may keep for everyone (slice 57). After what is worse: they may be many. */
+  cacheable(): Promise<void>;
   /** One request as A to an address that refused the plain one (`plain`). Null: refused, not answered, or A is lost. */
   read(ask: ScanAsk, plain: GateHeld): Promise<Answer | null>;
   /** A test value as A on an endpoint that A opened. */
@@ -135,6 +146,21 @@ interface Account {
 
 const lastOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 const trimmed = (path: string): string => path.replace(/\/$/, "");
+
+/**
+ * At most `max` of them: those that differ in the first part of their path, then in the second, and so on. Of two that
+ * do not, the first.
+ */
+export function farApart<T extends { endpoint: Endpoint }>(all: readonly T[], max: number): T[] {
+  const taken: T[] = [];
+  const begins = ({ endpoint }: T, parts: number) => endpoint.shape.split("/", parts + 1).join("/");
+  for (let parts = 1; parts <= 6; parts++)
+    for (const one of all) {
+      if (taken.length >= max) return taken;
+      if (!taken.some((other) => begins(other, parts) === begins(one, parts))) taken.push(one);
+    }
+  return taken;
+}
 
 export function createSignedPart(host: AccountsHost): SignedPart {
   const { state, accounts, gate, send, plainAsk } = host;
@@ -437,7 +463,7 @@ export function createSignedPart(host: AccountsHost): SignedPart {
     const isIt = (held: GateHeld): boolean =>
       isSameAnswer(mine.held, held) && (by === "list" || holdsPrivate(mine.held, held));
     if (!asB.success || !isIt(asB.answer.held)) return;
-    const evidence = accountEvidence("object_access_crossed", asB.answer.held);
+    const evidence = comparedEvidence("object_access_crossed", asB.answer.held);
     await host.report("object_access_crossed", asB.answer, endpoint.source, evidence, isIt);
   }
 
@@ -464,33 +490,71 @@ export function createSignedPart(host: AccountsHost): SignedPart {
 
   // --- A credential that is not valid -----------------------------------------------------------------------------
 
-  /** The endpoints to try it on: those that differ in the first part of their path, then in the second, and so on. */
+  /** The endpoints to try it on. */
   function forChanged(): { endpoint: Endpoint; mine: Answer }[] {
     const all = state.endpoints.flatMap((endpoint) => {
       const mine = endpoint.state === "sign_in" ? signedOf(endpoint) : null;
       return mine === null || !givesData(mine.held) ? [] : [{ endpoint, mine }];
     });
-    const taken: typeof all = [];
-    const begins = (endpoint: Endpoint, parts: number) => endpoint.shape.split("/", parts + 1).join("/");
-    for (let parts = 1; parts <= 6; parts++)
-      for (const one of all) {
-        if (taken.length >= CAMPAIGN_SCAN_ACCOUNT_LIMITS.changedMax) return taken;
-        const own = begins(one.endpoint, parts);
-        if (!taken.some(({ endpoint }) => begins(endpoint, parts) === own)) taken.push(one);
-      }
-    return taken;
+    return farApart(all, CAMPAIGN_SCAN_ACCOUNT_LIMITS.changedMax);
   }
 
+  /**
+   * Whether a changed copy of the credential is accepted. Asked for right after account A, so that a cache that
+   * answers without looking at the credential has its answer still, however short it keeps one; whoever gets that
+   * answer without a sign-in then has it from there (D-443).
+   */
   async function tryChanged(): Promise<void> {
-    if (!accounts.changed || !tests || lost(a)) return;
-    for (const { endpoint, mine } of forChanged()) {
-      const answer = await send({ ...plainAsk(endpoint), account: "changed" });
+    if (!accounts.changed || !tests) return;
+    for (const { endpoint } of forChanged()) {
+      const ask = plainAsk(endpoint);
+      const plain = plainOf(endpoint);
+      const mine = plain === null ? null : await sendAs(a, ask, plain);
+      if (lost(a)) return;
+      if (mine?.success !== true || !givesData(mine.answer.held)) continue;
+      const isMine = (held: GateHeld): boolean => isAcceptedAs(mine.answer.held, held);
+      const answer = await send({ ...ask, account: "changed" });
       if (answer === null) continue;
-      host.ran("credential_not_checked");
-      if (!isAcceptedAs(mine.held, answer.held)) continue;
-      const evidence = accountEvidence("credential_not_checked", answer.held);
-      await host.report("credential_not_checked", answer, endpoint.source, evidence, (repeat) =>
-        isAcceptedAs(mine.held, repeat),
+      if (!isMine(answer.held)) {
+        host.ran("credential_not_checked");
+        continue;
+      }
+      let stranger: Answer | null | undefined;
+      try {
+        // With what is kept for repeats: without this answer the one before says nothing.
+        stranger = await send(ask, 0);
+      } catch (error) {
+        if (!host.isOver(error)) throw error;
+      }
+      if (stranger === null) host.unread("credential_not_checked");
+      else if (stranger !== undefined && isMine(stranger.held)) {
+        host.unread("credential_not_checked");
+        const kept = comparedEvidence("personal_answer_cacheable", stranger.held);
+        await host.report("personal_answer_cacheable", stranger, endpoint.source, kept, isMine);
+      } else {
+        // Refused, or not asked for because the budget is spent: strangers were refused before.
+        const evidence = comparedEvidence("credential_not_checked", answer.held);
+        await host.report("credential_not_checked", answer, endpoint.source, evidence, isMine);
+      }
+    }
+  }
+
+  const keptForAll = new Set<string>();
+  async function cacheable(): Promise<void> {
+    for (const endpoint of [...state.endpoints]) {
+      const mine = onlyOfA(endpoint)?.mine;
+      if (mine === undefined) continue;
+      host.ran("personal_answer_cacheable");
+      if (keptForAll.has(endpoint.shape) || !isKeptForAll(mine.held, accounts.header)) continue;
+      if (keptForAll.size >= CAMPAIGN_SCAN_ACCOUNT_LIMITS.cacheableMax) return;
+      keptForAll.add(endpoint.shape);
+      const evidence = comparedEvidence("personal_answer_cacheable", mine.held);
+      await host.report(
+        "personal_answer_cacheable",
+        mine,
+        endpoint.source,
+        evidence,
+        (repeat) => givesData(repeat) && isKeptForAll(repeat, accounts.header),
       );
     }
   }
@@ -499,6 +563,7 @@ export function createSignedPart(host: AccountsHost): SignedPart {
     round,
     compare,
     tryChanged,
+    cacheable,
     async read(ask, plain) {
       const got = await sendAs(a, ask, plain);
       return got?.success === true ? got.answer : null;

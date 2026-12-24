@@ -18,9 +18,12 @@
 // requested before it: that an endpoint needs a sign-in is judged on the answer that is held. The Findings are classes
 // of `CAMPAIGN_FINDING_TABLE` with evidence from findings-scan.ts.
 //
+// Then two questions about the API as a whole (slice 57): whether an earlier version of it still answers without the
+// sign-in, and whether another website may read its answers.
+//
 // With test accounts (slice 55) what asked for a sign-in is asked for again as account A right after the known
 // endpoints (scan-accounts.ts), and the tests of what A opened run as A. Without them nothing here is different.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   CAMPAIGN_ACCOUNT_NAMES,
   CAMPAIGN_SCAN_ACCOUNT_LIMITS,
@@ -49,10 +52,13 @@ import { discoverEndpoints, endpointShape, isRecordId } from "./discover.ts";
 import { controlDiffers, judgeModelFinding, WELL_KNOWN_FILES, wellKnownControl } from "./findings-model.ts";
 import {
   asksSignIn,
+  comparedEvidence,
+  givesData,
   isAbsent,
   isAsUnknown,
   isMissing,
   isNeighbour,
+  isOfOldVersion,
   isPage,
   isSameRecord,
   judgeable,
@@ -68,7 +74,14 @@ import {
   unreadableFor,
 } from "./findings-scan.ts";
 import type { Gate, GateHeld, GateJudged, GateProfile } from "./gate.ts";
-import { type AccountsState, createAccountsState, createSignedPart, type SignedPart } from "./scan-accounts.ts";
+import {
+  type AccountsGiven,
+  type AccountsState,
+  createAccountsState,
+  createSignedPart,
+  farApart,
+  type SignedPart,
+} from "./scan-accounts.ts";
 
 const L = CAMPAIGN_SCAN_LIMITS;
 
@@ -98,6 +111,8 @@ export interface ScanAsk {
   wide?: boolean;
   /** Signed in as this test account. */
   account?: CampaignAccountUse;
+  /** As if by a script of another website (slice 57): the one of `SCAN_FOREIGN_ORIGIN`. */
+  foreignOrigin?: true;
 }
 
 export interface Endpoint {
@@ -154,11 +169,11 @@ export interface ScanState {
   readonly accounts: AccountsState | null;
 }
 
-/** `accounts`: how many were given, and whether the first one's credential has a changed copy. */
+/** `accounts`: how many were given, the first one's header, and whether its credential has a changed copy. */
 export function createScanState(
   intensity: CampaignIntensity,
   queries: "none" | "allowed",
-  accounts?: { given: number; changed: boolean },
+  accounts?: AccountsGiven,
 ): ScanState {
   return {
     intensity,
@@ -170,7 +185,7 @@ export function createScanState(
     findings: 0,
     omitted: 0,
     unstored: 0,
-    accounts: accounts === undefined ? null : createAccountsState(accounts.given, accounts.changed),
+    accounts: accounts === undefined ? null : createAccountsState(accounts),
   };
 }
 
@@ -184,19 +199,22 @@ const mayQuery = (state: Pick<ScanState, "intensity" | "queries">): boolean =>
 /** The gate's judge of a scanner Campaign: the rules above once more, for whatever the scanner asks. */
 export function scanJudge(state: ScanState): (asked: unknown) => GateJudged {
   return (asked) => {
-    const { path, query, source, wide, account } = asked as ScanAsk;
+    const { path, query, source, wide, account, foreignOrigin } = asked as ScanAsk;
     const names = Object.keys(query ?? {});
     if (scanGuards(path, [...names, ...Object.values(query ?? {})])) return { ok: false, reason: "state_change_guard" };
     if (names.length > 0 && !mayQuery(state)) return { ok: false, reason: "query_not_allowed" };
     if (source === "seed" && !mayTest(state) && !PASSIVE_PATHS.has(path)) return { ok: false, reason: "not_a_link" };
     // Another account's records and a credential that is not valid are tests.
     if (account !== undefined && !mayAsk(state, account)) return { ok: false, reason: "malformed_probe" };
+    // So is a request that says it comes from another website (D-399).
+    if (foreignOrigin === true && !mayTest(state)) return { ok: false, reason: "malformed_probe" };
     return {
       ok: true,
       probe: { method: "GET", path, ...(names.length === 0 ? {} : { query: { ...query } }) },
       source,
       wide: wide === true,
       ...(account === undefined ? {} : { account }),
+      ...(foreignOrigin === true ? { foreignOrigin } : {}),
     };
   };
 }
@@ -320,6 +338,8 @@ const REDIRECT_NAME =
   /^(?:next|url|uri|to|goto|dest|destination|continue|target|forward|callback|return|return_?(?:to|url|uri|path)|redirect|redirect_?(?:to|url|uri)|back|back_?url|success_?url|cancel_?url|service)$/i;
 const GRAPHQL = /(?:^|\/)(?:graphql|gql)\/?$/i;
 const PLACEHOLDER = /^(?:1|00000000-0000-4000-8000-000000000001)$/;
+/** The part of a path that says which version of the API it is: `v2`. */
+const VERSION_PART = /^v([1-9]\d?)$/i;
 /** The first words of an API description. */
 const DESCRIBES = /["']?(?:openapi|swagger)["']?[ \t]{0,8}:/i;
 /** Failures in a row (5xx, no answer) after which a page that worked is asked for: is it the target, or the address? */
@@ -344,13 +364,16 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
   const lists = new Map<string, readonly string[]>();
   /** Shapes of paths that an API description says need a sign-in. */
   const secured = new Set<string>();
+  /** …and that they need none. */
+  const open = new Set<string>();
   /** Endpoints that were answered before a description said so. */
   const late: Endpoint[] = [];
   /** The host sent Strict-Transport-Security once: browsers keep it for all of it. */
   let hsts = false;
   let visits = 0;
   let unknown: Unknown | null = null;
-  let healthy: string | null = null;
+  /** A page that the target answered, one that worked if there is any: what refuses strangers shows that it is up. */
+  let healthy: { path: string; works: boolean } | null = null;
   let failing = 0;
 
   const ended = (): void => {
@@ -367,7 +390,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     failing += 1;
     const room = gate.room();
     if (failing === HEALTH_AFTER && healthy !== null && room.requests > 0 && room.bytes >= 65_536 && room.ms > 0) {
-      await gate.control(healthy);
+      await gate.control(healthy.path);
       ended();
       failing = 0;
     }
@@ -417,6 +440,9 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
   };
   const judged = (name: ScanFindingClass, held: GateHeld): void => (held.withheld ? unread(name) : ran(name));
 
+  const keyOf = (name: ScanFindingClass, path: string): string =>
+    SCAN_HOST_WIDE.has(name) ? name : `${name} ${endpointShape(path)}`;
+
   /** Stores a Finding once for its class and shape, repeats its request and confirms it when `again` holds. */
   async function report(
     name: ScanFindingClass,
@@ -427,7 +453,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
   ): Promise<void> {
     ran(name);
     const path = answer.held.target.split("?")[0] as string;
-    const key = SCAN_HOST_WIDE.has(name) ? name : `${name} ${endpointShape(path)}`;
+    const key = keyOf(name, path);
     if (told.has(key)) return;
     told.add(key);
     state.checks.set(name, "reported");
@@ -474,6 +500,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     // Of links that differ in a value only, one that is not requested does not stand for one that may be.
     const key = `${found.path}?${[...names].sort().join("&")}${to === "guarded" ? " guarded" : ""}`;
     const pathShape = endpointShape(found.path);
+    if (found.secured === false) open.add(pathShape);
     if (found.secured === true && !secured.has(pathShape)) {
       secured.add(pathShape);
       for (const endpoint of state.endpoints) {
@@ -605,6 +632,22 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     }
   }
 
+  /** Session cookies without a flag: an answer that gives one which no Finding names yet (D-444). */
+  const cookiesTold = new Set<string>();
+  let cookieFindings = 0;
+  async function examineCookies(answer: Answer, source: CampaignEndpointSource): Promise<void> {
+    const name = "session_cookie_unprotected";
+    ran(name);
+    const found = judgeScanFinding(name, answer.held);
+    const more = answer.held.cookies.map((cookie) => cookie.name).filter((cookie) => !cookiesTold.has(cookie));
+    if (found === null || more.length === 0 || cookieFindings >= L.sessionCookiesMax) return;
+    // This address has its Finding: the new name is left for the next one that gives it.
+    if (told.has(keyOf(name, answer.held.target.split("?")[0] as string))) return;
+    for (const cookie of more) cookiesTold.add(cookie);
+    cookieFindings += 1;
+    await report(name, answer, source, found, ({ cookies }) => cookies.some((cookie) => more.includes(cookie.name)));
+  }
+
   async function examineAs(
     names: readonly ScanFindingClass[],
     answer: Answer,
@@ -612,6 +655,10 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     context: ScanContext,
   ): Promise<void> {
     for (const name of names) {
+      if (name === "session_cookie_unprotected") {
+        await examineCookies(answer, source);
+        continue;
+      }
       if (unreadableFor(name, answer.held, context)) unread(name);
       if (judgeable(name, answer.held, context)) ran(name);
       const evidence = name === "hsts_missing" && hsts ? null : judgeScanFinding(name, answer.held, context);
@@ -650,7 +697,8 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     const nothing = (isMissing(held, unknown) && !front) || (endpoint.guess && isAsUnknown(held, redirect, unknown));
     endpoint.state = nothing ? "missing" : asksSignIn(held, redirect) ? "sign_in" : "answered";
     endpoint.unreadable = held.withheld;
-    if (healthy === null && held.status < 400) healthy = endpoint.path;
+    const works = held.status < 400;
+    if (held.status < 500 && (healthy === null || (works && !healthy.works))) healthy = { path: endpoint.path, works };
     // The system's page for paths it does not have shows nothing of this endpoint.
     if (endpoint.state === "missing" && !front && held.status < 400) return;
     study(answer);
@@ -776,6 +824,119 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       const { asked, answer } = await place(path);
       if (asked) ran("operator_page_exposed");
       if (answer !== null) await examine(answer, "seed", { secured: false });
+    }
+  }
+
+  // --- The tests of the API as a whole (slice 57) -----------------------------------------------------------------
+
+  /**
+   * May a script of another website read an answer with the visitor's cookies? Asked first where the plain answer
+   * speaks of other websites, then of what the account opened, then of what refuses strangers — the rule is on its
+   * refusals too — then of what is open, pages last (D-441).
+   */
+  async function askFromElsewhere(): Promise<void> {
+    const kinds: { endpoint: Endpoint; send: Subject["send"] }[][] = [[], [], [], [], []];
+    for (const endpoint of state.endpoints) {
+      const subject = subjectOf(endpoint);
+      const plain = endpoint.state === "sign_in" ? answerOf(endpoint) : null;
+      const held = subject?.base.held ?? plain?.held;
+      if (held === undefined || held.status >= 500) continue;
+      const speaks =
+        held.headers["access-control-allow-credentials"] !== undefined || /\borigin\b/i.test(held.headers.vary ?? "");
+      const kind = speaks ? 0 : held.account !== null ? 1 : subject === null ? 2 : isPage(held) ? 4 : 3;
+      (kinds[kind] as (typeof kinds)[number]).push({ endpoint, send: subject?.send ?? send });
+    }
+    const chosen: (typeof kinds)[number] = [];
+    for (const kind of kinds) chosen.push(...farApart(kind, L.foreignOriginMax - chosen.length));
+    for (const { endpoint, send: ask } of chosen) {
+      const answer = await ask({ ...plainAsk(endpoint), foreignOrigin: true });
+      if (answer === null) continue;
+      ran("cross_origin_readable");
+      const evidence = judgeScanFinding("cross_origin_readable", answer.held);
+      if (evidence === null) continue;
+      await report("cross_origin_readable", answer, endpoint.source, evidence, (repeat) => {
+        return judgeScanFinding("cross_origin_readable", repeat) !== null;
+      });
+      return;
+    }
+  }
+
+  /**
+   * The address of nothing beside `path`: a number or an identifier that no record has in place of the last part, or
+   * a made-up name.
+   */
+  function besideOf(path: string): { path: string; key: string } {
+    const parts = path.replace(/\/$/, "").split("/");
+    const last = parts.at(-1) as string;
+    const above = parts.slice(0, -1).join("/");
+    if (/^\d+$/.test(last)) return { path: `${above}/${SCAN_PAYLOADS.absent}`, key: `${above}/1` };
+    if (isRecordId(last)) return { path: `${above}/${randomUUID()}`, key: `${above}/id` };
+    return { path: `${above}${madeUpPath()}`, key: `${above}/` };
+  }
+
+  /** Whether the address of nothing beside `path` is answered with data: null when that is not known. */
+  const givesAnyone = new Map<string, boolean | null>();
+  async function answersEverything(path: string): Promise<boolean | null> {
+    const beside = besideOf(path);
+    const before = givesAnyone.get(beside.key);
+    if (before !== undefined) return before;
+    if (!allowed(beside.path)) return null;
+    if (gate.room().requests <= L.repeatsKept) throw new NoRoom();
+    const control = await gate.control(beside.path);
+    ended();
+    const held = control.ok ? gate.held(control.seq) : null;
+    if (!("refused" in control)) await watch(held);
+    const all = held === null || held.status >= 500 ? null : givesData(held);
+    givesAnyone.set(beside.key, all);
+    return all;
+  }
+
+  /** Does an earlier version of the API give without a sign-in what this one asks one for? */
+  async function askOldVersions(): Promise<void> {
+    const versioned = state.endpoints.flatMap((endpoint) => {
+      const parts = endpoint.path.split("/");
+      const at = parts.findIndex((part) => VERSION_PART.test(part));
+      const version = Number(VERSION_PART.exec(parts[at] ?? "")?.[1] ?? 0);
+      if (endpoint.state !== "sign_in" || endpoint.signed?.state === "missing" || version < 2) return [];
+      return [{ endpoint, parts, at, version }];
+    });
+    // What an account opened, and what needs no made-up identifier, says more.
+    const rank = ({ endpoint }: (typeof versioned)[number]) =>
+      (endpoint.madeUp ? 2 : 0) + (endpoint.signed?.state === "opened" ? 0 : 1);
+    versioned.sort((one, other) => rank(one) - rank(other));
+    /** Versions that failed: gone, and not worth another request that counts against the target's health. */
+    const down = new Set<string>();
+    for (const { endpoint, parts, at, version } of farApart(versioned, L.oldVersionsMax)) {
+      const mine = signed?.opened(endpoint)?.held ?? null;
+      for (const older of new Set([version - 1, 1])) {
+        // `v` as this address writes it.
+        const base = [...parts.slice(0, at), `${(parts[at] as string)[0]}${older}`].join("/");
+        const path = [base, ...parts.slice(at + 1)].join("/");
+        // One that a description calls open is open on purpose.
+        if (down.has(base) || !allowed(path) || open.has(endpointShape(path))) continue;
+        // One that is known was asked for already. That a description wants a sign-in for it is a Finding of its own.
+        const known = state.endpoints.find((one) => one.path === path && one.seq !== undefined);
+        if (known?.secured === true) continue;
+        const answer =
+          known === undefined ? await send({ ...plainAsk(endpoint), path, source: "seed" }) : answerOf(known);
+        if (answer === null || answer.held.status >= 500) down.add(base);
+        if (answer === null) continue;
+        const { held } = answer;
+        if (known === undefined && !isMissing(held, unknown)) await examine(answer, "seed", { secured: false });
+        if (!isOfOldVersion(held, mine)) {
+          ran("old_version_open");
+          continue;
+        }
+        unread("old_version_open");
+        const all = await answersEverything(path);
+        if (all !== null) ran("old_version_open");
+        if (all !== false) continue;
+        const evidence = comparedEvidence("old_version_open", held);
+        await report("old_version_open", answer, known?.source ?? "seed", evidence, (repeat) =>
+          isOfOldVersion(repeat, mine),
+        );
+        break;
+      }
     }
   }
 
@@ -990,6 +1151,8 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
           },
           useIds,
           ran,
+          unread,
+          isOver: (error) => error instanceof NoRoom,
           report,
         });
 
@@ -1022,8 +1185,11 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
       await part(signed.round);
       await part(signed.compare);
       await part(signed.tryChanged);
+      await part(signed.cacheable);
     }
     if (mayTest(state)) {
+      await part(askOldVersions);
+      await part(askFromElsewhere);
       await part(privateFiles);
       await part(operatorPages);
       for (const test of plan()) await part(test);
@@ -1032,6 +1198,7 @@ export async function runScanCampaign(deps: ScanCampaignDeps): Promise<void> {
     if (signed !== null) {
       await part(signed.round);
       await part(signed.compare);
+      await part(signed.cacheable);
       await part(signed.settle);
     }
     ended();

@@ -18,6 +18,7 @@ const B = { header: "x-api-key", value: "made-up-key-of-b" };
 interface Asked {
   path: string;
   account?: CampaignAccountUse;
+  foreignOrigin?: true;
 }
 
 function harness(
@@ -37,12 +38,13 @@ function harness(
   const gate = createGate({
     campaign: { id: CAMPAIGN, host: HOST, roeId: "roe_x", intensity: "safe-active" },
     judge(asked): GateJudged {
-      const { path, account } = asked as Asked;
+      const { path, account, foreignOrigin } = asked as Asked;
       return {
         ok: true,
         probe: { method: "GET", path },
         source: "listed",
         ...(account === undefined ? {} : { account }),
+        ...(foreignOrigin === undefined ? {} : { foreignOrigin }),
       };
     },
     profile: { ...SCAN_GATE_PROFILE, facts: bodyFacts },
@@ -153,6 +155,39 @@ describe("a request as a test account", () => {
       ["control", "A"],
       ["control", undefined],
     ]);
+  });
+});
+
+describe("a request as if by a script of another website (slice 57, D-399)", () => {
+  it("is marked for the transport, which knows the website, and its row and what is held of it say so", async () => {
+    const h = harness({ credentials: createCredentials([A]) });
+    await h.gate.request({ path: "/v1/me" });
+    await h.gate.request({ path: "/v1/me", foreignOrigin: true });
+    await h.gate.request({ path: "/v1/me", account: "A", foreignOrigin: true });
+    expect(h.sent.map((send) => send.headers)).toEqual([FIXED, FIXED, FIXED]);
+    expect(h.sent.map((send) => send.foreignOrigin)).toEqual([undefined, true, true]);
+    expect(h.sent.map((send) => send.signIn?.[0])).toEqual([undefined, undefined, "authorization"]);
+    expect(h.rows.map((row) => row.foreignOrigin)).toEqual([undefined, true, true]);
+    expect([1, 2, 3].map((seq) => h.gate.held(seq)?.foreignOrigin)).toEqual([false, true, true]);
+  });
+
+  it("its repeat is the same request; a control request never is one", async () => {
+    const h = harness({ credentials: createCredentials([A]) });
+    await h.gate.request({ path: "/v1/me", account: "A", foreignOrigin: true });
+    await h.gate.repeat(1);
+    await h.gate.control("/v1/nothing", "A");
+    expect(h.sent.map((send) => [send.foreignOrigin, send.signIn?.[1]])).toEqual([
+      [true, A.value],
+      [true, A.value],
+      [undefined, A.value],
+    ]);
+  });
+
+  it("no judge can name the website: whatever it says there but `true` is no mark", async () => {
+    const h = harness();
+    await h.gate.request({ path: "/v1/me", foreignOrigin: "https://attacker.example" });
+    expect(h.sent[0]).not.toHaveProperty("foreignOrigin");
+    expect(JSON.stringify([h.sent, h.rows])).not.toContain("attacker");
   });
 });
 
