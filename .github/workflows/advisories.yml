@@ -1,0 +1,55 @@
+# Advisories (slice 65, D-536): the real archive of OSV's npm records, imported into an empty PostgreSQL database.
+#
+# The first version of our reader refused the real archive from its first day, and nobody noticed: the tests use
+# fixtures, on purpose, because a pull request must not turn red when a server of others is down. So this runs every
+# night, by hand, and on a pull request that touches the import. What to do when it is red: OPERATION.md §3.2.
+name: Advisories
+
+on:
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/advisories.yml"
+      - ".github/scripts/advisories-real.sh"
+      - "apps/api/src/vulns/**"
+      - "packages/protocol/src/exposure.ts"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: advisories-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  real:
+    name: The real archive
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      AR_DATABASE_URL: postgres://postgres:ci@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Import it twice, and look at what is there
+        run: .github/scripts/advisories-real.sh

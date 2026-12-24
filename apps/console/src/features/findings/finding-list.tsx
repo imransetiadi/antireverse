@@ -6,7 +6,8 @@ import { CELL, DATA, HEAD, STICKY } from "@/features/policy/table.ts";
 import { formatDateTime } from "@/lib/format.ts";
 import { ROUTES } from "@/lib/routes.ts";
 import { type MessageKey, t } from "@/lib/t.ts";
-import { cveSummary, packageLabel, suggestedFix } from "./format.ts";
+import { type Advisories, AdvisoriesAge } from "./advisories.tsx";
+import { cveSummary, isMalicious, packageLabel, suggestedFix } from "./format.ts";
 import { SOURCE_LABEL } from "./labels.ts";
 import { type FindingQuery, isFiltered } from "./query.ts";
 import { FindingStatusTag } from "./status-tag.tsx";
@@ -20,6 +21,8 @@ interface FindingListProps {
   query: FindingQuery;
   /** The same list without any filter. */
   clearHref: string;
+  /** How old the list of known vulnerabilities is (slice 65). */
+  advisories?: Advisories;
   caption?: string | undefined;
 }
 
@@ -60,20 +63,33 @@ function Scope({ query, clearHref }: { query: FindingQuery; clearHref: string })
 }
 
 /** SCR-10 for slice 19: Findings, one row each, linking to the Finding page. */
-export function FindingList({ findings, appNames, query, clearHref, caption = t("findings.title") }: FindingListProps) {
+export function FindingList({
+  findings,
+  appNames,
+  query,
+  clearHref,
+  advisories,
+  caption = t("findings.title"),
+}: FindingListProps) {
+  const age = <AdvisoriesAge advisories={advisories} />;
   if (findings.length === 0) {
+    // Compared with nothing, or with an old list: "No findings" and a tick would say too much.
+    if (advisories?.outdated === true && !isFiltered(query)) return age;
     return (
-      <div data-testid="findings-empty">
-        {isFiltered(query) ? (
-          <EmptyState action={<Link href={clearHref}>{t("findings.filter.clear")}</Link>}>
-            {t("findings.empty.filtered")}
-          </EmptyState>
-        ) : (
-          <EmptyState icon="shield-check" action={<p className="body-5 text-fg-muted">{t("findings.empty.how")}</p>}>
-            {t("findings.empty")}
-          </EmptyState>
-        )}
-      </div>
+      <>
+        {age}
+        <div data-testid="findings-empty">
+          {isFiltered(query) ? (
+            <EmptyState action={<Link href={clearHref}>{t("findings.filter.clear")}</Link>}>
+              {t("findings.empty.filtered")}
+            </EmptyState>
+          ) : (
+            <EmptyState icon="shield-check" action={<p className="body-5 text-fg-muted">{t("findings.empty.how")}</p>}>
+              {t("findings.empty")}
+            </EmptyState>
+          )}
+        </div>
+      </>
     );
   }
 
@@ -90,6 +106,7 @@ export function FindingList({ findings, appNames, query, clearHref, caption = t(
 
   return (
     <>
+      {age}
       <Scope query={query} clearHref={clearHref} />
       <section
         aria-label={caption}
@@ -148,7 +165,7 @@ export function FindingList({ findings, appNames, query, clearHref, caption = t(
                   <td className={`${CELL} whitespace-nowrap`}>
                     {fix === null ? (
                       <span data-testid="finding-fixed-in" className="text-fg-muted">
-                        {t("findings.fix.none")}
+                        {t(isMalicious(finding) ? "findings.fix.remove" : "findings.fix.none")}
                       </span>
                     ) : (
                       <span data-testid="finding-fixed-in" className="code-3">

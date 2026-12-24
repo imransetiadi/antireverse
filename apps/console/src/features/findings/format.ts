@@ -15,6 +15,11 @@ export function cveSummary(aliases: readonly string[]): { first: string | null; 
   return { first: cves[0] ?? null, more: Math.max(0, cves.length - 1) };
 }
 
+/** A report of a package, or of a version of one, that attacks whoever installs it: nothing to wait a fix for. */
+export function isMalicious(finding: Pick<Finding, "advisory_id">): boolean {
+  return finding.advisory_id.startsWith("MAL-");
+}
+
 /**
  * The fix to suggest: the lowest fixed version above the installed one (`fixed_versions` is ascending), or
  * null when the advisory names none.

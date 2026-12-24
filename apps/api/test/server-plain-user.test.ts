@@ -352,6 +352,7 @@ describe("the tables at the head, on either backend", () => {
       // What a request can touch without a policy: nothing of a tenant's. A new name here needs that reason.
       expect(rows.filter((row) => row.touched && !row.bound).map((row) => row.relname)).toEqual([
         "advisories",
+        "advisory_imports",
         "advisory_packages",
         "database_epoch",
         "plans",

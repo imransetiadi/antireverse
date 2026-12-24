@@ -19,11 +19,11 @@ export const metadata: Metadata = { title: t("title.appFindings") };
 
 async function load(key: string, appId: string, query: FindingQuery) {
   try {
-    const [{ app }, { findings }] = await Promise.all([
+    const [{ app }, { findings, advisories }] = await Promise.all([
       getApp(key, appId),
       listFindings(key, findingFilterFrom(query, appId)),
     ]);
-    return { app, findings };
+    return { app, findings, advisories };
   } catch (error) {
     // Another Organization's App and an App that does not exist look the same.
     if (error instanceof NotFoundError) notFound();
@@ -39,7 +39,7 @@ export default async function AppFindingsPage({ params, searchParams }: PageProp
   if (!ID_PATTERNS.app.test(appId)) notFound();
   const query = findingQueryFrom(await searchParams);
   // The set-up progress and the Shield versions are asked for beside the screen's own data (slices 16 and 56).
-  const [{ app, findings }, { setupDone, shieldVersions }] = await Promise.all([
+  const [{ app, findings, advisories }, { setupDone, shieldVersions }] = await Promise.all([
     load(key, appId, query),
     loadAppHints(key, appId),
   ]);
@@ -56,6 +56,7 @@ export default async function AppFindingsPage({ params, searchParams }: PageProp
       <FindingFilters query={query} href={(next) => ROUTES.appFindings(app.id, next)} />
       <FindingList
         findings={findings}
+        advisories={advisories}
         query={query}
         clearHref={ROUTES.appFindings(app.id)}
         caption={t("findings.caption.app", { app: app.name })}

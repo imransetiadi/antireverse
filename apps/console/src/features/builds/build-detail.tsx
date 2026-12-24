@@ -3,6 +3,7 @@ import { EnvironmentTag } from "@/components/environment-tag.tsx";
 import { Icon } from "@/components/icons.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
 import { ReverseResistance } from "@/features/assessments/reverse-resistance.tsx";
+import type { Advisories } from "@/features/findings/advisories.tsx";
 import { formatBytes, formatDateTime, formatOverhead } from "@/lib/format.ts";
 import { t } from "@/lib/t.ts";
 import { BuildFindings } from "./build-findings.tsx";
@@ -245,6 +246,7 @@ export function BuildDetail({
   build,
   appName,
   findings,
+  advisories,
   assessments,
 }: {
   build: Build;
@@ -254,6 +256,8 @@ export function BuildDetail({
    * when they could not be read. Without the prop the section is left out.
    */
   findings?: readonly Finding[] | null;
+  /** How old the list is that they were made from (slice 65). */
+  advisories?: Advisories;
   /**
    * Slice 12a: the Build's Reverse Assessments, newest first, null when they could not be read. Without the prop
    * the section is left out.
@@ -326,7 +330,7 @@ export function BuildDetail({
         </div>
       </section>
 
-      {findings === undefined ? null : <BuildFindings build={build} findings={findings} />}
+      {findings === undefined ? null : <BuildFindings build={build} findings={findings} advisories={advisories} />}
 
       <BuildMarkers build={build} />
 

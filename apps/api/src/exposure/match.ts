@@ -9,7 +9,7 @@ import {
 } from "@antireverse/protocol";
 import { newId } from "@antireverse/protocol/server";
 import type { Db, OwnedDb, Queryable } from "../db/db.ts";
-import { recordAndAlert } from "../detect/record.ts";
+import { type Recorded, recordAllAndAlert, recordAndAlert } from "../detect/record.ts";
 import { consoleLogger, type Logger, redacting } from "../log.ts";
 import type { Notifier } from "../notify/notifier.ts";
 import { advisoriesForPackages, type StoredAdvisory } from "../stores/advisories.ts";
@@ -427,6 +427,38 @@ export interface IncidentDeps {
   logger?: Logger | undefined;
 }
 
+/** The Critical and High ones: one per (App, Environment, advisory). */
+function alarming(opened: readonly OpenedFinding[]): OpenedFinding[] {
+  const groups = new Map<string, OpenedFinding>();
+  for (const finding of opened) {
+    if (finding.severity !== "critical" && finding.severity !== "high") continue;
+    const key = JSON.stringify([finding.appId, finding.environment, finding.advisoryId]);
+    if (!groups.has(key)) groups.set(key, finding);
+  }
+  return [...groups.values()];
+}
+
+/** The Detection of one of them, in the caller's transaction. */
+function recordFinding(q: Queryable, organizationId: string, finding: OpenedFinding): Promise<Recorded> {
+  const at = finding.at.toISOString();
+  return recordDetection(q, {
+    organizationId,
+    appId: finding.appId,
+    environment: finding.environment,
+    rule: VULNERABLE_COMPONENT,
+    ipPrefix: null,
+    count: 1,
+    windowStart: at,
+    windowEnd: at,
+    detectedAt: finding.at,
+    vulnerability: {
+      advisoryId: finding.advisoryId,
+      severity: finding.severity as "critical" | "high",
+      buildId: finding.buildId,
+    },
+  });
+}
+
 /**
  * Opens (or joins) a `vulnerable-component` Incident for each advisory among the newly opened Critical and High
  * Findings: one Detection per (App, Environment, advisory) of this match, grouped while the Incident is open or
@@ -439,30 +471,9 @@ export async function openIncidents(
   opened: OpenedFinding[],
 ): Promise<void> {
   const logger = redacting(deps.logger ?? consoleLogger);
-  const groups = new Map<string, OpenedFinding>();
-  for (const finding of opened) {
-    if (finding.severity !== "critical" && finding.severity !== "high") continue;
-    const key = JSON.stringify([finding.appId, finding.environment, finding.advisoryId]);
-    if (!groups.has(key)) groups.set(key, finding);
-  }
-  for (const finding of groups.values()) {
-    const severity = finding.severity as "critical" | "high";
-    const at = finding.at.toISOString();
+  for (const finding of alarming(opened)) {
     try {
-      await recordAndAlert(deps.db, deps.notifier, organizationId, (q) =>
-        recordDetection(q, {
-          organizationId,
-          appId: finding.appId,
-          environment: finding.environment,
-          rule: VULNERABLE_COMPONENT,
-          ipPrefix: null,
-          count: 1,
-          windowStart: at,
-          windowEnd: at,
-          detectedAt: finding.at,
-          vulnerability: { advisoryId: finding.advisoryId, severity, buildId: finding.buildId },
-        }),
-      );
+      await recordAndAlert(deps.db, deps.notifier, organizationId, (q) => recordFinding(q, organizationId, finding));
     } catch (error) {
       logger.warn(`exposure incident failed ${error instanceof Error ? error.name : "error"}`);
     }
@@ -509,66 +520,99 @@ export function createIncidentQueue(
 }
 
 export interface RematchDeps extends IncidentDeps {
-  /** The sync path's database: listing every Organization's inventories needs the owner. */
+  /** Listing every Organization's inventories needs the owner. */
   db: OwnedDb;
   now?: (() => Date) | undefined;
+  /** Asked before each Organization; false ends the re-match there. */
+  goOn?: (() => Promise<boolean>) | undefined;
+}
+
+export interface RematchResult {
+  organizations: number;
+  inventories: number;
+  opened: number;
+  /** Organizations whose re-match failed: nothing of theirs was written. */
+  failed: number;
+  /** False when `goOn` ended it. */
+  finished: boolean;
 }
 
 /**
- * After a sync: matches every Organization's current inventories again — per App Environment, the latest Build's
- * and the runtime set (the union of its live instances) — each Organization in its own transaction, and opens the
- * Incidents. Returns counts only.
+ * After an import: matches every Organization's current inventories again — per App Environment, the latest Build's
+ * and the runtime set (the union of its live instances) — each Organization in its own transaction, which writes the
+ * Findings together with their Incidents: whoever ends in between leaves neither, and the next re-match finds both
+ * (slice 65). Alerts go out after the commit. One Organization's failure does not stop the others. Returns counts only.
  */
-export async function rematchAll(
-  deps: RematchDeps,
-): Promise<{ organizations: number; inventories: number; opened: number }> {
+export async function rematchAll(deps: RematchDeps): Promise<RematchResult> {
   const now = deps.now ?? (() => new Date());
   const logger = redacting(deps.logger ?? consoleLogger);
   const organizations = await deps.db.owner((q) =>
     q.query<{ organization_id: string }>("SELECT organization_id FROM exposure_inventory_organizations()"),
   );
-  let inventories = 0;
-  let openedCount = 0;
+  const result: RematchResult = { organizations: 0, inventories: 0, opened: 0, failed: 0, finished: true };
   for (const { organization_id: organizationId } of organizations.rows) {
-    const opened = await deps.db.tx({ organizationId }, async (q) => {
-      const latest = await q.query<{
-        id: number;
-        app_id: string;
-        environment: Environment;
-        source: FindingSource;
-        build_id: string | null;
-        components: Component[];
-      }>(
-        `SELECT DISTINCT ON (app_id, environment, source) id, app_id, environment, source, build_id,
-           CASE WHEN source = 'build' THEN components ELSE '[]'::jsonb END AS components
-         FROM inventories ORDER BY app_id, environment, source, id DESC`,
-      );
-      const all: OpenedFinding[] = [];
-      for (const row of latest.rows) {
-        const result = await matchInventory(
-          q,
-          {
-            organizationId,
-            appId: row.app_id,
-            environment: row.environment,
-            source: row.source,
-            buildId: row.build_id,
-            // A runtime re-match reads the union of the live instances itself.
-            components: row.components,
-            at: now(),
-          },
-          { inventoryId: Number(row.id) },
-        );
-        all.push(...result.opened);
-      }
-      inventories += latest.rows.length;
-      return all;
-    });
-    openedCount += opened.length;
-    await openIncidents(deps, organizationId, opened);
+    if (deps.goOn !== undefined && !(await deps.goOn())) {
+      result.finished = false;
+      break;
+    }
+    result.organizations++;
+    try {
+      let counts = { inventories: 0, opened: 0 };
+      await recordAllAndAlert(deps.db, deps.notifier, organizationId, async (q) => {
+        const { inventories, opened } = await rematchOrganization(q, organizationId, now());
+        counts = { inventories, opened: opened.length };
+        const recorded: Recorded[] = [];
+        for (const finding of alarming(opened)) recorded.push(await recordFinding(q, organizationId, finding));
+        return recorded;
+      });
+      result.inventories += counts.inventories;
+      result.opened += counts.opened;
+    } catch (error) {
+      result.failed++;
+      logger.warn(`exposure rematch failed for one Organization ${error instanceof Error ? error.name : "error"}`);
+    }
   }
   logger.info(
-    `exposure rematch organizations=${organizations.rows.length} inventories=${inventories} opened=${openedCount}`,
+    `exposure rematch organizations=${result.organizations} inventories=${result.inventories} opened=${result.opened} failed=${result.failed}${result.finished ? "" : " ended early"}`,
   );
-  return { organizations: organizations.rows.length, inventories, opened: openedCount };
+  return result;
+}
+
+/** Matches the current inventories of one Organization again, in the caller's tenant transaction. */
+async function rematchOrganization(
+  q: Queryable,
+  organizationId: string,
+  at: Date,
+): Promise<{ inventories: number; opened: OpenedFinding[] }> {
+  const latest = await q.query<{
+    id: number;
+    app_id: string;
+    environment: Environment;
+    source: FindingSource;
+    build_id: string | null;
+    components: Component[];
+  }>(
+    `SELECT DISTINCT ON (app_id, environment, source) id, app_id, environment, source, build_id,
+       CASE WHEN source = 'build' THEN components ELSE '[]'::jsonb END AS components
+     FROM inventories ORDER BY app_id, environment, source, id DESC`,
+  );
+  const opened: OpenedFinding[] = [];
+  for (const row of latest.rows) {
+    const result = await matchInventory(
+      q,
+      {
+        organizationId,
+        appId: row.app_id,
+        environment: row.environment,
+        source: row.source,
+        buildId: row.build_id,
+        // A runtime re-match reads the union of the live instances itself.
+        components: row.components,
+        at,
+      },
+      { inventoryId: Number(row.id) },
+    );
+    opened.push(...result.opened);
+  }
+  return { inventories: latest.rows.length, opened };
 }

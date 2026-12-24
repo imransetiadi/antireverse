@@ -31,11 +31,11 @@ async function load(key: string, appId: string, buildId: string) {
       if (error instanceof ApiError && !(error instanceof UnauthorizedError)) return null;
       throw error;
     };
-    const [findings, assessments] = await Promise.all([
-      listFindings(key, { appId, buildId, source: "build" }).then((response) => response.findings, unreadable),
+    const [listed, assessments] = await Promise.all([
+      listFindings(key, { appId, buildId, source: "build" }).catch(unreadable),
       listAssessments(key, appId, buildId).then((response) => response.assessments, unreadable),
     ]);
-    return { app, build, findings, assessments };
+    return { app, build, findings: listed?.findings ?? null, advisories: listed?.advisories, assessments };
   } catch (error) {
     // An unknown Build and a Build of another Organization look the same.
     if (error instanceof NotFoundError) notFound();
@@ -51,7 +51,7 @@ export default async function BuildPage({ params }: PageProps<"/apps/[appId]/bui
   const { appId, buildId } = await params;
   if (!ID_PATTERNS.app.test(appId) || !ID_PATTERNS.bld.test(buildId)) notFound();
   // The set-up progress and the Shield versions are asked for beside the screen's own data (slices 16 and 56).
-  const [{ app, build, findings, assessments }, { setupDone, shieldVersions }] = await Promise.all([
+  const [{ app, build, findings, advisories, assessments }, { setupDone, shieldVersions }] = await Promise.all([
     load(key, appId, buildId),
     loadAppHints(key, appId),
   ]);
@@ -64,7 +64,13 @@ export default async function BuildPage({ params }: PageProps<"/apps/[appId]/bui
     <AppShell organization={organization} switches={switches}>
       <AppNav appId={app.id} current="builds" setupDone={setupDone} />
       <ShieldVersionNotice appId={app.id} versions={shieldVersions} />
-      <BuildDetail build={build} appName={app.name} findings={findings} assessments={assessments} />
+      <BuildDetail
+        build={build}
+        appName={app.name}
+        findings={findings}
+        advisories={advisories}
+        assessments={assessments}
+      />
     </AppShell>
   );
 }

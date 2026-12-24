@@ -77,6 +77,8 @@ export const GLOBAL_TABLES: Readonly<Record<string, string>> = {
   database_epoch: "the database's identity (one row)",
   advisories: "the public vulnerability advisories, the same for everyone",
   advisory_packages: "the package index of the public advisories",
+  advisory_imports:
+    "when the public advisories were imported and compared with the inventories (slice 65): counts and times, no tenant identifier",
   confirmation_mail_counts:
     "confirmation mails per keyed address hash and day, across Organizations (the abuse cap of slice 06b); no Organization id, expires with its day",
   organization_deletions: "the owner's deletion requests and tombstones: they outlive the Organization",
