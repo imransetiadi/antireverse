@@ -370,7 +370,7 @@ describe("slice 07 leak scan and Canaries over HTTP", () => {
     );
     expect(run.code, run.stderr).toBe(0);
     expect(run.stdout).toContain("✓ leak scan clean (1 suppressed)");
-    expect(run.stdout).toContain("✓ 3 Canaries planted in src/pricing.ts (not watched: pass --register)");
+    expect(run.stdout).toContain("✓ 3 Canaries planted in src/reports.ts (not watched: pass --register)");
     // Unregistered, the Canaries derive from the seed only (v1): seed 1 gives the protocol's example Canaries.
     expect(deriveCanaries(SEED)).toEqual(EXAMPLE_CANARIES);
     for (const canary of EXAMPLE_CANARIES) expect(run.stdout).toContain(`  - ${canary.kind} ${canary.id}`);
@@ -425,7 +425,7 @@ describe("slice 07 leak scan and Canaries over HTTP", () => {
       expect(canaries.map((c) => c.value)).not.toContain(example.value);
     }
     keyCanary = canaries.find((c) => c.kind === "key") as Canary;
-    expect(report.canaries_planted_in).toBe("src/pricing.ts");
+    expect(report.canaries_planted_in).toBe("src/reports.ts");
     buildId = report.registered.build_id;
     expect(buildId).toMatch(/^bld_[0-9a-f]{24}$/);
     expect(run.stdout + run.stderr).not.toContain(AWS_EXAMPLE);
@@ -437,7 +437,7 @@ describe("slice 07 leak scan and Canaries over HTTP", () => {
       "reports.ts",
       "vendor-config.ts",
     ]);
-    expect(readFileSync(join(outDir, "src/pricing.ts"), "utf8")).toContain(keyCanary.value);
+    expect(readFileSync(join(outDir, "src/reports.ts"), "utf8")).toContain(keyCanary.value);
 
     // The Build read back: leak-scan summary and Canaries as id and kind only — never a value.
     const detail = await call(`/v1/apps/${appId}/builds/${buildId}`, { key: adminKey });

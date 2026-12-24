@@ -64,6 +64,11 @@ const MESSAGES = [...new Set(Array.from({ length: 400 }, () => sentence(6 + Math
 const catalogueOf = (messages: readonly string[]): string =>
   `export const messages = {\n${messages.map((message, at) => `  m${at}: "${message}",`).join("\n")}\n};\nexport function say(key) { return messages[key] ?? key; }\n`;
 const CATALOGUE = catalogueOf(MESSAGES);
+/** A page that loads these files: they are the first to be asked to hold what is planted (slice 49). */
+const page = (...files: string[]) => ({
+  path: "index.html",
+  text: files.map((file) => `<script type="module" src="${file}"></script>`).join(""),
+});
 // Logic without one string: so many small functions.
 const functionsOf = (count: number): string =>
   `${Array.from(
@@ -253,9 +258,9 @@ describe("what a bundle plants comes before the strings that fill a budget", () 
   });
 
   it("another file of the bundle keeps the strings that fill its budget", () => {
-    // `a.mjs` is first by path and holds what is planted; the catalogue is as it is alone.
+    // The page loads `a.mjs`, which holds what is planted; the catalogue is as it is alone.
     const result = hardenBundle(
-      { sources: { "messages.mjs": CATALOGUE, "a.mjs": beaconHostModule() } },
+      { sources: { "messages.mjs": CATALOGUE, "a.mjs": beaconHostModule() }, extraFiles: [page("a.mjs")] },
       { ...options, integrityMarker: { buildId: BUILD } },
     );
     expect(result.plantedIn).toBe("a.mjs");
@@ -328,19 +333,22 @@ describe("what a bundle plants comes before the strings that fill a budget", () 
   });
 
   it("where no file holds what is planted, the first that holds it without its strings gives them up", () => {
-    // Both hold all their strings, and neither the beacon beside them. `a.mjs` is too small for it with no string
-    // at all; `b.mjs` is not. The declarations are large enough, and nothing is planted into declarations.
+    // All hold their strings, and none the beacon beside them. `a.mjs`, which the page loads, is too small for it
+    // with no string at all; `b.mjs`, the largest of the others, is not. The declarations are large enough, and nothing is planted into declarations.
     const declarations = `${Array.from({ length: 1200 }, (_, at) => `export declare function g${at}(a: number, b: string): number;`).join("\n")}\n`;
     const three = {
       "a.mjs": threeAnd(100),
-      "b.mjs": threeAnd(160),
-      "c.mjs": threeAnd(170),
+      "b.mjs": threeAnd(170),
+      "c.mjs": threeAnd(160),
       "types.d.ts": declarations,
     };
     const before = harden(three, options).files;
     expect(before.map((file) => file.stringsEncrypted)).toEqual([3, 3, 3, 0]);
     expect(before.map((file) => file.mangleOnly)).toEqual([undefined, undefined, undefined, undefined]);
-    const result = hardenBundle({ sources: three }, { ...options, beacon, integrityMarker: { buildId: BUILD } });
+    const result = hardenBundle(
+      { sources: three, extraFiles: [page("a.mjs")] },
+      { ...options, beacon, integrityMarker: { buildId: BUILD } },
+    );
     expect(result.plantError).toBeUndefined();
     expect(result.plantedIn).toBe("b.mjs");
     expect(result.integrity).toEqual({ files: ["b.mjs", "c.mjs", "a.mjs"], eligible: 3 });
@@ -471,7 +479,10 @@ describe("what a bundle plants comes before the strings that fill a budget", () 
     });
     const many: Record<string, string> = { "a.mjs": light };
     for (let at = 0; at < 16; at++) many[`lib/part-${hashOf(24, at + 1)}.mjs`] = functionsOf(200);
-    const result = hardenBundle({ sources: many }, { ...options, integrityMarker: { buildId: BUILD } });
+    const result = hardenBundle(
+      { sources: many, extraFiles: [page("a.mjs")] },
+      { ...options, integrityMarker: { buildId: BUILD } },
+    );
     expect(result.plantedIn).toBe("a.mjs");
     const holder = result.files.find((file) => file.path === "a.mjs");
     expect(holder?.code.startsWith(`${light}\nvoid {apiKey:`)).toBe(true);
@@ -516,8 +527,11 @@ describe("what a bundle plants comes before the strings that fill a budget", () 
 
     it("is asked in its turn, and the marker lists it wherever it stands", () => {
       const sources = { "d.js": dataOf(200), "b.js": dataOf(250), "c.mjs": functionsOf(90), "a.js": dataOf(3) };
-      const result = hardenBundle({ sources }, { profile: "light", seed: 7, integrityMarker: { buildId: BUILD } });
-      // `a.js` has not the room.
+      const result = hardenBundle(
+        { sources, extraFiles: [page("a.js", "b.js", "d.js")] },
+        { profile: "light", seed: 7, integrityMarker: { buildId: BUILD } },
+      );
+      // The largest of those that the page loads.
       expect(result.plantedIn).toBe("b.js");
       expect(result.integrity?.eligible).toBe(4);
       expect(result.integrity?.files.toSorted()).toEqual(["a.js", "b.js", "c.mjs", "d.js"]);
@@ -554,7 +568,10 @@ describe("what a bundle plants comes before the strings that fill a budget", () 
     const full = hardenBundle({ sources: { "a.mjs": host } }, { ...options, budget: wide }).files[0]?.code ?? "";
     const budget = { sizePct: gzipOverhead(host, full), runPct: 15 };
     const two = { "a.mjs": host, "b.mjs": functionsOf(200) };
-    const result = hardenBundle({ sources: two }, { ...options, budget, integrityMarker: { buildId: BUILD } });
+    const result = hardenBundle(
+      { sources: two, extraFiles: [page("a.mjs")] },
+      { ...options, budget, integrityMarker: { buildId: BUILD } },
+    );
     expect(result.plantedIn).toBe("a.mjs");
     expect(result.integrity).toEqual({ files: ["a.mjs", "b.mjs"], eligible: 2 });
   });

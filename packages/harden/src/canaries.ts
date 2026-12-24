@@ -1,13 +1,14 @@
 // Canary planting (slice 07): after all transforms, the Build's Canaries are appended as plain text (never
-// string-encrypted) to exactly one emitted JavaScript file — the first protected file in sorted path order
-// whose size budget still holds with the statement counted. The statement is one behaviour-neutral expression:
+// string-encrypted) to exactly one emitted JavaScript file whose size budget still holds with the statement counted: the
+// engine chooses it (`carriersInTurn`), and without a choice it is the first by path. The statement is one
+// behaviour-neutral expression:
 // `void {apiKey:"…",internalApi:"…",exportUrl:"…"};` — no binding, no global, no side effect, valid in an ES
 // module and in a script. A skipped file is never planted into, and Canaries are never dropped silently: if no
 // protected file can hold them within budget, planting throws with a clear message. From slice 10 the Clone
 // Beacon statement (src/beacon.ts) is planted in the same step, into the same file, right after the Canaries.
 // From slice 21a the integrity marker (src/marker.ts) follows them, in the same file. Unlike the Canaries it may be
-// dropped: the file is chosen exactly as without it, and the marker is then planted with as many files as the
-// budget still holds — all, fewer, or none. It never fails a build and never moves the Canaries.
+// dropped: the file is chosen the same whether a marker is asked for or not, and the marker is then planted with as
+// many files as the budget still holds — all, fewer, or none. It never fails a build.
 import { gzipSync } from "node:zlib";
 import { type Canary, INTEGRITY_LIMITS } from "@antireverse/protocol";
 import { assertMarkerBuildId, markerFiles, markerStatement } from "./marker.ts";
@@ -123,15 +124,20 @@ function statementOf(canaries: readonly Canary[], beacon?: string): string {
 
 /**
  * True when `file` can be planted into and holds the Canaries, and the beacon when given, within the budget: the
- * question that `plantCanaries` asks of each file in turn. The engine asks it of one file (slice 48b).
+ * question that `plantCanaries` asks of each file in turn. The engine asks it of one file (slice 48b). With `marker`:
+ * and an integrity marker that lists this file (slice 49).
  */
 export function holdsPlanted(
   file: PlantableFile,
   canaries: readonly Canary[],
   budget?: PlantBudget,
   beacon?: string,
+  marker?: { buildId: string },
 ): boolean {
-  return mayHold(file) && within(budget, file.path, file.code, withStatement(file.code, statementOf(canaries, beacon)));
+  if (!mayHold(file)) return false;
+  const lines = [statementOf(canaries, beacon)];
+  if (marker !== undefined) lines.push(markerStatement(marker.buildId, [file.path]));
+  return within(budget, file.path, file.code, withStatement(file.code, lines.join("\n")));
 }
 
 /** True when the marker lists every file that it can list (or none was asked for). */
