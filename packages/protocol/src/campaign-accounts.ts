@@ -65,6 +65,12 @@ export const cookiesOf = (value: string): { name: string; value: string }[] =>
     return at === -1 ? { name: pair, value: "" } : { name: pair.slice(0, at), value: pair.slice(at + 1) };
   });
 
+/** What a parameter such as `token="…"` is given, or nothing: it is none. */
+const givenIn = (parameter: string): string => {
+  const at = parameter.indexOf("=");
+  return at === -1 ? "" : parameter.slice(at + 1).replaceAll('"', "");
+};
+
 /**
  * What of a value signs in, and must not be seen in an answer: a token without its scheme, the password in HTTP Basic,
  * the cookies that may be a session — not `role=customer`, a word that the application's addresses hold too.
@@ -95,8 +101,9 @@ export function campaignSecrets(header: string, value: string): { secrets: strin
   const basic = /^basic$/i.test(scheme[1] as string) ? basicOf(token) : null;
   if (basic === null) {
     // `Token token="…"`: of parameters the longest is the credential.
-    const given = [...token.matchAll(/=("?)([^",;\s]+)\1(?=[,;\s]|$)/g)].map((match) => match[2] as string);
-    const longest = token.includes('="') ? Math.max(0, ...given.map((one) => one.length)) : token.length;
+    const longest = token.includes('="')
+      ? token.split(/[,;\s]/).reduce((most, one) => Math.max(most, givenIn(one).length), 0)
+      : token.length;
     return { secrets: [token], short: longest < min };
   }
   // A key as the user name, with nothing or a letter as the password.
@@ -128,7 +135,11 @@ export const CampaignAccountSchema = z
         CAMPAIGN_ACCOUNT_LIMITS.valueMin,
         `Must have at least ${CAMPAIGN_ACCOUNT_LIMITS.valueMin} characters: a shorter one cannot be kept out of what the target answers.`,
       )
-      .max(CAMPAIGN_ACCOUNT_LIMITS.valueMax, `Must have at most ${CAMPAIGN_ACCOUNT_LIMITS.valueMax} characters.`)
+      // A longer one is not read any further: neither the pattern below nor the rules for what is in it.
+      .max(CAMPAIGN_ACCOUNT_LIMITS.valueMax, {
+        error: `Must have at most ${CAMPAIGN_ACCOUNT_LIMITS.valueMax} characters.`,
+        abort: true,
+      })
       .regex(VALUE, "Must be one line of plain characters, without a space at the start or the end."),
   })
   .superRefine(({ header, value }, context) => {

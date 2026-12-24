@@ -108,6 +108,8 @@ One reviewer who had not seen the code being written. Nineteen findings, five of
 | medium | The word of a cookie (`role=customer`) was masked everywhere, and `/v1/customers` not found | Only what may be a session is masked |
 | low | Empty lists and redirects for strangers were never asked for as A; three endpoints under `/api/` counted as one; `passive` said "tested"; `/session/end` was requested; the database took `[A, A]` | Fixed as each says |
 
+After it, the static analysis of the CI found a pattern in the reading of a credential whose work grew with the square of its length. The limit of 4,096 characters was judged beside it and not before it, so 100 KB in the launch form held the process of the API for 12 seconds. Now the text is split once, a value that is too long is read no further, and a test holds both.
+
 Not reproduced by the reviewer and not changed: a queued Campaign that is stopped while the database is away may end later as `credentials_lost`, with a text that names a restart.
 
 ## Jev on the finished change

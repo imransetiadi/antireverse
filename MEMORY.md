@@ -1018,6 +1018,7 @@ Next step for whoever continues:
 - **Rule:** what one account gets is reported only with a proof that it is not everybody's. A new check that compares answers uses `isSameAnswer` (values, not names) and a list that is whole; what it cannot prove it counts, and the coverage says so.
 - **Rule:** a sentence about what was tested is made from what was sent and answered, not from what was planned.
 - **Lesson:** a list of spellings is never complete. The first mask wrote a credential in the ways it knew and looked for each; the review found many more, and a body that took it 12 seconds. It now undoes the escapes of the answer once and looks for pieces of twelve characters: shorter code, one pass, and it finds what is cut or split too.
+- **Rule:** a limit on the length of an input stops the reading (`abort: true` in zod). Without it zod goes on to the patterns and rules of the whole object, with the text of any length: 100 KB took 12 seconds.
 - **Lesson:** "refused" and "not a success" are two things. Everything that was not 401 counted as "account A got in", so a rejected key looked like a tested API.
 - **Lesson:** a form that gives back what was typed gives back what was typed in the wrong field.
 - Next: slice 54 (refuse a Campaign of the stand-in or the AI engine when their sandbox cannot start), then CORS, records of one account, deeper database tests, the AI model as the second step.

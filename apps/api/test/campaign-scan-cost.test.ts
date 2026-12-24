@@ -1,4 +1,4 @@
-import { readApiDescription } from "@antireverse/protocol";
+import { CampaignAccountSchema, campaignSecrets, readApiDescription } from "@antireverse/protocol";
 import { describe, expect, it } from "vitest";
 import { bodyFacts } from "../src/campaign/body-facts.ts";
 import { createCredentials } from "../src/campaign/credentials.ts";
@@ -103,6 +103,27 @@ describe("the longest time one answer may hold the process", () => {
           `${between} ${part}`,
         ).toBeLessThan(BOUND_MS);
     }
+  });
+
+  it("a credential given at the launch, of any length (slice 55, found by the static analysis)", () => {
+    for (const part of ["=!", "=", 'a="b" ', '="', "a=b;", "a=b,"])
+      for (const [header, before] of [
+        ["authorization", 'Token token="x" '],
+        ["cookie", "a="],
+      ] as const) {
+        const value = `${before}${fill(() => part, 128 * 1024)}"x`;
+        const given = `${header} ${part}`;
+        expect(
+          took(() => campaignSecrets(header, value)),
+          given,
+        ).toBeLessThan(BOUND_MS);
+        let read: { success: boolean } | undefined;
+        expect(
+          took(() => (read = CampaignAccountSchema.safeParse({ header, value }))),
+          given,
+        ).toBeLessThan(BOUND_MS);
+        expect(read?.success, given).toBe(false);
+      }
   });
 
   it("a page of forms that never end", () => {
