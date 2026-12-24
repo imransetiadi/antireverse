@@ -353,9 +353,10 @@ function encodeQueryValue(value: string): string {
 /**
  * The query string of a probe (without `?`), or null: at most 8 parameters, names over `A-Z a-z 0-9 _ . -`, values
  * of at most 512 characters without control characters, each value percent-encoded by the gate. An empty or absent
- * query is the empty string.
+ * query is the empty string. `operators`: what a name may end with in brackets, as `user[$eq]` — the scanner's fixed
+ * ones (slice 60), and none for any other engine.
  */
-export function canonicalCampaignQuery(query: unknown): string | null {
+export function canonicalCampaignQuery(query: unknown, operators: readonly string[] = []): string | null {
   if (query === undefined) return "";
   if (typeof query !== "object" || query === null || Array.isArray(query)) return null;
   const prototype = Object.getPrototypeOf(query);
@@ -364,9 +365,11 @@ export function canonicalCampaignQuery(query: unknown): string | null {
   if (entries.length > CAMPAIGN_LIMITS.queryParamsMax) return null;
   const parts: string[] = [];
   for (const [name, value] of entries) {
-    if (name.length === 0 || name.length > CAMPAIGN_LIMITS.queryNameMax || !QUERY_NAME.test(name)) return null;
+    const end = operators.map((operator) => `[${operator}]`).find((text) => name.endsWith(text)) ?? "";
+    const plain = name.slice(0, name.length - end.length);
+    if (plain.length === 0 || name.length > CAMPAIGN_LIMITS.queryNameMax || !QUERY_NAME.test(plain)) return null;
     if (typeof value !== "string" || value.length > CAMPAIGN_LIMITS.queryValueMax || CONTROL.test(value)) return null;
-    parts.push(`${name}=${encodeQueryValue(value)}`);
+    parts.push(`${plain}${encodeQueryValue(end)}=${encodeQueryValue(value)}`);
   }
   return parts.join("&");
 }
@@ -1028,6 +1031,9 @@ export const CampaignFindingSchema = z.object({
       "session_cookie_unprotected",
       "personal_answer_cacheable",
       "value_in_query",
+      "file_outside_folder",
+      "template_evaluated",
+      "operator_accepted",
     ])
     .optional(),
   kind: z.enum(["host-verified", "ai-judged"]).optional(),

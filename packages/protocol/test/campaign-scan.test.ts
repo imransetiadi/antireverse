@@ -15,6 +15,7 @@ import {
   campaignEngineKind,
   campaignNotice,
   canonicalCampaignPath,
+  canonicalCampaignQuery,
   SCANNER_ENGINE,
   STAND_IN_ENGINE,
 } from "../src/campaign.ts";
@@ -23,14 +24,18 @@ import {
   CAMPAIGN_FINDING_TABLE,
   CAMPAIGN_SCAN_LIMITS,
   SCAN_DESCRIPTION_PATHS,
+  SCAN_FILE_VALUES,
   SCAN_FINDING_CLASSES,
   SCAN_FOREIGN_ORIGIN,
   SCAN_GUARD_WORDS,
   SCAN_HOST_WIDE,
   SCAN_ONLY_CLASSES,
   SCAN_OPERATOR_PATHS,
+  SCAN_OPERATORS,
   SCAN_PAYLOADS,
   SCAN_ROOT_PATHS,
+  SCAN_TEMPLATE_RESULT,
+  SCAN_TEMPLATE_VALUES,
   scanConditions,
   scanCoverageSentence,
   scanDroppedSentence,
@@ -133,6 +138,35 @@ describe("the budgets of the scanner", () => {
   });
 });
 
+describe("files, templates and document databases (slice 60)", () => {
+  it("one file is asked for: the public description of a Linux system, not one that names users (D-470)", () => {
+    expect(SCAN_FILE_VALUES).toHaveLength(2);
+    for (const value of SCAN_FILE_VALUES) expect(value).toMatch(/^(?:(?:\.\.\/){8}|\/)etc\/os-release$/);
+  });
+
+  it("a template is given a multiplication and nothing else, and its result is in no request (D-471)", () => {
+    for (const value of SCAN_TEMPLATE_VALUES) {
+      expect(value).toMatch(/^airverse(?:\{\{29\*31\}\}|[$#]\{29\*31\}|<%= 29\*31 %>)probe$/);
+      expect(value).not.toContain(String(29 * 31));
+    }
+    expect(SCAN_TEMPLATE_RESULT).toBe(`airverse${29 * 31}probe`);
+  });
+
+  it("two operators: the one that finds what the value finds, and one that does not exist (D-472)", () => {
+    expect(SCAN_OPERATORS).toEqual({ equal: "$eq", unknown: "$airverse" });
+  });
+
+  it("a name ends with such an operator only where it is allowed, and is sent encoded", () => {
+    const operators = Object.values(SCAN_OPERATORS);
+    expect(canonicalCampaignQuery({ "user[$eq]": "ana", page: "1" }, operators)).toBe("user%5B%24eq%5D=ana&page=1");
+    expect(canonicalCampaignQuery({ "user[$airverse]": "ana" }, operators)).toBe("user%5B%24airverse%5D=ana");
+    expect(canonicalCampaignQuery({ "user[$eq]": "ana" })).toBeNull();
+    const refused = ["user[$ne]", "user[$eq][$eq]", "[$eq]", "user[eq]", "us er[$eq]", "user[$eq]x", "user[$where]"];
+    for (const name of [...refused, `${"a".repeat(60)}[$eq]`])
+      expect(canonicalCampaignQuery({ [name]: "ana" }, operators), name).toBeNull();
+  });
+});
+
 describe("the classes of Finding", () => {
   it("one table: the AI engine's words unchanged, the scanner's own beside them, every id once", () => {
     for (const [name, entry] of Object.entries(MODEL_FINDING_TABLE))
@@ -140,17 +174,19 @@ describe("the classes of Finding", () => {
     const ids = Object.values(CAMPAIGN_FINDING_TABLE).map((entry) => entry.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(SCAN_ONLY_CLASSES.map((name) => CAMPAIGN_FINDING_TABLE[name].id)).toEqual(
-      Array.from({ length: 18 }, (_, n) => `SC-${String(n + 1).padStart(2, "0")}`),
+      Array.from({ length: 21 }, (_, n) => `SC-${String(n + 1).padStart(2, "0")}`),
     );
   });
 
   it("the scanner reports only what the host verified itself", () => {
-    expect(SCAN_FINDING_CLASSES).toHaveLength(25);
+    expect(SCAN_FINDING_CLASSES).toHaveLength(28);
     for (const name of SCAN_FINDING_CLASSES) {
       const entry = CAMPAIGN_FINDING_TABLE[name];
       expect(entry.kind).toBe("host-verified");
       expect(entry.title.length).toBeLessThanOrEqual(CAMPAIGN_LIMITS.titleMax);
       expect(entry.description).toMatch(/\.$/);
+      // What the column holds: a longer one is refused, and the Finding with it.
+      expect(entry.description.length, name).toBeLessThanOrEqual(400);
     }
     for (const name of SCAN_HOST_WIDE) expect(SCAN_FINDING_CLASSES).toContain(name);
   });

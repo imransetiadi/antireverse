@@ -5,7 +5,7 @@ import { compare } from "../src/campaign/conditions.ts";
 import { openCookies } from "../src/campaign/cookies.ts";
 import { createCredentials } from "../src/campaign/credentials.ts";
 import { discoverEndpoints } from "../src/campaign/discover.ts";
-import { isKeptForAll } from "../src/campaign/findings-scan.ts";
+import { isKeptForAll, judgeScanFinding } from "../src/campaign/findings-scan.ts";
 import type { GateHeld } from "../src/campaign/gate.ts";
 import { HOST } from "./campaign-scan-helpers.ts";
 
@@ -116,6 +116,22 @@ describe("the longest time one answer may hold the process", () => {
           }),
           `${plain.body.slice(0, 12)} | ${other.body.slice(0, 12)}`,
         ).toBeLessThan(BOUND_MS);
+  });
+
+  it("what looks like the description of a system, again and again (slice 60)", () => {
+    const names = ["NAME=A", "PRETTY_NAME=A", 'NAME="A', "ID=a"];
+    const texts = names.flatMap((name) => [
+      fill(() => `\n${name}`),
+      fill(() => `\n${name}${"a".repeat(99)}&`),
+      `\n${name}${"a".repeat(BYTES)}`,
+    ]);
+    // Both fields are there and neither line ends as it should.
+    texts.push(`\nNAME=A\n${fill(() => `\nID=${"a".repeat(41)}`)}`, "\n".repeat(BYTES));
+    for (const text of texts)
+      expect(
+        took(() => judgeScanFinding("file_outside_folder", held(text))),
+        text.slice(0, 20),
+      ).toBeLessThan(BOUND_MS);
   });
 
   it("lists of records, one long one and many in each other (slice 55)", () => {

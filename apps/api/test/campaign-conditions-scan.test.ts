@@ -436,6 +436,33 @@ describe("what only looks like it", () => {
     expect(result.state.checks.get("value_in_query")).toBe("inconclusive");
   });
 
+  it("two endpoints of one path are two: what one answers is not compared with the other (slice 60)", async () => {
+    const result = await scan(
+      (asked) => {
+        const { pathname, searchParams: asks } = new URL(asked, "https://target.example");
+        if (pathname !== "/items") return none;
+        if (asks.get("cat") === null) return json({ error: "choose a category" }, 400);
+        const [, word, one = "1", other = "0"] = /^(\w*)(?:' AND '(\d+)' > '(\d+))?$/.exec(asks.get("q") ?? "") ?? [];
+        return items(...(word === "lamp" && one > other ? [1] : []));
+      },
+      {
+        endpoints: [
+          { path: "/items", query: [{ name: "q", example: "lamp" }] },
+          {
+            path: "/items",
+            query: [
+              { name: "cat", value: "home" },
+              { name: "q", example: "lamp" },
+            ],
+          },
+        ],
+      },
+    );
+    expect(result.findings.filter((finding) => finding.class === "value_in_query")).toMatchObject([
+      { path: "/items", state: "confirmed" },
+    ]);
+  });
+
   it("comes after everything else, and costs two requests where a value changes nothing", async () => {
     const names = Array.from({ length: 24 }, (_, n) => `/page${String.fromCharCode(97 + n)}`);
     const quiet = page("<p>A page that nobody asked anything</p>");
@@ -448,9 +475,12 @@ describe("what only looks like it", () => {
     expect(of(result, "marker_reflected")).toMatchObject([{ path: "/say" }]);
     const sent = result.targets.map((one) => decodeURIComponent(one)).filter((one) => one.includes(" AND "));
     for (const name of names) expect(sent.filter((one) => one.startsWith(`${name}?`)).length).toBeLessThanOrEqual(2);
-    // Nothing else follows the first of them but the repeats.
-    const first = result.targets.findIndex((one) => decodeURIComponent(one).includes(" AND "));
-    expect(result.targets.slice(first).every((one) => decodeURIComponent(one).includes(" AND "))).toBe(true);
+    // Nothing else comes between them but the repeats, and after them only the tests of slice 60.
+    const after = result.targets.map((one) => decodeURIComponent(one));
+    const from = after.slice(after.findIndex((one) => one.includes(" AND ")));
+    const rest = from.slice(from.findLastIndex((one) => one.includes(" AND ")) + 1);
+    expect(from.slice(0, -rest.length).every((one) => one.includes(" AND "))).toBe(true);
+    expect(rest.every((one) => /29\*31|\[\$|os-release/.test(one))).toBe(true);
   });
 
   it("when the budget ends before every value was tried, the check is inconclusive; before the first, it did not run", async () => {
