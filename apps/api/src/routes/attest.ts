@@ -23,6 +23,7 @@ import { createWindowLimiter } from "../attestation/limiter.ts";
 import { createNonceStore } from "../attestation/nonces.ts";
 import type { AppEnv } from "../auth/authenticate.ts";
 import { limitBody } from "../body.ts";
+import type { ClientAddress } from "../client-address.ts";
 import type { Db } from "../db/db.ts";
 import type { IntegrityRecorder } from "../detect/integrity.ts";
 import { consoleLogger, type Logger, redacting } from "../log.ts";
@@ -33,7 +34,6 @@ import { attestGuardLevel } from "../stores/guard-switch.ts";
 import { deviceRef, recordDevice } from "../stores/usage.ts";
 import { createUsageSalts, type UsageSalts } from "../usage/salts.ts";
 import { validateJson } from "../validate.ts";
-import type { ClientAddress } from "./beacon.ts";
 
 export { ATTEST_BODY_BYTES_MAX };
 

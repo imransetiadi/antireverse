@@ -1,4 +1,5 @@
 import { setMaxListeners } from "node:events";
+import type { ParsedCidr } from "@antireverse/protocol";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -11,6 +12,7 @@ import type { AppEnv, Principal } from "./auth/authenticate.ts";
 import type { SignInDeps } from "./auth/sign-in.ts";
 import type { EventBus } from "./bus.ts";
 import { type CampaignService, createCampaignRunner } from "./campaign/runner.ts";
+import { type ClientAddress, createClientAddresses } from "./client-address.ts";
 import type { Db } from "./db/db.ts";
 import { type BeaconRecorder, createBeaconRecorder } from "./detect/beacon.ts";
 import type { PolicyPublished } from "./detect/detector.ts";
@@ -31,7 +33,7 @@ import { appRoutes } from "./routes/apps.ts";
 import { assessmentRoutes } from "./routes/assessments.ts";
 import { attestRoutes } from "./routes/attest.ts";
 import { auditRoutes, createAuditReadLimiter } from "./routes/audit.ts";
-import { beaconRoutes, type ClientAddress } from "./routes/beacon.ts";
+import { beaconRoutes } from "./routes/beacon.ts";
 import { billingRoutes } from "./routes/billing.ts";
 import { buildRoutes } from "./routes/builds.ts";
 import { bundleRoutes } from "./routes/bundle.ts";
@@ -116,8 +118,13 @@ export interface AppDeps {
    * notifier (`startApi` passes the one it flushes on close).
    */
   integrity?: IntegrityRecorder;
-  /** The client address of a request, for the prefix of a beacon reporter or an attestation caller. Default: the socket's peer address. */
+  /** The address of the machine a request comes from. Default: the socket's peer address. */
   clientAddress?: ClientAddress;
+  /**
+   * Slice 61: the proxies whose word about the client's address is believed. Default: none (`startApi` reads
+   * `AR_TRUSTED_PROXIES`). With `clientAddress` it decides whose network a request counts for.
+   */
+  trustedProxies?: readonly ParsedCidr[] | undefined;
   /**
    * The attestation key set: signs Attestation Tokens, and its public halves travel in the Policy Bundle. Default: a
    * new set in memory on `now` (`startApi` passes the one of `attestation-keys.json`).
@@ -301,7 +308,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   const beacon = deps.beacon ?? createBeaconRecorder({ db: deps.db, notifier, now: deps.now, logger });
   const integrity = deps.integrity ?? createIntegrityRecorder({ db: deps.db, notifier, now: deps.now, logger });
   const attestation = deps.attestation ?? createAttestationKeys({ now: deps.now, logger });
-  const clientAddress = deps.clientAddress ?? socketAddress;
+  const client = createClientAddresses({
+    peer: deps.clientAddress ?? socketAddress,
+    trusted: deps.trustedProxies ?? [],
+  });
   const exposureIncidents = deps.exposureIncidents ?? createIncidentQueue({ db: deps.db, notifier, logger });
   const patches = deps.patches ?? PATCH_CATALOG;
   const guardConfigSigner = deps.guardConfigSigner ?? createSigner();
@@ -335,10 +345,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   if (deps.vitalsToken !== undefined) deps.slo?.attachVitals();
   app.route("/", vitalsRoutes({ token: deps.vitalsToken, sink: deps.slo?.recorder, now: deps.now }));
   app.route("/", organizationRoutes(deps));
-  app.route("/", accountRoutes({ ...deps, clientAddress }));
+  app.route("/", accountRoutes({ ...deps, clientAddress: client.visitor }));
   app.route("/", memberRoutes(deps));
   app.route("/", keyRoutes(deps));
-  app.route("/", passkeyRoutes({ ...deps, clientAddress }));
+  app.route("/", passkeyRoutes({ ...deps, clientAddress: client.visitor }));
   app.route("/", sessionRoutes(deps));
   app.route("/", appRoutes(deps));
   app.route(
@@ -365,13 +375,13 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", containmentRoutes({ ...deps, patches }));
   app.route("/", allowlistRoutes(deps));
   // Public: no key. Outside every key middleware (each route above requires its own).
-  app.route("/", beaconRoutes({ recorder: beacon, clientAddress }));
+  app.route("/", beaconRoutes({ recorder: beacon, clientAddress: client.origin }));
   app.route(
     "/",
     attestRoutes({
       db: deps.db,
       attestation,
-      clientAddress,
+      clientAddress: client.origin,
       now: deps.now,
       logger,
       usageSalts: deps.usageSalts,

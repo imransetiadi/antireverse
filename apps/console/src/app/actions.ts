@@ -397,7 +397,7 @@ export async function signInAction(_previous: SignInState, formData: FormData): 
   if (!EMAIL_CODE_PATTERN.test(code)) return { step: "code", email, message: t("signin.code.invalid") };
   let token: string;
   try {
-    token = (await verifyEmailSignIn(email, code)).session.token;
+    token = (await verifyEmailSignIn(email, code, await visitorAddress())).session.token;
   } catch (error) {
     if (error instanceof UnauthorizedError) return { step: "code", email, message: t("signin.code.invalid") };
     if (error instanceof ApiError) return { step: "code", email, message: t("error.api.signin") };
@@ -417,7 +417,7 @@ export type PasskeySignInStart = { ok: true; options: PasskeySignInOptions } | {
 /** Slice 24g: a challenge for signing in with a passkey. */
 export async function startPasskeySignInAction(): Promise<PasskeySignInStart> {
   try {
-    return { ok: true, options: await passkeySignInOptions() };
+    return { ok: true, options: await passkeySignInOptions(await visitorAddress()) };
   } catch (error) {
     if (error instanceof RateLimitedError) return { ok: false, message: t("signin.limited") };
     if (error instanceof ApiError && error.status === 503)
@@ -433,7 +433,7 @@ export async function finishPasskeySignInAction(input: PasskeySignInRequest): Pr
   if (!parsed.success) return { ok: false, message: t("signin.passkey.failed") };
   let token: string;
   try {
-    token = (await verifyPasskeySignIn(parsed.data)).session.token;
+    token = (await verifyPasskeySignIn(parsed.data, await visitorAddress())).session.token;
   } catch (error) {
     if (error instanceof UnauthorizedError) return { ok: false, message: t("signin.passkey.failed") };
     if (error instanceof ApiError) return { ok: false, message: t("signin.passkey.failed") };
@@ -3171,7 +3171,7 @@ export async function finishStepUpAction(input: FinishStepUpInput): Promise<Done
 export async function startStepUpCodeAction(): Promise<Done> {
   const token = await requireToken();
   try {
-    await startStepUpCode(token);
+    await startStepUpCode(token, await visitorAddress());
   } catch (error) {
     if (error instanceof ApiError && error.status === 503) return { ok: false, message: t("stepup.error.unavailable") };
     return passkeyFailure(error);

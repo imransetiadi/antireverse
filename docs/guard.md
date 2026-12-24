@@ -201,7 +201,7 @@ The live feed's **Client** column shows, for each request, the verdict Shield ve
 - Proxies that rewrite the path, content type or body break signatures.
 - Tamper detection catches changes that do not adapt to it. Whoever changes your files can also remove the marker, remove Guard or report the registered hashes. It tells you about accidents and crude tampering: a CDN that rewrites scripts, a compromised deploy, an injected snippet.
 - Tamper detection finds a Build by the marker in its first file. A page where that file is on another origin, inlined, stripped of its marker or not loaded reports nothing for the Build. Files that are inlined into HTML, run in a worker or load after the check are not hashed.
-- The attestation endpoints rate-limit by caller address; behind a reverse proxy the API sees one address for everyone.
+- The attestation endpoints allow 60 requests a minute for one network (IPv4 /24, IPv6 /48). If you host the API yourself behind a reverse proxy, set `AR_TRUSTED_PROXIES`, or all visitors count as one network.
 - The kill switch's configuration is bound to the challenge request that asked for it, so a captured one cannot be replayed to another page or a later request. What is left: whoever sits between a page and the API can hold that request's answer, or the request itself, and deliver the API's answer later with its times rewritten. The page then obeys a level the API really had at some moment after the page asked, for at most 10 minutes from receipt. Dropping the answers stops Guard just as well. Nobody without the key can make Guard obey a level the API never gave.
 
 See also: [Getting started](getting-started.md), [Shield](shield.md).

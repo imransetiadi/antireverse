@@ -1,6 +1,6 @@
 import { VITALS_LIMITS, VitalsReportSchema } from "@antireverse/protocol";
 import type { NextRequest } from "next/server";
-import { apiBaseUrl } from "@/lib/api.ts";
+import { apiBaseUrl } from "@/lib/api-url.ts";
 import { crossSiteRefusal, readBounded } from "@/lib/download-guard.ts";
 
 // Slice 28e (D-266): the collector of the page-load numbers the Console's own script sends (SLO-08). It checks the
